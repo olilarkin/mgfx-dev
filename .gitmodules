@@ -13,3 +13,6 @@
 [submodule "modules/quickjs"]
 	path = modules/quickjs
 	url = git@github.com:bellard/quickjs.git
+[submodule "modules/imgui"]
+	path = modules/imgui
+	url = git@github.com:ocornut/imgui.git

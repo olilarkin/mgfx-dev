@@ -7,3 +7,9 @@
 [submodule "modules/webgpu"]
 	path = modules/webgpu
 	url = https://github.com/eliemichel/WebGPU-distribution.git
+[submodule "modules/choc"]
+	path = modules/choc
+	url = git@github.com:Tracktion/choc.git
+[submodule "modules/quickjs"]
+	path = modules/quickjs
+	url = git@github.com:bellard/quickjs.git

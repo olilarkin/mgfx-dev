@@ -101,3 +101,15 @@ set_target_properties(skia_demo PROPERTIES CXX_STANDARD 17)
 target_treat_all_warnings_as_errors(skia_demo)
 target_copy_webgpu_binaries(skia_demo)
 target_copy_sdl3_binaries(skia_demo)
+
+# Event viewer example
+add_executable(event_viewer
+    examples/event_viewer/main.cpp
+    examples/event_viewer/event_viewer.cpp
+    examples/event_viewer/event_viewer.h
+)
+target_link_libraries(event_viewer PRIVATE mgfx)
+set_target_properties(event_viewer PROPERTIES CXX_STANDARD 17)
+target_treat_all_warnings_as_errors(event_viewer)
+target_copy_webgpu_binaries(event_viewer)
+target_copy_sdl3_binaries(event_viewer)

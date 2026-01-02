@@ -1,0 +1,466 @@
+#include "mgfx_dialogs.h"
+#include "mgfx_utf8_win.h"
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <commdlg.h>
+#include <shlobj.h>
+#include <shellapi.h>
+#include <wininet.h>
+
+#pragma comment(lib, "comdlg32.lib")
+#pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "wininet.lib")
+
+namespace mgfx::dialogs {
+
+//------------------------------------------------------------------------------
+// Clipboard Operations
+//------------------------------------------------------------------------------
+
+std::optional<std::string> getClipboardText() {
+    if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) {
+        return std::nullopt;
+    }
+
+    if (!OpenClipboard(nullptr)) {
+        return std::nullopt;
+    }
+
+    std::optional<std::string> result;
+
+    HGLOBAL hglb = GetClipboardData(CF_UNICODETEXT);
+    if (hglb) {
+        const wchar_t* wstr = static_cast<const wchar_t*>(GlobalLock(hglb));
+        if (wstr) {
+            result = wide_to_utf8(wstr);
+            GlobalUnlock(hglb);
+        }
+    }
+
+    CloseClipboard();
+    return result;
+}
+
+bool setClipboardText(std::string_view text) {
+    if (!OpenClipboard(nullptr)) {
+        return false;
+    }
+
+    EmptyClipboard();
+
+    if (text.empty()) {
+        CloseClipboard();
+        return true;
+    }
+
+    std::wstring wide = utf8_to_wide(text);
+    size_t bytes = (wide.size() + 1) * sizeof(wchar_t);
+
+    HGLOBAL hglb = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (!hglb) {
+        CloseClipboard();
+        return false;
+    }
+
+    wchar_t* dest = static_cast<wchar_t*>(GlobalLock(hglb));
+    if (!dest) {
+        GlobalFree(hglb);
+        CloseClipboard();
+        return false;
+    }
+
+    memcpy(dest, wide.c_str(), bytes);
+    GlobalUnlock(hglb);
+
+    bool success = SetClipboardData(CF_UNICODETEXT, hglb) != nullptr;
+    if (!success) {
+        GlobalFree(hglb);
+    }
+
+    CloseClipboard();
+    return success;
+}
+
+bool setClipboardFilePath(const std::filesystem::path& path) {
+    // Windows clipboard file path uses CF_HDROP format
+    std::wstring widePath = utf8_to_wide(path.string());
+
+    // Calculate size needed: DROPFILES struct + path + double null terminator
+    size_t pathBytes = (widePath.size() + 2) * sizeof(wchar_t);
+    size_t totalSize = sizeof(DROPFILES) + pathBytes;
+
+    HGLOBAL hglb = GlobalAlloc(GHND, totalSize);
+    if (!hglb) return false;
+
+    DROPFILES* df = static_cast<DROPFILES*>(GlobalLock(hglb));
+    if (!df) {
+        GlobalFree(hglb);
+        return false;
+    }
+
+    df->pFiles = sizeof(DROPFILES);
+    df->fWide = TRUE;
+
+    wchar_t* pathDest = reinterpret_cast<wchar_t*>(
+        reinterpret_cast<char*>(df) + sizeof(DROPFILES)
+    );
+    wcscpy(pathDest, widePath.c_str());
+    pathDest[widePath.size() + 1] = L'\0';  // Double null terminator
+
+    GlobalUnlock(hglb);
+
+    if (!OpenClipboard(nullptr)) {
+        GlobalFree(hglb);
+        return false;
+    }
+
+    EmptyClipboard();
+    bool success = SetClipboardData(CF_HDROP, hglb) != nullptr;
+    if (!success) {
+        GlobalFree(hglb);
+    }
+
+    CloseClipboard();
+    return success;
+}
+
+//------------------------------------------------------------------------------
+// URL Operations
+//------------------------------------------------------------------------------
+
+bool openURL(std::string_view url) {
+    std::wstring wideURL = utf8_to_wide(url);
+
+    HINSTANCE result = ShellExecuteW(
+        nullptr, L"open", wideURL.c_str(),
+        nullptr, nullptr, SW_SHOWNORMAL
+    );
+
+    return reinterpret_cast<INT_PTR>(result) > 32;
+}
+
+//------------------------------------------------------------------------------
+// DialogContext Implementation
+//------------------------------------------------------------------------------
+
+struct DialogContext::Impl {
+    HWND hwnd = nullptr;
+
+    explicit Impl(void* w) : hwnd(static_cast<HWND>(w)) {}
+};
+
+DialogContext::DialogContext(void* nativeWindow)
+    : pImpl(std::make_unique<Impl>(nativeWindow)) {}
+
+DialogContext::~DialogContext() = default;
+
+DialogContext::DialogContext(DialogContext&&) noexcept = default;
+DialogContext& DialogContext::operator=(DialogContext&&) noexcept = default;
+
+//------------------------------------------------------------------------------
+// Message Box
+//------------------------------------------------------------------------------
+
+MessageBoxResult DialogContext::showMessageBox(
+    std::string_view message,
+    std::string_view title,
+    MessageBoxType type,
+    MessageBoxCallback callback)
+{
+    std::wstring wideMessage = utf8_to_wide(message);
+    std::wstring wideTitle = utf8_to_wide(title);
+
+    int result = MessageBoxW(
+        pImpl->hwnd,
+        wideMessage.c_str(),
+        wideTitle.c_str(),
+        static_cast<UINT>(type)
+    );
+
+    auto mbResult = static_cast<MessageBoxResult>(result);
+
+    if (callback) {
+        callback(mbResult);
+    }
+
+    return mbResult;
+}
+
+//------------------------------------------------------------------------------
+// File Dialog Helper
+//------------------------------------------------------------------------------
+
+static std::wstring buildFilterString(std::string_view extensions) {
+    if (extensions.empty()) {
+        return L"All Files\0*.*\0\0";
+    }
+
+    // Convert "wav;aif;mp3" to "Supported Files\0*.wav;*.aif;*.mp3\0\0"
+    std::wstring filter = L"Supported Files\0";
+    std::wstring extPart;
+
+    std::string ext(extensions);
+    size_t start = 0;
+    size_t pos;
+
+    while ((pos = ext.find(';', start)) != std::string::npos) {
+        if (start != 0) extPart += L";";
+        extPart += L"*.";
+        extPart += utf8_to_wide(ext.substr(start, pos - start));
+        start = pos + 1;
+    }
+
+    if (start < ext.size()) {
+        if (!extPart.empty()) extPart += L";";
+        extPart += L"*.";
+        extPart += utf8_to_wide(ext.substr(start));
+    }
+
+    filter += extPart;
+    filter += L'\0';
+    filter += L"All Files\0*.*\0\0";
+
+    return filter;
+}
+
+//------------------------------------------------------------------------------
+// Single File Dialog
+//------------------------------------------------------------------------------
+
+std::optional<std::filesystem::path> DialogContext::promptForFile(
+    FileDialogMode mode,
+    std::string_view extensions,
+    const std::filesystem::path& defaultPath,
+    FileDialogCallback callback)
+{
+    wchar_t fileNameBuffer[MAX_PATH] = {0};
+
+    std::wstring defaultDir;
+    std::wstring defaultFile;
+
+    if (!defaultPath.empty()) {
+        if (std::filesystem::is_directory(defaultPath)) {
+            defaultDir = utf8_to_wide(defaultPath.string());
+        } else {
+            defaultDir = utf8_to_wide(defaultPath.parent_path().string());
+            defaultFile = utf8_to_wide(defaultPath.filename().string());
+            wcsncpy(fileNameBuffer, defaultFile.c_str(), MAX_PATH - 1);
+        }
+    }
+
+    std::wstring filter = buildFilterString(extensions);
+
+    OPENFILENAMEW ofn = {0};
+    ofn.lStructSize = sizeof(OPENFILENAMEW);
+    ofn.hwndOwner = pImpl->hwnd;
+    ofn.lpstrFile = fileNameBuffer;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrFilter = filter.c_str();
+    ofn.lpstrInitialDir = defaultDir.empty() ? nullptr : defaultDir.c_str();
+    ofn.Flags = OFN_PATHMUSTEXIST | OFN_EXPLORER;
+
+    bool success = false;
+
+    if (mode == FileDialogMode::Save) {
+        ofn.Flags |= OFN_OVERWRITEPROMPT;
+        success = GetSaveFileNameW(&ofn) == TRUE;
+    } else {
+        ofn.Flags |= OFN_FILEMUSTEXIST;
+        success = GetOpenFileNameW(&ofn) == TRUE;
+    }
+
+    if (success) {
+        std::filesystem::path result(wide_to_utf8(fileNameBuffer));
+
+        if (callback) {
+            callback(result);
+        }
+
+        return result;
+    }
+
+    if (callback) {
+        callback({});
+    }
+
+    return std::nullopt;
+}
+
+//------------------------------------------------------------------------------
+// Multiple Files Dialog
+//------------------------------------------------------------------------------
+
+std::vector<std::filesystem::path> DialogContext::promptForFiles(
+    std::string_view extensions,
+    const std::filesystem::path& defaultPath,
+    MultiFileDialogCallback callback)
+{
+    // Use larger buffer for multi-select
+    constexpr size_t BUFFER_SIZE = 32768;
+    std::vector<wchar_t> fileNameBuffer(BUFFER_SIZE, 0);
+
+    std::wstring defaultDir;
+    if (!defaultPath.empty()) {
+        defaultDir = utf8_to_wide(defaultPath.string());
+    }
+
+    std::wstring filter = buildFilterString(extensions);
+
+    OPENFILENAMEW ofn = {0};
+    ofn.lStructSize = sizeof(OPENFILENAMEW);
+    ofn.hwndOwner = pImpl->hwnd;
+    ofn.lpstrFile = fileNameBuffer.data();
+    ofn.nMaxFile = static_cast<DWORD>(BUFFER_SIZE);
+    ofn.lpstrFilter = filter.c_str();
+    ofn.lpstrInitialDir = defaultDir.empty() ? nullptr : defaultDir.c_str();
+    ofn.Flags = OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_ALLOWMULTISELECT | OFN_EXPLORER;
+
+    std::vector<std::filesystem::path> results;
+
+    if (GetOpenFileNameW(&ofn)) {
+        // Parse multi-select result
+        // Format: directory\0file1\0file2\0...\0\0
+        // Or if single file: fullpath\0\0
+
+        const wchar_t* ptr = fileNameBuffer.data();
+        std::wstring dir = ptr;
+        ptr += dir.size() + 1;
+
+        if (*ptr == L'\0') {
+            // Single file selected
+            results.emplace_back(wide_to_utf8(dir));
+        } else {
+            // Multiple files selected
+            while (*ptr != L'\0') {
+                std::wstring fileName = ptr;
+                std::wstring fullPath = dir + L"\\" + fileName;
+                results.emplace_back(wide_to_utf8(fullPath));
+                ptr += fileName.size() + 1;
+            }
+        }
+    }
+
+    if (callback) {
+        callback(results);
+    }
+
+    return results;
+}
+
+//------------------------------------------------------------------------------
+// Directory Dialog
+//------------------------------------------------------------------------------
+
+std::optional<std::filesystem::path> DialogContext::promptForDirectory(
+    const std::filesystem::path& defaultPath,
+    FileDialogCallback callback)
+{
+    ::OleInitialize(nullptr);
+
+    BROWSEINFOW bi = {0};
+    bi.hwndOwner = pImpl->hwnd;
+    bi.lpszTitle = L"Choose a Directory";
+    bi.ulFlags = BIF_USENEWUI | BIF_RETURNONLYFSDIRS;
+
+    LPITEMIDLIST pidl = ::SHBrowseForFolderW(&bi);
+    std::optional<std::filesystem::path> result;
+
+    if (pidl) {
+        wchar_t buffer[MAX_PATH] = {0};
+        if (::SHGetPathFromIDListW(pidl, buffer)) {
+            result = std::filesystem::path(wide_to_utf8(buffer));
+        }
+        CoTaskMemFree(pidl);
+    }
+
+    ::OleUninitialize();
+
+    if (callback) {
+        callback(result.value_or(std::filesystem::path{}));
+    }
+
+    return result;
+}
+
+//------------------------------------------------------------------------------
+// Color Picker
+//------------------------------------------------------------------------------
+
+static UINT_PTR CALLBACK ColorPickerHookProc(HWND hdlg, UINT uiMsg, WPARAM wParam, LPARAM lParam) {
+    if (uiMsg == WM_INITDIALOG && lParam) {
+        CHOOSECOLORW* cc = reinterpret_cast<CHOOSECOLORW*>(lParam);
+        if (cc && cc->lCustData) {
+            const wchar_t* title = reinterpret_cast<const wchar_t*>(cc->lCustData);
+            SetWindowTextW(hdlg, title);
+        }
+    }
+    return 0;
+}
+
+bool DialogContext::showColorPicker(
+    Color& color,
+    std::string_view title,
+    ColorPickerCallback callback)
+{
+    static COLORREF customColors[16] = {
+        RGB(255,255,255), RGB(255,255,255), RGB(255,255,255), RGB(255,255,255),
+        RGB(255,255,255), RGB(255,255,255), RGB(255,255,255), RGB(255,255,255),
+        RGB(255,255,255), RGB(255,255,255), RGB(255,255,255), RGB(255,255,255),
+        RGB(255,255,255), RGB(255,255,255), RGB(255,255,255), RGB(255,255,255)
+    };
+
+    std::wstring wideTitle = utf8_to_wide(title);
+
+    CHOOSECOLORW cc = {0};
+    cc.lStructSize = sizeof(CHOOSECOLORW);
+    cc.hwndOwner = pImpl->hwnd;
+    cc.rgbResult = RGB(color.r, color.g, color.b);
+    cc.lpCustColors = customColors;
+    cc.Flags = CC_RGBINIT | CC_ANYCOLOR | CC_FULLOPEN | CC_SOLIDCOLOR;
+
+    if (!title.empty()) {
+        cc.lCustData = reinterpret_cast<LPARAM>(wideTitle.c_str());
+        cc.lpfnHook = ColorPickerHookProc;
+        cc.Flags |= CC_ENABLEHOOK;
+    }
+
+    if (ChooseColorW(&cc)) {
+        color.r = GetRValue(cc.rgbResult);
+        color.g = GetGValue(cc.rgbResult);
+        color.b = GetBValue(cc.rgbResult);
+
+        if (callback) {
+            callback(color);
+        }
+
+        return true;
+    }
+
+    return false;
+}
+
+void DialogContext::closeColorPicker() {
+    // Windows color picker is modal, nothing to close
+}
+
+//------------------------------------------------------------------------------
+// Drag & Drop
+//------------------------------------------------------------------------------
+
+bool DialogContext::beginFileDrag(
+    const std::filesystem::path& path,
+    const Rect& iconBounds)
+{
+    // TODO: Implement OLE drag & drop
+    // This requires implementing IDropSource and IDataObject
+    // For now, return false to indicate unsupported
+    (void)path;
+    (void)iconBounds;
+    return false;
+}
+
+} // namespace mgfx::dialogs

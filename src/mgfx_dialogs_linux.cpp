@@ -1,0 +1,158 @@
+#include "mgfx_dialogs.h"
+
+// TODO: Implement Linux dialogs using GTK3/4 or xdg-desktop-portal
+// For now, all functions return failure/nullopt
+
+namespace mgfx::dialogs {
+
+//------------------------------------------------------------------------------
+// Clipboard Operations
+//------------------------------------------------------------------------------
+
+std::optional<std::string> getClipboardText() {
+    // TODO: Implement using GTK or X11 clipboard
+    return std::nullopt;
+}
+
+bool setClipboardText(std::string_view text) {
+    (void)text;
+    // TODO: Implement using GTK or X11 clipboard
+    return false;
+}
+
+bool setClipboardFilePath(const std::filesystem::path& path) {
+    (void)path;
+    // TODO: Implement using GTK or X11 clipboard
+    return false;
+}
+
+//------------------------------------------------------------------------------
+// URL Operations
+//------------------------------------------------------------------------------
+
+bool openURL(std::string_view url) {
+    // Try xdg-open as a simple fallback
+    std::string command = "xdg-open '";
+    command += url;
+    command += "' &";
+    return system(command.c_str()) == 0;
+}
+
+//------------------------------------------------------------------------------
+// DialogContext Implementation
+//------------------------------------------------------------------------------
+
+struct DialogContext::Impl {
+    void* window = nullptr;
+    explicit Impl(void* w) : window(w) {}
+};
+
+DialogContext::DialogContext(void* nativeWindow)
+    : pImpl(std::make_unique<Impl>(nativeWindow)) {}
+
+DialogContext::~DialogContext() = default;
+
+DialogContext::DialogContext(DialogContext&&) noexcept = default;
+DialogContext& DialogContext::operator=(DialogContext&&) noexcept = default;
+
+//------------------------------------------------------------------------------
+// Message Box
+//------------------------------------------------------------------------------
+
+MessageBoxResult DialogContext::showMessageBox(
+    std::string_view message,
+    std::string_view title,
+    MessageBoxType type,
+    MessageBoxCallback callback)
+{
+    (void)message;
+    (void)title;
+    (void)type;
+    // TODO: Implement using GTK dialog or zenity/kdialog
+    if (callback) {
+        callback(MessageBoxResult::Cancel);
+    }
+    return MessageBoxResult::Cancel;
+}
+
+//------------------------------------------------------------------------------
+// File Dialogs
+//------------------------------------------------------------------------------
+
+std::optional<std::filesystem::path> DialogContext::promptForFile(
+    FileDialogMode mode,
+    std::string_view extensions,
+    const std::filesystem::path& defaultPath,
+    FileDialogCallback callback)
+{
+    (void)mode;
+    (void)extensions;
+    (void)defaultPath;
+    // TODO: Implement using GTK file chooser or zenity/kdialog
+    if (callback) {
+        callback({});
+    }
+    return std::nullopt;
+}
+
+std::vector<std::filesystem::path> DialogContext::promptForFiles(
+    std::string_view extensions,
+    const std::filesystem::path& defaultPath,
+    MultiFileDialogCallback callback)
+{
+    (void)extensions;
+    (void)defaultPath;
+    // TODO: Implement using GTK file chooser or zenity/kdialog
+    if (callback) {
+        callback({});
+    }
+    return {};
+}
+
+std::optional<std::filesystem::path> DialogContext::promptForDirectory(
+    const std::filesystem::path& defaultPath,
+    FileDialogCallback callback)
+{
+    (void)defaultPath;
+    // TODO: Implement using GTK file chooser or zenity/kdialog
+    if (callback) {
+        callback({});
+    }
+    return std::nullopt;
+}
+
+//------------------------------------------------------------------------------
+// Color Picker
+//------------------------------------------------------------------------------
+
+bool DialogContext::showColorPicker(
+    Color& color,
+    std::string_view title,
+    ColorPickerCallback callback)
+{
+    (void)color;
+    (void)title;
+    (void)callback;
+    // TODO: Implement using GTK color chooser or zenity/kdialog
+    return false;
+}
+
+void DialogContext::closeColorPicker() {
+    // Nothing to close
+}
+
+//------------------------------------------------------------------------------
+// Drag & Drop
+//------------------------------------------------------------------------------
+
+bool DialogContext::beginFileDrag(
+    const std::filesystem::path& path,
+    const Rect& iconBounds)
+{
+    (void)path;
+    (void)iconBounds;
+    // TODO: Implement using X11/Wayland drag and drop
+    return false;
+}
+
+} // namespace mgfx::dialogs

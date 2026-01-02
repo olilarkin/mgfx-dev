@@ -104,8 +104,28 @@ endif()
 include(FetchSkia)
 
 # MGFX library
-add_library(mgfx STATIC src/mgfx.cpp src/mgfx.h)
-target_include_directories(mgfx PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+set(MGFX_SOURCES
+  src/mgfx.cpp
+  src/mgfx.h
+  src/mgfx_dialogs.h
+  src/mgfx_dialogs_types.h
+)
+
+# Platform-specific dialog implementations
+if(APPLE)
+  if(IOS)
+    list(APPEND MGFX_SOURCES src/mgfx_dialogs_ios.mm)
+  else()
+    list(APPEND MGFX_SOURCES src/mgfx_dialogs_mac.mm)
+  endif()
+elseif(WIN32)
+  list(APPEND MGFX_SOURCES src/mgfx_dialogs_win.cpp src/mgfx_utf8_win.h)
+elseif(UNIX)
+  list(APPEND MGFX_SOURCES src/mgfx_dialogs_linux.cpp)
+endif()
+
+add_library(mgfx STATIC ${MGFX_SOURCES})
+target_include_directories(mgfx PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 if (MGFX_STATIC)
   target_link_libraries(mgfx PUBLIC SDL3::SDL3-static sdl3webgpu skia::skia webgpu)
 else()
@@ -115,6 +135,17 @@ if(MGFX_ENABLE_IMGUI)
   target_link_libraries(mgfx PUBLIC imgui)
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_IMGUI)
 endif()
+
+# Platform-specific dialog linking
+if(WIN32)
+  target_link_libraries(mgfx PRIVATE comdlg32 ole32 shell32 wininet)
+elseif(APPLE)
+  target_link_libraries(mgfx PRIVATE "-framework AppKit" "-framework UniformTypeIdentifiers")
+  if(IOS)
+    target_link_libraries(mgfx PRIVATE "-framework UIKit")
+  endif()
+endif()
+
 set_target_properties(mgfx PROPERTIES CXX_STANDARD 17)
 
 # Triangle demo example
@@ -152,3 +183,15 @@ set_target_properties(event_viewer PROPERTIES CXX_STANDARD 17)
 target_treat_all_warnings_as_errors(event_viewer)
 target_copy_webgpu_binaries(event_viewer)
 target_copy_sdl3_binaries(event_viewer)
+
+# Dialogs test example
+add_executable(dialogs_test
+    examples/dialogs/main.cpp
+    examples/dialogs/dialogs_test.cpp
+    examples/dialogs/dialogs_test.h
+)
+target_link_libraries(dialogs_test PRIVATE mgfx)
+set_target_properties(dialogs_test PROPERTIES CXX_STANDARD 17)
+target_treat_all_warnings_as_errors(dialogs_test)
+target_copy_webgpu_binaries(dialogs_test)
+target_copy_sdl3_binaries(dialogs_test)

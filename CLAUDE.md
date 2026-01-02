@@ -8,32 +8,68 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 # Configure (from project root)
 cmake -B build
 
-# Build
+# Build all examples
 cmake --build build
 
-# Run the example
-./build/mygraphics
+# Run examples
+./build/triangle_demo      # WebGPU triangle with drag-to-move, scroll-to-zoom
+./build/skia_demo          # Skia 2D graphics demo
+./build/event_viewer       # Event testing/debugging
+./build/dialogs_test       # Native dialog testing
+./build/multiwindow_demo   # Multi-window support demo
 ```
 
 ## Architecture
 
-This is a WebGPU graphics library using SDL3 for window management and cross-platform input, designed for use in VST/AU plugins and standalone apps.
+MGFX is a multi-window WebGPU graphics framework using SDL3 for window management, designed for VST/AU plugins and standalone apps.
 
-**Library (`src/mgfx.h`, `src/mgfx.cpp`):**
-- `mgfx::Context` - Main class handling WebGPU and SDL setup
-- `mgfx::Config` - Configuration including optional native view attachment
-- `mgfx::Event` - Unified event type for mouse, scroll, resize, close
+**Core Library (`src/`):**
+- `mgfx.h` - Convenience header that includes all public headers
+- `mgfx_types.h` - Core types: `Config`, `WindowID`, callback types
+- `mgfx_events.h` - Unified `Event` type for mouse, keyboard, scroll, resize, close
+- `mgfx_context.h/.cpp` - `Context` class: WebGPU setup, window management, run loop
+- `mgfx_window.h/.cpp` - `Window` class: per-window rendering and event handling
+- `mgfx_dialogs.h` - Cross-platform native dialogs (file picker, message box, color picker)
+
+**Key Classes:**
+- `mgfx::Context` - Owns WebGPU instance/adapter/device, manages multiple windows
+- `mgfx::Window` - Individual window with its own surface, callbacks, optional ImGui
+- `mgfx::dialogs::DialogContext` - Native dialogs attached to a parent window
+
+**Run Modes:**
 - `run()` - Blocking event loop for standalone apps (main thread, required on macOS)
-- `start()`/`stop()` - Non-blocking threaded mode for plugins
+- `start()`/`stop()` - Non-blocking threaded mode for plugins (vsync-driven)
 - `postUpdate()` - Thread-safe queue for cross-thread updates (e.g., audio→UI)
 
-**Example (`main.cpp`):**
-- Triangle demo using the library with drag-to-move, scroll-to-zoom
+**Examples (`examples/`):**
+- `triangle/` - Basic WebGPU rendering with interaction
+- `skia/` - 2D graphics using Skia
+- `event_viewer/` - Debug/test all event types
+- `dialogs/` - Native dialog integration
+- `multiwindow/` - Multiple window management
 
 **Dependencies (git submodules in `modules/`):**
 - SDL3 - Window/event handling
 - sdl3webgpu - Bridge between SDL3 windows and WebGPU surfaces
 - WebGPU-distribution - Fetches wgpu-native binaries
+- imgui - Optional Dear ImGui integration
+- Skia - 2D graphics (fetched via CMake)
+
+## Multi-Window API
+
+```cpp
+mgfx::Context ctx;
+
+// Create windows
+auto* win1 = ctx.createWindow({.title = "Main", .width = 800, .height = 600});
+auto* win2 = ctx.createWindow({.title = "Secondary", .width = 400, .height = 300});
+
+// Per-window callbacks
+win1->setRenderCallback([](WGPURenderPassEncoder e) { /* render */ });
+win1->setEventCallback([](const mgfx::Event& e) { /* handle */ });
+
+ctx.run();
+```
 
 ## VST Plugin Integration
 
@@ -48,6 +84,11 @@ auto ctx = std::make_unique<mgfx::Context>(config);
 ctx->setRenderCallback([](WGPURenderPassEncoder e) { /* render */ });
 ctx->start();  // Vsync-driven thread
 ```
+
+## Build Options
+
+- `MGFX_STATIC` - Static linking for VST distribution
+- `MGFX_ENABLE_IMGUI` - Enable Dear ImGui integration (default: ON)
 
 ## Build Notes
 

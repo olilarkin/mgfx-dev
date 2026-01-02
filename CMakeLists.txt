@@ -23,17 +23,16 @@ endif()
 # Dependencies
 if (EMSCRIPTEN)
 
+  # SDL3 via Emscripten port (available in Emscripten 4.0+)
   add_library(SDL3_SDL3 INTERFACE)
-  target_compile_options(SDL3_SDL3 INTERFACE --use-port=sdl3) # NB: This port does not exist yet, emscripten is not supported
-  target_link_options(SDL3_SDL3 INTERFACE --use-port=sdl3) # NB: This port does not exist yet, emscripten is not supported
+  target_compile_options(SDL3_SDL3 INTERFACE --use-port=sdl3)
+  target_link_options(SDL3_SDL3 INTERFACE --use-port=sdl3)
   add_library(SDL3::SDL3 ALIAS SDL3_SDL3)
-  function(target_copy_sdl3_binaries)
+  function(target_copy_sdl3_binaries Target)
   endfunction()
 
-  add_library(webgpu INTERFACE)
-  target_link_options(webgpu INTERFACE -sUSE_WEBGPU=1)
-  function(target_copy_webgpu_binaries)
-  endfunction()
+  # WebGPU via emdawnwebgpu (provides proper WebGPU bindings)
+  add_subdirectory(modules/webgpu)
 
 else()
 
@@ -66,6 +65,18 @@ endif()
 # directory, no need to do this in your case.
 add_subdirectory(modules/sdl3webgpu)
 
+# Helper function to configure Emscripten targets
+function(configure_emscripten_target Target)
+  if(EMSCRIPTEN)
+    set_target_properties(${Target} PROPERTIES SUFFIX ".html")
+    target_link_options(${Target} PRIVATE
+      -sASYNCIFY
+      -sALLOW_MEMORY_GROWTH=1
+      --shell-file ${CMAKE_SOURCE_DIR}/cmake/shell.html
+    )
+  endif()
+endfunction()
+
 # Dear ImGui library (optional)
 if(MGFX_ENABLE_IMGUI)
   add_library(imgui STATIC
@@ -84,6 +95,7 @@ if(MGFX_ENABLE_IMGUI)
   if(WEBGPU_BACKEND STREQUAL "WGPU")
     target_compile_definitions(imgui PUBLIC IMGUI_IMPL_WEBGPU_BACKEND_WGPU)
   else()
+    # Dawn backend (including emdawnwebgpu for Emscripten)
     target_compile_definitions(imgui PUBLIC IMGUI_IMPL_WEBGPU_BACKEND_DAWN)
   endif()
   if(MGFX_STATIC)
@@ -168,6 +180,7 @@ set_target_properties(triangle_demo PROPERTIES CXX_STANDARD 17)
 target_treat_all_warnings_as_errors(triangle_demo)
 target_copy_webgpu_binaries(triangle_demo)
 target_copy_sdl3_binaries(triangle_demo)
+configure_emscripten_target(triangle_demo)
 
 # Skia demo example
 add_executable(skia_demo
@@ -180,6 +193,7 @@ set_target_properties(skia_demo PROPERTIES CXX_STANDARD 17)
 target_treat_all_warnings_as_errors(skia_demo)
 target_copy_webgpu_binaries(skia_demo)
 target_copy_sdl3_binaries(skia_demo)
+# configure_emscripten_target(skia_demo)  # TODO: Fix Skia WASM ABI issues
 
 # Event viewer example
 add_executable(event_viewer
@@ -192,6 +206,7 @@ set_target_properties(event_viewer PROPERTIES CXX_STANDARD 17)
 target_treat_all_warnings_as_errors(event_viewer)
 target_copy_webgpu_binaries(event_viewer)
 target_copy_sdl3_binaries(event_viewer)
+configure_emscripten_target(event_viewer)
 
 # Dialogs test example
 add_executable(dialogs_test
@@ -204,6 +219,7 @@ set_target_properties(dialogs_test PROPERTIES CXX_STANDARD 17)
 target_treat_all_warnings_as_errors(dialogs_test)
 target_copy_webgpu_binaries(dialogs_test)
 target_copy_sdl3_binaries(dialogs_test)
+configure_emscripten_target(dialogs_test)
 
 # Multi-window demo example
 add_executable(multiwindow_demo
@@ -216,3 +232,4 @@ set_target_properties(multiwindow_demo PROPERTIES CXX_STANDARD 17)
 target_treat_all_warnings_as_errors(multiwindow_demo)
 target_copy_webgpu_binaries(multiwindow_demo)
 target_copy_sdl3_binaries(multiwindow_demo)
+configure_emscripten_target(multiwindow_demo)

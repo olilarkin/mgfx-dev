@@ -15,6 +15,10 @@
 #include <unordered_map>
 #include <cstring>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 namespace mgfx {
 
 // Helper to convert const char* to WGPUStringView
@@ -111,9 +115,13 @@ struct Context::Impl {
 
         g_requestedAdapter = nullptr;
         WGPURequestAdapterCallbackInfo adapterCbInfo = {};
+        adapterCbInfo.mode = WGPUCallbackMode_AllowProcessEvents;
         adapterCbInfo.callback = onAdapterRequestEnded;
         wgpuInstanceRequestAdapter(instance, &adapterOpts, adapterCbInfo);
         while (!g_requestedAdapter) {
+#ifdef __EMSCRIPTEN__
+            emscripten_sleep(10);
+#endif
             wgpuInstanceProcessEvents(instance);
         }
         adapter = g_requestedAdapter;
@@ -129,9 +137,13 @@ struct Context::Impl {
 
         g_requestedDevice = nullptr;
         WGPURequestDeviceCallbackInfo deviceCbInfo = {};
+        deviceCbInfo.mode = WGPUCallbackMode_AllowProcessEvents;
         deviceCbInfo.callback = onDeviceRequestEnded;
         wgpuAdapterRequestDevice(adapter, &deviceDesc, deviceCbInfo);
         while (!g_requestedDevice) {
+#ifdef __EMSCRIPTEN__
+            emscripten_sleep(10);
+#endif
             wgpuInstanceProcessEvents(instance);
         }
         device = g_requestedDevice;
@@ -521,7 +533,9 @@ struct Context::Impl {
                     event.finger.fingerID = sdlEvent.tfinger.fingerID;
                     break;
 
+#ifndef __EMSCRIPTEN__
                 // ============ Pinch Events ============
+                // Note: Not available in Emscripten SDL3 port
                 case SDL_EVENT_PINCH_BEGIN:
                     event.type = Event::Type::PinchBegin;
                     eventWindowId = sdlEvent.pinch.windowID;
@@ -539,6 +553,7 @@ struct Context::Impl {
                     eventWindowId = sdlEvent.pinch.windowID;
                     event.pinch.scale = sdlEvent.pinch.scale;
                     break;
+#endif
 
                 // ============ Pen Events ============
                 case SDL_EVENT_PEN_PROXIMITY_IN:
@@ -902,15 +917,49 @@ void Context::setGlobalEventCallback(GlobalEventCallback callback) {
     impl_->globalEventCallback = std::move(callback);
 }
 
+#ifdef __EMSCRIPTEN__
+// Static state for Emscripten main loop callback
+static struct {
+    void* impl;
+    void (*tick)(void*);
+} g_emscriptenLoop = {nullptr, nullptr};
+
+static void emscriptenMainLoop() {
+    if (g_emscriptenLoop.impl && g_emscriptenLoop.tick) {
+        g_emscriptenLoop.tick(g_emscriptenLoop.impl);
+    }
+}
+#endif
+
 void Context::run() {
     impl_->running = true;
     impl_->shouldStop = false;
+
+#ifdef __EMSCRIPTEN__
+    g_emscriptenLoop.impl = impl_.get();
+    g_emscriptenLoop.tick = [](void* ptr) {
+        auto* impl = static_cast<Impl*>(ptr);
+        impl->processUpdates();
+        impl->processEvents();
+        impl->renderAllWindows();
+
+        if (impl->shouldStop) {
+            emscripten_cancel_main_loop();
+            impl->running = false;
+            g_emscriptenLoop.impl = nullptr;
+            g_emscriptenLoop.tick = nullptr;
+        }
+    };
+    // 0 = use requestAnimationFrame, 1 = simulate infinite loop
+    emscripten_set_main_loop(emscriptenMainLoop, 0, 1);
+#else
     while (!impl_->shouldStop) {
         impl_->processUpdates();
         impl_->processEvents();
         impl_->renderAllWindows();
     }
     impl_->running = false;
+#endif
 }
 
 void Context::quit() {
@@ -918,17 +967,27 @@ void Context::quit() {
 }
 
 void Context::start() {
+#ifdef __EMSCRIPTEN__
+    // Threaded mode not supported on web - use run() instead
+    fprintf(stderr, "MGFX: start()/stop() not supported on web, use run()\n");
+    return;
+#else
     if (impl_->running) return;
     impl_->shouldStop = false;
     impl_->renderThread = std::thread(&Impl::threadMain, impl_.get());
+#endif
 }
 
 void Context::stop() {
+#ifdef __EMSCRIPTEN__
+    return;
+#else
     if (!impl_->running && !impl_->renderThread.joinable()) return;
     impl_->shouldStop = true;
     if (impl_->renderThread.joinable()) {
         impl_->renderThread.join();
     }
+#endif
 }
 
 bool Context::isRunning() const {

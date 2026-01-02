@@ -254,6 +254,7 @@ struct Window::Impl {
         // Begin render pass
         WGPURenderPassColorAttachment colorAttachment = {};
         colorAttachment.view = targetView;
+        colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
         colorAttachment.loadOp = WGPULoadOp_Clear;
         colorAttachment.storeOp = WGPUStoreOp_Store;
         colorAttachment.clearValue = {0.05, 0.05, 0.05, 1.0};
@@ -286,7 +287,10 @@ struct Window::Impl {
         wgpuQueueSubmit(context.queue(), 1, &cmdBuffer);
 
         // Present (vsync happens here with Fifo mode)
+        // On Emscripten, the browser handles presentation via requestAnimationFrame
+#ifndef __EMSCRIPTEN__
         wgpuSurfacePresent(surface);
+#endif
 
         // Cleanup frame resources
         wgpuCommandBufferRelease(cmdBuffer);

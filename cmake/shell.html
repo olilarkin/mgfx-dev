@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MGFX Demo</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        html, body {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: #1a1a1a;
+        }
+        #container {
+            width: 100%;
+            height: 100%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        canvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+        #loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #fff;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            font-size: 18px;
+            text-align: center;
+        }
+        #loading.hidden {
+            display: none;
+        }
+        .spinner {
+            width: 40px;
+            height: 40px;
+            margin: 0 auto 20px;
+            border: 3px solid #333;
+            border-top-color: #fff;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+        #error {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #ff6b6b;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            font-size: 16px;
+            text-align: center;
+            max-width: 80%;
+            display: none;
+        }
+        #error.visible {
+            display: block;
+        }
+        #error a {
+            color: #4dabf7;
+        }
+    </style>
+</head>
+<body>
+    <div id="container">
+        <canvas id="canvas" oncontextmenu="event.preventDefault()"></canvas>
+    </div>
+    <div id="loading">
+        <div class="spinner"></div>
+        <div>Loading...</div>
+    </div>
+    <div id="error">
+        <p><strong>WebGPU Not Available</strong></p>
+        <p style="margin-top: 10px;">This demo requires WebGPU support.</p>
+        <p style="margin-top: 10px;">Please use a recent version of Chrome, Edge, or Firefox with WebGPU enabled.</p>
+        <p style="margin-top: 10px;"><a href="https://caniuse.com/webgpu" target="_blank">Check WebGPU browser support</a></p>
+    </div>
+
+    <script>
+        // Configure Module before the Emscripten script loads
+        var Module = {
+            canvas: document.getElementById('canvas'),
+            onRuntimeInitialized: function() {
+                document.getElementById('loading').classList.add('hidden');
+            },
+            print: function(text) {
+                console.log(text);
+            },
+            printErr: function(text) {
+                console.error(text);
+            }
+        };
+
+        // Check for WebGPU support
+        (async function() {
+            if (!navigator.gpu) {
+                document.getElementById('loading').classList.add('hidden');
+                document.getElementById('error').classList.add('visible');
+                return;
+            }
+            try {
+                const adapter = await navigator.gpu.requestAdapter();
+                if (!adapter) {
+                    document.getElementById('loading').classList.add('hidden');
+                    document.getElementById('error').classList.add('visible');
+                }
+            } catch (e) {
+                document.getElementById('loading').classList.add('hidden');
+                document.getElementById('error').classList.add('visible');
+            }
+        })();
+    </script>
+    {{{ SCRIPT }}}
+</body>
+</html>

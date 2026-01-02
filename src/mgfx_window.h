@@ -1,0 +1,80 @@
+#pragma once
+
+#include "mgfx_types.h"
+#include "mgfx_events.h"
+#include <memory>
+
+struct SDL_Window;
+union SDL_Event;
+
+namespace mgfx {
+
+class Window {
+public:
+    ~Window();
+
+    // Non-copyable
+    Window(const Window&) = delete;
+    Window& operator=(const Window&) = delete;
+
+    // Movable
+    Window(Window&&) noexcept;
+    Window& operator=(Window&&) noexcept;
+
+    // Window identification
+    WindowID id() const;
+
+    // Callbacks
+    void setRenderCallback(RenderCallback callback);
+    void setEventCallback(EventCallback callback);
+
+    // Dimensions (logical coordinates)
+    int width() const;
+    int height() const;
+
+    // Dimensions (pixel coordinates, may differ on high-DPI)
+    int pixelWidth() const;
+    int pixelHeight() const;
+
+    // Surface format
+    WGPUTextureFormat surfaceFormat() const;
+
+    // Window control
+    void setTitle(const char* title);
+    void close();
+    bool shouldClose() const;
+
+    // Platform handles
+    SDL_Window* sdlWindow() const;
+    WGPUSurface surface() const;
+
+    // Internal use by Context
+    void handleResize();
+    void renderFrame();
+    void dispatchEvent(const Event& event);
+    bool hasEventCallback() const;
+
+#ifdef MGFX_HAS_IMGUI
+    void processSDLEvent(const SDL_Event& sdlEvent);
+    bool isMouseEvent(Event::Type type) const;
+    bool isKeyboardEvent(Event::Type type) const;
+#endif
+
+#ifdef MGFX_HAS_IMGUI
+    // ImGui integration
+    void setImGuiCallback(ImGuiCallback callback);
+    bool imguiEnabled() const;
+    ImGuiContext* imguiContext() const;
+    bool imguiWantCaptureMouse() const;
+    bool imguiWantCaptureKeyboard() const;
+#endif
+
+private:
+    friend class Context;
+    Window(Context& ctx, const Config& config);
+
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+} // namespace mgfx

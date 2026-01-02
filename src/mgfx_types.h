@@ -1,0 +1,46 @@
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <webgpu/webgpu.h>
+
+#ifdef MGFX_HAS_IMGUI
+struct ImGuiContext;
+#endif
+
+namespace mgfx {
+
+using WindowID = uint32_t;
+
+// Configuration for creating a window
+struct Config {
+    const char* title = "MGFX Window";
+    int width = 640;
+    int height = 480;
+    bool resizable = true;
+    bool highDPI = true;
+
+    // Native view attachment (optional - nullptr creates standalone window)
+    void* nativeView = nullptr;     // NSView* on macOS, HWND on Windows
+    void* nativeWindow = nullptr;   // NSWindow* on macOS (optional)
+
+#ifdef MGFX_HAS_IMGUI
+    bool enableImGui = false;
+#endif
+};
+
+// Forward declarations
+class Context;
+class Window;
+struct Event;
+
+// Callback types
+using RenderCallback = std::function<void(WGPURenderPassEncoder)>;
+using EventCallback = std::function<void(const Event&)>;
+using GlobalEventCallback = std::function<void(const Event&)>;
+
+#ifdef MGFX_HAS_IMGUI
+using ImGuiCallback = std::function<void()>;
+#endif
+
+} // namespace mgfx

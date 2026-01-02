@@ -1,6 +1,6 @@
 #pragma once
 
-#include "src/mgfx.h"
+#include "mgfx.h"
 #include <webgpu/webgpu.h>
 
 class TriangleDemo {

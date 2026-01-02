@@ -1,0 +1,422 @@
+#include "mgfx_window.h"
+#include "mgfx_context.h"
+
+#define SDL_MAIN_HANDLED
+#include "sdl3webgpu.h"
+#include <SDL3/SDL.h>
+
+#ifdef MGFX_HAS_IMGUI
+#include <imgui.h>
+#include <imgui_impl_sdl3.h>
+#include <imgui_impl_wgpu.h>
+#endif
+
+#include <atomic>
+#include <cstring>
+
+namespace mgfx {
+
+struct Window::Impl {
+    Context& context;
+    Config config;
+
+    // SDL
+    SDL_Window* window = nullptr;
+    WindowID windowId = 0;
+
+    // WebGPU surface
+    WGPUSurface surface = nullptr;
+    WGPUTextureFormat surfaceFormat = WGPUTextureFormat_Undefined;
+    WGPUSurfaceConfiguration surfaceConfig = {};
+
+    // Dimensions
+    std::atomic<int> pixelWidth_{0};
+    std::atomic<int> pixelHeight_{0};
+    int logicalWidth_ = 0;
+    int logicalHeight_ = 0;
+
+    // State
+    bool shouldClose_ = false;
+
+    // Callbacks
+    RenderCallback renderCallback;
+    EventCallback eventCallback;
+
+#ifdef MGFX_HAS_IMGUI
+    bool imguiEnabled = false;
+    ImGuiContext* imguiContext = nullptr;
+    ImGuiCallback imguiCallback;
+#endif
+
+    Impl(Context& ctx, const Config& cfg) : context(ctx), config(cfg) {
+        initSDL();
+        initSurface();
+#ifdef MGFX_HAS_IMGUI
+        if (config.enableImGui) {
+            initImGui();
+        }
+#endif
+    }
+
+    ~Impl() {
+#ifdef MGFX_HAS_IMGUI
+        shutdownImGui();
+#endif
+        cleanup();
+    }
+
+    void initSDL() {
+        if (config.nativeView) {
+            // Attach to existing native view
+            SDL_PropertiesID props = SDL_CreateProperties();
+
+#ifdef __APPLE__
+            SDL_SetPointerProperty(props, SDL_PROP_WINDOW_CREATE_COCOA_VIEW_POINTER, config.nativeView);
+            if (config.nativeWindow) {
+                SDL_SetPointerProperty(props, SDL_PROP_WINDOW_CREATE_COCOA_WINDOW_POINTER, config.nativeWindow);
+            }
+#elif defined(_WIN32)
+            SDL_SetPointerProperty(props, SDL_PROP_WINDOW_CREATE_WIN32_HWND_POINTER, config.nativeView);
+#endif
+            SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, config.width);
+            SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, config.height);
+            if (config.highDPI) {
+                SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, true);
+            }
+
+            window = SDL_CreateWindowWithProperties(props);
+            SDL_DestroyProperties(props);
+        } else {
+            // Create standalone window
+            Uint32 flags = 0;
+            if (config.highDPI) flags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
+            if (config.resizable) flags |= SDL_WINDOW_RESIZABLE;
+
+            window = SDL_CreateWindow(config.title, config.width, config.height, flags);
+        }
+
+        if (!window) {
+            fprintf(stderr, "MGFX: Failed to create window: %s\n", SDL_GetError());
+            return;
+        }
+
+        windowId = SDL_GetWindowID(window);
+
+        // Get initial dimensions
+        SDL_GetWindowSizeInPixels(window, &logicalWidth_, &logicalHeight_);
+        pixelWidth_ = logicalWidth_;
+        pixelHeight_ = logicalHeight_;
+        SDL_GetWindowSize(window, &logicalWidth_, &logicalHeight_);
+    }
+
+    void initSurface() {
+        if (!window) return;
+
+        // Get surface from SDL window using shared instance
+        surface = SDL_GetWGPUSurface(context.instance(), window);
+        if (!surface) {
+            fprintf(stderr, "MGFX: Failed to create WebGPU surface\n");
+            return;
+        }
+
+        // Determine surface format
+        WGPUSurfaceCapabilities caps = {};
+        wgpuSurfaceGetCapabilities(surface, context.adapter(), &caps);
+
+        // Prefer linear formats to avoid double gamma when using Skia
+        surfaceFormat = WGPUTextureFormat_Undefined;
+        for (size_t i = 0; i < caps.formatCount; i++) {
+            if (caps.formats[i] == WGPUTextureFormat_BGRA8Unorm ||
+                caps.formats[i] == WGPUTextureFormat_RGBA8Unorm) {
+                surfaceFormat = caps.formats[i];
+                break;
+            }
+        }
+        if (surfaceFormat == WGPUTextureFormat_Undefined && caps.formatCount > 0) {
+            surfaceFormat = caps.formats[0];
+        }
+
+        configureSurface();
+    }
+
+    void configureSurface() {
+        if (!surface || !context.device()) return;
+
+        int w, h;
+        SDL_GetWindowSizeInPixels(window, &w, &h);
+        pixelWidth_ = w;
+        pixelHeight_ = h;
+        SDL_GetWindowSize(window, &logicalWidth_, &logicalHeight_);
+
+        surfaceConfig = {};
+        surfaceConfig.device = context.device();
+        surfaceConfig.format = surfaceFormat;
+        surfaceConfig.usage = WGPUTextureUsage_RenderAttachment;
+        surfaceConfig.width = w;
+        surfaceConfig.height = h;
+        surfaceConfig.presentMode = WGPUPresentMode_Fifo;  // Vsync
+        surfaceConfig.alphaMode = WGPUCompositeAlphaMode_Auto;
+        wgpuSurfaceConfigure(surface, &surfaceConfig);
+    }
+
+#ifdef MGFX_HAS_IMGUI
+    void initImGui() {
+        imguiContext = ImGui::CreateContext();
+        ImGui::SetCurrentContext(imguiContext);
+        ImGui::StyleColorsDark();
+
+        // Platform backend
+        ImGui_ImplSDL3_InitForOther(window);
+
+        // Renderer backend
+        ImGui_ImplWGPU_InitInfo init_info{};
+        init_info.Device = context.device();
+        init_info.NumFramesInFlight = 3;
+        init_info.RenderTargetFormat = static_cast<WGPUTextureFormat>(surfaceFormat);
+        ImGui_ImplWGPU_Init(&init_info);
+
+        imguiEnabled = true;
+    }
+
+    void shutdownImGui() {
+        if (!imguiEnabled) return;
+        ImGui::SetCurrentContext(imguiContext);
+        ImGui_ImplWGPU_Shutdown();
+        ImGui_ImplSDL3_Shutdown();
+        ImGui::DestroyContext(imguiContext);
+        imguiContext = nullptr;
+        imguiEnabled = false;
+    }
+
+    bool isMouseEvent(Event::Type type) const {
+        return type == Event::Type::MouseMotion ||
+               type == Event::Type::MouseButtonDown ||
+               type == Event::Type::MouseButtonUp ||
+               type == Event::Type::MouseWheel;
+    }
+
+    bool isKeyboardEvent(Event::Type type) const {
+        return type == Event::Type::KeyDown ||
+               type == Event::Type::KeyUp ||
+               type == Event::Type::TextInput ||
+               type == Event::Type::TextEditing;
+    }
+#endif
+
+    void cleanup() {
+        if (surface) wgpuSurfaceRelease(surface);
+        if (window) SDL_DestroyWindow(window);
+        surface = nullptr;
+        window = nullptr;
+    }
+
+    void handleResize() {
+        configureSurface();
+    }
+
+    void renderFrame() {
+        if (shouldClose_ || !surface) return;
+
+        // Get current texture
+        WGPUSurfaceTexture surfaceTexture;
+        wgpuSurfaceGetCurrentTexture(surface, &surfaceTexture);
+        if (surfaceTexture.status != WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal &&
+            surfaceTexture.status != WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal) {
+            return;
+        }
+
+#ifdef MGFX_HAS_IMGUI
+        // Start ImGui frame BEFORE render pass
+        if (imguiEnabled) {
+            ImGui::SetCurrentContext(imguiContext);
+            ImGui_ImplWGPU_NewFrame();
+            ImGui_ImplSDL3_NewFrame();
+            ImGui::NewFrame();
+            if (imguiCallback) {
+                imguiCallback();
+            }
+            ImGui::Render();
+        }
+#endif
+
+        // Create texture view
+        WGPUTextureViewDescriptor viewDesc = {};
+        viewDesc.format = surfaceFormat;
+        viewDesc.dimension = WGPUTextureViewDimension_2D;
+        viewDesc.mipLevelCount = 1;
+        viewDesc.arrayLayerCount = 1;
+        WGPUTextureView targetView = wgpuTextureCreateView(surfaceTexture.texture, &viewDesc);
+
+        // Create command encoder
+        WGPUCommandEncoderDescriptor encoderDesc = {};
+        WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(context.device(), &encoderDesc);
+
+        // Begin render pass
+        WGPURenderPassColorAttachment colorAttachment = {};
+        colorAttachment.view = targetView;
+        colorAttachment.loadOp = WGPULoadOp_Clear;
+        colorAttachment.storeOp = WGPUStoreOp_Store;
+        colorAttachment.clearValue = {0.05, 0.05, 0.05, 1.0};
+
+        WGPURenderPassDescriptor renderPassDesc = {};
+        renderPassDesc.colorAttachmentCount = 1;
+        renderPassDesc.colorAttachments = &colorAttachment;
+
+        WGPURenderPassEncoder renderPass = wgpuCommandEncoderBeginRenderPass(encoder, &renderPassDesc);
+
+        // Call user's render callback
+        if (renderCallback) {
+            renderCallback(renderPass);
+        }
+
+#ifdef MGFX_HAS_IMGUI
+        // ImGui overlay on top
+        if (imguiEnabled) {
+            ImGui::SetCurrentContext(imguiContext);
+            ImGui_ImplWGPU_RenderDrawData(ImGui::GetDrawData(), renderPass);
+        }
+#endif
+
+        wgpuRenderPassEncoderEnd(renderPass);
+        wgpuRenderPassEncoderRelease(renderPass);
+
+        // Submit
+        WGPUCommandBufferDescriptor cmdBufferDesc = {};
+        WGPUCommandBuffer cmdBuffer = wgpuCommandEncoderFinish(encoder, &cmdBufferDesc);
+        wgpuQueueSubmit(context.queue(), 1, &cmdBuffer);
+
+        // Present (vsync happens here with Fifo mode)
+        wgpuSurfacePresent(surface);
+
+        // Cleanup frame resources
+        wgpuCommandBufferRelease(cmdBuffer);
+        wgpuCommandEncoderRelease(encoder);
+        wgpuTextureViewRelease(targetView);
+        wgpuTextureRelease(surfaceTexture.texture);
+    }
+};
+
+// Window public interface
+
+Window::Window(Context& ctx, const Config& config)
+    : impl_(std::make_unique<Impl>(ctx, config)) {}
+
+Window::~Window() = default;
+
+Window::Window(Window&&) noexcept = default;
+Window& Window::operator=(Window&&) noexcept = default;
+
+WindowID Window::id() const {
+    return impl_->windowId;
+}
+
+void Window::setRenderCallback(RenderCallback callback) {
+    impl_->renderCallback = std::move(callback);
+}
+
+void Window::setEventCallback(EventCallback callback) {
+    impl_->eventCallback = std::move(callback);
+}
+
+int Window::width() const {
+    return impl_->logicalWidth_;
+}
+
+int Window::height() const {
+    return impl_->logicalHeight_;
+}
+
+int Window::pixelWidth() const {
+    return impl_->pixelWidth_;
+}
+
+int Window::pixelHeight() const {
+    return impl_->pixelHeight_;
+}
+
+WGPUTextureFormat Window::surfaceFormat() const {
+    return impl_->surfaceFormat;
+}
+
+void Window::setTitle(const char* title) {
+    if (impl_->window) {
+        SDL_SetWindowTitle(impl_->window, title);
+    }
+}
+
+void Window::close() {
+    impl_->shouldClose_ = true;
+}
+
+bool Window::shouldClose() const {
+    return impl_->shouldClose_;
+}
+
+SDL_Window* Window::sdlWindow() const {
+    return impl_->window;
+}
+
+WGPUSurface Window::surface() const {
+    return impl_->surface;
+}
+
+#ifdef MGFX_HAS_IMGUI
+void Window::setImGuiCallback(ImGuiCallback callback) {
+    impl_->imguiCallback = std::move(callback);
+}
+
+bool Window::imguiEnabled() const {
+    return impl_->imguiEnabled;
+}
+
+ImGuiContext* Window::imguiContext() const {
+    return impl_->imguiContext;
+}
+
+bool Window::imguiWantCaptureMouse() const {
+    if (!impl_->imguiEnabled) return false;
+    ImGui::SetCurrentContext(impl_->imguiContext);
+    return ImGui::GetIO().WantCaptureMouse;
+}
+
+bool Window::imguiWantCaptureKeyboard() const {
+    if (!impl_->imguiEnabled) return false;
+    ImGui::SetCurrentContext(impl_->imguiContext);
+    return ImGui::GetIO().WantCaptureKeyboard;
+}
+
+void Window::processSDLEvent(const SDL_Event& sdlEvent) {
+    if (!impl_->imguiEnabled) return;
+    ImGui::SetCurrentContext(impl_->imguiContext);
+    ImGui_ImplSDL3_ProcessEvent(&sdlEvent);
+}
+
+bool Window::isMouseEvent(Event::Type type) const {
+    return impl_->isMouseEvent(type);
+}
+
+bool Window::isKeyboardEvent(Event::Type type) const {
+    return impl_->isKeyboardEvent(type);
+}
+#endif
+
+// Internal methods for Context
+void Window::handleResize() {
+    impl_->handleResize();
+}
+
+void Window::renderFrame() {
+    impl_->renderFrame();
+}
+
+void Window::dispatchEvent(const Event& event) {
+    if (impl_->eventCallback) {
+        impl_->eventCallback(event);
+    }
+}
+
+bool Window::hasEventCallback() const {
+    return static_cast<bool>(impl_->eventCallback);
+}
+
+} // namespace mgfx

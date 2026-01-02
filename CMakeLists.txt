@@ -105,8 +105,13 @@ include(FetchSkia)
 
 # MGFX library
 set(MGFX_SOURCES
-  src/mgfx.cpp
+  src/mgfx_context.cpp
+  src/mgfx_window.cpp
   src/mgfx.h
+  src/mgfx_types.h
+  src/mgfx_events.h
+  src/mgfx_window.h
+  src/mgfx_context.h
   src/mgfx_dialogs.h
   src/mgfx_dialogs_types.h
 )
@@ -195,3 +200,15 @@ set_target_properties(dialogs_test PROPERTIES CXX_STANDARD 17)
 target_treat_all_warnings_as_errors(dialogs_test)
 target_copy_webgpu_binaries(dialogs_test)
 target_copy_sdl3_binaries(dialogs_test)
+
+# Multi-window demo example
+add_executable(multiwindow_demo
+    examples/multiwindow/main.cpp
+    examples/multiwindow/multiwindow_demo.cpp
+    examples/multiwindow/multiwindow_demo.h
+)
+target_link_libraries(multiwindow_demo PRIVATE mgfx)
+set_target_properties(multiwindow_demo PROPERTIES CXX_STANDARD 17)
+target_treat_all_warnings_as_errors(multiwindow_demo)
+target_copy_webgpu_binaries(multiwindow_demo)
+target_copy_sdl3_binaries(multiwindow_demo)

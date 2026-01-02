@@ -1,19 +1,18 @@
-#include "mgfx.h"
+#include "mgfx_context.h"
 
 #define SDL_MAIN_HANDLED
-#include "sdl3webgpu.h"
 #include <SDL3/SDL.h>
 
 #ifdef MGFX_HAS_IMGUI
 #include <imgui.h>
 #include <imgui_impl_sdl3.h>
-#include <imgui_impl_wgpu.h>
 #endif
 
 #include <thread>
 #include <mutex>
 #include <queue>
 #include <atomic>
+#include <unordered_map>
 #include <cstring>
 
 namespace mgfx {
@@ -26,7 +25,7 @@ static WGPUStringView toStringView(const char* str) {
     return sv;
 }
 
-// Async request state
+// Async request state (global for callback simplicity)
 static WGPUAdapter g_requestedAdapter = nullptr;
 static WGPUDevice g_requestedDevice = nullptr;
 
@@ -57,29 +56,19 @@ static void onDeviceError(WGPUDevice const*, WGPUErrorType type,
 }
 
 struct Context::Impl {
-    Config config;
-
-    // SDL
-    SDL_Window* window = nullptr;
-
-    // WebGPU
+    // WebGPU shared resources
     WGPUInstance instance = nullptr;
-    WGPUSurface surface = nullptr;
     WGPUAdapter adapter = nullptr;
     WGPUDevice device = nullptr;
     WGPUQueue queue = nullptr;
-    WGPUTextureFormat surfaceFormat = WGPUTextureFormat_Undefined;
-    WGPUSurfaceConfiguration surfaceConfig = {};
 
-    // Dimensions (atomic for thread safety)
-    std::atomic<int> width_{0};
-    std::atomic<int> height_{0};
-    int windowWidth_ = 0;
-    int windowHeight_ = 0;
+    // Windows
+    std::vector<std::unique_ptr<Window>> windows;
+    std::vector<Window*> windowPtrs;
+    std::unordered_map<WindowID, Window*> windowMap;
 
     // Callbacks
-    Context::RenderCallback renderCallback;
-    Context::EventCallback eventCallback;
+    GlobalEventCallback globalEventCallback;
 
     // Thread state
     std::thread renderThread;
@@ -90,63 +79,22 @@ struct Context::Impl {
     std::mutex updateMutex;
     std::queue<std::function<void()>> updateQueue;
 
-#ifdef MGFX_HAS_IMGUI
-    // ImGui state
-    bool imguiEnabled = false;
-    ImGuiContext* imguiContext = nullptr;
-    Context::ImGuiCallback imguiCallback;
-#endif
+    // SDL initialized flag
+    bool sdlInitialized = false;
 
-    Impl(const Config& cfg) : config(cfg) {
+    Impl() {
         initSDL();
         initWebGPU();
-#ifdef MGFX_HAS_IMGUI
-        if (config.enableImGui) {
-            initImGui();
-        }
-#endif
     }
 
     ~Impl() {
-#ifdef MGFX_HAS_IMGUI
-        shutdownImGui();
-#endif
         cleanup();
     }
 
     void initSDL() {
-        SDL_Init(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD);
-
-        if (config.nativeView) {
-            // Attach to existing native view
-            SDL_PropertiesID props = SDL_CreateProperties();
-
-#ifdef __APPLE__
-            SDL_SetPointerProperty(props, SDL_PROP_WINDOW_CREATE_COCOA_VIEW_POINTER, config.nativeView);
-            if (config.nativeWindow) {
-                SDL_SetPointerProperty(props, SDL_PROP_WINDOW_CREATE_COCOA_WINDOW_POINTER, config.nativeWindow);
-            }
-#elif defined(_WIN32)
-            SDL_SetPointerProperty(props, SDL_PROP_WINDOW_CREATE_WIN32_HWND_POINTER, config.nativeView);
-#endif
-            SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, config.width);
-            SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, config.height);
-            SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, true);
-
-            window = SDL_CreateWindowWithProperties(props);
-            SDL_DestroyProperties(props);
-        } else {
-            // Create standalone window
-            window = SDL_CreateWindow(
-                config.title,
-                config.width,
-                config.height,
-                SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_RESIZABLE
-            );
-        }
-
-        if (!window) {
-            fprintf(stderr, "MGFX: Failed to create window: %s\n", SDL_GetError());
+        if (!sdlInitialized) {
+            SDL_Init(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD);
+            sdlInitialized = true;
         }
     }
 
@@ -158,12 +106,8 @@ struct Context::Impl {
             return;
         }
 
-        // Get surface from SDL window
-        surface = SDL_GetWGPUSurface(instance, window);
-
-        // Request adapter
+        // Request adapter (without compatible surface - we'll configure per-window)
         WGPURequestAdapterOptions adapterOpts = {};
-        adapterOpts.compatibleSurface = surface;
 
         g_requestedAdapter = nullptr;
         WGPURequestAdapterCallbackInfo adapterCbInfo = {};
@@ -193,92 +137,39 @@ struct Context::Impl {
         device = g_requestedDevice;
 
         queue = wgpuDeviceGetQueue(device);
-
-        // Configure surface
-        WGPUSurfaceCapabilities caps = {};
-        wgpuSurfaceGetCapabilities(surface, adapter, &caps);
-        // Use linear format - Skia outputs sRGB-encoded values that should pass through unchanged
-        surfaceFormat = WGPUTextureFormat_Undefined;
-        for (size_t i = 0; i < caps.formatCount; i++) {
-            // Prefer linear formats to avoid double gamma
-            if (caps.formats[i] == WGPUTextureFormat_BGRA8Unorm ||
-                caps.formats[i] == WGPUTextureFormat_RGBA8Unorm) {
-                surfaceFormat = caps.formats[i];
-                break;
-            }
-        }
-        // Fall back to first format if no linear found
-        if (surfaceFormat == WGPUTextureFormat_Undefined) {
-            surfaceFormat = caps.formats[0];
-        }
-
-        int w, h;
-        SDL_GetWindowSizeInPixels(window, &w, &h);
-        width_ = w;
-        height_ = h;
-
-        SDL_GetWindowSize(window, &windowWidth_, &windowHeight_);
-
-        surfaceConfig = {};
-        surfaceConfig.device = device;
-        surfaceConfig.format = surfaceFormat;
-        surfaceConfig.usage = WGPUTextureUsage_RenderAttachment;
-        surfaceConfig.width = w;
-        surfaceConfig.height = h;
-        surfaceConfig.presentMode = WGPUPresentMode_Fifo;  // Vsync
-        surfaceConfig.alphaMode = WGPUCompositeAlphaMode_Auto;
-        wgpuSurfaceConfigure(surface, &surfaceConfig);
     }
-
-#ifdef MGFX_HAS_IMGUI
-    void initImGui() {
-        imguiContext = ImGui::CreateContext();
-        ImGui::StyleColorsDark();
-
-        // Platform backend
-        ImGui_ImplSDL3_InitForOther(window);
-
-        // Renderer backend
-        ImGui_ImplWGPU_InitInfo init_info{};
-        init_info.Device = device;
-        init_info.NumFramesInFlight = 3;
-        init_info.RenderTargetFormat = static_cast<WGPUTextureFormat>(surfaceFormat);
-        ImGui_ImplWGPU_Init(&init_info);
-
-        imguiEnabled = true;
-    }
-
-    void shutdownImGui() {
-        if (!imguiEnabled) return;
-        ImGui_ImplWGPU_Shutdown();
-        ImGui_ImplSDL3_Shutdown();
-        ImGui::DestroyContext(imguiContext);
-        imguiContext = nullptr;
-        imguiEnabled = false;
-    }
-
-    bool isMouseEvent(Event::Type type) const {
-        return type == Event::Type::MouseMotion ||
-               type == Event::Type::MouseButtonDown ||
-               type == Event::Type::MouseButtonUp ||
-               type == Event::Type::MouseWheel;
-    }
-
-    bool isKeyboardEvent(Event::Type type) const {
-        return type == Event::Type::KeyDown ||
-               type == Event::Type::KeyUp ||
-               type == Event::Type::TextInput ||
-               type == Event::Type::TextEditing;
-    }
-#endif
 
     void cleanup() {
+        // Destroy all windows first
+        windows.clear();
+        windowPtrs.clear();
+        windowMap.clear();
+
+        // Release WebGPU resources
         if (device) wgpuDeviceRelease(device);
         if (adapter) wgpuAdapterRelease(adapter);
-        if (surface) wgpuSurfaceRelease(surface);
         if (instance) wgpuInstanceRelease(instance);
-        if (window) SDL_DestroyWindow(window);
-        SDL_Quit();
+
+        device = nullptr;
+        adapter = nullptr;
+        instance = nullptr;
+
+        // Quit SDL
+        if (sdlInitialized) {
+            SDL_Quit();
+            sdlInitialized = false;
+        }
+    }
+
+    Window* createWindowInternal(Context& ctx, const Config& config) {
+        auto window = std::unique_ptr<Window>(new Window(ctx, config));
+        Window* ptr = window.get();
+
+        windowMap[ptr->id()] = ptr;
+        windowPtrs.push_back(ptr);
+        windows.push_back(std::move(window));
+
+        return ptr;
     }
 
     void processUpdates() {
@@ -296,16 +187,13 @@ struct Context::Impl {
     void processEvents() {
         SDL_Event sdlEvent;
         while (SDL_PollEvent(&sdlEvent)) {
-#ifdef MGFX_HAS_IMGUI
-            // ImGui gets raw SDL event first
-            if (imguiEnabled) {
-                ImGui_ImplSDL3_ProcessEvent(&sdlEvent);
-            }
-#endif
-
             Event event = {};
             event.timestamp = sdlEvent.common.timestamp;
             bool shouldDispatch = true;
+            Window* targetWindow = nullptr;
+
+            // Determine target window for window-specific events
+            WindowID eventWindowId = 0;
 
             switch (sdlEvent.type) {
                 // ============ Application Events ============
@@ -376,128 +264,137 @@ struct Context::Impl {
                 // ============ Window Events ============
                 case SDL_EVENT_WINDOW_SHOWN:
                     event.type = Event::Type::WindowShown;
-                    event.windowID = sdlEvent.window.windowID;
+                    eventWindowId = sdlEvent.window.windowID;
                     break;
 
                 case SDL_EVENT_WINDOW_HIDDEN:
                     event.type = Event::Type::WindowHidden;
-                    event.windowID = sdlEvent.window.windowID;
+                    eventWindowId = sdlEvent.window.windowID;
                     break;
 
                 case SDL_EVENT_WINDOW_EXPOSED:
                     event.type = Event::Type::WindowExposed;
-                    event.windowID = sdlEvent.window.windowID;
+                    eventWindowId = sdlEvent.window.windowID;
                     break;
 
                 case SDL_EVENT_WINDOW_MOVED:
                     event.type = Event::Type::WindowMoved;
-                    event.windowID = sdlEvent.window.windowID;
+                    eventWindowId = sdlEvent.window.windowID;
                     event.window.data1 = sdlEvent.window.data1;
                     event.window.data2 = sdlEvent.window.data2;
                     break;
 
                 case SDL_EVENT_WINDOW_RESIZED:
                     event.type = Event::Type::WindowResized;
-                    event.windowID = sdlEvent.window.windowID;
+                    eventWindowId = sdlEvent.window.windowID;
                     event.window.data1 = sdlEvent.window.data1;
                     event.window.data2 = sdlEvent.window.data2;
-                    // Reconfigure surface
-                    {
-                        int w, h;
-                        SDL_GetWindowSizeInPixels(window, &w, &h);
-                        width_ = w;
-                        height_ = h;
-                        SDL_GetWindowSize(window, &windowWidth_, &windowHeight_);
-                        surfaceConfig.width = w;
-                        surfaceConfig.height = h;
-                        wgpuSurfaceConfigure(surface, &surfaceConfig);
+                    // Handle resize for the target window
+                    if (auto it = windowMap.find(eventWindowId); it != windowMap.end()) {
+                        it->second->handleResize();
                     }
                     break;
 
                 case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
                     event.type = Event::Type::WindowPixelSizeChanged;
-                    event.windowID = sdlEvent.window.windowID;
+                    eventWindowId = sdlEvent.window.windowID;
                     event.window.data1 = sdlEvent.window.data1;
                     event.window.data2 = sdlEvent.window.data2;
                     break;
 
                 case SDL_EVENT_WINDOW_MINIMIZED:
                     event.type = Event::Type::WindowMinimized;
-                    event.windowID = sdlEvent.window.windowID;
+                    eventWindowId = sdlEvent.window.windowID;
                     break;
 
                 case SDL_EVENT_WINDOW_MAXIMIZED:
                     event.type = Event::Type::WindowMaximized;
-                    event.windowID = sdlEvent.window.windowID;
+                    eventWindowId = sdlEvent.window.windowID;
                     break;
 
                 case SDL_EVENT_WINDOW_RESTORED:
                     event.type = Event::Type::WindowRestored;
-                    event.windowID = sdlEvent.window.windowID;
+                    eventWindowId = sdlEvent.window.windowID;
                     break;
 
                 case SDL_EVENT_WINDOW_MOUSE_ENTER:
                     event.type = Event::Type::WindowMouseEnter;
-                    event.windowID = sdlEvent.window.windowID;
+                    eventWindowId = sdlEvent.window.windowID;
                     break;
 
                 case SDL_EVENT_WINDOW_MOUSE_LEAVE:
                     event.type = Event::Type::WindowMouseLeave;
-                    event.windowID = sdlEvent.window.windowID;
+                    eventWindowId = sdlEvent.window.windowID;
                     break;
 
                 case SDL_EVENT_WINDOW_FOCUS_GAINED:
                     event.type = Event::Type::WindowFocusGained;
-                    event.windowID = sdlEvent.window.windowID;
+                    eventWindowId = sdlEvent.window.windowID;
                     break;
 
                 case SDL_EVENT_WINDOW_FOCUS_LOST:
                     event.type = Event::Type::WindowFocusLost;
-                    event.windowID = sdlEvent.window.windowID;
+                    eventWindowId = sdlEvent.window.windowID;
                     break;
 
                 case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
                     event.type = Event::Type::WindowCloseRequested;
-                    event.windowID = sdlEvent.window.windowID;
-                    shouldStop = true;
+                    eventWindowId = sdlEvent.window.windowID;
+                    // Mark the window as should close
+                    if (auto it = windowMap.find(eventWindowId); it != windowMap.end()) {
+                        it->second->close();
+                    }
+                    // If this is the last window, stop the run loop
+                    {
+                        bool anyOpen = false;
+                        for (auto* w : windowPtrs) {
+                            if (!w->shouldClose()) {
+                                anyOpen = true;
+                                break;
+                            }
+                        }
+                        if (!anyOpen) {
+                            shouldStop = true;
+                        }
+                    }
                     break;
 
                 case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
                     event.type = Event::Type::WindowDisplayChanged;
-                    event.windowID = sdlEvent.window.windowID;
+                    eventWindowId = sdlEvent.window.windowID;
                     event.window.data1 = sdlEvent.window.data1;
                     break;
 
                 case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
                     event.type = Event::Type::WindowDisplayScaleChanged;
-                    event.windowID = sdlEvent.window.windowID;
+                    eventWindowId = sdlEvent.window.windowID;
                     break;
 
                 case SDL_EVENT_WINDOW_OCCLUDED:
                     event.type = Event::Type::WindowOccluded;
-                    event.windowID = sdlEvent.window.windowID;
+                    eventWindowId = sdlEvent.window.windowID;
                     break;
 
                 case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
                     event.type = Event::Type::WindowEnterFullscreen;
-                    event.windowID = sdlEvent.window.windowID;
+                    eventWindowId = sdlEvent.window.windowID;
                     break;
 
                 case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
                     event.type = Event::Type::WindowLeaveFullscreen;
-                    event.windowID = sdlEvent.window.windowID;
+                    eventWindowId = sdlEvent.window.windowID;
                     break;
 
                 case SDL_EVENT_WINDOW_DESTROYED:
                     event.type = Event::Type::WindowDestroyed;
-                    event.windowID = sdlEvent.window.windowID;
+                    eventWindowId = sdlEvent.window.windowID;
                     break;
 
                 // ============ Keyboard Events ============
                 case SDL_EVENT_KEY_DOWN:
                 case SDL_EVENT_KEY_UP:
                     event.type = (sdlEvent.type == SDL_EVENT_KEY_DOWN) ? Event::Type::KeyDown : Event::Type::KeyUp;
-                    event.windowID = sdlEvent.key.windowID;
+                    eventWindowId = sdlEvent.key.windowID;
                     event.key.keyboardID = sdlEvent.key.which;
                     event.key.scancode = sdlEvent.key.scancode;
                     event.key.keycode = sdlEvent.key.key;
@@ -509,7 +406,7 @@ struct Context::Impl {
 
                 case SDL_EVENT_TEXT_EDITING:
                     event.type = Event::Type::TextEditing;
-                    event.windowID = sdlEvent.edit.windowID;
+                    eventWindowId = sdlEvent.edit.windowID;
                     event.edit.text = sdlEvent.edit.text;
                     event.edit.start = sdlEvent.edit.start;
                     event.edit.length = sdlEvent.edit.length;
@@ -517,7 +414,7 @@ struct Context::Impl {
 
                 case SDL_EVENT_TEXT_INPUT:
                     event.type = Event::Type::TextInput;
-                    event.windowID = sdlEvent.text.windowID;
+                    eventWindowId = sdlEvent.text.windowID;
                     event.text.text = sdlEvent.text.text;
                     break;
 
@@ -538,7 +435,7 @@ struct Context::Impl {
                 // ============ Mouse Events ============
                 case SDL_EVENT_MOUSE_MOTION:
                     event.type = Event::Type::MouseMotion;
-                    event.windowID = sdlEvent.motion.windowID;
+                    eventWindowId = sdlEvent.motion.windowID;
                     event.motion.mouseID = sdlEvent.motion.which;
                     event.motion.state = static_cast<MouseButton>(sdlEvent.motion.state);
                     event.motion.x = sdlEvent.motion.x;
@@ -550,7 +447,7 @@ struct Context::Impl {
                 case SDL_EVENT_MOUSE_BUTTON_DOWN:
                 case SDL_EVENT_MOUSE_BUTTON_UP:
                     event.type = (sdlEvent.type == SDL_EVENT_MOUSE_BUTTON_DOWN) ? Event::Type::MouseButtonDown : Event::Type::MouseButtonUp;
-                    event.windowID = sdlEvent.button.windowID;
+                    eventWindowId = sdlEvent.button.windowID;
                     event.button.mouseID = sdlEvent.button.which;
                     event.button.button = sdlEvent.button.button;
                     event.button.down = sdlEvent.button.down;
@@ -561,7 +458,7 @@ struct Context::Impl {
 
                 case SDL_EVENT_MOUSE_WHEEL:
                     event.type = Event::Type::MouseWheel;
-                    event.windowID = sdlEvent.wheel.windowID;
+                    eventWindowId = sdlEvent.wheel.windowID;
                     event.wheel.mouseID = sdlEvent.wheel.which;
                     event.wheel.x = sdlEvent.wheel.x;
                     event.wheel.y = sdlEvent.wheel.y;
@@ -583,7 +480,7 @@ struct Context::Impl {
                 // ============ Touch Events ============
                 case SDL_EVENT_FINGER_DOWN:
                     event.type = Event::Type::FingerDown;
-                    event.windowID = sdlEvent.tfinger.windowID;
+                    eventWindowId = sdlEvent.tfinger.windowID;
                     event.finger.touchID = sdlEvent.tfinger.touchID;
                     event.finger.fingerID = sdlEvent.tfinger.fingerID;
                     event.finger.x = sdlEvent.tfinger.x;
@@ -595,7 +492,7 @@ struct Context::Impl {
 
                 case SDL_EVENT_FINGER_UP:
                     event.type = Event::Type::FingerUp;
-                    event.windowID = sdlEvent.tfinger.windowID;
+                    eventWindowId = sdlEvent.tfinger.windowID;
                     event.finger.touchID = sdlEvent.tfinger.touchID;
                     event.finger.fingerID = sdlEvent.tfinger.fingerID;
                     event.finger.x = sdlEvent.tfinger.x;
@@ -607,7 +504,7 @@ struct Context::Impl {
 
                 case SDL_EVENT_FINGER_MOTION:
                     event.type = Event::Type::FingerMotion;
-                    event.windowID = sdlEvent.tfinger.windowID;
+                    eventWindowId = sdlEvent.tfinger.windowID;
                     event.finger.touchID = sdlEvent.tfinger.touchID;
                     event.finger.fingerID = sdlEvent.tfinger.fingerID;
                     event.finger.x = sdlEvent.tfinger.x;
@@ -619,7 +516,7 @@ struct Context::Impl {
 
                 case SDL_EVENT_FINGER_CANCELED:
                     event.type = Event::Type::FingerCanceled;
-                    event.windowID = sdlEvent.tfinger.windowID;
+                    eventWindowId = sdlEvent.tfinger.windowID;
                     event.finger.touchID = sdlEvent.tfinger.touchID;
                     event.finger.fingerID = sdlEvent.tfinger.fingerID;
                     break;
@@ -627,39 +524,39 @@ struct Context::Impl {
                 // ============ Pinch Events ============
                 case SDL_EVENT_PINCH_BEGIN:
                     event.type = Event::Type::PinchBegin;
-                    event.windowID = sdlEvent.pinch.windowID;
+                    eventWindowId = sdlEvent.pinch.windowID;
                     event.pinch.scale = sdlEvent.pinch.scale;
                     break;
 
                 case SDL_EVENT_PINCH_UPDATE:
                     event.type = Event::Type::PinchUpdate;
-                    event.windowID = sdlEvent.pinch.windowID;
+                    eventWindowId = sdlEvent.pinch.windowID;
                     event.pinch.scale = sdlEvent.pinch.scale;
                     break;
 
                 case SDL_EVENT_PINCH_END:
                     event.type = Event::Type::PinchEnd;
-                    event.windowID = sdlEvent.pinch.windowID;
+                    eventWindowId = sdlEvent.pinch.windowID;
                     event.pinch.scale = sdlEvent.pinch.scale;
                     break;
 
                 // ============ Pen Events ============
                 case SDL_EVENT_PEN_PROXIMITY_IN:
                     event.type = Event::Type::PenProximityIn;
-                    event.windowID = sdlEvent.pproximity.windowID;
+                    eventWindowId = sdlEvent.pproximity.windowID;
                     event.penProximity.penID = sdlEvent.pproximity.which;
                     break;
 
                 case SDL_EVENT_PEN_PROXIMITY_OUT:
                     event.type = Event::Type::PenProximityOut;
-                    event.windowID = sdlEvent.pproximity.windowID;
+                    eventWindowId = sdlEvent.pproximity.windowID;
                     event.penProximity.penID = sdlEvent.pproximity.which;
                     break;
 
                 case SDL_EVENT_PEN_DOWN:
                 case SDL_EVENT_PEN_UP:
                     event.type = (sdlEvent.type == SDL_EVENT_PEN_DOWN) ? Event::Type::PenDown : Event::Type::PenUp;
-                    event.windowID = sdlEvent.ptouch.windowID;
+                    eventWindowId = sdlEvent.ptouch.windowID;
                     event.penTouch.penID = sdlEvent.ptouch.which;
                     event.penTouch.state = static_cast<PenInput>(sdlEvent.ptouch.pen_state);
                     event.penTouch.x = sdlEvent.ptouch.x;
@@ -670,7 +567,7 @@ struct Context::Impl {
 
                 case SDL_EVENT_PEN_MOTION:
                     event.type = Event::Type::PenMotion;
-                    event.windowID = sdlEvent.pmotion.windowID;
+                    eventWindowId = sdlEvent.pmotion.windowID;
                     event.penMotion.penID = sdlEvent.pmotion.which;
                     event.penMotion.state = static_cast<PenInput>(sdlEvent.pmotion.pen_state);
                     event.penMotion.x = sdlEvent.pmotion.x;
@@ -680,7 +577,7 @@ struct Context::Impl {
                 case SDL_EVENT_PEN_BUTTON_DOWN:
                 case SDL_EVENT_PEN_BUTTON_UP:
                     event.type = (sdlEvent.type == SDL_EVENT_PEN_BUTTON_DOWN) ? Event::Type::PenButtonDown : Event::Type::PenButtonUp;
-                    event.windowID = sdlEvent.pbutton.windowID;
+                    eventWindowId = sdlEvent.pbutton.windowID;
                     event.penButton.penID = sdlEvent.pbutton.which;
                     event.penButton.state = static_cast<PenInput>(sdlEvent.pbutton.pen_state);
                     event.penButton.x = sdlEvent.pbutton.x;
@@ -691,12 +588,12 @@ struct Context::Impl {
 
                 case SDL_EVENT_PEN_AXIS:
                     event.type = Event::Type::PenAxis;
-                    event.windowID = sdlEvent.paxis.windowID;
+                    eventWindowId = sdlEvent.paxis.windowID;
                     event.penAxis.penID = sdlEvent.paxis.which;
                     event.penAxis.state = static_cast<PenInput>(sdlEvent.paxis.pen_state);
                     event.penAxis.x = sdlEvent.paxis.x;
                     event.penAxis.y = sdlEvent.paxis.y;
-                    event.penAxis.axis = static_cast<PenAxis>(sdlEvent.paxis.axis);
+                    event.penAxis.axis = static_cast<mgfx::PenAxis>(sdlEvent.paxis.axis);
                     event.penAxis.value = sdlEvent.paxis.value;
                     break;
 
@@ -841,7 +738,7 @@ struct Context::Impl {
                 // ============ Drop Events ============
                 case SDL_EVENT_DROP_FILE:
                     event.type = Event::Type::DropFile;
-                    event.windowID = sdlEvent.drop.windowID;
+                    eventWindowId = sdlEvent.drop.windowID;
                     event.drop.x = sdlEvent.drop.x;
                     event.drop.y = sdlEvent.drop.y;
                     event.drop.source = sdlEvent.drop.source;
@@ -850,7 +747,7 @@ struct Context::Impl {
 
                 case SDL_EVENT_DROP_TEXT:
                     event.type = Event::Type::DropText;
-                    event.windowID = sdlEvent.drop.windowID;
+                    eventWindowId = sdlEvent.drop.windowID;
                     event.drop.x = sdlEvent.drop.x;
                     event.drop.y = sdlEvent.drop.y;
                     event.drop.source = sdlEvent.drop.source;
@@ -859,17 +756,17 @@ struct Context::Impl {
 
                 case SDL_EVENT_DROP_BEGIN:
                     event.type = Event::Type::DropBegin;
-                    event.windowID = sdlEvent.drop.windowID;
+                    eventWindowId = sdlEvent.drop.windowID;
                     break;
 
                 case SDL_EVENT_DROP_COMPLETE:
                     event.type = Event::Type::DropComplete;
-                    event.windowID = sdlEvent.drop.windowID;
+                    eventWindowId = sdlEvent.drop.windowID;
                     break;
 
                 case SDL_EVENT_DROP_POSITION:
                     event.type = Event::Type::DropPosition;
-                    event.windowID = sdlEvent.drop.windowID;
+                    eventWindowId = sdlEvent.drop.windowID;
                     event.drop.x = sdlEvent.drop.x;
                     event.drop.y = sdlEvent.drop.y;
                     break;
@@ -885,17 +782,17 @@ struct Context::Impl {
                 // ============ Render Events ============
                 case SDL_EVENT_RENDER_TARGETS_RESET:
                     event.type = Event::Type::RenderTargetsReset;
-                    event.windowID = sdlEvent.render.windowID;
+                    eventWindowId = sdlEvent.render.windowID;
                     break;
 
                 case SDL_EVENT_RENDER_DEVICE_RESET:
                     event.type = Event::Type::RenderDeviceReset;
-                    event.windowID = sdlEvent.render.windowID;
+                    eventWindowId = sdlEvent.render.windowID;
                     break;
 
                 case SDL_EVENT_RENDER_DEVICE_LOST:
                     event.type = Event::Type::RenderDeviceLost;
-                    event.windowID = sdlEvent.render.windowID;
+                    eventWindowId = sdlEvent.render.windowID;
                     break;
 
                 default:
@@ -903,100 +800,49 @@ struct Context::Impl {
                     break;
             }
 
+            event.windowID = eventWindowId;
+
+            // Find target window
+            if (eventWindowId != 0) {
+                auto it = windowMap.find(eventWindowId);
+                if (it != windowMap.end()) {
+                    targetWindow = it->second;
+                }
+            }
+
 #ifdef MGFX_HAS_IMGUI
-            // Filter events if ImGui wants capture
-            if (shouldDispatch && imguiEnabled) {
-                ImGuiIO& io = ImGui::GetIO();
-                if (io.WantCaptureMouse && isMouseEvent(event.type)) {
+            // Send to ImGui for the target window
+            if (targetWindow && targetWindow->imguiEnabled()) {
+                targetWindow->processSDLEvent(sdlEvent);
+
+                // Filter events if ImGui wants capture
+                if (targetWindow->imguiWantCaptureMouse() && targetWindow->isMouseEvent(event.type)) {
                     shouldDispatch = false;
                 }
-                if (io.WantCaptureKeyboard && isKeyboardEvent(event.type)) {
+                if (targetWindow->imguiWantCaptureKeyboard() && targetWindow->isKeyboardEvent(event.type)) {
                     shouldDispatch = false;
                 }
             }
 #endif
 
-            if (shouldDispatch && eventCallback) {
-                eventCallback(event);
+            // Dispatch to window callback
+            if (shouldDispatch && targetWindow && targetWindow->hasEventCallback()) {
+                targetWindow->dispatchEvent(event);
+            }
+
+            // Also dispatch to global callback for non-window-specific events or for global handling
+            if (shouldDispatch && globalEventCallback && eventWindowId == 0) {
+                globalEventCallback(event);
             }
         }
     }
 
-    void renderFrame() {
-        // Get current texture
-        WGPUSurfaceTexture surfaceTexture;
-        wgpuSurfaceGetCurrentTexture(surface, &surfaceTexture);
-        if (surfaceTexture.status != WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal &&
-            surfaceTexture.status != WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal) {
-            return;
-        }
-
-#ifdef MGFX_HAS_IMGUI
-        // Start ImGui frame BEFORE render pass
-        if (imguiEnabled) {
-            ImGui_ImplWGPU_NewFrame();
-            ImGui_ImplSDL3_NewFrame();
-            ImGui::NewFrame();
-            if (imguiCallback) {
-                imguiCallback();
+    void renderAllWindows() {
+        for (auto& window : windows) {
+            if (!window->shouldClose()) {
+                window->renderFrame();
             }
-            ImGui::Render();
         }
-#endif
-
-        // Create texture view
-        WGPUTextureViewDescriptor viewDesc = {};
-        viewDesc.format = surfaceFormat;
-        viewDesc.dimension = WGPUTextureViewDimension_2D;
-        viewDesc.mipLevelCount = 1;
-        viewDesc.arrayLayerCount = 1;
-        WGPUTextureView targetView = wgpuTextureCreateView(surfaceTexture.texture, &viewDesc);
-
-        // Create command encoder
-        WGPUCommandEncoderDescriptor encoderDesc = {};
-        WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device, &encoderDesc);
-
-        // Begin render pass
-        WGPURenderPassColorAttachment colorAttachment = {};
-        colorAttachment.view = targetView;
-        colorAttachment.loadOp = WGPULoadOp_Clear;
-        colorAttachment.storeOp = WGPUStoreOp_Store;
-        colorAttachment.clearValue = {0.05, 0.05, 0.05, 1.0};
-
-        WGPURenderPassDescriptor renderPassDesc = {};
-        renderPassDesc.colorAttachmentCount = 1;
-        renderPassDesc.colorAttachments = &colorAttachment;
-
-        WGPURenderPassEncoder renderPass = wgpuCommandEncoderBeginRenderPass(encoder, &renderPassDesc);
-
-        // Call user's render callback
-        if (renderCallback) {
-            renderCallback(renderPass);
-        }
-
-#ifdef MGFX_HAS_IMGUI
-        // ImGui overlay on top
-        if (imguiEnabled) {
-            ImGui_ImplWGPU_RenderDrawData(ImGui::GetDrawData(), renderPass);
-        }
-#endif
-
-        wgpuRenderPassEncoderEnd(renderPass);
-        wgpuRenderPassEncoderRelease(renderPass);
-
-        // Submit
-        WGPUCommandBufferDescriptor cmdBufferDesc = {};
-        WGPUCommandBuffer cmdBuffer = wgpuCommandEncoderFinish(encoder, &cmdBufferDesc);
-        wgpuQueueSubmit(queue, 1, &cmdBuffer);
-
-        // Present (vsync happens here with Fifo mode)
-        wgpuSurfacePresent(surface);
-
-        // Cleanup frame resources
-        wgpuCommandBufferRelease(cmdBuffer);
-        wgpuCommandEncoderRelease(encoder);
-        wgpuTextureViewRelease(targetView);
-        wgpuTextureRelease(surfaceTexture.texture);
     }
 
     void threadMain() {
@@ -1004,16 +850,21 @@ struct Context::Impl {
         while (!shouldStop) {
             processUpdates();
             processEvents();
-            renderFrame();
+            renderAllWindows();
         }
         running = false;
     }
 };
 
-// Context implementation
+// Context public interface
+
+Context::Context()
+    : impl_(std::make_unique<Impl>()) {}
 
 Context::Context(const Config& config)
-    : impl_(std::make_unique<Impl>(config)) {}
+    : impl_(std::make_unique<Impl>()) {
+    createWindow(config);
+}
 
 Context::~Context() {
     stop();
@@ -1022,12 +873,33 @@ Context::~Context() {
 Context::Context(Context&&) noexcept = default;
 Context& Context::operator=(Context&&) noexcept = default;
 
-void Context::setRenderCallback(RenderCallback callback) {
-    impl_->renderCallback = std::move(callback);
+Window* Context::createWindow(const Config& config) {
+    return impl_->createWindowInternal(*this, config);
 }
 
-void Context::setEventCallback(EventCallback callback) {
-    impl_->eventCallback = std::move(callback);
+Window* Context::windowById(WindowID id) {
+    auto it = impl_->windowMap.find(id);
+    return (it != impl_->windowMap.end()) ? it->second : nullptr;
+}
+
+const std::vector<Window*>& Context::windows() const {
+    return impl_->windowPtrs;
+}
+
+Window* Context::primaryWindow() {
+    return impl_->windowPtrs.empty() ? nullptr : impl_->windowPtrs[0];
+}
+
+const Window* Context::primaryWindow() const {
+    return impl_->windowPtrs.empty() ? nullptr : impl_->windowPtrs[0];
+}
+
+size_t Context::windowCount() const {
+    return impl_->windows.size();
+}
+
+void Context::setGlobalEventCallback(GlobalEventCallback callback) {
+    impl_->globalEventCallback = std::move(callback);
 }
 
 void Context::run() {
@@ -1036,9 +908,13 @@ void Context::run() {
     while (!impl_->shouldStop) {
         impl_->processUpdates();
         impl_->processEvents();
-        impl_->renderFrame();
+        impl_->renderAllWindows();
     }
     impl_->running = false;
+}
+
+void Context::quit() {
+    impl_->shouldStop = true;
 }
 
 void Context::start() {
@@ -1064,6 +940,14 @@ void Context::postUpdate(std::function<void()> fn) {
     impl_->updateQueue.push(std::move(fn));
 }
 
+WGPUInstance Context::instance() const {
+    return impl_->instance;
+}
+
+WGPUAdapter Context::adapter() const {
+    return impl_->adapter;
+}
+
 WGPUDevice Context::device() const {
     return impl_->device;
 }
@@ -1072,39 +956,54 @@ WGPUQueue Context::queue() const {
     return impl_->queue;
 }
 
+// Legacy API - delegates to primaryWindow()
+
+void Context::setRenderCallback(RenderCallback callback) {
+    if (auto* w = primaryWindow()) w->setRenderCallback(std::move(callback));
+}
+
+void Context::setEventCallback(EventCallback callback) {
+    if (auto* w = primaryWindow()) w->setEventCallback(std::move(callback));
+}
+
 WGPUTextureFormat Context::surfaceFormat() const {
-    return impl_->surfaceFormat;
+    if (auto* w = primaryWindow()) return w->surfaceFormat();
+    return WGPUTextureFormat_Undefined;
 }
 
 int Context::width() const {
-    return impl_->width_;
+    if (auto* w = primaryWindow()) return w->width();
+    return 0;
 }
 
 int Context::height() const {
-    return impl_->height_;
+    if (auto* w = primaryWindow()) return w->height();
+    return 0;
 }
 
 #ifdef MGFX_HAS_IMGUI
 void Context::setImGuiCallback(ImGuiCallback callback) {
-    impl_->imguiCallback = std::move(callback);
+    if (auto* w = primaryWindow()) w->setImGuiCallback(std::move(callback));
 }
 
 bool Context::imguiEnabled() const {
-    return impl_->imguiEnabled;
+    if (auto* w = primaryWindow()) return w->imguiEnabled();
+    return false;
 }
 
 ImGuiContext* Context::imguiContext() const {
-    return impl_->imguiContext;
+    if (auto* w = primaryWindow()) return w->imguiContext();
+    return nullptr;
 }
 
 bool Context::imguiWantCaptureMouse() const {
-    if (!impl_->imguiEnabled) return false;
-    return ImGui::GetIO().WantCaptureMouse;
+    if (auto* w = primaryWindow()) return w->imguiWantCaptureMouse();
+    return false;
 }
 
 bool Context::imguiWantCaptureKeyboard() const {
-    if (!impl_->imguiEnabled) return false;
-    return ImGui::GetIO().WantCaptureKeyboard;
+    if (auto* w = primaryWindow()) return w->imguiWantCaptureKeyboard();
+    return false;
 }
 #endif
 

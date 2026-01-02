@@ -107,6 +107,7 @@ include(FetchSkia)
 set(MGFX_SOURCES
   src/mgfx_context.cpp
   src/mgfx_window.cpp
+  src/mgfx_popup_menu.cpp
   src/mgfx.h
   src/mgfx_types.h
   src/mgfx_events.h
@@ -114,10 +115,13 @@ set(MGFX_SOURCES
   src/mgfx_context.h
   src/mgfx_dialogs.h
   src/mgfx_dialogs_types.h
+  src/mgfx_popup_menu.h
 )
 
 # Platform-specific dialog implementations
-if(APPLE)
+if(EMSCRIPTEN)
+  list(APPEND MGFX_SOURCES src/mgfx_dialogs_web.cpp)
+elseif(APPLE)
   if(IOS)
     list(APPEND MGFX_SOURCES src/mgfx_dialogs_ios.mm)
   else()

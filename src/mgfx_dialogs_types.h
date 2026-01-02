@@ -88,10 +88,67 @@ struct Rect {
         : x(x_), y(y_), width(w_), height(h_) {}
 };
 
+//------------------------------------------------------------------------------
+// Popup Menu Types
+//------------------------------------------------------------------------------
+
+/// Flags for popup menu items (combinable via bitwise OR)
+enum class MenuItemFlags : uint32_t {
+    None      = 0,
+    Disabled  = 1 << 0,  // Item is grayed out and not selectable
+    Checked   = 1 << 1,  // Item shows a checkmark
+    Separator = 1 << 2,  // Item is a separator line (text ignored)
+    Title     = 1 << 3,  // Item is a non-selectable section header
+};
+
+inline constexpr MenuItemFlags operator|(MenuItemFlags a, MenuItemFlags b) {
+    return static_cast<MenuItemFlags>(static_cast<uint32_t>(a) | static_cast<uint32_t>(b));
+}
+
+inline constexpr MenuItemFlags operator&(MenuItemFlags a, MenuItemFlags b) {
+    return static_cast<MenuItemFlags>(static_cast<uint32_t>(a) & static_cast<uint32_t>(b));
+}
+
+inline constexpr MenuItemFlags& operator|=(MenuItemFlags& a, MenuItemFlags b) {
+    return a = a | b;
+}
+
+inline constexpr MenuItemFlags& operator&=(MenuItemFlags& a, MenuItemFlags b) {
+    return a = a & b;
+}
+
+inline constexpr bool hasFlag(MenuItemFlags flags, MenuItemFlags flag) {
+    return (static_cast<uint32_t>(flags) & static_cast<uint32_t>(flag)) != 0;
+}
+
+/// Prefix style for menu items (inspired by IPlug2)
+enum class MenuPrefix {
+    None = 0,      // No prefix
+    Numbers = 1,   // "1, 2, 3..."
+    ZeroPad1 = 2,  // "01, 02, 03..."
+    ZeroPad2 = 3,  // "001, 002, 003..."
+};
+
+// Forward declaration
+class PopupMenu;
+
+/// Result of a popup menu selection
+struct MenuSelection {
+    PopupMenu* menu = nullptr;  // The menu containing the selected item (may be submenu)
+    int index = -1;             // Index of selected item (-1 if cancelled)
+    int tag = -1;               // Tag of selected item (-1 if cancelled)
+
+    bool hasSelection() const { return index >= 0; }
+    explicit operator bool() const { return hasSelection(); }
+};
+
+//------------------------------------------------------------------------------
 // Completion handler types
+//------------------------------------------------------------------------------
 using MessageBoxCallback = std::function<void(MessageBoxResult)>;
 using FileDialogCallback = std::function<void(const std::filesystem::path& path)>;
 using MultiFileDialogCallback = std::function<void(const std::vector<std::filesystem::path>& paths)>;
 using ColorPickerCallback = std::function<void(const Color& color)>;
+using PopupMenuCallback = std::function<void(const MenuSelection&)>;
 
 } // namespace mgfx::dialogs

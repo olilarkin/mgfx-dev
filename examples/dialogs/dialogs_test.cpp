@@ -6,8 +6,63 @@
 
 DialogsTest::DialogsTest()
 {
-    // Pass nullptr for standalone dialogs (no parent window for sheets)
-    mDialogs = std::make_unique<mgfx::dialogs::DialogContext>(nullptr);
+    // Build sample menus
+    buildSampleMenus();
+}
+
+void DialogsTest::setNativeWindow(void* nativeWindow)
+{
+    mNativeWindow = nativeWindow;
+    // Create dialog context with the native window for proper coordinate handling
+    mDialogs = std::make_unique<mgfx::dialogs::DialogContext>(nativeWindow);
+}
+
+void DialogsTest::buildSampleMenus()
+{
+    using namespace mgfx::dialogs;
+
+    // Build a context menu using the builder pattern
+    mContextMenu = PopupMenuBuilder()
+        .item("Cut", 1)
+        .item("Copy", 2)
+        .disabledItem("Paste", 3)
+        .separator()
+        .beginSubmenu("More Options", 100)
+            .item("Option A", 101)
+            .item("Option B", 102)
+            .checkedItem("Option C (checked)", 103)
+        .endSubmenu()
+        .separator()
+        .item("Select All", 4)
+        .build();
+
+    // Build an edit menu manually (alternative approach)
+    mEditMenu = std::make_unique<PopupMenu>("Edit");
+    mEditMenu->addItem("Undo", MenuItemFlags::None, 10);
+    mEditMenu->addItem("Redo", MenuItemFlags::Disabled, 11);
+    mEditMenu->addSeparator();
+    mEditMenu->addItem("Cut", MenuItemFlags::None, 12);
+    mEditMenu->addItem("Copy", MenuItemFlags::None, 13);
+    mEditMenu->addItem("Paste", MenuItemFlags::None, 14);
+    mEditMenu->addSeparator();
+    mEditMenu->addTitle("View Mode");
+    mEditMenu->addItem("List View", MenuItemFlags::None, 20);
+    mEditMenu->addItem("Icon View", MenuItemFlags::None, 21);
+    mEditMenu->addItem("Detail View", MenuItemFlags::None, 22);
+    mEditMenu->setRadioCheckedByTag(20 + mSelectedViewMode);
+}
+
+void DialogsTest::showContextMenu(float x, float y)
+{
+    if (!mContextMenu) return;
+
+    auto selection = mDialogs->showPopupMenu(*mContextMenu, x, y);
+    if (selection.hasSelection()) {
+        mLastResult = "Menu selected: tag=" + std::to_string(selection.tag) +
+                      " index=" + std::to_string(selection.index);
+    } else {
+        mLastResult = "Menu cancelled";
+    }
 }
 
 void DialogsTest::onRender(WGPURenderPassEncoder encoder) {
@@ -16,7 +71,12 @@ void DialogsTest::onRender(WGPURenderPassEncoder encoder) {
 }
 
 void DialogsTest::onEvent(const mgfx::Event& event) {
-    (void)event;
+    // Show context menu on right-click (SDL button 3 = right)
+    if (event.type == mgfx::Event::Type::MouseButtonDown) {
+        if (event.button.button == 3) {
+            showContextMenu(event.button.x, event.button.y);
+        }
+    }
 }
 
 void DialogsTest::onImGui() {
@@ -199,6 +259,102 @@ void DialogsTest::onImGui() {
             if (ImGui::Button("Close Color Picker")) {
                 mDialogs->closeColorPicker();
                 mLastResult = "Color picker closed";
+            }
+        }
+
+        ImGui::Separator();
+
+        // Popup Menu section
+        if (ImGui::CollapsingHeader("Popup Menus", ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::TextWrapped("Right-click anywhere in the window to show context menu");
+
+            ImGui::Spacing();
+
+            if (ImGui::Button("Show Context Menu Here")) {
+                // Get button position for menu anchor
+                ImVec2 buttonPos = ImGui::GetItemRectMin();
+                ImVec2 buttonSize = ImGui::GetItemRectSize();
+
+                // Show menu below the button
+                mgfx::dialogs::Rect anchor{buttonPos.x, buttonPos.y, buttonSize.x, buttonSize.y};
+                auto selection = mDialogs->showPopupMenuAnchored(*mContextMenu, anchor, true);
+                if (selection.hasSelection()) {
+                    mLastResult = "Context menu: tag=" + std::to_string(selection.tag);
+                }
+            }
+
+            ImGui::SameLine();
+            if (ImGui::Button("Show Edit Menu")) {
+                ImVec2 buttonPos = ImGui::GetItemRectMin();
+                ImVec2 buttonSize = ImGui::GetItemRectSize();
+                mgfx::dialogs::Rect anchor{buttonPos.x, buttonPos.y, buttonSize.x, buttonSize.y};
+
+                // Update radio selection before showing
+                mEditMenu->setRadioCheckedByTag(20 + mSelectedViewMode);
+
+                auto selection = mDialogs->showPopupMenuAnchored(*mEditMenu, anchor, true);
+                if (selection.hasSelection()) {
+                    // Handle view mode changes
+                    if (selection.tag >= 20 && selection.tag <= 22) {
+                        mSelectedViewMode = selection.tag - 20;
+                        const char* modes[] = {"List", "Icon", "Detail"};
+                        mLastResult = "View mode: " + std::string(modes[mSelectedViewMode]);
+                    } else {
+                        mLastResult = "Edit menu: tag=" + std::to_string(selection.tag);
+                    }
+                }
+            }
+
+            // Show current view mode
+            const char* modes[] = {"List View", "Icon View", "Detail View"};
+            ImGui::Text("Current view mode: %s", modes[mSelectedViewMode]);
+
+            ImGui::Spacing();
+
+            // Menu with prefix demo
+            if (ImGui::Button("Show Numbered Menu")) {
+                using namespace mgfx::dialogs;
+
+                auto numberedMenu = PopupMenuBuilder("Numbered Items")
+                    .prefix(MenuPrefix::Numbers)
+                    .item("First Item", 1)
+                    .item("Second Item", 2)
+                    .item("Third Item", 3)
+                    .item("Fourth Item", 4)
+                    .item("Fifth Item", 5)
+                    .build();
+
+                ImVec2 buttonPos = ImGui::GetItemRectMin();
+                ImVec2 buttonSize = ImGui::GetItemRectSize();
+                Rect anchor{buttonPos.x, buttonPos.y, buttonSize.x, buttonSize.y};
+
+                auto selection = mDialogs->showPopupMenuAnchored(*numberedMenu, anchor, true);
+                if (selection.hasSelection()) {
+                    mLastResult = "Numbered menu: item " + std::to_string(selection.tag);
+                }
+            }
+
+            ImGui::SameLine();
+            if (ImGui::Button("Show Zero-Padded Menu")) {
+                using namespace mgfx::dialogs;
+
+                auto paddedMenu = PopupMenuBuilder("Padded Items")
+                    .prefix(MenuPrefix::ZeroPad2)
+                    .item("Item A", 1)
+                    .item("Item B", 2)
+                    .item("Item C", 3)
+                    .item("Item D", 4)
+                    .item("Item E", 5)
+                    .build();
+
+                ImVec2 buttonPos = ImGui::GetItemRectMin();
+                ImVec2 buttonSize = ImGui::GetItemRectSize();
+                Rect anchor{buttonPos.x, buttonPos.y, buttonSize.x, buttonSize.y};
+
+                auto selection = mDialogs->showPopupMenuAnchored(*paddedMenu, anchor, true);
+                if (selection.hasSelection()) {
+                    mLastResult = "Padded menu: item " + std::to_string(selection.tag);
+                }
             }
         }
 

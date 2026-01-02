@@ -155,4 +155,42 @@ bool DialogContext::beginFileDrag(
     return false;
 }
 
+//------------------------------------------------------------------------------
+// Popup Menu
+//------------------------------------------------------------------------------
+
+MenuSelection DialogContext::showPopupMenu(
+    PopupMenu& menu,
+    float x,
+    float y,
+    PopupMenuCallback callback)
+{
+    (void)menu;
+    (void)x;
+    (void)y;
+    // TODO: Implement using GTK menu or xdg-desktop-portal
+    MenuSelection result;
+    if (callback) {
+        callback(result);
+    }
+    return result;
+}
+
+MenuSelection DialogContext::showPopupMenuAnchored(
+    PopupMenu& menu,
+    const Rect& anchor,
+    bool preferBelow,
+    PopupMenuCallback callback)
+{
+    (void)menu;
+    (void)anchor;
+    (void)preferBelow;
+    // TODO: Implement using GTK menu or xdg-desktop-portal
+    MenuSelection result;
+    if (callback) {
+        callback(result);
+    }
+    return result;
+}
+
 } // namespace mgfx::dialogs

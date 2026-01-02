@@ -463,4 +463,156 @@ bool DialogContext::beginFileDrag(
     return false;
 }
 
+//------------------------------------------------------------------------------
+// Popup Menu Helper - Build HMENU from PopupMenu with flattened ID space
+//------------------------------------------------------------------------------
+
+struct MenuIdMapper {
+    struct Entry {
+        PopupMenu* menu;
+        int index;
+        int tag;
+    };
+    std::vector<Entry> entries;
+
+    UINT addItem(PopupMenu* menu, int index, int tag) {
+        UINT id = static_cast<UINT>(entries.size()) + 1;  // IDs start at 1
+        entries.push_back({menu, index, tag});
+        return id;
+    }
+
+    Entry* getEntry(UINT id) {
+        if (id >= 1 && id <= entries.size()) {
+            return &entries[id - 1];
+        }
+        return nullptr;
+    }
+};
+
+static std::wstring formatItemText(const MenuItem& item, int index, MenuPrefix prefix) {
+    std::wstring text = utf8_to_wide(item.text);
+
+    if (prefix == MenuPrefix::None || item.isSeparator() || item.isTitle()) {
+        return text;
+    }
+
+    int num = index + 1;
+    wchar_t prefixBuf[16];
+
+    switch (prefix) {
+        case MenuPrefix::Numbers:
+            swprintf(prefixBuf, 16, L"%d ", num);
+            break;
+        case MenuPrefix::ZeroPad1:
+            swprintf(prefixBuf, 16, L"%02d ", num);
+            break;
+        case MenuPrefix::ZeroPad2:
+            swprintf(prefixBuf, 16, L"%03d ", num);
+            break;
+        default:
+            return text;
+    }
+
+    return std::wstring(prefixBuf) + text;
+}
+
+static HMENU buildHMenu(PopupMenu& menu, MenuIdMapper& mapper) {
+    HMENU hMenu = CreatePopupMenu();
+
+    int index = 0;
+    for (auto& item : menu.items()) {
+        if (item.isSeparator()) {
+            AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
+        } else if (item.hasSubmenu()) {
+            // Recursive submenu
+            HMENU hSubMenu = buildHMenu(*item.submenu, mapper);
+            std::wstring text = formatItemText(item, index, menu.prefix());
+            UINT flags = MF_POPUP | MF_STRING;
+            if (item.isDisabled()) flags |= MF_GRAYED;
+            AppendMenuW(hMenu, flags, reinterpret_cast<UINT_PTR>(hSubMenu), text.c_str());
+        } else {
+            std::wstring text = formatItemText(item, index, menu.prefix());
+            UINT flags = MF_STRING;
+
+            if (item.isDisabled() || item.isTitle()) {
+                flags |= MF_GRAYED;
+            }
+            if (item.isChecked()) {
+                flags |= MF_CHECKED;
+            }
+
+            UINT id = mapper.addItem(&menu, index, item.tag);
+            AppendMenuW(hMenu, flags, id, text.c_str());
+        }
+        ++index;
+    }
+
+    return hMenu;
+}
+
+//------------------------------------------------------------------------------
+// Popup Menu Implementation
+//------------------------------------------------------------------------------
+
+MenuSelection DialogContext::showPopupMenu(
+    PopupMenu& menu,
+    float x,
+    float y,
+    PopupMenuCallback callback)
+{
+    MenuIdMapper mapper;
+    HMENU hMenu = buildHMenu(menu, mapper);
+
+    // Convert to screen coordinates (Windows uses integers)
+    int screenX = static_cast<int>(x);
+    int screenY = static_cast<int>(y);
+
+    // TrackPopupMenu returns the command ID
+    UINT flags = TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY;
+
+    BOOL selected = TrackPopupMenu(
+        hMenu,
+        flags,
+        screenX, screenY,
+        0,
+        pImpl->hwnd,
+        nullptr
+    );
+
+    MenuSelection result;
+
+    if (selected > 0) {
+        if (auto* entry = mapper.getEntry(selected)) {
+            result.menu = entry->menu;
+            result.index = entry->index;
+            result.tag = entry->tag;
+
+            if (result.menu) {
+                result.menu->setChosenItemIdx(result.index);
+            }
+        }
+    }
+
+    DestroyMenu(hMenu);
+
+    if (callback) {
+        callback(result);
+    }
+
+    return result;
+}
+
+MenuSelection DialogContext::showPopupMenuAnchored(
+    PopupMenu& menu,
+    const Rect& anchor,
+    bool preferBelow,
+    PopupMenuCallback callback)
+{
+    // Position at bottom-left or top-left of anchor based on preference
+    float x = anchor.x;
+    float y = preferBelow ? (anchor.y + anchor.height) : anchor.y;
+
+    return showPopupMenu(menu, x, y, callback);
+}
+
 } // namespace mgfx::dialogs

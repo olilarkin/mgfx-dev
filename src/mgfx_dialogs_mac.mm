@@ -553,4 +553,207 @@ bool DialogContext::beginFileDrag(
     }
 }
 
+} // namespace mgfx::dialogs (temporarily close for ObjC declarations)
+
+//------------------------------------------------------------------------------
+// Popup Menu Objective-C Helper (must be in global scope)
+//------------------------------------------------------------------------------
+
+@interface MGFXMenuTarget : NSObject
+@property (nonatomic) mgfx::dialogs::PopupMenu* menu;
+@property (nonatomic) int chosenIndex;
+@property (nonatomic) int chosenTag;
+@property (nonatomic) mgfx::dialogs::PopupMenu* chosenMenu;
+@end
+
+@implementation MGFXMenuTarget
+
+- (instancetype)init {
+    if (self = [super init]) {
+        _menu = nullptr;
+        _chosenIndex = -1;
+        _chosenTag = -1;
+        _chosenMenu = nullptr;
+    }
+    return self;
+}
+
+- (void)menuItemSelected:(NSMenuItem*)sender {
+    // Extract info from representedObject (we store [menu pointer, index, tag])
+    NSArray* info = [sender representedObject];
+    if (info && [info count] >= 3) {
+        NSValue* menuValue = [info objectAtIndex:0];
+        _chosenMenu = static_cast<mgfx::dialogs::PopupMenu*>([menuValue pointerValue]);
+        _chosenIndex = [[info objectAtIndex:1] intValue];
+        _chosenTag = [[info objectAtIndex:2] intValue];
+    }
+}
+
+@end
+
+//------------------------------------------------------------------------------
+// Resume C++ namespace for popup menu implementation
+//------------------------------------------------------------------------------
+
+namespace mgfx::dialogs {
+
+static NSString* formatItemText(const MenuItem& item, int index, MenuPrefix prefix) {
+    NSString* text = [NSString stringWithUTF8String:item.text.c_str()];
+
+    if (prefix == MenuPrefix::None || item.isSeparator() || item.isTitle()) {
+        return text;
+    }
+
+    int num = index + 1;
+    NSString* prefixStr = nil;
+
+    switch (prefix) {
+        case MenuPrefix::Numbers:
+            prefixStr = [NSString stringWithFormat:@"%d ", num];
+            break;
+        case MenuPrefix::ZeroPad1:
+            prefixStr = [NSString stringWithFormat:@"%02d ", num];
+            break;
+        case MenuPrefix::ZeroPad2:
+            prefixStr = [NSString stringWithFormat:@"%03d ", num];
+            break;
+        default:
+            return text;
+    }
+
+    return [prefixStr stringByAppendingString:text];
+}
+
+static NSMenu* buildNSMenu(PopupMenu& menu, MGFXMenuTarget* target) {
+    NSMenu* nsMenu = [[NSMenu alloc] initWithTitle:[NSString stringWithUTF8String:menu.title().c_str()]];
+    [nsMenu setAutoenablesItems:NO];
+
+    int index = 0;
+    for (auto& item : menu.items()) {
+        if (item.isSeparator()) {
+            [nsMenu addItem:[NSMenuItem separatorItem]];
+        } else {
+            NSString* title = formatItemText(item, index, menu.prefix());
+            NSMenuItem* nsItem = [[NSMenuItem alloc] initWithTitle:title
+                                                            action:@selector(menuItemSelected:)
+                                                     keyEquivalent:@""];
+            [nsItem setTarget:target];
+
+            // Store menu pointer, index, and tag for retrieval
+            [nsItem setRepresentedObject:@[
+                [NSValue valueWithPointer:&menu],
+                @(index),
+                @(item.tag)
+            ]];
+
+            [nsItem setEnabled:!item.isDisabled() && !item.isTitle()];
+
+            if (item.isChecked()) {
+                [nsItem setState:NSControlStateValueOn];
+            }
+
+            if (item.isTitle()) {
+                // Make titles visually distinct (indented, not selectable)
+                [nsItem setEnabled:NO];
+            }
+
+            if (item.hasSubmenu()) {
+                // Recursive submenu
+                [nsItem setAction:nil];  // Submenus don't have actions
+                NSMenu* subNsMenu = buildNSMenu(*item.submenu, target);
+                [nsMenu setSubmenu:subNsMenu forItem:nsItem];
+            }
+
+            // Icon support (macOS 11+)
+            if (!item.iconPath.empty()) {
+                NSString* iconPathStr = [NSString stringWithUTF8String:item.iconPath.c_str()];
+                NSImage* icon = [[NSImage alloc] initWithContentsOfFile:iconPathStr];
+                if (icon) {
+                    [icon setSize:NSMakeSize(16, 16)];
+                    [nsItem setImage:icon];
+                }
+            }
+
+            [nsMenu addItem:nsItem];
+        }
+        ++index;
+    }
+
+    return nsMenu;
+}
+
+//------------------------------------------------------------------------------
+// Popup Menu Implementation
+//------------------------------------------------------------------------------
+
+MenuSelection DialogContext::showPopupMenu(
+    PopupMenu& menu,
+    float x,
+    float y,
+    PopupMenuCallback callback)
+{
+    @autoreleasepool {
+        MGFXMenuTarget* target = [[MGFXMenuTarget alloc] init];
+        target.menu = &menu;
+
+        NSMenu* nsMenu = buildNSMenu(menu, target);
+
+        // Get the view for positioning
+        NSView* view = nil;
+        if (pImpl->window) {
+            if ([(__bridge id)pImpl->window isKindOfClass:[NSView class]]) {
+                view = (__bridge NSView*)pImpl->window;
+            } else if ([(__bridge id)pImpl->window isKindOfClass:[NSWindow class]]) {
+                view = [(__bridge NSWindow*)pImpl->window contentView];
+            }
+        }
+
+        // Pop up the menu
+        if (view) {
+            // Coordinates are view-relative with top-left origin (SDL/ImGui convention)
+            // macOS uses bottom-left origin, so flip Y
+            NSRect bounds = [view bounds];
+            NSPoint viewPoint = NSMakePoint(x, bounds.size.height - y);
+            [nsMenu popUpMenuPositioningItem:nil atLocation:viewPoint inView:view];
+        } else {
+            // No view, use screen location
+            NSPoint screenPoint = NSMakePoint(x, y);
+            [nsMenu popUpMenuPositioningItem:nil atLocation:screenPoint inView:nil];
+        }
+
+        // Build result
+        MenuSelection result;
+        result.index = target.chosenIndex;
+        result.tag = target.chosenTag;
+        result.menu = target.chosenMenu;
+
+        // Update the menu's chosen index
+        if (result.hasSelection() && result.menu) {
+            result.menu->setChosenItemIdx(result.index);
+        }
+
+        if (callback) {
+            callback(result);
+        }
+
+        return result;
+    }
+}
+
+MenuSelection DialogContext::showPopupMenuAnchored(
+    PopupMenu& menu,
+    const Rect& anchor,
+    bool preferBelow,
+    PopupMenuCallback callback)
+{
+    // Position at bottom-left or top-left of anchor based on preference
+    // In top-left origin coordinate system (SDL/ImGui):
+    // - preferBelow: position at (x, y + height) - below the anchor
+    // - preferAbove: position at (x, y) - at the top of anchor
+    float x = anchor.x;
+    float y = preferBelow ? (anchor.y + anchor.height) : anchor.y;
+
+    return showPopupMenu(menu, x, y, callback);
+}
+
 } // namespace mgfx::dialogs

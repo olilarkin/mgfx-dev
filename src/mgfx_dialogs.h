@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mgfx_dialogs_types.h"
+#include "mgfx_popup_menu.h"
 #include <memory>
 #include <string_view>
 
@@ -134,6 +135,38 @@ public:
     bool beginFileDrag(
         const std::filesystem::path& path,
         const Rect& iconBounds
+    );
+
+    //--------------------------------------------------------------------------
+    // Popup Menus
+    //--------------------------------------------------------------------------
+
+    /// Show popup menu at a position
+    /// @param menu The menu to display (chosenItemIdx is set on selection)
+    /// @param x X coordinate (view-relative if nativeWindow provided, otherwise screen)
+    /// @param y Y coordinate (view-relative if nativeWindow provided, otherwise screen)
+    /// @param callback Optional callback for selection (required on some platforms)
+    /// @return Selection result (synchronous on most desktop platforms)
+    /// @note Coordinates use top-left origin (SDL/ImGui convention)
+    MenuSelection showPopupMenu(
+        PopupMenu& menu,
+        float x,
+        float y,
+        PopupMenuCallback callback = nullptr
+    );
+
+    /// Show popup menu anchored to a rectangle (e.g., below a button)
+    /// @param menu The menu to display (chosenItemIdx is set on selection)
+    /// @param anchor Rectangle to anchor the menu to (view-relative if nativeWindow provided)
+    /// @param preferBelow If true, prefer showing below the anchor; if false, above
+    /// @param callback Optional callback for selection
+    /// @return Selection result (synchronous on most desktop platforms)
+    /// @note Coordinates use top-left origin (SDL/ImGui convention)
+    MenuSelection showPopupMenuAnchored(
+        PopupMenu& menu,
+        const Rect& anchor,
+        bool preferBelow = true,
+        PopupMenuCallback callback = nullptr
     );
 
 private:

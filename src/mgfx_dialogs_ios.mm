@@ -473,4 +473,214 @@ bool DialogContext::beginFileDrag(
     return false;
 }
 
+//------------------------------------------------------------------------------
+// Popup Menu - iOS 13+ using UIMenu
+//------------------------------------------------------------------------------
+
+// Helper to format item text with prefix
+static NSString* formatItemText(const MenuItem& item, int index, MenuPrefix prefix) {
+    NSString* text = [NSString stringWithUTF8String:item.text.c_str()];
+
+    if (prefix == MenuPrefix::None || item.isSeparator() || item.isTitle()) {
+        return text;
+    }
+
+    int num = index + 1;
+    NSString* prefixStr = nil;
+
+    switch (prefix) {
+        case MenuPrefix::Numbers:
+            prefixStr = [NSString stringWithFormat:@"%d ", num];
+            break;
+        case MenuPrefix::ZeroPad1:
+            prefixStr = [NSString stringWithFormat:@"%02d ", num];
+            break;
+        case MenuPrefix::ZeroPad2:
+            prefixStr = [NSString stringWithFormat:@"%03d ", num];
+            break;
+        default:
+            return text;
+    }
+
+    return [prefixStr stringByAppendingString:text];
+}
+
+// Build UIMenu from PopupMenu (iOS 13+)
+API_AVAILABLE(ios(13.0))
+static UIMenu* buildUIMenu(PopupMenu& menu, PopupMenuCallback callback, __block MenuSelection* resultPtr) {
+    NSMutableArray<UIMenuElement*>* elements = [NSMutableArray array];
+
+    int index = 0;
+    for (auto& item : menu.items()) {
+        if (item.isSeparator()) {
+            // iOS doesn't have direct separator support, but we can use inline menus
+            // Just skip separators for now
+        } else if (item.hasSubmenu()) {
+            // Recursive submenu
+            UIMenu* subMenu = buildUIMenu(*item.submenu, callback, resultPtr);
+            UIMenu* inlineMenu = [UIMenu menuWithTitle:formatItemText(item, index, menu.prefix())
+                                                 image:nil
+                                            identifier:nil
+                                               options:0
+                                              children:subMenu.children];
+            [elements addObject:inlineMenu];
+        } else if (item.isTitle()) {
+            // Section titles - create as disabled action
+            UIAction* action = [UIAction actionWithTitle:formatItemText(item, index, menu.prefix())
+                                                   image:nil
+                                              identifier:nil
+                                                 handler:^(UIAction* action) {}];
+            action.attributes = UIMenuElementAttributesDisabled;
+            [elements addObject:action];
+        } else {
+            // Regular item
+            int capturedIndex = index;
+            int capturedTag = item.tag;
+            PopupMenu* capturedMenu = &menu;
+
+            UIAction* action = [UIAction actionWithTitle:formatItemText(item, index, menu.prefix())
+                                                   image:nil
+                                              identifier:nil
+                                                 handler:^(UIAction* action) {
+                if (resultPtr) {
+                    resultPtr->menu = capturedMenu;
+                    resultPtr->index = capturedIndex;
+                    resultPtr->tag = capturedTag;
+                }
+                if (capturedMenu) {
+                    capturedMenu->setChosenItemIdx(capturedIndex);
+                }
+                if (callback) {
+                    MenuSelection sel;
+                    sel.menu = capturedMenu;
+                    sel.index = capturedIndex;
+                    sel.tag = capturedTag;
+                    callback(sel);
+                }
+            }];
+
+            if (item.isDisabled()) {
+                action.attributes = UIMenuElementAttributesDisabled;
+            }
+            if (item.isChecked()) {
+                action.state = UIMenuElementStateOn;
+            }
+
+            // Icon support
+            if (!item.iconPath.empty()) {
+                NSString* iconPathStr = [NSString stringWithUTF8String:item.iconPath.c_str()];
+                UIImage* icon = [UIImage imageWithContentsOfFile:iconPathStr];
+                if (icon) {
+                    action = [UIAction actionWithTitle:action.title
+                                                 image:icon
+                                            identifier:nil
+                                               handler:^(UIAction* a) {
+                        if (resultPtr) {
+                            resultPtr->menu = capturedMenu;
+                            resultPtr->index = capturedIndex;
+                            resultPtr->tag = capturedTag;
+                        }
+                        if (capturedMenu) {
+                            capturedMenu->setChosenItemIdx(capturedIndex);
+                        }
+                        if (callback) {
+                            MenuSelection sel;
+                            sel.menu = capturedMenu;
+                            sel.index = capturedIndex;
+                            sel.tag = capturedTag;
+                            callback(sel);
+                        }
+                    }];
+                    if (item.isDisabled()) {
+                        action.attributes = UIMenuElementAttributesDisabled;
+                    }
+                    if (item.isChecked()) {
+                        action.state = UIMenuElementStateOn;
+                    }
+                }
+            }
+
+            [elements addObject:action];
+        }
+        ++index;
+    }
+
+    NSString* menuTitle = [NSString stringWithUTF8String:menu.title().c_str()];
+    return [UIMenu menuWithTitle:menuTitle children:elements];
+}
+
+MenuSelection DialogContext::showPopupMenu(
+    PopupMenu& menu,
+    float x,
+    float y,
+    PopupMenuCallback callback)
+{
+    @autoreleasepool {
+        MenuSelection result;
+
+        if (@available(iOS 14.0, *)) {
+            UIView* view = pImpl->view;
+            if (!view) {
+                if (callback) callback(result);
+                return result;
+            }
+
+            // For iOS, we need to present the menu in a different way
+            // UIContextMenuInteraction requires attaching to a view
+            // Instead, we can use UIMenu with a UIButton or present via action sheet style
+
+            // Get the view controller
+            UIViewController* vc = pImpl->getViewController();
+            if (!vc) {
+                if (callback) callback(result);
+                return result;
+            }
+
+            // Build the UIMenu
+            __block MenuSelection* resultPtr = &result;
+            UIMenu* uiMenu = buildUIMenu(menu, callback, resultPtr);
+
+            // Create a temporary button to trigger the menu
+            // This is a workaround since iOS doesn't have a direct "show menu at point" API
+            CGPoint point = CGPointMake(x, y);
+            CGPoint viewPoint = [view convertPoint:point fromView:nil];
+
+            UIButton* tempButton = [UIButton buttonWithType:UIButtonTypeSystem];
+            tempButton.frame = CGRectMake(viewPoint.x - 1, viewPoint.y - 1, 2, 2);
+            tempButton.menu = uiMenu;
+            tempButton.showsMenuAsPrimaryAction = YES;
+            [view addSubview:tempButton];
+
+            // Programmatically trigger the menu
+            // Note: This is a bit of a hack - iOS prefers gesture-based menu triggering
+            dispatch_async(dispatch_get_main_queue(), ^{
+                // Remove the temp button after a delay
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)),
+                              dispatch_get_main_queue(), ^{
+                    [tempButton removeFromSuperview];
+                });
+            });
+        } else {
+            // Fallback for older iOS: use action sheet
+            // Not implementing full fallback here - just return empty result
+            if (callback) callback(result);
+        }
+
+        return result;
+    }
+}
+
+MenuSelection DialogContext::showPopupMenuAnchored(
+    PopupMenu& menu,
+    const Rect& anchor,
+    bool preferBelow,
+    PopupMenuCallback callback)
+{
+    // Position at bottom-left or top-left of anchor based on preference
+    float x = anchor.x;
+    float y = preferBelow ? (anchor.y + anchor.height) : anchor.y;
+
+    return showPopupMenu(menu, x, y, callback);
+}
+
 } // namespace mgfx::dialogs

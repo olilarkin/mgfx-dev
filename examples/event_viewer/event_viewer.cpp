@@ -1,5 +1,10 @@
 #include "event_viewer.h"
 #include <cstdio>
+#include <cstdarg>
+
+#ifdef MGFX_HAS_IMGUI
+#include <imgui.h>
+#endif
 
 EventViewer::EventViewer(mgfx::Context&) {
     printf("Event Viewer Started\n");
@@ -138,7 +143,90 @@ const char* EventViewer::eventTypeName(mgfx::Event::Type type) {
     return "Unknown";
 }
 
+std::string EventViewer::formatEvent(const mgfx::Event& event) {
+    const char* name = eventTypeName(event.type);
+    char buf[512];
+
+    switch (event.type) {
+        case mgfx::Event::Type::WindowMoved:
+        case mgfx::Event::Type::WindowResized:
+            snprintf(buf, sizeof(buf), "[%s] window=%u data=(%d, %d)", name, event.windowID, event.window.data1, event.window.data2);
+            break;
+        case mgfx::Event::Type::KeyDown:
+        case mgfx::Event::Type::KeyUp:
+            snprintf(buf, sizeof(buf), "[%s] keycode=%d scancode=%u mod=0x%04x repeat=%d",
+                   name, event.key.keycode, event.key.scancode,
+                   static_cast<uint16_t>(event.key.mod), event.key.repeat);
+            break;
+        case mgfx::Event::Type::TextInput:
+            snprintf(buf, sizeof(buf), "[%s] text=\"%s\"", name, event.text.text ? event.text.text : "");
+            break;
+        case mgfx::Event::Type::MouseMotion:
+            snprintf(buf, sizeof(buf), "[%s] pos=(%.1f, %.1f) rel=(%.1f, %.1f)",
+                   name, event.motion.x, event.motion.y, event.motion.xrel, event.motion.yrel);
+            break;
+        case mgfx::Event::Type::MouseButtonDown:
+        case mgfx::Event::Type::MouseButtonUp:
+            snprintf(buf, sizeof(buf), "[%s] button=%u clicks=%u pos=(%.1f, %.1f)",
+                   name, event.button.button, event.button.clicks, event.button.x, event.button.y);
+            break;
+        case mgfx::Event::Type::MouseWheel:
+            snprintf(buf, sizeof(buf), "[%s] scroll=(%.2f, %.2f)", name, event.wheel.x, event.wheel.y);
+            break;
+        default:
+            snprintf(buf, sizeof(buf), "[%s]", name);
+            break;
+    }
+    return std::string(buf);
+}
+
 void EventViewer::logEvent(const mgfx::Event& event) {
+    std::string formatted = formatEvent(event);
+    printf("%s\n", formatted.c_str());
+
+    eventLog_.push_back(formatted);
+    if (eventLog_.size() > kMaxLogEntries) {
+        eventLog_.erase(eventLog_.begin());
+    }
+}
+
+void EventViewer::onImGui() {
+#ifdef MGFX_HAS_IMGUI
+    ImGui::Begin("Event Viewer");
+
+    ImGui::Text("FPS: %.1f", ImGui::GetIO().Framerate);
+    ImGui::Separator();
+
+    ImGui::Checkbox("Show Demo Window", &showDemoWindow_);
+    ImGui::Separator();
+
+    ImGui::Text("Recent Events (%zu):", eventLog_.size());
+    if (ImGui::Button("Clear")) {
+        eventLog_.clear();
+    }
+
+    ImGui::BeginChild("EventLog", ImVec2(0, 0), true, ImGuiWindowFlags_HorizontalScrollbar);
+    for (auto it = eventLog_.rbegin(); it != eventLog_.rend(); ++it) {
+        ImGui::TextUnformatted(it->c_str());
+    }
+    ImGui::EndChild();
+
+    ImGui::End();
+
+    if (showDemoWindow_) {
+        ImGui::ShowDemoWindow(&showDemoWindow_);
+    }
+#endif
+}
+
+// Legacy printf-based logging (kept for reference)
+void logEventLegacy(const mgfx::Event& event, const char* name) {
+    (void)event;
+    (void)name;
+}
+
+#if 0 // Old logEvent implementation
+void EventViewer::logEventOld(const mgfx::Event& event) {
     const char* name = eventTypeName(event.type);
 
     switch (event.type) {
@@ -373,3 +461,4 @@ void EventViewer::logEvent(const mgfx::Event& event) {
             break;
     }
 }
+#endif

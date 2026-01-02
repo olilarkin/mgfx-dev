@@ -6,6 +6,10 @@
 #include <memory>
 #include <webgpu/webgpu.h>
 
+#ifdef MGFX_HAS_IMGUI
+struct ImGuiContext;
+#endif
+
 namespace mgfx {
 
 // Configuration for creating a context
@@ -17,6 +21,10 @@ struct Config {
     // Native view attachment (optional - nullptr creates standalone window)
     void* nativeView = nullptr;     // NSView* on macOS, HWND on Windows
     void* nativeWindow = nullptr;   // NSWindow* on macOS (optional)
+
+#ifdef MGFX_HAS_IMGUI
+    bool enableImGui = false;
+#endif
 };
 
 class Context {
@@ -56,6 +64,16 @@ public:
     WGPUTextureFormat surfaceFormat() const;
     int width() const;
     int height() const;
+
+#ifdef MGFX_HAS_IMGUI
+    // ImGui integration
+    using ImGuiCallback = std::function<void()>;
+    void setImGuiCallback(ImGuiCallback callback);
+    bool imguiEnabled() const;
+    ImGuiContext* imguiContext() const;
+    bool imguiWantCaptureMouse() const;
+    bool imguiWantCaptureKeyboard() const;
+#endif
 
 private:
     struct Impl;

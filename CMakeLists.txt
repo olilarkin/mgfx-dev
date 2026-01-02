@@ -7,6 +7,7 @@ list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
 
 # Options
 option(MGFX_STATIC "Build with static linking (for VST distribution)" OFF)
+option(MGFX_ENABLE_IMGUI "Enable Dear ImGui integration" ON)
 
 # Configure SDL3 build type before adding subdirectory
 if (MGFX_STATIC)
@@ -65,6 +66,40 @@ endif()
 # directory, no need to do this in your case.
 add_subdirectory(modules/sdl3webgpu)
 
+# Dear ImGui library (optional)
+if(MGFX_ENABLE_IMGUI)
+  add_library(imgui STATIC
+    modules/imgui/imgui.cpp
+    modules/imgui/imgui_draw.cpp
+    modules/imgui/imgui_tables.cpp
+    modules/imgui/imgui_widgets.cpp
+    modules/imgui/imgui_demo.cpp
+    modules/imgui/backends/imgui_impl_sdl3.cpp
+    modules/imgui/backends/imgui_impl_wgpu.cpp
+  )
+  target_include_directories(imgui PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/modules/imgui
+    ${CMAKE_CURRENT_SOURCE_DIR}/modules/imgui/backends
+  )
+  if(WEBGPU_BACKEND STREQUAL "WGPU")
+    target_compile_definitions(imgui PUBLIC IMGUI_IMPL_WEBGPU_BACKEND_WGPU)
+  else()
+    target_compile_definitions(imgui PUBLIC IMGUI_IMPL_WEBGPU_BACKEND_DAWN)
+  endif()
+  if(MGFX_STATIC)
+    target_link_libraries(imgui PUBLIC SDL3::SDL3-static webgpu)
+  else()
+    target_link_libraries(imgui PUBLIC SDL3::SDL3 webgpu)
+  endif()
+  set_target_properties(imgui PROPERTIES CXX_STANDARD 17)
+  if(APPLE)
+    set_source_files_properties(
+      modules/imgui/backends/imgui_impl_wgpu.cpp
+      PROPERTIES COMPILE_FLAGS "-x objective-c++"
+    )
+  endif()
+endif()
+
 # Skia 2D graphics library
 include(FetchSkia)
 
@@ -72,9 +107,13 @@ include(FetchSkia)
 add_library(mgfx STATIC src/mgfx.cpp src/mgfx.h)
 target_include_directories(mgfx PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 if (MGFX_STATIC)
-  target_link_libraries(mgfx PUBLIC SDL3::SDL3-static webgpu sdl3webgpu skia::skia)
+  target_link_libraries(mgfx PUBLIC SDL3::SDL3-static sdl3webgpu skia::skia webgpu)
 else()
-  target_link_libraries(mgfx PUBLIC SDL3::SDL3 webgpu sdl3webgpu skia::skia)
+  target_link_libraries(mgfx PUBLIC SDL3::SDL3 sdl3webgpu skia::skia webgpu)
+endif()
+if(MGFX_ENABLE_IMGUI)
+  target_link_libraries(mgfx PUBLIC imgui)
+  target_compile_definitions(mgfx PUBLIC MGFX_HAS_IMGUI)
 endif()
 set_target_properties(mgfx PROPERTIES CXX_STANDARD 17)
 

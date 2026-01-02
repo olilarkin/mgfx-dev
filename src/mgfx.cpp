@@ -4,6 +4,12 @@
 #include "sdl3webgpu.h"
 #include <SDL3/SDL.h>
 
+#ifdef MGFX_HAS_IMGUI
+#include <imgui.h>
+#include <imgui_impl_sdl3.h>
+#include <imgui_impl_wgpu.h>
+#endif
+
 #include <thread>
 #include <mutex>
 #include <queue>
@@ -84,12 +90,27 @@ struct Context::Impl {
     std::mutex updateMutex;
     std::queue<std::function<void()>> updateQueue;
 
+#ifdef MGFX_HAS_IMGUI
+    // ImGui state
+    bool imguiEnabled = false;
+    ImGuiContext* imguiContext = nullptr;
+    Context::ImGuiCallback imguiCallback;
+#endif
+
     Impl(const Config& cfg) : config(cfg) {
         initSDL();
         initWebGPU();
+#ifdef MGFX_HAS_IMGUI
+        if (config.enableImGui) {
+            initImGui();
+        }
+#endif
     }
 
     ~Impl() {
+#ifdef MGFX_HAS_IMGUI
+        shutdownImGui();
+#endif
         cleanup();
     }
 
@@ -209,6 +230,48 @@ struct Context::Impl {
         wgpuSurfaceConfigure(surface, &surfaceConfig);
     }
 
+#ifdef MGFX_HAS_IMGUI
+    void initImGui() {
+        imguiContext = ImGui::CreateContext();
+        ImGui::StyleColorsDark();
+
+        // Platform backend
+        ImGui_ImplSDL3_InitForOther(window);
+
+        // Renderer backend
+        ImGui_ImplWGPU_InitInfo init_info{};
+        init_info.Device = device;
+        init_info.NumFramesInFlight = 3;
+        init_info.RenderTargetFormat = static_cast<WGPUTextureFormat>(surfaceFormat);
+        ImGui_ImplWGPU_Init(&init_info);
+
+        imguiEnabled = true;
+    }
+
+    void shutdownImGui() {
+        if (!imguiEnabled) return;
+        ImGui_ImplWGPU_Shutdown();
+        ImGui_ImplSDL3_Shutdown();
+        ImGui::DestroyContext(imguiContext);
+        imguiContext = nullptr;
+        imguiEnabled = false;
+    }
+
+    bool isMouseEvent(Event::Type type) const {
+        return type == Event::Type::MouseMotion ||
+               type == Event::Type::MouseButtonDown ||
+               type == Event::Type::MouseButtonUp ||
+               type == Event::Type::MouseWheel;
+    }
+
+    bool isKeyboardEvent(Event::Type type) const {
+        return type == Event::Type::KeyDown ||
+               type == Event::Type::KeyUp ||
+               type == Event::Type::TextInput ||
+               type == Event::Type::TextEditing;
+    }
+#endif
+
     void cleanup() {
         if (device) wgpuDeviceRelease(device);
         if (adapter) wgpuAdapterRelease(adapter);
@@ -233,6 +296,13 @@ struct Context::Impl {
     void processEvents() {
         SDL_Event sdlEvent;
         while (SDL_PollEvent(&sdlEvent)) {
+#ifdef MGFX_HAS_IMGUI
+            // ImGui gets raw SDL event first
+            if (imguiEnabled) {
+                ImGui_ImplSDL3_ProcessEvent(&sdlEvent);
+            }
+#endif
+
             Event event = {};
             event.timestamp = sdlEvent.common.timestamp;
             bool shouldDispatch = true;
@@ -833,6 +903,19 @@ struct Context::Impl {
                     break;
             }
 
+#ifdef MGFX_HAS_IMGUI
+            // Filter events if ImGui wants capture
+            if (shouldDispatch && imguiEnabled) {
+                ImGuiIO& io = ImGui::GetIO();
+                if (io.WantCaptureMouse && isMouseEvent(event.type)) {
+                    shouldDispatch = false;
+                }
+                if (io.WantCaptureKeyboard && isKeyboardEvent(event.type)) {
+                    shouldDispatch = false;
+                }
+            }
+#endif
+
             if (shouldDispatch && eventCallback) {
                 eventCallback(event);
             }
@@ -847,6 +930,19 @@ struct Context::Impl {
             surfaceTexture.status != WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal) {
             return;
         }
+
+#ifdef MGFX_HAS_IMGUI
+        // Start ImGui frame BEFORE render pass
+        if (imguiEnabled) {
+            ImGui_ImplWGPU_NewFrame();
+            ImGui_ImplSDL3_NewFrame();
+            ImGui::NewFrame();
+            if (imguiCallback) {
+                imguiCallback();
+            }
+            ImGui::Render();
+        }
+#endif
 
         // Create texture view
         WGPUTextureViewDescriptor viewDesc = {};
@@ -877,6 +973,13 @@ struct Context::Impl {
         if (renderCallback) {
             renderCallback(renderPass);
         }
+
+#ifdef MGFX_HAS_IMGUI
+        // ImGui overlay on top
+        if (imguiEnabled) {
+            ImGui_ImplWGPU_RenderDrawData(ImGui::GetDrawData(), renderPass);
+        }
+#endif
 
         wgpuRenderPassEncoderEnd(renderPass);
         wgpuRenderPassEncoderRelease(renderPass);
@@ -980,5 +1083,29 @@ int Context::width() const {
 int Context::height() const {
     return impl_->height_;
 }
+
+#ifdef MGFX_HAS_IMGUI
+void Context::setImGuiCallback(ImGuiCallback callback) {
+    impl_->imguiCallback = std::move(callback);
+}
+
+bool Context::imguiEnabled() const {
+    return impl_->imguiEnabled;
+}
+
+ImGuiContext* Context::imguiContext() const {
+    return impl_->imguiContext;
+}
+
+bool Context::imguiWantCaptureMouse() const {
+    if (!impl_->imguiEnabled) return false;
+    return ImGui::GetIO().WantCaptureMouse;
+}
+
+bool Context::imguiWantCaptureKeyboard() const {
+    if (!impl_->imguiEnabled) return false;
+    return ImGui::GetIO().WantCaptureKeyboard;
+}
+#endif
 
 } // namespace mgfx

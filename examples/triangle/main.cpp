@@ -1,5 +1,9 @@
 #include "triangle_demo.h"
 
+#ifdef MGFX_HAS_IMGUI
+#include <imgui.h>
+#endif
+
 int main(int argc, char* argv[]) {
     (void)argc;
     (void)argv;
@@ -8,6 +12,9 @@ int main(int argc, char* argv[]) {
     config.title = "MGFX Triangle Demo";
     config.width = 640;
     config.height = 480;
+#ifdef MGFX_HAS_IMGUI
+    config.enableImGui = true;
+#endif
 
     mgfx::Context ctx(config);
     TriangleDemo demo(ctx);
@@ -19,6 +26,17 @@ int main(int argc, char* argv[]) {
     ctx.setEventCallback([&](const mgfx::Event& event) {
         demo.onEvent(event);
     });
+
+#ifdef MGFX_HAS_IMGUI
+    bool showDemo = false;
+    ctx.setImGuiCallback([&]() {
+        ImGui::Begin("Triangle Demo");
+        ImGui::Text("FPS: %.1f", ImGui::GetIO().Framerate);
+        ImGui::Checkbox("Show ImGui Demo", &showDemo);
+        ImGui::End();
+        if (showDemo) ImGui::ShowDemoWindow(&showDemo);
+    });
+#endif
 
     ctx.run();
 

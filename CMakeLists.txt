@@ -3,6 +3,7 @@ project(mygraphics-examples VERSION 1.0.0 LANGUAGES C CXX)
 
 include(FetchContent)
 include(utils.cmake)
+list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
 
 # Options
 option(MGFX_STATIC "Build with static linking (for VST distribution)" OFF)
@@ -64,13 +65,16 @@ endif()
 # directory, no need to do this in your case.
 add_subdirectory(modules/sdl3webgpu)
 
+# Skia 2D graphics library
+include(FetchSkia)
+
 # MGFX library
 add_library(mgfx STATIC src/mgfx.cpp src/mgfx.h)
 target_include_directories(mgfx PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 if (MGFX_STATIC)
-  target_link_libraries(mgfx PUBLIC SDL3::SDL3-static webgpu sdl3webgpu)
+  target_link_libraries(mgfx PUBLIC SDL3::SDL3-static webgpu sdl3webgpu skia::skia)
 else()
-  target_link_libraries(mgfx PUBLIC SDL3::SDL3 webgpu sdl3webgpu)
+  target_link_libraries(mgfx PUBLIC SDL3::SDL3 webgpu sdl3webgpu skia::skia)
 endif()
 set_target_properties(mgfx PROPERTIES CXX_STANDARD 17)
 

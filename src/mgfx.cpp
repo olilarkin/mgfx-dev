@@ -176,7 +176,20 @@ struct Context::Impl {
         // Configure surface
         WGPUSurfaceCapabilities caps = {};
         wgpuSurfaceGetCapabilities(surface, adapter, &caps);
-        surfaceFormat = caps.formats[0];
+        // Prefer sRGB format for correct gamma handling
+        surfaceFormat = WGPUTextureFormat_Undefined;
+        for (size_t i = 0; i < caps.formatCount; i++) {
+            // Look for sRGB formats first
+            if (caps.formats[i] == WGPUTextureFormat_BGRA8UnormSrgb ||
+                caps.formats[i] == WGPUTextureFormat_RGBA8UnormSrgb) {
+                surfaceFormat = caps.formats[i];
+                break;
+            }
+        }
+        // Fall back to first format if no sRGB found
+        if (surfaceFormat == WGPUTextureFormat_Undefined) {
+            surfaceFormat = caps.formats[0];
+        }
 
         int w, h;
         SDL_GetWindowSizeInPixels(window, &w, &h);

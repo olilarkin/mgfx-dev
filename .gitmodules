@@ -4,3 +4,6 @@
 [submodule "modules/sdl3webgpu"]
 	path = modules/sdl3webgpu
 	url = git@github.com:eliemichel/sdl3webgpu.git
+[submodule "modules/webgpu"]
+	path = modules/webgpu
+	url = https://github.com/eliemichel/WebGPU-distribution.git

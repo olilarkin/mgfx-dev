@@ -12,20 +12,45 @@ cmake -B build
 cmake --build build
 
 # Run the example
-./build/hello-sdl3webgpu
+./build/mygraphics
 ```
 
 ## Architecture
 
-This is a WebGPU graphics project using SDL3 for window management, based on the [Learn WebGPU for C++](https://eliemichel.github.io/LearnWebGPU) tutorial series.
+This is a WebGPU graphics library using SDL3 for window management and cross-platform input, designed for use in VST/AU plugins and standalone apps.
 
-**Key components:**
-- **main.cpp** - Entry point with SDL3 window creation and WebGPU surface initialization
-- **modules/sdl3webgpu** - Extension providing `SDL_GetWGPUSurface()` to bridge SDL3 windows with WebGPU surfaces
-- **utils.cmake** - CMake utility function `target_treat_all_warnings_as_errors()`
+**Library (`src/mgfx.h`, `src/mgfx.cpp`):**
+- `mgfx::Context` - Main class handling WebGPU and SDL setup
+- `mgfx::Config` - Configuration including optional native view attachment
+- `mgfx::Event` - Unified event type for mouse, scroll, resize, close
+- `run()` - Blocking event loop for standalone apps (main thread, required on macOS)
+- `start()`/`stop()` - Non-blocking threaded mode for plugins
+- `postUpdate()` - Thread-safe queue for cross-thread updates (e.g., audio→UI)
 
-**Dependencies (fetched via CMake FetchContent):**
-- SDL3 (release-3.2.8) - Window/event handling
-- WebGPU-distribution (wgpu-native or Dawn) - WebGPU implementation
+**Example (`main.cpp`):**
+- Triangle demo using the library with drag-to-move, scroll-to-zoom
 
-**Build treats all warnings as errors** with `-Wall -Wextra -pedantic` (GCC/Clang) or `/W4` (MSVC).
+**Dependencies (git submodules in `modules/`):**
+- SDL3 - Window/event handling
+- sdl3webgpu - Bridge between SDL3 windows and WebGPU surfaces
+- WebGPU-distribution - Fetches wgpu-native binaries
+
+## VST Plugin Integration
+
+```cpp
+// Attach to existing NSView (macOS) or HWND (Windows)
+mgfx::Config config;
+config.nativeView = parentView;
+config.width = 800;
+config.height = 600;
+
+auto ctx = std::make_unique<mgfx::Context>(config);
+ctx->setRenderCallback([](WGPURenderPassEncoder e) { /* render */ });
+ctx->start();  // Vsync-driven thread
+```
+
+## Build Notes
+
+- Treats all warnings as errors (`-Wall -Wextra -pedantic` or `/W4`)
+- C++17 required
+- WebGPU binaries are fetched by WebGPU-distribution on first build

@@ -4,6 +4,20 @@ project(mygraphics-examples VERSION 1.0.0 LANGUAGES C CXX)
 include(FetchContent)
 include(utils.cmake)
 
+# Options
+option(MGFX_STATIC "Build with static linking (for VST distribution)" OFF)
+
+# Configure SDL3 build type before adding subdirectory
+if (MGFX_STATIC)
+  set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+  set(SDL_STATIC ON CACHE BOOL "" FORCE)
+  set(WEBGPU_LINK_TYPE "STATIC" CACHE STRING "" FORCE)
+else()
+  set(SDL_SHARED ON CACHE BOOL "" FORCE)
+  set(SDL_STATIC OFF CACHE BOOL "" FORCE)
+  set(WEBGPU_LINK_TYPE "SHARED" CACHE STRING "" FORCE)
+endif()
+
 # Dependencies
 if (EMSCRIPTEN)
 
@@ -23,25 +37,26 @@ else()
 
   add_subdirectory(modules/SDL)
 
-  FetchContent_Declare(
-    webgpu
-    URL https://github.com/eliemichel/WebGPU-distribution/archive/refs/tags/main-v0.3.0-alpha.zip
-    URL_HASH MD5=ea1195dc6c7661c36aa13ea5b734b86e
-  )
-  FetchContent_MakeAvailable(webgpu)
+  add_subdirectory(modules/webgpu)
 
-  function(target_copy_sdl3_binaries Target)
-    add_custom_command(
-      TARGET ${Target}
-      POST_BUILD
-      COMMAND
-        ${CMAKE_COMMAND}
-        -E copy_if_different
-        $<TARGET_FILE:SDL3::SDL3>
-        $<TARGET_FILE_DIR:${Target}>
-    )
-  endfunction()
-  
+  if (MGFX_STATIC)
+    function(target_copy_sdl3_binaries Target)
+      # No need to copy - statically linked
+    endfunction()
+  else()
+    function(target_copy_sdl3_binaries Target)
+      add_custom_command(
+        TARGET ${Target}
+        POST_BUILD
+        COMMAND
+          ${CMAKE_COMMAND}
+          -E copy_if_different
+          $<TARGET_FILE:SDL3::SDL3>
+          $<TARGET_FILE_DIR:${Target}>
+      )
+    endfunction()
+  endif()
+
 endif()
 
 # The sdl3webgpu target
@@ -49,9 +64,19 @@ endif()
 # directory, no need to do this in your case.
 add_subdirectory(modules/sdl3webgpu)
 
+# MGFX library
+add_library(mgfx STATIC src/mgfx.cpp src/mgfx.h)
+target_include_directories(mgfx PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+if (MGFX_STATIC)
+  target_link_libraries(mgfx PUBLIC SDL3::SDL3-static webgpu sdl3webgpu)
+else()
+  target_link_libraries(mgfx PUBLIC SDL3::SDL3 webgpu sdl3webgpu)
+endif()
+set_target_properties(mgfx PROPERTIES CXX_STANDARD 17)
+
 # Example
 add_executable(mygraphics main.cpp)
-target_link_libraries(mygraphics PRIVATE SDL3::SDL3 webgpu sdl3webgpu)
+target_link_libraries(mygraphics PRIVATE mgfx)
 set_target_properties(mygraphics PROPERTIES CXX_STANDARD 17)
 target_treat_all_warnings_as_errors(mygraphics)
 

@@ -78,13 +78,26 @@ else()
 endif()
 set_target_properties(mgfx PROPERTIES CXX_STANDARD 17)
 
-# Example
-add_executable(mygraphics main.cpp)
-target_link_libraries(mygraphics PRIVATE mgfx)
-set_target_properties(mygraphics PROPERTIES CXX_STANDARD 17)
-target_treat_all_warnings_as_errors(mygraphics)
+# Triangle demo example
+add_executable(triangle_demo
+    examples/triangle/main.cpp
+    examples/triangle/triangle_demo.cpp
+    examples/triangle/triangle_demo.h
+)
+target_link_libraries(triangle_demo PRIVATE mgfx)
+set_target_properties(triangle_demo PROPERTIES CXX_STANDARD 17)
+target_treat_all_warnings_as_errors(triangle_demo)
+target_copy_webgpu_binaries(triangle_demo)
+target_copy_sdl3_binaries(triangle_demo)
 
-# Copy wgpu-native or Dawn dll/so/dylib next to the executable
-target_copy_webgpu_binaries(mygraphics)
-# Copy SDL3.dll/so/dylib next to the executable
-target_copy_sdl3_binaries(mygraphics)
+# Skia demo example
+add_executable(skia_demo
+    examples/skia/main.cpp
+    examples/skia/skia_demo.cpp
+    examples/skia/skia_demo.h
+)
+target_link_libraries(skia_demo PRIVATE mgfx)
+set_target_properties(skia_demo PROPERTIES CXX_STANDARD 17)
+target_treat_all_warnings_as_errors(skia_demo)
+target_copy_webgpu_binaries(skia_demo)
+target_copy_sdl3_binaries(skia_demo)

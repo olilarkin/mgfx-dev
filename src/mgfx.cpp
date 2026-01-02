@@ -176,17 +176,17 @@ struct Context::Impl {
         // Configure surface
         WGPUSurfaceCapabilities caps = {};
         wgpuSurfaceGetCapabilities(surface, adapter, &caps);
-        // Prefer sRGB format for correct gamma handling
+        // Use linear format - Skia outputs sRGB-encoded values that should pass through unchanged
         surfaceFormat = WGPUTextureFormat_Undefined;
         for (size_t i = 0; i < caps.formatCount; i++) {
-            // Look for sRGB formats first
-            if (caps.formats[i] == WGPUTextureFormat_BGRA8UnormSrgb ||
-                caps.formats[i] == WGPUTextureFormat_RGBA8UnormSrgb) {
+            // Prefer linear formats to avoid double gamma
+            if (caps.formats[i] == WGPUTextureFormat_BGRA8Unorm ||
+                caps.formats[i] == WGPUTextureFormat_RGBA8Unorm) {
                 surfaceFormat = caps.formats[i];
                 break;
             }
         }
-        // Fall back to first format if no sRGB found
+        // Fall back to first format if no linear found
         if (surfaceFormat == WGPUTextureFormat_Undefined) {
             surfaceFormat = caps.formats[0];
         }

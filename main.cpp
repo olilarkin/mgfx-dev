@@ -82,39 +82,40 @@ public:
 
     void onEvent(const mgfx::Event& event) {
         switch (event.type) {
-            case mgfx::Event::Type::MouseDown:
-                if (event.button == 1) {
+            case mgfx::Event::Type::MouseButtonDown:
+                if (event.button.button == 1) {
                     dragging_ = true;
-                    lastMouseX_ = event.x;
-                    lastMouseY_ = event.y;
+                    lastMouseX_ = event.button.x;
+                    lastMouseY_ = event.button.y;
                 }
                 break;
 
-            case mgfx::Event::Type::MouseUp:
-                if (event.button == 1) {
+            case mgfx::Event::Type::MouseButtonUp:
+                if (event.button.button == 1) {
                     dragging_ = false;
                 }
                 break;
 
-            case mgfx::Event::Type::MouseMove:
+            case mgfx::Event::Type::MouseMotion:
                 if (dragging_) {
-                    float dx = event.x - lastMouseX_;
-                    float dy = event.y - lastMouseY_;
+                    float dx = event.motion.x - lastMouseX_;
+                    float dy = event.motion.y - lastMouseY_;
                     // Convert to NDC - use window logical size
                     offsetX_ += dx / (ctx_.width() / 4.0f);  // Approximate for HiDPI
                     offsetY_ -= dy / (ctx_.height() / 4.0f);
-                    lastMouseX_ = event.x;
-                    lastMouseY_ = event.y;
+                    lastMouseX_ = event.motion.x;
+                    lastMouseY_ = event.motion.y;
                 }
                 break;
 
-            case mgfx::Event::Type::Scroll:
-                scale_ *= (1.0f + event.deltaY * 0.1f);
+            case mgfx::Event::Type::MouseWheel:
+                scale_ *= (1.0f + event.wheel.y * 0.1f);
                 if (scale_ < 0.1f) scale_ = 0.1f;
                 if (scale_ > 10.0f) scale_ = 10.0f;
                 break;
 
-            case mgfx::Event::Type::Close:
+            case mgfx::Event::Type::Quit:
+            case mgfx::Event::Type::WindowCloseRequested:
                 shouldClose_ = true;
                 break;
 

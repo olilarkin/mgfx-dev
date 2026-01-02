@@ -94,7 +94,7 @@ struct Context::Impl {
     }
 
     void initSDL() {
-        SDL_Init(SDL_INIT_VIDEO);
+        SDL_Init(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD);
 
         if (config.nativeView) {
             // Attach to existing native view
@@ -220,59 +220,599 @@ struct Context::Impl {
     void processEvents() {
         SDL_Event sdlEvent;
         while (SDL_PollEvent(&sdlEvent)) {
-            Event event;
+            Event event = {};
+            event.timestamp = sdlEvent.common.timestamp;
             bool shouldDispatch = true;
 
             switch (sdlEvent.type) {
+                // ============ Application Events ============
                 case SDL_EVENT_QUIT:
-                    event.type = Event::Type::Close;
+                    event.type = Event::Type::Quit;
                     shouldStop = true;
                     break;
 
-                case SDL_EVENT_MOUSE_BUTTON_DOWN:
-                    event.type = Event::Type::MouseDown;
-                    event.x = sdlEvent.button.x;
-                    event.y = sdlEvent.button.y;
-                    event.button = sdlEvent.button.button;
+                case SDL_EVENT_TERMINATING:
+                    event.type = Event::Type::Terminating;
                     break;
 
-                case SDL_EVENT_MOUSE_BUTTON_UP:
-                    event.type = Event::Type::MouseUp;
-                    event.x = sdlEvent.button.x;
-                    event.y = sdlEvent.button.y;
-                    event.button = sdlEvent.button.button;
+                case SDL_EVENT_LOW_MEMORY:
+                    event.type = Event::Type::LowMemory;
                     break;
 
-                case SDL_EVENT_MOUSE_MOTION:
-                    event.type = Event::Type::MouseMove;
-                    event.x = sdlEvent.motion.x;
-                    event.y = sdlEvent.motion.y;
-                    event.deltaX = sdlEvent.motion.xrel;
-                    event.deltaY = sdlEvent.motion.yrel;
+                case SDL_EVENT_WILL_ENTER_BACKGROUND:
+                    event.type = Event::Type::WillEnterBackground;
                     break;
 
-                case SDL_EVENT_MOUSE_WHEEL:
-                    event.type = Event::Type::Scroll;
-                    event.deltaX = sdlEvent.wheel.x;
-                    event.deltaY = sdlEvent.wheel.y;
+                case SDL_EVENT_DID_ENTER_BACKGROUND:
+                    event.type = Event::Type::DidEnterBackground;
+                    break;
+
+                case SDL_EVENT_WILL_ENTER_FOREGROUND:
+                    event.type = Event::Type::WillEnterForeground;
+                    break;
+
+                case SDL_EVENT_DID_ENTER_FOREGROUND:
+                    event.type = Event::Type::DidEnterForeground;
+                    break;
+
+                case SDL_EVENT_LOCALE_CHANGED:
+                    event.type = Event::Type::LocaleChanged;
+                    break;
+
+                case SDL_EVENT_SYSTEM_THEME_CHANGED:
+                    event.type = Event::Type::SystemThemeChanged;
+                    break;
+
+                // ============ Display Events ============
+                case SDL_EVENT_DISPLAY_ADDED:
+                    event.type = Event::Type::DisplayAdded;
+                    event.display.displayID = sdlEvent.display.displayID;
+                    break;
+
+                case SDL_EVENT_DISPLAY_REMOVED:
+                    event.type = Event::Type::DisplayRemoved;
+                    event.display.displayID = sdlEvent.display.displayID;
+                    break;
+
+                case SDL_EVENT_DISPLAY_MOVED:
+                    event.type = Event::Type::DisplayMoved;
+                    event.display.displayID = sdlEvent.display.displayID;
+                    break;
+
+                case SDL_EVENT_DISPLAY_ORIENTATION:
+                    event.type = Event::Type::DisplayOrientation;
+                    event.display.displayID = sdlEvent.display.displayID;
+                    event.display.orientation = static_cast<DisplayOrientation>(sdlEvent.display.data1);
+                    break;
+
+                case SDL_EVENT_DISPLAY_CONTENT_SCALE_CHANGED:
+                    event.type = Event::Type::DisplayContentScaleChanged;
+                    event.display.displayID = sdlEvent.display.displayID;
+                    break;
+
+                // ============ Window Events ============
+                case SDL_EVENT_WINDOW_SHOWN:
+                    event.type = Event::Type::WindowShown;
+                    event.windowID = sdlEvent.window.windowID;
+                    break;
+
+                case SDL_EVENT_WINDOW_HIDDEN:
+                    event.type = Event::Type::WindowHidden;
+                    event.windowID = sdlEvent.window.windowID;
+                    break;
+
+                case SDL_EVENT_WINDOW_EXPOSED:
+                    event.type = Event::Type::WindowExposed;
+                    event.windowID = sdlEvent.window.windowID;
+                    break;
+
+                case SDL_EVENT_WINDOW_MOVED:
+                    event.type = Event::Type::WindowMoved;
+                    event.windowID = sdlEvent.window.windowID;
+                    event.window.data1 = sdlEvent.window.data1;
+                    event.window.data2 = sdlEvent.window.data2;
                     break;
 
                 case SDL_EVENT_WINDOW_RESIZED:
-                    event.type = Event::Type::Resize;
+                    event.type = Event::Type::WindowResized;
+                    event.windowID = sdlEvent.window.windowID;
+                    event.window.data1 = sdlEvent.window.data1;
+                    event.window.data2 = sdlEvent.window.data2;
+                    // Reconfigure surface
                     {
                         int w, h;
                         SDL_GetWindowSizeInPixels(window, &w, &h);
                         width_ = w;
                         height_ = h;
                         SDL_GetWindowSize(window, &windowWidth_, &windowHeight_);
-
                         surfaceConfig.width = w;
                         surfaceConfig.height = h;
                         wgpuSurfaceConfigure(surface, &surfaceConfig);
-
-                        event.width = w;
-                        event.height = h;
                     }
+                    break;
+
+                case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+                    event.type = Event::Type::WindowPixelSizeChanged;
+                    event.windowID = sdlEvent.window.windowID;
+                    event.window.data1 = sdlEvent.window.data1;
+                    event.window.data2 = sdlEvent.window.data2;
+                    break;
+
+                case SDL_EVENT_WINDOW_MINIMIZED:
+                    event.type = Event::Type::WindowMinimized;
+                    event.windowID = sdlEvent.window.windowID;
+                    break;
+
+                case SDL_EVENT_WINDOW_MAXIMIZED:
+                    event.type = Event::Type::WindowMaximized;
+                    event.windowID = sdlEvent.window.windowID;
+                    break;
+
+                case SDL_EVENT_WINDOW_RESTORED:
+                    event.type = Event::Type::WindowRestored;
+                    event.windowID = sdlEvent.window.windowID;
+                    break;
+
+                case SDL_EVENT_WINDOW_MOUSE_ENTER:
+                    event.type = Event::Type::WindowMouseEnter;
+                    event.windowID = sdlEvent.window.windowID;
+                    break;
+
+                case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+                    event.type = Event::Type::WindowMouseLeave;
+                    event.windowID = sdlEvent.window.windowID;
+                    break;
+
+                case SDL_EVENT_WINDOW_FOCUS_GAINED:
+                    event.type = Event::Type::WindowFocusGained;
+                    event.windowID = sdlEvent.window.windowID;
+                    break;
+
+                case SDL_EVENT_WINDOW_FOCUS_LOST:
+                    event.type = Event::Type::WindowFocusLost;
+                    event.windowID = sdlEvent.window.windowID;
+                    break;
+
+                case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+                    event.type = Event::Type::WindowCloseRequested;
+                    event.windowID = sdlEvent.window.windowID;
+                    shouldStop = true;
+                    break;
+
+                case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
+                    event.type = Event::Type::WindowDisplayChanged;
+                    event.windowID = sdlEvent.window.windowID;
+                    event.window.data1 = sdlEvent.window.data1;
+                    break;
+
+                case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
+                    event.type = Event::Type::WindowDisplayScaleChanged;
+                    event.windowID = sdlEvent.window.windowID;
+                    break;
+
+                case SDL_EVENT_WINDOW_OCCLUDED:
+                    event.type = Event::Type::WindowOccluded;
+                    event.windowID = sdlEvent.window.windowID;
+                    break;
+
+                case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
+                    event.type = Event::Type::WindowEnterFullscreen;
+                    event.windowID = sdlEvent.window.windowID;
+                    break;
+
+                case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
+                    event.type = Event::Type::WindowLeaveFullscreen;
+                    event.windowID = sdlEvent.window.windowID;
+                    break;
+
+                case SDL_EVENT_WINDOW_DESTROYED:
+                    event.type = Event::Type::WindowDestroyed;
+                    event.windowID = sdlEvent.window.windowID;
+                    break;
+
+                // ============ Keyboard Events ============
+                case SDL_EVENT_KEY_DOWN:
+                case SDL_EVENT_KEY_UP:
+                    event.type = (sdlEvent.type == SDL_EVENT_KEY_DOWN) ? Event::Type::KeyDown : Event::Type::KeyUp;
+                    event.windowID = sdlEvent.key.windowID;
+                    event.key.keyboardID = sdlEvent.key.which;
+                    event.key.scancode = sdlEvent.key.scancode;
+                    event.key.keycode = sdlEvent.key.key;
+                    event.key.mod = static_cast<KeyMod>(sdlEvent.key.mod);
+                    event.key.raw = sdlEvent.key.raw;
+                    event.key.down = sdlEvent.key.down;
+                    event.key.repeat = sdlEvent.key.repeat;
+                    break;
+
+                case SDL_EVENT_TEXT_EDITING:
+                    event.type = Event::Type::TextEditing;
+                    event.windowID = sdlEvent.edit.windowID;
+                    event.edit.text = sdlEvent.edit.text;
+                    event.edit.start = sdlEvent.edit.start;
+                    event.edit.length = sdlEvent.edit.length;
+                    break;
+
+                case SDL_EVENT_TEXT_INPUT:
+                    event.type = Event::Type::TextInput;
+                    event.windowID = sdlEvent.text.windowID;
+                    event.text.text = sdlEvent.text.text;
+                    break;
+
+                case SDL_EVENT_KEYMAP_CHANGED:
+                    event.type = Event::Type::KeymapChanged;
+                    break;
+
+                case SDL_EVENT_KEYBOARD_ADDED:
+                    event.type = Event::Type::KeyboardAdded;
+                    event.kdevice.keyboardID = sdlEvent.kdevice.which;
+                    break;
+
+                case SDL_EVENT_KEYBOARD_REMOVED:
+                    event.type = Event::Type::KeyboardRemoved;
+                    event.kdevice.keyboardID = sdlEvent.kdevice.which;
+                    break;
+
+                // ============ Mouse Events ============
+                case SDL_EVENT_MOUSE_MOTION:
+                    event.type = Event::Type::MouseMotion;
+                    event.windowID = sdlEvent.motion.windowID;
+                    event.motion.mouseID = sdlEvent.motion.which;
+                    event.motion.state = static_cast<MouseButton>(sdlEvent.motion.state);
+                    event.motion.x = sdlEvent.motion.x;
+                    event.motion.y = sdlEvent.motion.y;
+                    event.motion.xrel = sdlEvent.motion.xrel;
+                    event.motion.yrel = sdlEvent.motion.yrel;
+                    break;
+
+                case SDL_EVENT_MOUSE_BUTTON_DOWN:
+                case SDL_EVENT_MOUSE_BUTTON_UP:
+                    event.type = (sdlEvent.type == SDL_EVENT_MOUSE_BUTTON_DOWN) ? Event::Type::MouseButtonDown : Event::Type::MouseButtonUp;
+                    event.windowID = sdlEvent.button.windowID;
+                    event.button.mouseID = sdlEvent.button.which;
+                    event.button.button = sdlEvent.button.button;
+                    event.button.down = sdlEvent.button.down;
+                    event.button.clicks = sdlEvent.button.clicks;
+                    event.button.x = sdlEvent.button.x;
+                    event.button.y = sdlEvent.button.y;
+                    break;
+
+                case SDL_EVENT_MOUSE_WHEEL:
+                    event.type = Event::Type::MouseWheel;
+                    event.windowID = sdlEvent.wheel.windowID;
+                    event.wheel.mouseID = sdlEvent.wheel.which;
+                    event.wheel.x = sdlEvent.wheel.x;
+                    event.wheel.y = sdlEvent.wheel.y;
+                    event.wheel.mouseX = sdlEvent.wheel.mouse_x;
+                    event.wheel.mouseY = sdlEvent.wheel.mouse_y;
+                    event.wheel.flipped = (sdlEvent.wheel.direction == SDL_MOUSEWHEEL_FLIPPED);
+                    break;
+
+                case SDL_EVENT_MOUSE_ADDED:
+                    event.type = Event::Type::MouseAdded;
+                    event.mdevice.mouseID = sdlEvent.mdevice.which;
+                    break;
+
+                case SDL_EVENT_MOUSE_REMOVED:
+                    event.type = Event::Type::MouseRemoved;
+                    event.mdevice.mouseID = sdlEvent.mdevice.which;
+                    break;
+
+                // ============ Touch Events ============
+                case SDL_EVENT_FINGER_DOWN:
+                    event.type = Event::Type::FingerDown;
+                    event.windowID = sdlEvent.tfinger.windowID;
+                    event.finger.touchID = sdlEvent.tfinger.touchID;
+                    event.finger.fingerID = sdlEvent.tfinger.fingerID;
+                    event.finger.x = sdlEvent.tfinger.x;
+                    event.finger.y = sdlEvent.tfinger.y;
+                    event.finger.dx = sdlEvent.tfinger.dx;
+                    event.finger.dy = sdlEvent.tfinger.dy;
+                    event.finger.pressure = sdlEvent.tfinger.pressure;
+                    break;
+
+                case SDL_EVENT_FINGER_UP:
+                    event.type = Event::Type::FingerUp;
+                    event.windowID = sdlEvent.tfinger.windowID;
+                    event.finger.touchID = sdlEvent.tfinger.touchID;
+                    event.finger.fingerID = sdlEvent.tfinger.fingerID;
+                    event.finger.x = sdlEvent.tfinger.x;
+                    event.finger.y = sdlEvent.tfinger.y;
+                    event.finger.dx = sdlEvent.tfinger.dx;
+                    event.finger.dy = sdlEvent.tfinger.dy;
+                    event.finger.pressure = sdlEvent.tfinger.pressure;
+                    break;
+
+                case SDL_EVENT_FINGER_MOTION:
+                    event.type = Event::Type::FingerMotion;
+                    event.windowID = sdlEvent.tfinger.windowID;
+                    event.finger.touchID = sdlEvent.tfinger.touchID;
+                    event.finger.fingerID = sdlEvent.tfinger.fingerID;
+                    event.finger.x = sdlEvent.tfinger.x;
+                    event.finger.y = sdlEvent.tfinger.y;
+                    event.finger.dx = sdlEvent.tfinger.dx;
+                    event.finger.dy = sdlEvent.tfinger.dy;
+                    event.finger.pressure = sdlEvent.tfinger.pressure;
+                    break;
+
+                case SDL_EVENT_FINGER_CANCELED:
+                    event.type = Event::Type::FingerCanceled;
+                    event.windowID = sdlEvent.tfinger.windowID;
+                    event.finger.touchID = sdlEvent.tfinger.touchID;
+                    event.finger.fingerID = sdlEvent.tfinger.fingerID;
+                    break;
+
+                // ============ Pinch Events ============
+                case SDL_EVENT_PINCH_BEGIN:
+                    event.type = Event::Type::PinchBegin;
+                    event.windowID = sdlEvent.pinch.windowID;
+                    event.pinch.scale = sdlEvent.pinch.scale;
+                    break;
+
+                case SDL_EVENT_PINCH_UPDATE:
+                    event.type = Event::Type::PinchUpdate;
+                    event.windowID = sdlEvent.pinch.windowID;
+                    event.pinch.scale = sdlEvent.pinch.scale;
+                    break;
+
+                case SDL_EVENT_PINCH_END:
+                    event.type = Event::Type::PinchEnd;
+                    event.windowID = sdlEvent.pinch.windowID;
+                    event.pinch.scale = sdlEvent.pinch.scale;
+                    break;
+
+                // ============ Pen Events ============
+                case SDL_EVENT_PEN_PROXIMITY_IN:
+                    event.type = Event::Type::PenProximityIn;
+                    event.windowID = sdlEvent.pproximity.windowID;
+                    event.penProximity.penID = sdlEvent.pproximity.which;
+                    break;
+
+                case SDL_EVENT_PEN_PROXIMITY_OUT:
+                    event.type = Event::Type::PenProximityOut;
+                    event.windowID = sdlEvent.pproximity.windowID;
+                    event.penProximity.penID = sdlEvent.pproximity.which;
+                    break;
+
+                case SDL_EVENT_PEN_DOWN:
+                case SDL_EVENT_PEN_UP:
+                    event.type = (sdlEvent.type == SDL_EVENT_PEN_DOWN) ? Event::Type::PenDown : Event::Type::PenUp;
+                    event.windowID = sdlEvent.ptouch.windowID;
+                    event.penTouch.penID = sdlEvent.ptouch.which;
+                    event.penTouch.state = static_cast<PenInput>(sdlEvent.ptouch.pen_state);
+                    event.penTouch.x = sdlEvent.ptouch.x;
+                    event.penTouch.y = sdlEvent.ptouch.y;
+                    event.penTouch.eraser = sdlEvent.ptouch.eraser;
+                    event.penTouch.down = sdlEvent.ptouch.down;
+                    break;
+
+                case SDL_EVENT_PEN_MOTION:
+                    event.type = Event::Type::PenMotion;
+                    event.windowID = sdlEvent.pmotion.windowID;
+                    event.penMotion.penID = sdlEvent.pmotion.which;
+                    event.penMotion.state = static_cast<PenInput>(sdlEvent.pmotion.pen_state);
+                    event.penMotion.x = sdlEvent.pmotion.x;
+                    event.penMotion.y = sdlEvent.pmotion.y;
+                    break;
+
+                case SDL_EVENT_PEN_BUTTON_DOWN:
+                case SDL_EVENT_PEN_BUTTON_UP:
+                    event.type = (sdlEvent.type == SDL_EVENT_PEN_BUTTON_DOWN) ? Event::Type::PenButtonDown : Event::Type::PenButtonUp;
+                    event.windowID = sdlEvent.pbutton.windowID;
+                    event.penButton.penID = sdlEvent.pbutton.which;
+                    event.penButton.state = static_cast<PenInput>(sdlEvent.pbutton.pen_state);
+                    event.penButton.x = sdlEvent.pbutton.x;
+                    event.penButton.y = sdlEvent.pbutton.y;
+                    event.penButton.button = sdlEvent.pbutton.button;
+                    event.penButton.down = sdlEvent.pbutton.down;
+                    break;
+
+                case SDL_EVENT_PEN_AXIS:
+                    event.type = Event::Type::PenAxis;
+                    event.windowID = sdlEvent.paxis.windowID;
+                    event.penAxis.penID = sdlEvent.paxis.which;
+                    event.penAxis.state = static_cast<PenInput>(sdlEvent.paxis.pen_state);
+                    event.penAxis.x = sdlEvent.paxis.x;
+                    event.penAxis.y = sdlEvent.paxis.y;
+                    event.penAxis.axis = static_cast<PenAxis>(sdlEvent.paxis.axis);
+                    event.penAxis.value = sdlEvent.paxis.value;
+                    break;
+
+                // ============ Joystick Events ============
+                case SDL_EVENT_JOYSTICK_AXIS_MOTION:
+                    event.type = Event::Type::JoystickAxisMotion;
+                    event.jaxis.joystickID = sdlEvent.jaxis.which;
+                    event.jaxis.axis = sdlEvent.jaxis.axis;
+                    event.jaxis.value = sdlEvent.jaxis.value;
+                    break;
+
+                case SDL_EVENT_JOYSTICK_BALL_MOTION:
+                    event.type = Event::Type::JoystickBallMotion;
+                    event.jball.joystickID = sdlEvent.jball.which;
+                    event.jball.ball = sdlEvent.jball.ball;
+                    event.jball.xrel = sdlEvent.jball.xrel;
+                    event.jball.yrel = sdlEvent.jball.yrel;
+                    break;
+
+                case SDL_EVENT_JOYSTICK_HAT_MOTION:
+                    event.type = Event::Type::JoystickHatMotion;
+                    event.jhat.joystickID = sdlEvent.jhat.which;
+                    event.jhat.hat = sdlEvent.jhat.hat;
+                    event.jhat.value = static_cast<HatPosition>(sdlEvent.jhat.value);
+                    break;
+
+                case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
+                case SDL_EVENT_JOYSTICK_BUTTON_UP:
+                    event.type = (sdlEvent.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN) ? Event::Type::JoystickButtonDown : Event::Type::JoystickButtonUp;
+                    event.jbutton.joystickID = sdlEvent.jbutton.which;
+                    event.jbutton.button = sdlEvent.jbutton.button;
+                    event.jbutton.down = sdlEvent.jbutton.down;
+                    break;
+
+                case SDL_EVENT_JOYSTICK_ADDED:
+                    event.type = Event::Type::JoystickAdded;
+                    event.jdevice.joystickID = sdlEvent.jdevice.which;
+                    break;
+
+                case SDL_EVENT_JOYSTICK_REMOVED:
+                    event.type = Event::Type::JoystickRemoved;
+                    event.jdevice.joystickID = sdlEvent.jdevice.which;
+                    break;
+
+                case SDL_EVENT_JOYSTICK_BATTERY_UPDATED:
+                    event.type = Event::Type::JoystickBatteryUpdated;
+                    event.jbattery.joystickID = sdlEvent.jbattery.which;
+                    event.jbattery.state = sdlEvent.jbattery.state;
+                    event.jbattery.percent = sdlEvent.jbattery.percent;
+                    break;
+
+                // ============ Gamepad Events ============
+                case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+                    event.type = Event::Type::GamepadAxisMotion;
+                    event.gaxis.gamepadID = sdlEvent.gaxis.which;
+                    event.gaxis.axis = static_cast<GamepadAxis>(sdlEvent.gaxis.axis);
+                    event.gaxis.value = sdlEvent.gaxis.value;
+                    break;
+
+                case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+                case SDL_EVENT_GAMEPAD_BUTTON_UP:
+                    event.type = (sdlEvent.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) ? Event::Type::GamepadButtonDown : Event::Type::GamepadButtonUp;
+                    event.gbutton.gamepadID = sdlEvent.gbutton.which;
+                    event.gbutton.button = static_cast<GamepadButton>(sdlEvent.gbutton.button);
+                    event.gbutton.down = sdlEvent.gbutton.down;
+                    break;
+
+                case SDL_EVENT_GAMEPAD_ADDED:
+                    event.type = Event::Type::GamepadAdded;
+                    event.gdevice.gamepadID = sdlEvent.gdevice.which;
+                    break;
+
+                case SDL_EVENT_GAMEPAD_REMOVED:
+                    event.type = Event::Type::GamepadRemoved;
+                    event.gdevice.gamepadID = sdlEvent.gdevice.which;
+                    break;
+
+                case SDL_EVENT_GAMEPAD_REMAPPED:
+                    event.type = Event::Type::GamepadRemapped;
+                    event.gdevice.gamepadID = sdlEvent.gdevice.which;
+                    break;
+
+                case SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN:
+                    event.type = Event::Type::GamepadTouchpadDown;
+                    event.gtouchpad.gamepadID = sdlEvent.gtouchpad.which;
+                    event.gtouchpad.touchpad = sdlEvent.gtouchpad.touchpad;
+                    event.gtouchpad.finger = sdlEvent.gtouchpad.finger;
+                    event.gtouchpad.x = sdlEvent.gtouchpad.x;
+                    event.gtouchpad.y = sdlEvent.gtouchpad.y;
+                    event.gtouchpad.pressure = sdlEvent.gtouchpad.pressure;
+                    break;
+
+                case SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION:
+                    event.type = Event::Type::GamepadTouchpadMotion;
+                    event.gtouchpad.gamepadID = sdlEvent.gtouchpad.which;
+                    event.gtouchpad.touchpad = sdlEvent.gtouchpad.touchpad;
+                    event.gtouchpad.finger = sdlEvent.gtouchpad.finger;
+                    event.gtouchpad.x = sdlEvent.gtouchpad.x;
+                    event.gtouchpad.y = sdlEvent.gtouchpad.y;
+                    event.gtouchpad.pressure = sdlEvent.gtouchpad.pressure;
+                    break;
+
+                case SDL_EVENT_GAMEPAD_TOUCHPAD_UP:
+                    event.type = Event::Type::GamepadTouchpadUp;
+                    event.gtouchpad.gamepadID = sdlEvent.gtouchpad.which;
+                    event.gtouchpad.touchpad = sdlEvent.gtouchpad.touchpad;
+                    event.gtouchpad.finger = sdlEvent.gtouchpad.finger;
+                    event.gtouchpad.x = sdlEvent.gtouchpad.x;
+                    event.gtouchpad.y = sdlEvent.gtouchpad.y;
+                    event.gtouchpad.pressure = sdlEvent.gtouchpad.pressure;
+                    break;
+
+                case SDL_EVENT_GAMEPAD_SENSOR_UPDATE:
+                    event.type = Event::Type::GamepadSensorUpdate;
+                    event.gsensor.gamepadID = sdlEvent.gsensor.which;
+                    event.gsensor.sensor = sdlEvent.gsensor.sensor;
+                    event.gsensor.data[0] = sdlEvent.gsensor.data[0];
+                    event.gsensor.data[1] = sdlEvent.gsensor.data[1];
+                    event.gsensor.data[2] = sdlEvent.gsensor.data[2];
+                    event.gsensor.sensorTimestamp = sdlEvent.gsensor.sensor_timestamp;
+                    break;
+
+                // ============ Audio Device Events ============
+                case SDL_EVENT_AUDIO_DEVICE_ADDED:
+                    event.type = Event::Type::AudioDeviceAdded;
+                    event.adevice.audioDeviceID = sdlEvent.adevice.which;
+                    event.adevice.recording = sdlEvent.adevice.recording;
+                    break;
+
+                case SDL_EVENT_AUDIO_DEVICE_REMOVED:
+                    event.type = Event::Type::AudioDeviceRemoved;
+                    event.adevice.audioDeviceID = sdlEvent.adevice.which;
+                    event.adevice.recording = sdlEvent.adevice.recording;
+                    break;
+
+                case SDL_EVENT_AUDIO_DEVICE_FORMAT_CHANGED:
+                    event.type = Event::Type::AudioDeviceFormatChanged;
+                    event.adevice.audioDeviceID = sdlEvent.adevice.which;
+                    event.adevice.recording = sdlEvent.adevice.recording;
+                    break;
+
+                // ============ Drop Events ============
+                case SDL_EVENT_DROP_FILE:
+                    event.type = Event::Type::DropFile;
+                    event.windowID = sdlEvent.drop.windowID;
+                    event.drop.x = sdlEvent.drop.x;
+                    event.drop.y = sdlEvent.drop.y;
+                    event.drop.source = sdlEvent.drop.source;
+                    event.drop.data = sdlEvent.drop.data;
+                    break;
+
+                case SDL_EVENT_DROP_TEXT:
+                    event.type = Event::Type::DropText;
+                    event.windowID = sdlEvent.drop.windowID;
+                    event.drop.x = sdlEvent.drop.x;
+                    event.drop.y = sdlEvent.drop.y;
+                    event.drop.source = sdlEvent.drop.source;
+                    event.drop.data = sdlEvent.drop.data;
+                    break;
+
+                case SDL_EVENT_DROP_BEGIN:
+                    event.type = Event::Type::DropBegin;
+                    event.windowID = sdlEvent.drop.windowID;
+                    break;
+
+                case SDL_EVENT_DROP_COMPLETE:
+                    event.type = Event::Type::DropComplete;
+                    event.windowID = sdlEvent.drop.windowID;
+                    break;
+
+                case SDL_EVENT_DROP_POSITION:
+                    event.type = Event::Type::DropPosition;
+                    event.windowID = sdlEvent.drop.windowID;
+                    event.drop.x = sdlEvent.drop.x;
+                    event.drop.y = sdlEvent.drop.y;
+                    break;
+
+                // ============ Clipboard Events ============
+                case SDL_EVENT_CLIPBOARD_UPDATE:
+                    event.type = Event::Type::ClipboardUpdate;
+                    event.clipboard.owner = sdlEvent.clipboard.owner;
+                    event.clipboard.numMimeTypes = sdlEvent.clipboard.num_mime_types;
+                    event.clipboard.mimeTypes = sdlEvent.clipboard.mime_types;
+                    break;
+
+                // ============ Render Events ============
+                case SDL_EVENT_RENDER_TARGETS_RESET:
+                    event.type = Event::Type::RenderTargetsReset;
+                    event.windowID = sdlEvent.render.windowID;
+                    break;
+
+                case SDL_EVENT_RENDER_DEVICE_RESET:
+                    event.type = Event::Type::RenderDeviceReset;
+                    event.windowID = sdlEvent.render.windowID;
+                    break;
+
+                case SDL_EVENT_RENDER_DEVICE_LOST:
+                    event.type = Event::Type::RenderDeviceLost;
+                    event.windowID = sdlEvent.render.windowID;
                     break;
 
                 default:

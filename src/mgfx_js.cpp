@@ -8,6 +8,7 @@
 #ifdef MGFX_HAS_JS
 
 #include "mgfx_canvas.h"
+#include "mgfx_dialogs.h"
 #include "mgfx_events.h"
 #include "mgfx_shader.h"
 #include "mgfx_window.h"
@@ -18,6 +19,7 @@
 #include "include/core/SkRect.h"
 #include "include/core/SkShader.h"
 
+#include <SDL3/SDL.h>
 // Include CHOC QuickJS (this includes the entire QuickJS implementation)
 #include <choc/javascript/choc_javascript_QuickJS.h>
 
@@ -32,6 +34,28 @@
 namespace mgfx {
 
 namespace {
+
+// Get native window handle from SDL window
+void* getNativeWindowHandle(SDL_Window* sdlWindow)
+{
+    if (!sdlWindow) return nullptr;
+
+#ifdef __APPLE__
+    return SDL_GetPointerProperty(
+        SDL_GetWindowProperties(sdlWindow),
+        SDL_PROP_WINDOW_COCOA_WINDOW_POINTER,
+        nullptr
+    );
+#elif defined(_WIN32)
+    return SDL_GetPointerProperty(
+        SDL_GetWindowProperties(sdlWindow),
+        SDL_PROP_WINDOW_WIN32_HWND_POINTER,
+        nullptr
+    );
+#else
+    return nullptr;
+#endif
+}
 
 // Get current time in milliseconds
 double getCurrentTimeMs()
@@ -113,6 +137,10 @@ struct JsContext::Impl {
     std::map<int, ShaderInfo> shaders;
     int nextShaderId = 1;
     std::string lastShaderError;
+
+    // Popup menu storage (id -> menu)
+    std::map<int, std::unique_ptr<dialogs::PopupMenu>> popupMenus;
+    int nextPopupMenuId = 1;
 
     Impl(Window* win) : window(win)
     {
@@ -262,6 +290,9 @@ struct JsContext::Impl {
 
         // RuntimeShader bindings
         registerShaderBindings();
+
+        // Popup menu bindings
+        registerPopupMenuBindings();
     }
 
     void registerCanvasBindings()
@@ -1213,6 +1244,172 @@ struct JsContext::Impl {
         });
     }
 
+    void registerPopupMenuBindings()
+    {
+        // Create a new popup menu
+        jsContext.registerFunction("_popupmenu_create", [this](choc::javascript::ArgumentList args) {
+            int id = nextPopupMenuId++;
+            auto title = args.get<std::string>(0, "");
+            popupMenus[id] = std::make_unique<dialogs::PopupMenu>(title);
+            return choc::value::createInt32(id);
+        });
+
+        // Destroy a popup menu
+        jsContext.registerFunction("_popupmenu_destroy", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            popupMenus.erase(id);
+            return choc::value::Value();
+        });
+
+        // Add a regular item
+        jsContext.registerFunction("_popupmenu_addItem", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (popupMenus.count(id)) {
+                auto text = args.get<std::string>(1, "");
+                auto tag = args.get<int>(2, -1);
+                auto flagsInt = args.get<int>(3, 0);
+                auto flags = static_cast<dialogs::MenuItemFlags>(flagsInt);
+                popupMenus[id]->addItem(text, flags, tag);
+            }
+            return choc::value::Value();
+        });
+
+        // Add a separator
+        jsContext.registerFunction("_popupmenu_addSeparator", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (popupMenus.count(id)) {
+                popupMenus[id]->addSeparator();
+            }
+            return choc::value::Value();
+        });
+
+        // Add a title (section header)
+        jsContext.registerFunction("_popupmenu_addTitle", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (popupMenus.count(id)) {
+                auto text = args.get<std::string>(1, "");
+                popupMenus[id]->addTitle(text);
+            }
+            return choc::value::Value();
+        });
+
+        // Add a submenu
+        jsContext.registerFunction("_popupmenu_addSubmenu", [this](choc::javascript::ArgumentList args) {
+            auto menuId = args.get<int>(0, -1);
+            auto submenuId = args.get<int>(1, -1);
+            auto text = args.get<std::string>(2, "");
+            auto tag = args.get<int>(3, -1);
+            if (popupMenus.count(menuId) && popupMenus.count(submenuId)) {
+                // Move the submenu into the parent menu
+                popupMenus[menuId]->addSubmenu(text, std::move(popupMenus[submenuId]), tag);
+                popupMenus.erase(submenuId);
+            }
+            return choc::value::Value();
+        });
+
+        // Show popup menu at position
+        jsContext.registerFunction("_popupmenu_show", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            auto x = args.get<float>(1, 0.0f);
+            auto y = args.get<float>(2, 0.0f);
+
+            if (!popupMenus.count(id) || !window) {
+                auto result = choc::value::createObject("MenuSelection");
+                result.setMember("index", -1);
+                result.setMember("tag", -1);
+                return result;
+            }
+
+            // Get native window handle from SDL window
+            void* nativeHandle = getNativeWindowHandle(window->sdlWindow());
+            dialogs::DialogContext dlg(nativeHandle);
+            auto selection = dlg.showPopupMenu(*popupMenus[id], x, y);
+
+            auto result = choc::value::createObject("MenuSelection");
+            result.setMember("index", selection.index);
+            result.setMember("tag", selection.tag);
+            return result;
+        });
+
+        // Show popup menu anchored to a rectangle
+        jsContext.registerFunction("_popupmenu_showAnchored", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            auto anchorX = args.get<float>(1, 0.0f);
+            auto anchorY = args.get<float>(2, 0.0f);
+            auto anchorW = args.get<float>(3, 0.0f);
+            auto anchorH = args.get<float>(4, 0.0f);
+            auto preferBelow = args.get<bool>(5, true);
+
+            if (!popupMenus.count(id) || !window) {
+                auto result = choc::value::createObject("MenuSelection");
+                result.setMember("index", -1);
+                result.setMember("tag", -1);
+                return result;
+            }
+
+            // Get native window handle from SDL window
+            void* nativeHandle = getNativeWindowHandle(window->sdlWindow());
+            dialogs::DialogContext dlg(nativeHandle);
+            dialogs::Rect anchor(anchorX, anchorY, anchorW, anchorH);
+            auto selection = dlg.showPopupMenuAnchored(*popupMenus[id], anchor, preferBelow);
+
+            auto result = choc::value::createObject("MenuSelection");
+            result.setMember("index", selection.index);
+            result.setMember("tag", selection.tag);
+            return result;
+        });
+
+        // Set checked state for an item by index
+        jsContext.registerFunction("_popupmenu_setChecked", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            auto index = args.get<int>(1, -1);
+            auto checked = args.get<bool>(2, false);
+            if (popupMenus.count(id)) {
+                popupMenus[id]->setChecked(index, checked);
+            }
+            return choc::value::Value();
+        });
+
+        // Set disabled state for an item by index
+        jsContext.registerFunction("_popupmenu_setDisabled", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            auto index = args.get<int>(1, -1);
+            auto disabled = args.get<bool>(2, false);
+            if (popupMenus.count(id)) {
+                popupMenus[id]->setDisabled(index, disabled);
+            }
+            return choc::value::Value();
+        });
+
+        // Set radio checked (check one, uncheck others)
+        jsContext.registerFunction("_popupmenu_setRadioChecked", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            auto index = args.get<int>(1, -1);
+            if (popupMenus.count(id)) {
+                popupMenus[id]->setRadioChecked(index);
+            }
+            return choc::value::Value();
+        });
+
+        // Get item count
+        jsContext.registerFunction("_popupmenu_itemCount", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (popupMenus.count(id)) {
+                return choc::value::createInt32(static_cast<int>(popupMenus[id]->itemCount()));
+            }
+            return choc::value::createInt32(0);
+        });
+
+        // Clear all items
+        jsContext.registerFunction("_popupmenu_clear", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (popupMenus.count(id)) {
+                popupMenus[id]->clear();
+            }
+            return choc::value::Value();
+        });
+    }
+
     void injectPreamble()
     {
         // JavaScript preamble that creates user-facing API wrapping native functions
@@ -1665,6 +1862,125 @@ class CanvasRenderingContext2D {
 
 // Global canvas context instance (set during requestAnimationFrame callbacks)
 let ctx = new CanvasRenderingContext2D();
+
+// MenuItemFlags enum (matches C++ MenuItemFlags)
+const MenuItemFlags = {
+    None: 0,
+    Disabled: 1,
+    Checked: 2,
+    Separator: 4,
+    Title: 8
+};
+
+// PopupMenu class - creates and manages native popup/context menus
+class PopupMenu {
+    constructor(title = '') {
+        this._id = _popupmenu_create(title);
+        this._items = [];
+    }
+
+    // Add a regular menu item
+    // Returns this for chaining
+    addItem(text, tag = -1, options = {}) {
+        let flags = 0;
+        if (options.disabled) flags |= MenuItemFlags.Disabled;
+        if (options.checked) flags |= MenuItemFlags.Checked;
+        _popupmenu_addItem(this._id, text, tag, flags);
+        this._items.push({ text, tag, type: 'item' });
+        return this;
+    }
+
+    // Add a disabled item
+    addDisabledItem(text, tag = -1) {
+        return this.addItem(text, tag, { disabled: true });
+    }
+
+    // Add a checked item
+    addCheckedItem(text, tag = -1) {
+        return this.addItem(text, tag, { checked: true });
+    }
+
+    // Add a separator line
+    addSeparator() {
+        _popupmenu_addSeparator(this._id);
+        this._items.push({ type: 'separator' });
+        return this;
+    }
+
+    // Add a section title (non-selectable header)
+    addTitle(text) {
+        _popupmenu_addTitle(this._id, text);
+        this._items.push({ text, type: 'title' });
+        return this;
+    }
+
+    // Add a submenu
+    addSubmenu(text, submenu, tag = -1) {
+        if (!(submenu instanceof PopupMenu)) {
+            throw new Error('submenu must be a PopupMenu instance');
+        }
+        _popupmenu_addSubmenu(this._id, submenu._id, text, tag);
+        submenu._id = -1; // Invalidate the submenu as it's now owned by the parent
+        this._items.push({ text, tag, type: 'submenu', submenu });
+        return this;
+    }
+
+    // Set checked state for an item by index
+    setChecked(index, checked) {
+        _popupmenu_setChecked(this._id, index, checked);
+        return this;
+    }
+
+    // Set disabled state for an item by index
+    setDisabled(index, disabled) {
+        _popupmenu_setDisabled(this._id, index, disabled);
+        return this;
+    }
+
+    // Set radio checked (check one item, uncheck all others)
+    setRadioChecked(index) {
+        _popupmenu_setRadioChecked(this._id, index);
+        return this;
+    }
+
+    // Get the number of items
+    get itemCount() {
+        return _popupmenu_itemCount(this._id);
+    }
+
+    // Clear all items
+    clear() {
+        _popupmenu_clear(this._id);
+        this._items = [];
+        return this;
+    }
+
+    // Show the menu at a position (x, y)
+    // Returns { index, tag } of selected item, or { index: -1, tag: -1 } if cancelled
+    show(x, y) {
+        return _popupmenu_show(this._id, x, y);
+    }
+
+    // Show the menu anchored to a rectangle (e.g., below a button)
+    // anchor: { x, y, width, height }
+    // preferBelow: if true, show below the anchor; if false, above
+    // Returns { index, tag } of selected item, or { index: -1, tag: -1 } if cancelled
+    showAnchored(anchor, preferBelow = true) {
+        return _popupmenu_showAnchored(
+            this._id,
+            anchor.x, anchor.y, anchor.width, anchor.height,
+            preferBelow
+        );
+    }
+
+    // Destroy the native menu (called automatically if not already destroyed)
+    destroy() {
+        if (this._id >= 0) {
+            _popupmenu_destroy(this._id);
+            this._id = -1;
+        }
+    }
+}
 )JS";
 
         try {

@@ -8,7 +8,7 @@
 
 include(FetchContent)
 
-set(SKIA_VERSION "chrome/m133" CACHE STRING "Skia version tag to download")
+set(SKIA_VERSION "chrome/m144" CACHE STRING "Skia version tag to download")
 set(SKIA_REPO "olilarkin/skia-builder" CACHE STRING "GitHub repo for Skia builds")
 
 # Determine platform-specific archive

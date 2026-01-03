@@ -1,5 +1,6 @@
 #pragma once
 
+#include "mgfx_types.h"  // for MGFX_API
 #include <functional>
 #include <memory>
 #include <webgpu/webgpu.h>
@@ -22,7 +23,7 @@ class Window;
 using SkiaRenderCallback = std::function<void(SkCanvas*)>;
 
 // Wraps a Skia Graphite Recorder for per-window rendering
-class GraphiteRecorder {
+class MGFX_API GraphiteRecorder {
 public:
     ~GraphiteRecorder();
 
@@ -55,7 +56,7 @@ private:
 };
 
 // Wraps a Skia Graphite Context, shared across all windows
-class GraphiteContext {
+class MGFX_API GraphiteContext {
 public:
     // Create from WebGPU device/queue (typically from mgfx::Context)
     static std::unique_ptr<GraphiteContext> Create(WGPUInstance instance,

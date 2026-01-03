@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mgfx_dialogs_types.h"
+#include "mgfx_types.h"  // for MGFX_API
 #include <memory>
 #include <string>
 #include <vector>
@@ -54,7 +55,7 @@ struct MenuItem {
 // PopupMenu - A hierarchical popup/context menu
 //------------------------------------------------------------------------------
 
-class PopupMenu {
+class MGFX_API PopupMenu {
 public:
     /// Create an empty popup menu
     PopupMenu() = default;
@@ -189,7 +190,7 @@ private:
 // PopupMenuBuilder - Fluent builder for popup menus
 //------------------------------------------------------------------------------
 
-class PopupMenuBuilder {
+class MGFX_API PopupMenuBuilder {
 public:
     /// Create a builder for an untitled menu
     PopupMenuBuilder();

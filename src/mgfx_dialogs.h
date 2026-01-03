@@ -2,6 +2,7 @@
 
 #include "mgfx_dialogs_types.h"
 #include "mgfx_popup_menu.h"
+#include "mgfx_types.h"  // for MGFX_API
 #include <memory>
 #include <string_view>
 
@@ -13,17 +14,17 @@ namespace mgfx::dialogs {
 
 /// Get text from system clipboard
 /// @return Text content or std::nullopt if clipboard empty or not text
-[[nodiscard]] std::optional<std::string> getClipboardText();
+[[nodiscard]] MGFX_API std::optional<std::string> getClipboardText();
 
 /// Set text in system clipboard
 /// @param text Text to copy to clipboard
 /// @return true on success
-bool setClipboardText(std::string_view text);
+MGFX_API bool setClipboardText(std::string_view text);
 
 /// Set a file path in clipboard (for paste-as-file operations)
 /// @param path Path to the file
 /// @return true on success, false on unsupported platforms
-bool setClipboardFilePath(const std::filesystem::path& path);
+MGFX_API bool setClipboardFilePath(const std::filesystem::path& path);
 
 //------------------------------------------------------------------------------
 // URL Operations (stateless)
@@ -32,13 +33,13 @@ bool setClipboardFilePath(const std::filesystem::path& path);
 /// Open URL in system default browser
 /// @param url URL to open (http://, https://, or file://)
 /// @return true on success
-bool openURL(std::string_view url);
+MGFX_API bool openURL(std::string_view url);
 
 //------------------------------------------------------------------------------
 // Dialog Context (for dialogs needing window parent / callback storage)
 //------------------------------------------------------------------------------
 
-class DialogContext {
+class MGFX_API DialogContext {
 public:
     /// Create dialog context
     /// @param nativeWindow Platform window handle (NSView*/NSWindow* on macOS, HWND on Windows)

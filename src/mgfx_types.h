@@ -4,6 +4,23 @@
 #include <functional>
 #include <webgpu/webgpu.h>
 
+// Export macro for shared library builds
+#if defined(_WIN32)
+  #if defined(MGFX_EXPORTS)
+    #define MGFX_API __declspec(dllexport)
+  #elif defined(MGFX_SHARED)
+    #define MGFX_API __declspec(dllimport)
+  #else
+    #define MGFX_API
+  #endif
+#else
+  #if defined(MGFX_EXPORTS)
+    #define MGFX_API __attribute__((visibility("default")))
+  #else
+    #define MGFX_API
+  #endif
+#endif
+
 #ifdef MGFX_HAS_IMGUI
 struct ImGuiContext;
 #endif

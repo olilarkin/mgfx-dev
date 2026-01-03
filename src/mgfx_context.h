@@ -7,7 +7,7 @@
 
 namespace mgfx {
 
-class Context {
+class MGFX_API Context {
 public:
     // Create context without initial window
     Context();

@@ -64,6 +64,25 @@ else()
 
 endif()
 
+# Helper to copy mgfx shared library
+if(MGFX_STATIC OR EMSCRIPTEN)
+  function(target_copy_mgfx_binaries Target)
+    # No need to copy - statically linked
+  endfunction()
+else()
+  function(target_copy_mgfx_binaries Target)
+    add_custom_command(
+      TARGET ${Target}
+      POST_BUILD
+      COMMAND
+        ${CMAKE_COMMAND}
+        -E copy_if_different
+        $<TARGET_FILE:mgfx>
+        $<TARGET_FILE_DIR:${Target}>
+    )
+  endfunction()
+endif()
+
 # Skia 2D graphics library (must be before sdl3webgpu so webgpu target exists)
 # When using Graphite, this creates the 'webgpu' interface target from Skia's bundled Dawn
 include(FetchSkia)
@@ -162,7 +181,20 @@ elseif(UNIX)
   list(APPEND MGFX_SOURCES src/mgfx_dialogs_linux.cpp)
 endif()
 
-add_library(mgfx STATIC ${MGFX_SOURCES})
+# Build type: shared by default for faster iteration, static for distribution
+if(MGFX_STATIC)
+  add_library(mgfx STATIC ${MGFX_SOURCES})
+else()
+  add_library(mgfx SHARED ${MGFX_SOURCES})
+  # Enable symbol visibility for shared library
+  set_target_properties(mgfx PROPERTIES
+    CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON
+  )
+  if(WIN32)
+    target_compile_definitions(mgfx PRIVATE MGFX_EXPORTS)
+  endif()
+endif()
 target_include_directories(mgfx PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 if (MGFX_STATIC)
   target_link_libraries(mgfx PUBLIC SDL3::SDL3-static sdl3webgpu skia::skia webgpu)
@@ -200,6 +232,7 @@ set_target_properties(triangle_demo PROPERTIES CXX_STANDARD 17)
 target_treat_all_warnings_as_errors(triangle_demo)
 target_copy_webgpu_binaries(triangle_demo)
 target_copy_sdl3_binaries(triangle_demo)
+target_copy_mgfx_binaries(triangle_demo)
 configure_emscripten_target(triangle_demo)
 
 # Skia demo example
@@ -213,6 +246,7 @@ set_target_properties(skia_demo PROPERTIES CXX_STANDARD 17)
 target_treat_all_warnings_as_errors(skia_demo)
 target_copy_webgpu_binaries(skia_demo)
 target_copy_sdl3_binaries(skia_demo)
+target_copy_mgfx_binaries(skia_demo)
 # configure_emscripten_target(skia_demo)  # TODO: Fix Skia WASM ABI issues
 
 # Event viewer example
@@ -226,6 +260,7 @@ set_target_properties(event_viewer PROPERTIES CXX_STANDARD 17)
 target_treat_all_warnings_as_errors(event_viewer)
 target_copy_webgpu_binaries(event_viewer)
 target_copy_sdl3_binaries(event_viewer)
+target_copy_mgfx_binaries(event_viewer)
 configure_emscripten_target(event_viewer)
 
 # Dialogs test example
@@ -239,6 +274,7 @@ set_target_properties(dialogs_test PROPERTIES CXX_STANDARD 17)
 target_treat_all_warnings_as_errors(dialogs_test)
 target_copy_webgpu_binaries(dialogs_test)
 target_copy_sdl3_binaries(dialogs_test)
+target_copy_mgfx_binaries(dialogs_test)
 configure_emscripten_target(dialogs_test)
 
 # Multi-window demo example
@@ -252,4 +288,5 @@ set_target_properties(multiwindow_demo PROPERTIES CXX_STANDARD 17)
 target_treat_all_warnings_as_errors(multiwindow_demo)
 target_copy_webgpu_binaries(multiwindow_demo)
 target_copy_sdl3_binaries(multiwindow_demo)
+target_copy_mgfx_binaries(multiwindow_demo)
 configure_emscripten_target(multiwindow_demo)

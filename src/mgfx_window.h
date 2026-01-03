@@ -9,7 +9,7 @@ union SDL_Event;
 
 namespace mgfx {
 
-class Window {
+class MGFX_API Window {
 public:
     ~Window();
 

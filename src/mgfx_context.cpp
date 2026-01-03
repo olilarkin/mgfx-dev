@@ -455,10 +455,8 @@ struct Context::Impl {
                     eventWindowId = sdlEvent.window.windowID;
                     event.window.data1 = sdlEvent.window.data1;
                     event.window.data2 = sdlEvent.window.data2;
-                    // Handle resize for the target window
-                    if (auto it = windowMap.find(eventWindowId); it != windowMap.end()) {
-                        it->second->handleResize();
-                    }
+                    // Note: handleResize() is called by the event watcher callback
+                    // during live resize, so we don't call it here to avoid double-handling
                     break;
 
                 case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
@@ -466,10 +464,8 @@ struct Context::Impl {
                     eventWindowId = sdlEvent.window.windowID;
                     event.window.data1 = sdlEvent.window.data1;
                     event.window.data2 = sdlEvent.window.data2;
-                    // Handle resize for pixel size changes (live resize)
-                    if (auto it = windowMap.find(eventWindowId); it != windowMap.end()) {
-                        it->second->handleResize();
-                    }
+                    // Note: handleResize() is called by the event watcher callback
+                    // during live resize, so we don't call it here to avoid double-handling
                     break;
 
                 case SDL_EVENT_WINDOW_MINIMIZED:

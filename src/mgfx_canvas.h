@@ -24,6 +24,9 @@ class Path2D;
 class ImageData;
 class ResourceManager;
 struct ScaledImage;
+#ifdef MGFX_HAS_SVG
+class SVGDocument;
+#endif
 
 // Text metrics returned by measureText()
 struct TextMetrics {
@@ -446,6 +449,23 @@ public:
 
     /// Draw scaled image (HiDPI-aware) at position with size
     void drawImage(const ScaledImage& image, float dx, float dy, float dWidth, float dHeight);
+
+#ifdef MGFX_HAS_SVG
+    // === SVG drawing ===
+
+    /// Draw SVG document at position (using intrinsic size)
+    void drawSVG(const SVGDocument& svg, float dx, float dy);
+
+    /// Draw SVG document at position with specific size
+    void drawSVG(const SVGDocument& svg, float dx, float dy, float dWidth, float dHeight);
+
+    /// Draw SVG from resource path at position (using intrinsic size)
+    void drawSVG(ResourceManager& resources, std::string_view path, float dx, float dy);
+
+    /// Draw SVG from resource path at position with specific size
+    void drawSVG(ResourceManager& resources, std::string_view path,
+                 float dx, float dy, float dWidth, float dHeight);
+#endif
 
     // === Pixel manipulation ===
     ImageData createImageData(int width, int height) const;

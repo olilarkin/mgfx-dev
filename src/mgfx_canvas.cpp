@@ -1,6 +1,10 @@
 #include "mgfx_canvas.h"
 #include "mgfx_resources.h"
 
+#ifdef MGFX_HAS_SVG
+#include "mgfx_svg.h"
+#endif
+
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColor.h"
 #include "include/core/SkFont.h"
@@ -1533,6 +1537,43 @@ void Canvas2D::drawImage(const ScaledImage& image, float dx, float dy, float dWi
         drawImage(image.get(), dx, dy, dWidth, dHeight);
     }
 }
+
+#ifdef MGFX_HAS_SVG
+// === SVG drawing ===
+
+void Canvas2D::drawSVG(const SVGDocument& svg, float dx, float dy) {
+    if (!svg) return;
+
+    impl_->canvas->save();
+    impl_->canvas->translate(dx, dy);
+    svg.render(impl_->canvas);
+    impl_->canvas->restore();
+}
+
+void Canvas2D::drawSVG(const SVGDocument& svg, float dx, float dy, float dWidth, float dHeight) {
+    if (!svg) return;
+
+    // For SVGs with percentage dimensions (width="100%" height="100%"),
+    // we need to set the container size to the target size before rendering
+    svg.setContainerSize(dWidth, dHeight);
+
+    impl_->canvas->save();
+    impl_->canvas->translate(dx, dy);
+    svg.render(impl_->canvas);
+    impl_->canvas->restore();
+}
+
+void Canvas2D::drawSVG(ResourceManager& resources, std::string_view path, float dx, float dy) {
+    SVGDocument svg = resources.loadSVG(path);
+    drawSVG(svg, dx, dy);
+}
+
+void Canvas2D::drawSVG(ResourceManager& resources, std::string_view path,
+                       float dx, float dy, float dWidth, float dHeight) {
+    SVGDocument svg = resources.loadSVG(path);
+    drawSVG(svg, dx, dy, dWidth, dHeight);
+}
+#endif
 
 // === Pixel manipulation ===
 

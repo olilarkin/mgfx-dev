@@ -10,6 +10,7 @@ include(MgfxResources)
 option(MGFX_STATIC "Build with static linking (for VST distribution)" OFF)
 option(MGFX_ENABLE_IMGUI "Enable Dear ImGui integration" ON)
 option(SKIA_USE_GRAPHITE "Use Skia Graphite GPU backend with Dawn" ON)
+option(MGFX_ENABLE_SVG "Enable SVG support (requires libsvg.a from Skia)" ON)
 
 # Configure SDL3 build type before adding subdirectory
 if (MGFX_STATIC)
@@ -174,6 +175,14 @@ if(SKIA_USE_GRAPHITE)
   if(APPLE)
     list(APPEND MGFX_SOURCES src/mgfx_resources_mac.mm)
   endif()
+
+  # SVG support (optional, requires libsvg.a)
+  if(MGFX_ENABLE_SVG)
+    list(APPEND MGFX_SOURCES
+      src/mgfx_svg.h
+      src/mgfx_svg.cpp
+    )
+  endif()
 endif()
 
 # Platform-specific dialog implementations
@@ -215,6 +224,9 @@ if(MGFX_ENABLE_IMGUI)
 endif()
 if(SKIA_USE_GRAPHITE)
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_GRAPHITE)
+  if(MGFX_ENABLE_SVG)
+    target_compile_definitions(mgfx PUBLIC MGFX_HAS_SVG)
+  endif()
 endif()
 
 # Platform-specific dialog linking
@@ -346,7 +358,7 @@ add_executable(canvas_demo
     examples/canvas/canvas_demo.cpp
     examples/canvas/canvas_demo.h
 )
-target_link_libraries(canvas_demo PRIVATE mgfx)
+target_link_libraries(canvas_demo PRIVATE mgfx example_common)
 set_target_properties(canvas_demo PROPERTIES CXX_STANDARD 17)
 target_treat_all_warnings_as_errors(canvas_demo)
 target_copy_webgpu_binaries(canvas_demo)
@@ -371,4 +383,7 @@ mgfx_embed_resources(TARGET canvas_demo
         img/slider-handle@2x.png
         img/switch.png
         img/switch@2x.png
+        svg/vector-knob.svg
+        svg/slider-track.svg
+        svg/slider-handle.svg
 )

@@ -1,6 +1,12 @@
 #include "mgfx_resources.h"
 #include "mgfx_resources_bundle.h"
 
+#ifdef MGFX_HAS_SVG
+#include "mgfx_svg.h"
+#include "modules/svg/include/SkSVGDOM.h"
+#include "include/core/SkStream.h"
+#endif
+
 #include "include/codec/SkCodec.h"
 #include "include/codec/SkPngDecoder.h"
 #include "include/codec/SkJpegDecoder.h"
@@ -258,6 +264,19 @@ ScaledImage ResourceManager::loadScaledImage(std::string_view path, float displa
     auto image = impl_->loadImage(path);
     return ScaledImage{std::move(image), 1.0f};
 }
+
+#ifdef MGFX_HAS_SVG
+SVGDocument ResourceManager::loadSVG(std::string_view path) {
+    sk_sp<SkData> data = impl_->loadData(path);
+    if (!data) {
+        return SVGDocument();
+    }
+
+    SkMemoryStream stream(data);
+    sk_sp<SkSVGDOM> dom = SkSVGDOM::MakeFromStream(stream);
+    return SVGDocument(std::move(dom));
+}
+#endif
 
 bool ResourceManager::isImageCached(std::string_view path) const {
     return impl_->isImageCached(path);

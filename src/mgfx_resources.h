@@ -12,6 +12,10 @@ class SkImage;
 
 namespace mgfx {
 
+#ifdef MGFX_HAS_SVG
+class SVGDocument;
+#endif
+
 /**
  * Image with associated metadata for HiDPI support.
  */
@@ -83,6 +87,21 @@ public:
      * @return ScaledImage with the image and its scale factor
      */
     ScaledImage loadScaledImage(std::string_view path, float displayScale);
+
+#ifdef MGFX_HAS_SVG
+    /**
+     * Load an SVG document from a virtual path.
+     *
+     * Path format: "res://path/to/icon.svg"
+     *
+     * SVG documents are NOT cached (unlike images) since they may need
+     * different container sizes for different uses. Cache externally if needed.
+     *
+     * @param path Virtual path starting with "res://"
+     * @return Loaded SVGDocument, or empty document on failure
+     */
+    SVGDocument loadSVG(std::string_view path);
+#endif
 
     /**
      * Check if an image is already in the cache.

@@ -62,6 +62,21 @@ void CanvasDemo::loadResources() {
         std::cout << "  switch: " << switchImg_.width() << "x" << switchImg_.height()
                   << " (scale " << switchImg_.scale << "x)\n";
 
+#ifdef MGFX_HAS_SVG
+    // Load SVG assets (resolution-independent)
+    svgKnob_ = resources_.loadSVG("res://svg/vector-knob.svg");
+    svgSliderTrack_ = resources_.loadSVG("res://svg/slider-track.svg");
+    svgSliderHandle_ = resources_.loadSVG("res://svg/slider-handle.svg");
+
+    std::cout << "SVG resources:\n";
+    if (svgKnob_)
+        std::cout << "  vector-knob: " << svgKnob_.intrinsicWidth() << "x" << svgKnob_.intrinsicHeight() << "\n";
+    if (svgSliderTrack_)
+        std::cout << "  slider-track: " << svgSliderTrack_.intrinsicWidth() << "x" << svgSliderTrack_.intrinsicHeight() << "\n";
+    if (svgSliderHandle_)
+        std::cout << "  slider-handle: " << svgSliderHandle_.intrinsicWidth() << "x" << svgSliderHandle_.intrinsicHeight() << "\n";
+#endif
+
     resourcesLoaded_ = true;
 }
 
@@ -247,6 +262,72 @@ void CanvasDemo::onRender(SkCanvas* skCanvas) {
 #else
     ctx.setFillStyle("#ffaa00");
     ctx.fillText("Mode: File system loading", margin + 300, rowY + 55);
+#endif
+
+#ifdef MGFX_HAS_SVG
+    rowY += 120;
+
+    // === Row 4: SVG Controls ===
+    ctx.setFont("16px sans-serif");
+    ctx.setFillStyle("#ffffff");
+    ctx.fillText("SVG Controls (Resolution Independent)", margin, rowY);
+
+    rowY += 30;
+
+    // SVG Knob with rotation
+    if (svgKnob_) {
+        ctx.setFont("14px sans-serif");
+        ctx.setFillStyle("#aaaaaa");
+        ctx.fillText("SVG Knob", margin, rowY);
+
+        // Draw at multiple sizes to show scalability
+        float sizes[] = {32, 48, 64, 96};
+        float xOffset = margin;
+        for (float size : sizes) {
+            float centerX = xOffset + size / 2;
+            float centerY = rowY + 20 + size / 2;
+
+            ctx.save();
+            ctx.translate(centerX, centerY);
+            float angle = (knobValue_ - 0.5f) * 2.0f * 2.356f;
+            ctx.rotate(angle);
+            ctx.drawSVG(svgKnob_, -size / 2, -size / 2, size, size);
+            ctx.restore();
+
+            xOffset += size + 20;
+        }
+    }
+
+    // SVG Slider
+    if (svgSliderTrack_ && svgSliderHandle_) {
+        float sliderX = margin + 350;
+        ctx.setFont("14px sans-serif");
+        ctx.setFillStyle("#aaaaaa");
+        ctx.fillText("SVG Slider", sliderX, rowY);
+
+        // Draw track
+        float trackW = 30;
+        float trackH = 100;
+        ctx.drawSVG(svgSliderTrack_, sliderX, rowY + 20, trackW, trackH);
+
+        // Draw handle at current value
+        float handleW = 40;
+        float handleH = 20;
+        float handleRange = trackH - handleH;
+        float handleY = rowY + 20 + (1.0f - sliderValue_) * handleRange;
+        float handleX = sliderX + (trackW - handleW) / 2;
+        ctx.drawSVG(svgSliderHandle_, handleX, handleY, handleW, handleH);
+
+        // Value text
+        ctx.setFillStyle("#00ff88");
+        ctx.fillText(("Value: " + std::to_string(static_cast<int>(sliderValue_ * 100)) + "%").c_str(),
+                     sliderX + trackW + 60, rowY + 70);
+    }
+
+    // Info about SVG benefits
+    ctx.setFont("12px sans-serif");
+    ctx.setFillStyle("#666666");
+    ctx.fillText("SVGs render crisp at any size - no @2x variants needed!", margin, rowY + 140);
 #endif
 }
 

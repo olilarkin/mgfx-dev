@@ -31,6 +31,13 @@ private:
     mgfx::ScaledImage sliderHandle_;
     mgfx::ScaledImage switchImg_;
 
+#ifdef MGFX_HAS_SVG
+    // SVG assets (resolution-independent)
+    mgfx::SVGDocument svgKnob_;
+    mgfx::SVGDocument svgSliderTrack_;
+    mgfx::SVGDocument svgSliderHandle_;
+#endif
+
     bool shouldClose_ = false;
     bool resourcesLoaded_ = false;
     float animationTime_ = 0.0f;

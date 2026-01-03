@@ -156,6 +156,14 @@ struct Window::Impl {
 
         int w, h;
         SDL_GetWindowSizeInPixels(window, &w, &h);
+
+        // Skip reconfiguration if size hasn't changed (reduces jitter during rapid resize)
+        if (w == static_cast<int>(surfaceConfig.width) &&
+            h == static_cast<int>(surfaceConfig.height) &&
+            surfaceConfig.device != nullptr) {
+            return;
+        }
+
         pixelWidth_ = w;
         pixelHeight_ = h;
         SDL_GetWindowSize(window, &logicalWidth_, &logicalHeight_);

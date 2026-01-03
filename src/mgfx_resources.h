@@ -9,6 +9,7 @@
 
 // Forward declarations
 class SkImage;
+class SkTypeface;
 
 namespace mgfx {
 
@@ -102,6 +103,19 @@ public:
      */
     SVGDocument loadSVG(std::string_view path);
 #endif
+
+    /**
+     * Load a typeface (font) from a virtual path.
+     *
+     * Path format: "res://fonts/MyFont.ttf"
+     * Supported formats: TTF, OTF, TTC
+     *
+     * Typefaces are cached after first load. Returns nullptr if loading fails.
+     *
+     * @param path Virtual path starting with "res://"
+     * @return Loaded typeface, or nullptr on failure
+     */
+    sk_sp<SkTypeface> loadTypeface(std::string_view path);
 
     /**
      * Check if an image is already in the cache.

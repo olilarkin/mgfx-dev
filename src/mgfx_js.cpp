@@ -9,7 +9,14 @@
 
 #include "mgfx_canvas.h"
 #include "mgfx_events.h"
+#include "mgfx_shader.h"
 #include "mgfx_window.h"
+
+#include "include/core/SkCanvas.h"
+#include "include/core/SkPaint.h"
+#include "include/core/SkPath.h"
+#include "include/core/SkRect.h"
+#include "include/core/SkShader.h"
 
 // Include CHOC QuickJS (this includes the entire QuickJS implementation)
 #include <choc/javascript/choc_javascript_QuickJS.h>
@@ -96,6 +103,16 @@ struct JsContext::Impl {
     };
     std::map<int, GradientInfo> gradients;
     int nextGradientId = 1;
+
+    // RuntimeShader storage (id -> shader and uniforms)
+    struct ShaderInfo {
+        RuntimeShader shader;
+        UniformData uniforms;
+        std::string lastError;
+    };
+    std::map<int, ShaderInfo> shaders;
+    int nextShaderId = 1;
+    std::string lastShaderError;
 
     Impl(Window* win) : window(win)
     {
@@ -242,6 +259,9 @@ struct JsContext::Impl {
 
         // Gradient bindings
         registerGradientBindings();
+
+        // RuntimeShader bindings
+        registerShaderBindings();
     }
 
     void registerCanvasBindings()
@@ -538,6 +558,78 @@ struct JsContext::Impl {
                             grad.addColorStop(stop.first, stop.second.c_str());
                         }
                         currentCanvas->setStrokeStyle(grad);
+                    }
+                }
+            }
+            return choc::value::Value();
+        });
+
+        // Fill/stroke current path with a shader
+        jsContext.registerFunction("_canvas_fillWithShader", [this](choc::javascript::ArgumentList args) {
+            int shaderId = args.get<int>(0, -1);
+            int pathId = args.get<int>(1, -1);
+
+            if (currentCanvas && shaders.count(shaderId)) {
+                auto& info = shaders[shaderId];
+                if (info.shader.isValid()) {
+                    auto skShader = info.shader.makeShader(info.uniforms);
+                    if (skShader) {
+                        SkPaint paint;
+                        paint.setShader(skShader);
+                        paint.setAntiAlias(true);
+
+                        if (pathId >= 0 && paths.count(pathId)) {
+                            currentCanvas->skCanvas()->drawPath(*paths[pathId].skPath(), paint);
+                        }
+                        // Note: To fill current path, JS should use Path2D
+                    }
+                }
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_strokeWithShader", [this](choc::javascript::ArgumentList args) {
+            int shaderId = args.get<int>(0, -1);
+            int pathId = args.get<int>(1, -1);
+            float lineWidth = args.get<float>(2, 1.0f);
+
+            if (currentCanvas && shaders.count(shaderId)) {
+                auto& info = shaders[shaderId];
+                if (info.shader.isValid()) {
+                    auto skShader = info.shader.makeShader(info.uniforms);
+                    if (skShader) {
+                        SkPaint paint;
+                        paint.setShader(skShader);
+                        paint.setStyle(SkPaint::kStroke_Style);
+                        paint.setStrokeWidth(lineWidth);
+                        paint.setAntiAlias(true);
+
+                        if (pathId >= 0 && paths.count(pathId)) {
+                            currentCanvas->skCanvas()->drawPath(*paths[pathId].skPath(), paint);
+                        }
+                    }
+                }
+            }
+            return choc::value::Value();
+        });
+
+        // Fill rect with shader (convenience method)
+        jsContext.registerFunction("_canvas_fillRectWithShader", [this](choc::javascript::ArgumentList args) {
+            int shaderId = args.get<int>(0, -1);
+            float x = args.get<float>(1, 0.0f);
+            float y = args.get<float>(2, 0.0f);
+            float width = args.get<float>(3, 0.0f);
+            float height = args.get<float>(4, 0.0f);
+
+            if (currentCanvas && shaders.count(shaderId)) {
+                auto& info = shaders[shaderId];
+                if (info.shader.isValid()) {
+                    auto skShader = info.shader.makeShader(info.uniforms);
+                    if (skShader) {
+                        SkPaint paint;
+                        paint.setShader(skShader);
+                        currentCanvas->skCanvas()->drawRect(
+                            SkRect::MakeXYWH(x, y, width, height), paint);
                     }
                 }
             }
@@ -910,6 +1002,217 @@ struct JsContext::Impl {
         });
     }
 
+    void registerShaderBindings()
+    {
+        // Compile shader from SkSL source
+        // Returns shader ID on success, -1 on failure
+        jsContext.registerFunction("_shader_compile", [this](choc::javascript::ArgumentList args) {
+            auto skslSource = args.get<std::string>(0, "");
+            auto shaderType = args.get<std::string>(1, "shader");
+
+            Result<RuntimeShader> result;
+            if (shaderType == "colorFilter") {
+                result = RuntimeShader::MakeColorFilter(skslSource);
+            } else if (shaderType == "blender") {
+                result = RuntimeShader::MakeBlender(skslSource);
+            } else {
+                result = RuntimeShader::MakeShader(skslSource);
+            }
+
+            if (result.ok()) {
+                int id = nextShaderId++;
+                ShaderInfo info;
+                info.shader = std::move(*result);
+                shaders[id] = std::move(info);
+                return choc::value::createInt32(id);
+            } else {
+                lastShaderError = result.error;
+                return choc::value::createInt32(-1);
+            }
+        });
+
+        // Load and compile shader from file
+        jsContext.registerFunction("_shader_compileFromFile", [this](choc::javascript::ArgumentList args) {
+            auto path = args.get<std::string>(0, "");
+            auto shaderType = args.get<std::string>(1, "shader");
+
+            // Resolve path relative to base path
+            std::filesystem::path fullPath;
+            std::filesystem::path filePath(path);
+            if (filePath.is_absolute()) {
+                fullPath = filePath;
+            } else {
+                fullPath = basePath_ / filePath;
+            }
+
+            Result<RuntimeShader> result;
+            if (shaderType == "colorFilter") {
+                result = RuntimeShader::MakeColorFilterFromFile(fullPath.string());
+            } else if (shaderType == "blender") {
+                result = RuntimeShader::MakeBlenderFromFile(fullPath.string());
+            } else {
+                result = RuntimeShader::MakeShaderFromFile(fullPath.string());
+            }
+
+            if (result.ok()) {
+                int id = nextShaderId++;
+                ShaderInfo info;
+                info.shader = std::move(*result);
+                shaders[id] = std::move(info);
+                return choc::value::createInt32(id);
+            } else {
+                lastShaderError = result.error;
+                return choc::value::createInt32(-1);
+            }
+        });
+
+        // Get last shader compilation error
+        jsContext.registerFunction("_shader_getError", [this](choc::javascript::ArgumentList) {
+            return choc::value::createString(lastShaderError);
+        });
+
+        // Get shader uniforms metadata
+        jsContext.registerFunction("_shader_getUniforms", [this](choc::javascript::ArgumentList args) {
+            int shaderId = args.get<int>(0, -1);
+            if (shaders.count(shaderId)) {
+                auto& shader = shaders[shaderId].shader;
+                auto uniforms = shader.uniforms();
+
+                return choc::value::createArray(static_cast<uint32_t>(uniforms.size()),
+                    [&](uint32_t i) {
+                        const auto& u = uniforms[i];
+                        auto uniformObj = choc::value::createObject("Uniform");
+                        uniformObj.setMember("name", u.name);
+                        uniformObj.setMember("type", static_cast<int>(u.type));
+                        uniformObj.setMember("count", u.count);
+                        uniformObj.setMember("isColor", u.isColor);
+                        return uniformObj;
+                    });
+            }
+            return choc::value::createArray(std::vector<choc::value::Value>{});
+        });
+
+        // Set float uniform (1-4 components)
+        jsContext.registerFunction("_shader_setUniformFloat", [this](choc::javascript::ArgumentList args) {
+            int shaderId = args.get<int>(0, -1);
+            auto name = args.get<std::string>(1, "");
+            if (shaders.count(shaderId) && !name.empty()) {
+                auto& uniforms = shaders[shaderId].uniforms;
+                size_t numValues = args.size() - 2;
+                if (numValues == 1) {
+                    uniforms.set(name, args.get<float>(2, 0.0f));
+                } else if (numValues == 2) {
+                    uniforms.set(name, args.get<float>(2, 0.0f), args.get<float>(3, 0.0f));
+                } else if (numValues == 3) {
+                    uniforms.set(name, args.get<float>(2, 0.0f), args.get<float>(3, 0.0f),
+                                args.get<float>(4, 0.0f));
+                } else if (numValues >= 4) {
+                    uniforms.set(name, args.get<float>(2, 0.0f), args.get<float>(3, 0.0f),
+                                args.get<float>(4, 0.0f), args.get<float>(5, 0.0f));
+                }
+            }
+            return choc::value::Value();
+        });
+
+        // Set int uniform (1-4 components)
+        jsContext.registerFunction("_shader_setUniformInt", [this](choc::javascript::ArgumentList args) {
+            int shaderId = args.get<int>(0, -1);
+            auto name = args.get<std::string>(1, "");
+            if (shaders.count(shaderId) && !name.empty()) {
+                auto& uniforms = shaders[shaderId].uniforms;
+                size_t numValues = args.size() - 2;
+                if (numValues == 1) {
+                    uniforms.set(name, args.get<int>(2, 0));
+                } else if (numValues == 2) {
+                    uniforms.setInt(name, args.get<int>(2, 0), args.get<int>(3, 0));
+                } else if (numValues == 3) {
+                    uniforms.setInt(name, args.get<int>(2, 0), args.get<int>(3, 0),
+                                   args.get<int>(4, 0));
+                } else if (numValues >= 4) {
+                    uniforms.setInt(name, args.get<int>(2, 0), args.get<int>(3, 0),
+                                   args.get<int>(4, 0), args.get<int>(5, 0));
+                }
+            }
+            return choc::value::Value();
+        });
+
+        // Set color uniform (RGBA 0-1 range)
+        jsContext.registerFunction("_shader_setUniformColor", [this](choc::javascript::ArgumentList args) {
+            int shaderId = args.get<int>(0, -1);
+            auto name = args.get<std::string>(1, "");
+            if (shaders.count(shaderId) && !name.empty()) {
+                auto& uniforms = shaders[shaderId].uniforms;
+                uniforms.setColor(name,
+                    args.get<float>(2, 0.0f),
+                    args.get<float>(3, 0.0f),
+                    args.get<float>(4, 0.0f),
+                    args.get<float>(5, 1.0f));
+            }
+            return choc::value::Value();
+        });
+
+        // Clear all uniforms for a shader
+        jsContext.registerFunction("_shader_clearUniforms", [this](choc::javascript::ArgumentList args) {
+            int shaderId = args.get<int>(0, -1);
+            if (shaders.count(shaderId)) {
+                shaders[shaderId].uniforms.clear();
+            }
+            return choc::value::Value();
+        });
+
+        // Destroy shader
+        jsContext.registerFunction("_shader_destroy", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            shaders.erase(id);
+            return choc::value::Value();
+        });
+
+        // Check if shader is valid
+        jsContext.registerFunction("_shader_isValid", [this](choc::javascript::ArgumentList args) {
+            int shaderId = args.get<int>(0, -1);
+            if (shaders.count(shaderId)) {
+                return choc::value::createBool(shaders[shaderId].shader.isValid());
+            }
+            return choc::value::createBool(false);
+        });
+
+        // Get shader source
+        jsContext.registerFunction("_shader_getSource", [this](choc::javascript::ArgumentList args) {
+            int shaderId = args.get<int>(0, -1);
+            if (shaders.count(shaderId)) {
+                return choc::value::createString(shaders[shaderId].shader.source());
+            }
+            return choc::value::createString("");
+        });
+
+        // Draw shader to full canvas rect
+        jsContext.registerFunction("_shader_draw", [this](choc::javascript::ArgumentList args) {
+            int shaderId = args.get<int>(0, -1);
+            float x = args.get<float>(1, 0.0f);
+            float y = args.get<float>(2, 0.0f);
+            float width = args.get<float>(3, -1.0f);
+            float height = args.get<float>(4, -1.0f);
+
+            if (currentCanvas && shaders.count(shaderId)) {
+                auto& info = shaders[shaderId];
+                if (info.shader.isValid()) {
+                    auto skShader = info.shader.makeShader(info.uniforms);
+                    if (skShader) {
+                        // Use actual canvas dimensions if not specified
+                        if (width < 0) width = static_cast<float>(currentCanvas->width());
+                        if (height < 0) height = static_cast<float>(currentCanvas->height());
+
+                        SkPaint paint;
+                        paint.setShader(skShader);
+                        currentCanvas->skCanvas()->drawRect(
+                            SkRect::MakeXYWH(x, y, width, height), paint);
+                    }
+                }
+            }
+            return choc::value::Value();
+        });
+    }
+
     void injectPreamble()
     {
         // JavaScript preamble that creates user-facing API wrapping native functions
@@ -1046,6 +1349,130 @@ class Path2D {
     addPath(path) { _path2d_addPath(this._id, path._id); }
 }
 
+// RuntimeShader - SkSL runtime shader support
+// Uniform types (matches mgfx::UniformType enum)
+const UniformType = {
+    Float: 0,
+    Float2: 1,
+    Float3: 2,
+    Float4: 3,
+    Float2x2: 4,
+    Float3x3: 5,
+    Float4x4: 6,
+    Int: 7,
+    Int2: 8,
+    Int3: 9,
+    Int4: 10
+};
+
+class RuntimeShader {
+    // Create from SkSL source code
+    // type: 'shader' (default), 'colorFilter', or 'blender'
+    constructor(skslSource, type = 'shader') {
+        if (typeof skslSource === 'number') {
+            // Internal: create from existing ID
+            this._id = skslSource;
+        } else {
+            this._id = _shader_compile(skslSource, type);
+            if (this._id < 0) {
+                this._error = _shader_getError();
+                throw new Error('Shader compilation failed: ' + this._error);
+            }
+        }
+        this._type = type;
+        this._uniforms = null;
+    }
+
+    // Load shader from file
+    static fromFile(path, type = 'shader') {
+        const id = _shader_compileFromFile(path, type);
+        if (id < 0) {
+            const error = _shader_getError();
+            throw new Error('Shader compilation failed: ' + error);
+        }
+        const shader = new RuntimeShader(id);
+        shader._type = type;
+        return shader;
+    }
+
+    // Check if shader is valid
+    get isValid() {
+        return _shader_isValid(this._id);
+    }
+
+    // Get shader source code
+    get source() {
+        return _shader_getSource(this._id);
+    }
+
+    // Get uniform metadata
+    getUniforms() {
+        if (!this._uniforms) {
+            this._uniforms = _shader_getUniforms(this._id);
+        }
+        return this._uniforms;
+    }
+
+    // Set uniform value(s)
+    // Usage:
+    //   shader.setUniform('iTime', 1.5);
+    //   shader.setUniform('iResolution', width, height);
+    //   shader.setUniform('color', r, g, b, a);
+    setUniform(name, ...values) {
+        if (values.length === 0) return this;
+        // Always use float uniforms (most common in shaders)
+        // Use setUniformInt() explicitly for integer uniforms
+        _shader_setUniformFloat(this._id, name, ...values);
+        return this;
+    }
+
+    // Set integer uniform (for int/int2/int3/int4 uniforms)
+    setUniformInt(name, ...values) {
+        if (values.length === 0) return this;
+        _shader_setUniformInt(this._id, name, ...values);
+        return this;
+    }
+
+    // Set color uniform (RGBA, 0-1 range)
+    setColor(name, r, g, b, a = 1.0) {
+        _shader_setUniformColor(this._id, name, r, g, b, a);
+        return this;
+    }
+
+    // Clear all uniform values
+    clearUniforms() {
+        _shader_clearUniforms(this._id);
+        this._uniforms = null;
+        return this;
+    }
+
+    // Draw shader to a rectangle
+    // If no dimensions specified, fills the entire canvas
+    draw(x = 0, y = 0, width = -1, height = -1) {
+        _shader_draw(this._id, x, y, width, height);
+        return this;
+    }
+
+    // Draw shader to full canvas
+    drawFullscreen() {
+        _shader_draw(this._id, 0, 0, -1, -1);
+        return this;
+    }
+
+    // Get internal ID (for advanced use)
+    get _shaderId() {
+        return this._id;
+    }
+
+    // Destroy shader and free resources
+    destroy() {
+        if (this._id >= 0) {
+            _shader_destroy(this._id);
+            this._id = -1;
+        }
+    }
+}
+
 // CanvasRenderingContext2D class
 class CanvasRenderingContext2D {
     constructor() {
@@ -1142,6 +1569,28 @@ class CanvasRenderingContext2D {
     }
     createRadialGradient(x0, y0, r0, x1, y1, r1) {
         return new CanvasGradient(_gradient_createRadial(x0, y0, r0, x1, y1, r1));
+    }
+
+    // Shader drawing methods
+    // Fill a Path2D with a RuntimeShader
+    fillWithShader(shader, path) {
+        if (shader instanceof RuntimeShader && path instanceof Path2D) {
+            _canvas_fillWithShader(shader._id, path._id);
+        }
+    }
+
+    // Stroke a Path2D with a RuntimeShader
+    strokeWithShader(shader, path) {
+        if (shader instanceof RuntimeShader && path instanceof Path2D) {
+            _canvas_strokeWithShader(shader._id, path._id, this._lineWidth);
+        }
+    }
+
+    // Fill a rectangle with a RuntimeShader
+    fillRectWithShader(shader, x, y, w, h) {
+        if (shader instanceof RuntimeShader) {
+            _canvas_fillRectWithShader(shader._id, x, y, w, h);
+        }
     }
 
     // Style properties

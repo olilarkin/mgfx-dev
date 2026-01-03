@@ -11,8 +11,10 @@ option(MGFX_STATIC "Build with static linking (for VST distribution)" OFF)
 option(MGFX_ENABLE_IMGUI "Enable Dear ImGui integration" ON)
 option(SKIA_USE_GRAPHITE "Use Skia Graphite GPU backend with Dawn" ON)
 option(MGFX_ENABLE_SVG "Enable SVG support (requires libsvg.a from Skia)" ON)
-option(MGFX_ENABLE_SKPARAGRAPH "Enable SkParagraph rich text layout (requires SKIA_USE_GRAPHITE)" OFF)
-option(MGFX_ENABLE_JS "Enable JavaScript support for scripting (uses QuickJS via CHOC)" OFF)
+option(MGFX_ENABLE_SKPARAGRAPH "Enable SkParagraph rich text layout (requires SKIA_USE_GRAPHITE)" ON)
+option(MGFX_ENABLE_JS "Enable JavaScript support for scripting (uses QuickJS via CHOC)" ON)
+
+set(FETCHCONTENT_QUIET OFF)
 
 # Configure SDL3 build type before adding subdirectory
 if (MGFX_STATIC)

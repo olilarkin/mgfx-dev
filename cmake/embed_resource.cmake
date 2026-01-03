@@ -15,37 +15,76 @@ if(NOT DEFINED VIRTUAL_PATH)
     message(FATAL_ERROR "VIRTUAL_PATH not defined")
 endif()
 
-# Read binary file
-file(READ "${INPUT_FILE}" FILE_CONTENTS HEX)
-
 # Get file size
 file(SIZE "${INPUT_FILE}" FILE_SIZE)
 
-# Convert hex to C array format (0x00, 0x01, ...)
-string(LENGTH "${FILE_CONTENTS}" HEX_LENGTH)
-set(HEX_ARRAY "")
-set(LINE_BYTES 0)
-math(EXPR LAST_INDEX "${HEX_LENGTH} - 2")
-
-foreach(INDEX RANGE 0 ${LAST_INDEX} 2)
-    string(SUBSTRING "${FILE_CONTENTS}" ${INDEX} 2 BYTE)
-    if(LINE_BYTES EQUAL 0)
-        string(APPEND HEX_ARRAY "    ")
-    endif()
-    string(APPEND HEX_ARRAY "0x${BYTE}")
-    math(EXPR REMAINING "${LAST_INDEX} - ${INDEX}")
-    if(REMAINING GREATER 0)
-        string(APPEND HEX_ARRAY ", ")
-    endif()
-    math(EXPR LINE_BYTES "${LINE_BYTES} + 1")
-    if(LINE_BYTES EQUAL 16)
-        string(APPEND HEX_ARRAY "\n")
-        set(LINE_BYTES 0)
-    endif()
-endforeach()
-
 # Generate valid C identifier from virtual path
 string(MAKE_C_IDENTIFIER "${VIRTUAL_PATH}" RESOURCE_ID)
+
+# Use xxd to generate hex array (much faster than CMake foreach)
+# Fallback chain: xxd -> python -> cmake (slow)
+find_program(XXD_EXECUTABLE xxd)
+find_program(PYTHON_EXECUTABLE NAMES python3 python)
+
+if(XXD_EXECUTABLE)
+    # Use xxd -i to generate C-style hex array (Unix, Git Bash on Windows)
+    execute_process(
+        COMMAND ${XXD_EXECUTABLE} -i "${INPUT_FILE}"
+        OUTPUT_VARIABLE XXD_OUTPUT
+        RESULT_VARIABLE XXD_RESULT
+    )
+    if(NOT XXD_RESULT EQUAL 0)
+        message(FATAL_ERROR "xxd failed for ${INPUT_FILE}")
+    endif()
+    # Extract just the hex array content (between { and })
+    string(REGEX MATCH "\\{([^}]+)\\}" _ "${XXD_OUTPUT}")
+    set(HEX_ARRAY "${CMAKE_MATCH_1}")
+elseif(PYTHON_EXECUTABLE)
+    # Use Python as fallback (works on Windows without xxd)
+    set(PYTHON_SCRIPT "
+import sys
+with open(sys.argv[1], 'rb') as f:
+    data = f.read()
+for i, b in enumerate(data):
+    if i % 16 == 0:
+        print('\\n    ' if i > 0 else '\\n    ', end='')
+    print(f'0x{b:02x}', end=', ' if i < len(data)-1 else '')
+print()
+")
+    execute_process(
+        COMMAND ${PYTHON_EXECUTABLE} -c "${PYTHON_SCRIPT}" "${INPUT_FILE}"
+        OUTPUT_VARIABLE HEX_ARRAY
+        RESULT_VARIABLE PYTHON_RESULT
+    )
+    if(NOT PYTHON_RESULT EQUAL 0)
+        message(FATAL_ERROR "Python hex conversion failed for ${INPUT_FILE}")
+    endif()
+else()
+    # Final fallback: Pure CMake (slow but always works)
+    message(WARNING "Neither xxd nor python found - using slow CMake fallback for ${INPUT_FILE}")
+    file(READ "${INPUT_FILE}" FILE_CONTENTS HEX)
+    string(LENGTH "${FILE_CONTENTS}" HEX_LENGTH)
+    set(HEX_ARRAY "\n")
+    set(LINE_BYTES 0)
+    math(EXPR LAST_INDEX "${HEX_LENGTH} - 2")
+
+    foreach(INDEX RANGE 0 ${LAST_INDEX} 2)
+        string(SUBSTRING "${FILE_CONTENTS}" ${INDEX} 2 BYTE)
+        if(LINE_BYTES EQUAL 0)
+            string(APPEND HEX_ARRAY "    ")
+        endif()
+        string(APPEND HEX_ARRAY "0x${BYTE}")
+        math(EXPR REMAINING "${LAST_INDEX} - ${INDEX}")
+        if(REMAINING GREATER 0)
+            string(APPEND HEX_ARRAY ", ")
+        endif()
+        math(EXPR LINE_BYTES "${LINE_BYTES} + 1")
+        if(LINE_BYTES EQUAL 16)
+            string(APPEND HEX_ARRAY "\n")
+            set(LINE_BYTES 0)
+        endif()
+    endforeach()
+endif()
 
 # Generate C++ source
 set(CPP_CONTENT "// Auto-generated embedded resource
@@ -56,8 +95,7 @@ set(CPP_CONTENT "// Auto-generated embedded resource
 
 namespace {
 
-static const unsigned char ${RESOURCE_ID}_data[] = {
-${HEX_ARRAY}
+static const unsigned char ${RESOURCE_ID}_data[] = {${HEX_ARRAY}
 };
 
 static const size_t ${RESOURCE_ID}_size = ${FILE_SIZE};

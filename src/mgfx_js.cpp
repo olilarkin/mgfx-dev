@@ -1052,6 +1052,385 @@ struct JsContext::Impl {
             }
             return choc::value::Value();
         });
+
+        // === Conic curves ===
+        jsContext.registerFunction("_path2d_conicTo", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                paths[id].conicTo(
+                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f),
+                    args.get<float>(3, 0.0f), args.get<float>(4, 0.0f),
+                    args.get<float>(5, 1.0f));
+            }
+            return choc::value::Value();
+        });
+
+        // === Relative path commands ===
+        jsContext.registerFunction("_path2d_rMoveTo", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                paths[id].rMoveTo(args.get<float>(1, 0.0f), args.get<float>(2, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_path2d_rLineTo", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                paths[id].rLineTo(args.get<float>(1, 0.0f), args.get<float>(2, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_path2d_rQuadraticCurveTo", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                paths[id].rQuadraticCurveTo(
+                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f),
+                    args.get<float>(3, 0.0f), args.get<float>(4, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_path2d_rBezierCurveTo", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                paths[id].rBezierCurveTo(
+                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f),
+                    args.get<float>(3, 0.0f), args.get<float>(4, 0.0f),
+                    args.get<float>(5, 0.0f), args.get<float>(6, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_path2d_rConicTo", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                paths[id].rConicTo(
+                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f),
+                    args.get<float>(3, 0.0f), args.get<float>(4, 0.0f),
+                    args.get<float>(5, 1.0f));
+            }
+            return choc::value::Value();
+        });
+
+        // === Add primitives ===
+        jsContext.registerFunction("_path2d_addCircle", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                paths[id].addCircle(
+                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f),
+                    args.get<float>(3, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_path2d_addOval", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                paths[id].addOval(
+                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f),
+                    args.get<float>(3, 0.0f), args.get<float>(4, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_path2d_addArc", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                paths[id].addArc(
+                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f),
+                    args.get<float>(3, 0.0f), args.get<float>(4, 0.0f),
+                    args.get<float>(5, 0.0f), args.get<float>(6, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_path2d_addPolygon", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                std::vector<float> points;
+                if (auto* arr = args[1]) {
+                    if (arr->isArray()) {
+                        for (uint32_t i = 0; i < arr->size(); ++i) {
+                            points.push_back(static_cast<float>((*arr)[i].getFloat64()));
+                        }
+                    }
+                }
+                bool close = args.get<bool>(2, true);
+                if (points.size() >= 4) {
+                    paths[id].addPolygon(points.data(), static_cast<int>(points.size() / 2), close);
+                }
+            }
+            return choc::value::Value();
+        });
+
+        // === Path queries ===
+        jsContext.registerFunction("_path2d_isEmpty", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                return choc::value::createBool(paths[id].isEmpty());
+            }
+            return choc::value::createBool(true);
+        });
+
+        jsContext.registerFunction("_path2d_getBounds", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                auto bounds = paths[id].getBounds();
+                auto result = choc::value::createObject("PathBounds");
+                result.setMember("left", bounds.left);
+                result.setMember("top", bounds.top);
+                result.setMember("right", bounds.right);
+                result.setMember("bottom", bounds.bottom);
+                result.setMember("width", bounds.width());
+                result.setMember("height", bounds.height());
+                return result;
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_path2d_getTightBounds", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                auto bounds = paths[id].getTightBounds();
+                auto result = choc::value::createObject("PathBounds");
+                result.setMember("left", bounds.left);
+                result.setMember("top", bounds.top);
+                result.setMember("right", bounds.right);
+                result.setMember("bottom", bounds.bottom);
+                result.setMember("width", bounds.width());
+                result.setMember("height", bounds.height());
+                return result;
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_path2d_getLastPoint", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                float x, y;
+                if (paths[id].getLastPoint(x, y)) {
+                    auto result = choc::value::createObject("Point");
+                    result.setMember("x", x);
+                    result.setMember("y", y);
+                    return result;
+                }
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_path2d_countPoints", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                return choc::value::createInt32(paths[id].countPoints());
+            }
+            return choc::value::createInt32(0);
+        });
+
+        jsContext.registerFunction("_path2d_countVerbs", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                return choc::value::createInt32(paths[id].countVerbs());
+            }
+            return choc::value::createInt32(0);
+        });
+
+        jsContext.registerFunction("_path2d_contains", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                return choc::value::createBool(paths[id].contains(
+                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f)));
+            }
+            return choc::value::createBool(false);
+        });
+
+        // === Fill type ===
+        jsContext.registerFunction("_path2d_getFillType", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                auto fillType = paths[id].getFillType();
+                switch (fillType) {
+                    case PathFillType::Winding: return choc::value::createString("nonzero");
+                    case PathFillType::EvenOdd: return choc::value::createString("evenodd");
+                    case PathFillType::InverseWinding: return choc::value::createString("inverse-nonzero");
+                    case PathFillType::InverseEvenOdd: return choc::value::createString("inverse-evenodd");
+                }
+            }
+            return choc::value::createString("nonzero");
+        });
+
+        jsContext.registerFunction("_path2d_setFillType", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                auto fillType = args.get<std::string>(1, "nonzero");
+                PathFillType ft = PathFillType::Winding;
+                if (fillType == "evenodd") ft = PathFillType::EvenOdd;
+                else if (fillType == "inverse-nonzero") ft = PathFillType::InverseWinding;
+                else if (fillType == "inverse-evenodd") ft = PathFillType::InverseEvenOdd;
+                paths[id].setFillType(ft);
+            }
+            return choc::value::Value();
+        });
+
+        // === Path modifications ===
+        jsContext.registerFunction("_path2d_reset", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                paths[id].reset();
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_path2d_transform", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                TransformMatrix matrix;
+                matrix.a = args.get<float>(1, 1.0f);
+                matrix.b = args.get<float>(2, 0.0f);
+                matrix.c = args.get<float>(3, 0.0f);
+                matrix.d = args.get<float>(4, 1.0f);
+                matrix.e = args.get<float>(5, 0.0f);
+                matrix.f = args.get<float>(6, 0.0f);
+                paths[id].transform(matrix);
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_path2d_offset", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                paths[id].offset(args.get<float>(1, 0.0f), args.get<float>(2, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_path2d_reverse", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                paths[id].reverse();
+            }
+            return choc::value::Value();
+        });
+
+        // === Boolean operations ===
+        jsContext.registerFunction("_path2d_op", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            auto otherId = args.get<int>(1, -1);
+            auto opName = args.get<std::string>(2, "union");
+            if (paths.count(id) && paths.count(otherId)) {
+                PathOp op = PathOp::Union;
+                if (opName == "difference") op = PathOp::Difference;
+                else if (opName == "intersect") op = PathOp::Intersect;
+                else if (opName == "xor") op = PathOp::XOR;
+                else if (opName == "reverseDifference") op = PathOp::ReverseDifference;
+                return choc::value::createBool(paths[id].op(paths[otherId], op));
+            }
+            return choc::value::createBool(false);
+        });
+
+        jsContext.registerFunction("_path2d_unite", [this](choc::javascript::ArgumentList args) {
+            auto id1 = args.get<int>(0, -1);
+            auto id2 = args.get<int>(1, -1);
+            if (paths.count(id1) && paths.count(id2)) {
+                int newId = nextPathId++;
+                paths[newId] = Path2D::unite(paths[id1], paths[id2]);
+                return choc::value::createInt32(newId);
+            }
+            return choc::value::createInt32(-1);
+        });
+
+        jsContext.registerFunction("_path2d_intersect", [this](choc::javascript::ArgumentList args) {
+            auto id1 = args.get<int>(0, -1);
+            auto id2 = args.get<int>(1, -1);
+            if (paths.count(id1) && paths.count(id2)) {
+                int newId = nextPathId++;
+                paths[newId] = Path2D::intersect(paths[id1], paths[id2]);
+                return choc::value::createInt32(newId);
+            }
+            return choc::value::createInt32(-1);
+        });
+
+        jsContext.registerFunction("_path2d_subtract", [this](choc::javascript::ArgumentList args) {
+            auto id1 = args.get<int>(0, -1);
+            auto id2 = args.get<int>(1, -1);
+            if (paths.count(id1) && paths.count(id2)) {
+                int newId = nextPathId++;
+                paths[newId] = Path2D::subtract(paths[id1], paths[id2]);
+                return choc::value::createInt32(newId);
+            }
+            return choc::value::createInt32(-1);
+        });
+
+        jsContext.registerFunction("_path2d_exclude", [this](choc::javascript::ArgumentList args) {
+            auto id1 = args.get<int>(0, -1);
+            auto id2 = args.get<int>(1, -1);
+            if (paths.count(id1) && paths.count(id2)) {
+                int newId = nextPathId++;
+                paths[newId] = Path2D::exclude(paths[id1], paths[id2]);
+                return choc::value::createInt32(newId);
+            }
+            return choc::value::createInt32(-1);
+        });
+
+        // === Path simplification ===
+        jsContext.registerFunction("_path2d_simplify", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                return choc::value::createBool(paths[id].simplify());
+            }
+            return choc::value::createBool(false);
+        });
+
+        // === Stroke to fill ===
+        jsContext.registerFunction("_path2d_strokeToFill", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                float strokeWidth = args.get<float>(1, 1.0f);
+                auto capStr = args.get<std::string>(2, "butt");
+                auto joinStr = args.get<std::string>(3, "miter");
+                float miterLimit = args.get<float>(4, 4.0f);
+
+                LineCap cap = LineCap::Butt;
+                if (capStr == "round") cap = LineCap::Round;
+                else if (capStr == "square") cap = LineCap::Square;
+
+                LineJoin join = LineJoin::Miter;
+                if (joinStr == "round") join = LineJoin::Round;
+                else if (joinStr == "bevel") join = LineJoin::Bevel;
+
+                int newId = nextPathId++;
+                paths[newId] = paths[id].strokeToFill(strokeWidth, cap, join, miterLimit);
+                return choc::value::createInt32(newId);
+            }
+            return choc::value::createInt32(-1);
+        });
+
+        // === Export ===
+        jsContext.registerFunction("_path2d_toSVGString", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                return choc::value::createString(paths[id].toSVGString());
+            }
+            return choc::value::createString("");
+        });
+
+        // === Raw data access ===
+        jsContext.registerFunction("_path2d_getPoints", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                auto points = paths[id].getPoints();
+                auto result = choc::value::createEmptyArray();
+                for (const auto& [x, y] : points) {
+                    auto pt = choc::value::createObject("Point");
+                    pt.setMember("x", x);
+                    pt.setMember("y", y);
+                    result.addArrayElement(pt);
+                }
+                return result;
+            }
+            return choc::value::createEmptyArray();
+        });
     }
 
     void registerGradientBindings()
@@ -2491,7 +2870,7 @@ class Image {
     set onerror(fn) { this._onerror = fn; }
 }
 
-// Path2D class
+// Path2D class - Extended with Skia PathBuilder features
 class Path2D {
     constructor(pathOrSvg) {
         if (typeof pathOrSvg === 'string') {
@@ -2503,6 +2882,8 @@ class Path2D {
             this._id = _path2d_create('');
         }
     }
+
+    // === Basic path operations ===
     moveTo(x, y) { _path2d_moveTo(this._id, x, y); }
     lineTo(x, y) { _path2d_lineTo(this._id, x, y); }
     arc(x, y, radius, startAngle, endAngle, ccw = false) {
@@ -2520,6 +2901,115 @@ class Path2D {
     }
     closePath() { _path2d_closePath(this._id); }
     addPath(path) { _path2d_addPath(this._id, path._id); }
+
+    // === Conic curves (weighted quadratic - precise circles/ellipses) ===
+    // Weight of 1.0 is equivalent to quadraticCurveTo
+    // Weight < 1.0 creates elliptical curves, weight > 1.0 creates hyperbolic curves
+    conicTo(cpx, cpy, x, y, weight = 1.0) {
+        _path2d_conicTo(this._id, cpx, cpy, x, y, weight);
+    }
+
+    // === Relative path commands (relative to current point) ===
+    rMoveTo(dx, dy) { _path2d_rMoveTo(this._id, dx, dy); }
+    rLineTo(dx, dy) { _path2d_rLineTo(this._id, dx, dy); }
+    rQuadraticCurveTo(dcpx, dcpy, dx, dy) {
+        _path2d_rQuadraticCurveTo(this._id, dcpx, dcpy, dx, dy);
+    }
+    rBezierCurveTo(dcp1x, dcp1y, dcp2x, dcp2y, dx, dy) {
+        _path2d_rBezierCurveTo(this._id, dcp1x, dcp1y, dcp2x, dcp2y, dx, dy);
+    }
+    rConicTo(dcpx, dcpy, dx, dy, weight = 1.0) {
+        _path2d_rConicTo(this._id, dcpx, dcpy, dx, dy, weight);
+    }
+
+    // === Add primitives directly ===
+    addCircle(cx, cy, radius) { _path2d_addCircle(this._id, cx, cy, radius); }
+    addOval(x, y, width, height) { _path2d_addOval(this._id, x, y, width, height); }
+    addArc(x, y, width, height, startAngle, sweepAngle) {
+        _path2d_addArc(this._id, x, y, width, height, startAngle, sweepAngle);
+    }
+    addPolygon(points, close = true) {
+        // points can be [[x,y], [x,y], ...] or [x,y,x,y,...]
+        let flat = points;
+        if (points.length > 0 && Array.isArray(points[0])) {
+            flat = points.flat();
+        }
+        _path2d_addPolygon(this._id, flat, close);
+    }
+
+    // === Path queries ===
+    isEmpty() { return _path2d_isEmpty(this._id); }
+    getBounds() { return _path2d_getBounds(this._id); }
+    getTightBounds() { return _path2d_getTightBounds(this._id); }
+    getLastPoint() { return _path2d_getLastPoint(this._id); }
+    countPoints() { return _path2d_countPoints(this._id); }
+    countVerbs() { return _path2d_countVerbs(this._id); }
+    contains(x, y) { return _path2d_contains(this._id, x, y); }
+
+    // === Fill type ===
+    get fillType() { return _path2d_getFillType(this._id); }
+    set fillType(value) { _path2d_setFillType(this._id, value); }
+
+    // === Path modifications ===
+    reset() { _path2d_reset(this._id); }
+    transform(a, b, c, d, e, f) {
+        _path2d_transform(this._id, a, b, c, d, e, f);
+    }
+    offset(dx, dy) { _path2d_offset(this._id, dx, dy); }
+    reverse() { _path2d_reverse(this._id); }
+
+    // === Boolean operations (modifies this path in place) ===
+    op(otherPath, operation) {
+        return _path2d_op(this._id, otherPath._id, operation);
+    }
+
+    // === Static boolean operations (return new paths) ===
+    static unite(path1, path2) {
+        const newId = _path2d_unite(path1._id, path2._id);
+        if (newId < 0) return null;
+        const result = new Path2D();
+        result._id = newId;
+        return result;
+    }
+    static intersect(path1, path2) {
+        const newId = _path2d_intersect(path1._id, path2._id);
+        if (newId < 0) return null;
+        const result = new Path2D();
+        result._id = newId;
+        return result;
+    }
+    static subtract(path1, path2) {
+        const newId = _path2d_subtract(path1._id, path2._id);
+        if (newId < 0) return null;
+        const result = new Path2D();
+        result._id = newId;
+        return result;
+    }
+    static exclude(path1, path2) {
+        const newId = _path2d_exclude(path1._id, path2._id);
+        if (newId < 0) return null;
+        const result = new Path2D();
+        result._id = newId;
+        return result;
+    }
+
+    // === Path simplification ===
+    simplify() { return _path2d_simplify(this._id); }
+
+    // === Stroke to fill conversion ===
+    strokeToFill(strokeWidth = 1, lineCap = 'butt', lineJoin = 'miter', miterLimit = 4) {
+        const newId = _path2d_strokeToFill(this._id, strokeWidth, lineCap, lineJoin, miterLimit);
+        if (newId < 0) return null;
+        const result = new Path2D();
+        result._id = newId;
+        return result;
+    }
+
+    // === Export ===
+    toSVGString() { return _path2d_toSVGString(this._id); }
+
+    // === Raw data access ===
+    getPoints() { return _path2d_getPoints(this._id); }
 }
 
 // RuntimeShader - SkSL runtime shader support

@@ -220,6 +220,34 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
+// Path fill rule for boolean operations
+enum class PathFillType {
+    Winding,   // Non-zero winding rule (default)
+    EvenOdd,   // Even-odd rule
+    InverseWinding,
+    InverseEvenOdd
+};
+
+// Path operation types for boolean operations
+enum class PathOp {
+    Difference,        // Subtract path2 from path1
+    Intersect,         // Intersection of path1 and path2
+    Union,             // Union of path1 and path2
+    XOR,               // Exclusive or of path1 and path2
+    ReverseDifference  // Subtract path1 from path2
+};
+
+// Bounding box structure
+struct PathBounds {
+    float left = 0;
+    float top = 0;
+    float right = 0;
+    float bottom = 0;
+
+    float width() const { return right - left; }
+    float height() const { return bottom - top; }
+};
+
 // 2D path (Path2D equivalent)
 class MGFX_API Path2D {
 public:
@@ -232,7 +260,7 @@ public:
     Path2D(Path2D&&) noexcept;
     Path2D& operator=(Path2D&&) noexcept;
 
-    // Path operations
+    // === Basic path operations ===
     void closePath();
     void moveTo(float x, float y);
     void lineTo(float x, float y);
@@ -246,9 +274,67 @@ public:
     void roundRect(float x, float y, float width, float height, float radii);
     void roundRect(float x, float y, float width, float height, float radii[4]);
 
-    // Add another path
+    // === Conic curves (weighted quadratic - precise circles/ellipses) ===
+    // Weight of 1.0 is equivalent to quadraticCurveTo
+    // Weight < 1.0 creates elliptical curves, weight > 1.0 creates hyperbolic curves
+    void conicTo(float cpx, float cpy, float x, float y, float weight);
+
+    // === Relative path commands (relative to current point) ===
+    void rMoveTo(float dx, float dy);
+    void rLineTo(float dx, float dy);
+    void rQuadraticCurveTo(float dcpx, float dcpy, float dx, float dy);
+    void rBezierCurveTo(float dcp1x, float dcp1y, float dcp2x, float dcp2y, float dx, float dy);
+    void rConicTo(float dcpx, float dcpy, float dx, float dy, float weight);
+
+    // === Add primitives directly ===
+    void addCircle(float cx, float cy, float radius);
+    void addOval(float x, float y, float width, float height);
+    void addArc(float x, float y, float width, float height, float startAngle, float sweepAngle);
+    void addPolygon(const float* points, int count, bool close);
+
+    // === Add another path ===
     void addPath(const Path2D& path);
     void addPath(const Path2D& path, const TransformMatrix& transform);
+
+    // === Path queries ===
+    bool isEmpty() const;
+    PathBounds getBounds() const;
+    PathBounds getTightBounds() const;  // More accurate but slower
+    bool getLastPoint(float& x, float& y) const;
+    int countPoints() const;
+    int countVerbs() const;
+    bool contains(float x, float y) const;  // Point-in-path test
+
+    // === Fill type ===
+    PathFillType getFillType() const;
+    void setFillType(PathFillType fillType);
+
+    // === Path modifications ===
+    void reset();  // Clear path
+    void transform(const TransformMatrix& matrix);
+    void offset(float dx, float dy);
+    void reverse();
+
+    // === Boolean operations ===
+    bool op(const Path2D& other, PathOp operation);
+    static Path2D unite(const Path2D& path1, const Path2D& path2);
+    static Path2D intersect(const Path2D& path1, const Path2D& path2);
+    static Path2D subtract(const Path2D& path1, const Path2D& path2);
+    static Path2D exclude(const Path2D& path1, const Path2D& path2);  // XOR
+
+    // === Path simplification ===
+    bool simplify();  // Remove overlapping contours
+
+    // === Stroke to fill conversion ===
+    Path2D strokeToFill(float strokeWidth, LineCap cap = LineCap::Butt,
+                        LineJoin join = LineJoin::Miter, float miterLimit = 4.0f) const;
+
+    // === Export ===
+    std::string toSVGString() const;
+
+    // === Raw data access ===
+    // Get all points in the path
+    std::vector<std::pair<float, float>> getPoints() const;
 
     // Get underlying Skia path
     SkPath* skPath() const;

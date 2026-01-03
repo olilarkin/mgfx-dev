@@ -40,6 +40,9 @@
 #include "include/utils/SkParsePath.h"
 #include "include/core/SkPathUtils.h"
 #include "include/gpu/graphite/Image.h"
+#include "include/pathops/SkPathOps.h"
+#include "include/core/SkPathMeasure.h"
+#include "include/core/SkStrokeRec.h"
 
 #include <algorithm>
 #include <cmath>
@@ -204,6 +207,37 @@ SkPathFillType fillRuleToSkia(FillRule rule) {
         case FillRule::EvenOdd: return SkPathFillType::kEvenOdd;
     }
     return SkPathFillType::kWinding;
+}
+
+SkPathFillType pathFillTypeToSkia(PathFillType fillType) {
+    switch (fillType) {
+        case PathFillType::Winding: return SkPathFillType::kWinding;
+        case PathFillType::EvenOdd: return SkPathFillType::kEvenOdd;
+        case PathFillType::InverseWinding: return SkPathFillType::kInverseWinding;
+        case PathFillType::InverseEvenOdd: return SkPathFillType::kInverseEvenOdd;
+    }
+    return SkPathFillType::kWinding;
+}
+
+PathFillType skiaToPathFillType(SkPathFillType fillType) {
+    switch (fillType) {
+        case SkPathFillType::kWinding: return PathFillType::Winding;
+        case SkPathFillType::kEvenOdd: return PathFillType::EvenOdd;
+        case SkPathFillType::kInverseWinding: return PathFillType::InverseWinding;
+        case SkPathFillType::kInverseEvenOdd: return PathFillType::InverseEvenOdd;
+    }
+    return PathFillType::Winding;
+}
+
+SkPathOp pathOpToSkia(PathOp op) {
+    switch (op) {
+        case PathOp::Difference: return kDifference_SkPathOp;
+        case PathOp::Intersect: return kIntersect_SkPathOp;
+        case PathOp::Union: return kUnion_SkPathOp;
+        case PathOp::XOR: return kXOR_SkPathOp;
+        case PathOp::ReverseDifference: return kReverseDifference_SkPathOp;
+    }
+    return kUnion_SkPathOp;
 }
 
 SkTileMode patternRepeatToTileMode(PatternRepeat repeat, bool isX) {
@@ -631,6 +665,305 @@ void Path2D::addPath(const Path2D& path, const TransformMatrix& transform) {
         0, 0, 1);
     impl_->builder.addPath(path.impl_->getPath(), matrix);
     impl_->markDirty();
+}
+
+// === Conic curves ===
+void Path2D::conicTo(float cpx, float cpy, float x, float y, float weight) {
+    impl_->builder.conicTo(cpx, cpy, x, y, weight);
+    impl_->markDirty();
+}
+
+// === Relative path commands ===
+void Path2D::rMoveTo(float dx, float dy) {
+    impl_->builder.rMoveTo(dx, dy);
+    impl_->markDirty();
+}
+
+void Path2D::rLineTo(float dx, float dy) {
+    impl_->builder.rLineTo(dx, dy);
+    impl_->markDirty();
+}
+
+void Path2D::rQuadraticCurveTo(float dcpx, float dcpy, float dx, float dy) {
+    impl_->builder.rQuadTo(dcpx, dcpy, dx, dy);
+    impl_->markDirty();
+}
+
+void Path2D::rBezierCurveTo(float dcp1x, float dcp1y, float dcp2x, float dcp2y, float dx, float dy) {
+    impl_->builder.rCubicTo(dcp1x, dcp1y, dcp2x, dcp2y, dx, dy);
+    impl_->markDirty();
+}
+
+void Path2D::rConicTo(float dcpx, float dcpy, float dx, float dy, float weight) {
+    impl_->builder.rConicTo(dcpx, dcpy, dx, dy, weight);
+    impl_->markDirty();
+}
+
+// === Add primitives directly ===
+void Path2D::addCircle(float cx, float cy, float radius) {
+    impl_->builder.addCircle(cx, cy, radius);
+    impl_->markDirty();
+}
+
+void Path2D::addOval(float x, float y, float width, float height) {
+    impl_->builder.addOval(SkRect::MakeXYWH(x, y, width, height));
+    impl_->markDirty();
+}
+
+void Path2D::addArc(float x, float y, float width, float height, float startAngle, float sweepAngle) {
+    // Convert radians to degrees for Skia
+    float startDeg = startAngle * 180.0f / static_cast<float>(M_PI);
+    float sweepDeg = sweepAngle * 180.0f / static_cast<float>(M_PI);
+    impl_->builder.addArc(SkRect::MakeXYWH(x, y, width, height), startDeg, sweepDeg);
+    impl_->markDirty();
+}
+
+void Path2D::addPolygon(const float* points, int count, bool close) {
+    if (count < 2) return;
+    std::vector<SkPoint> skPoints;
+    skPoints.reserve(count);
+    for (int i = 0; i < count; ++i) {
+        skPoints.push_back(SkPoint::Make(points[i * 2], points[i * 2 + 1]));
+    }
+    impl_->builder.addPolygon(SkSpan<const SkPoint>(skPoints), close);
+    impl_->markDirty();
+}
+
+// === Path queries ===
+bool Path2D::isEmpty() const {
+    return impl_->getPath().isEmpty();
+}
+
+PathBounds Path2D::getBounds() const {
+    SkRect bounds = impl_->getPath().getBounds();
+    return {bounds.fLeft, bounds.fTop, bounds.fRight, bounds.fBottom};
+}
+
+PathBounds Path2D::getTightBounds() const {
+    SkRect bounds = impl_->getPath().computeTightBounds();
+    return {bounds.fLeft, bounds.fTop, bounds.fRight, bounds.fBottom};
+}
+
+bool Path2D::getLastPoint(float& x, float& y) const {
+    SkPoint pt;
+    if (impl_->getPath().getLastPt(&pt)) {
+        x = pt.fX;
+        y = pt.fY;
+        return true;
+    }
+    return false;
+}
+
+int Path2D::countPoints() const {
+    return impl_->getPath().countPoints();
+}
+
+int Path2D::countVerbs() const {
+    return impl_->getPath().countVerbs();
+}
+
+bool Path2D::contains(float x, float y) const {
+    return impl_->getPath().contains(x, y);
+}
+
+// === Fill type ===
+PathFillType Path2D::getFillType() const {
+    return skiaToPathFillType(impl_->getPath().getFillType());
+}
+
+void Path2D::setFillType(PathFillType fillType) {
+    impl_->builder.setFillType(pathFillTypeToSkia(fillType));
+    impl_->markDirty();
+}
+
+// === Path modifications ===
+void Path2D::reset() {
+    impl_->builder.reset();
+    impl_->markDirty();
+}
+
+void Path2D::transform(const TransformMatrix& matrix) {
+    SkMatrix m = SkMatrix::MakeAll(
+        matrix.a, matrix.c, matrix.e,
+        matrix.b, matrix.d, matrix.f,
+        0, 0, 1);
+    SkPath transformed = impl_->getPath().makeTransform(m);
+    impl_->builder = SkPathBuilder(transformed);
+    impl_->markDirty();
+}
+
+void Path2D::offset(float dx, float dy) {
+    SkMatrix m = SkMatrix::Translate(dx, dy);
+    SkPath offsetPath = impl_->getPath().makeTransform(m);
+    impl_->builder = SkPathBuilder(offsetPath);
+    impl_->markDirty();
+}
+
+void Path2D::reverse() {
+    // Build reversed path by iterating through verbs/points in reverse
+    const SkPath& path = impl_->getPath();
+    SkPathBuilder reversed;
+
+    // Collect all contours with their verbs and points
+    struct Contour {
+        std::vector<SkPath::Verb> verbs;
+        std::vector<SkPoint> points;
+        std::vector<float> conicWeights;
+    };
+    std::vector<Contour> contours;
+    Contour current;
+
+    SkPath::Iter iter(path, false);
+    SkPoint pts[4];
+    SkPath::Verb verb;
+
+    while ((verb = iter.next(pts)) != SkPath::kDone_Verb) {
+        if (verb == SkPath::kMove_Verb && !current.verbs.empty()) {
+            contours.push_back(std::move(current));
+            current = Contour();
+        }
+        current.verbs.push_back(verb);
+        switch (verb) {
+            case SkPath::kMove_Verb: current.points.push_back(pts[0]); break;
+            case SkPath::kLine_Verb: current.points.push_back(pts[1]); break;
+            case SkPath::kQuad_Verb: current.points.push_back(pts[1]); current.points.push_back(pts[2]); break;
+            case SkPath::kConic_Verb:
+                current.points.push_back(pts[1]); current.points.push_back(pts[2]);
+                current.conicWeights.push_back(iter.conicWeight());
+                break;
+            case SkPath::kCubic_Verb: current.points.push_back(pts[1]); current.points.push_back(pts[2]); current.points.push_back(pts[3]); break;
+            case SkPath::kClose_Verb: break;
+            default: break;
+        }
+    }
+    if (!current.verbs.empty()) {
+        contours.push_back(std::move(current));
+    }
+
+    // Build path from contours in reverse order
+    for (auto cit = contours.rbegin(); cit != contours.rend(); ++cit) {
+        const auto& c = *cit;
+        if (c.verbs.empty()) continue;
+
+        // Find starting point (last point of contour)
+        int ptIdx = (int)c.points.size() - 1;
+        int conicIdx = (int)c.conicWeights.size() - 1;
+
+        if (ptIdx >= 0) {
+            reversed.moveTo(c.points[ptIdx--]);
+        }
+
+        // Process verbs in reverse (skip move and close)
+        for (int i = (int)c.verbs.size() - 1; i >= 0; --i) {
+            switch (c.verbs[i]) {
+                case SkPath::kLine_Verb:
+                    if (ptIdx >= 0) reversed.lineTo(c.points[ptIdx--]);
+                    break;
+                case SkPath::kQuad_Verb:
+                    if (ptIdx >= 1) { reversed.quadTo(c.points[ptIdx], c.points[ptIdx-1]); ptIdx -= 2; }
+                    break;
+                case SkPath::kConic_Verb:
+                    if (ptIdx >= 1 && conicIdx >= 0) {
+                        reversed.conicTo(c.points[ptIdx], c.points[ptIdx-1], c.conicWeights[conicIdx--]);
+                        ptIdx -= 2;
+                    }
+                    break;
+                case SkPath::kCubic_Verb:
+                    if (ptIdx >= 2) { reversed.cubicTo(c.points[ptIdx], c.points[ptIdx-1], c.points[ptIdx-2]); ptIdx -= 3; }
+                    break;
+                case SkPath::kClose_Verb:
+                    reversed.close();
+                    break;
+                default: break;
+            }
+        }
+    }
+
+    impl_->builder = std::move(reversed);
+    impl_->markDirty();
+}
+
+// === Boolean operations ===
+bool Path2D::op(const Path2D& other, PathOp operation) {
+    SkPath result;
+    if (Op(impl_->getPath(), other.impl_->getPath(), pathOpToSkia(operation), &result)) {
+        impl_->builder = SkPathBuilder(result);
+        impl_->markDirty();
+        return true;
+    }
+    return false;
+}
+
+Path2D Path2D::unite(const Path2D& path1, const Path2D& path2) {
+    Path2D result(path1);
+    result.op(path2, PathOp::Union);
+    return result;
+}
+
+Path2D Path2D::intersect(const Path2D& path1, const Path2D& path2) {
+    Path2D result(path1);
+    result.op(path2, PathOp::Intersect);
+    return result;
+}
+
+Path2D Path2D::subtract(const Path2D& path1, const Path2D& path2) {
+    Path2D result(path1);
+    result.op(path2, PathOp::Difference);
+    return result;
+}
+
+Path2D Path2D::exclude(const Path2D& path1, const Path2D& path2) {
+    Path2D result(path1);
+    result.op(path2, PathOp::XOR);
+    return result;
+}
+
+// === Path simplification ===
+bool Path2D::simplify() {
+    SkPath result;
+    if (Simplify(impl_->getPath(), &result)) {
+        impl_->builder = SkPathBuilder(result);
+        impl_->markDirty();
+        return true;
+    }
+    return false;
+}
+
+// === Stroke to fill conversion ===
+Path2D Path2D::strokeToFill(float strokeWidth, LineCap cap, LineJoin join, float miterLimit) const {
+    SkPaint paint;
+    paint.setStyle(SkPaint::kStroke_Style);
+    paint.setStrokeWidth(strokeWidth);
+    paint.setStrokeCap(lineCapToSkia(cap));
+    paint.setStrokeJoin(lineJoinToSkia(join));
+    paint.setStrokeMiter(miterLimit);
+
+    SkPath strokedPath = skpathutils::FillPathWithPaint(impl_->getPath(), paint);
+    Path2D result;
+    result.impl_->builder = SkPathBuilder(strokedPath);
+    result.impl_->markDirty();
+    return result;
+}
+
+// === Export ===
+std::string Path2D::toSVGString() const {
+    return SkParsePath::ToSVGString(impl_->getPath()).c_str();
+}
+
+// === Raw data access ===
+std::vector<std::pair<float, float>> Path2D::getPoints() const {
+    const SkPath& path = impl_->getPath();
+    int count = path.countPoints();
+    std::vector<std::pair<float, float>> points;
+    points.reserve(count);
+
+    std::vector<SkPoint> skPoints(count);
+    path.getPoints(SkSpan<SkPoint>(skPoints));
+
+    for (const auto& pt : skPoints) {
+        points.emplace_back(pt.fX, pt.fY);
+    }
+    return points;
 }
 
 SkPath* Path2D::skPath() const {

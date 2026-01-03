@@ -708,14 +708,21 @@ struct Canvas2DState {
     ImageSmoothingQuality imageSmoothingQuality = ImageSmoothingQuality::Low;
 };
 
+// Cached font manager - creating this is expensive so we reuse it
+inline sk_sp<SkFontMgr> getFontManager() {
+    static sk_sp<SkFontMgr> fontMgr = []() {
+#if defined(__APPLE__)
+        return SkFontMgr_New_CoreText(nullptr);
+#else
+        return SkFontMgr::RefEmpty();
+#endif
+    }();
+    return fontMgr;
+}
+
 // Helper to create a default typeface using the system font manager
 inline sk_sp<SkTypeface> makeDefaultTypeface() {
-#if defined(__APPLE__)
-    auto fontMgr = SkFontMgr_New_CoreText(nullptr);
-#else
-    auto fontMgr = SkFontMgr::RefEmpty();
-#endif
-    return fontMgr->matchFamilyStyle(nullptr, SkFontStyle::Normal());
+    return getFontManager()->matchFamilyStyle(nullptr, SkFontStyle::Normal());
 }
 
 struct Canvas2D::Impl {
@@ -824,12 +831,8 @@ struct Canvas2D::Impl {
             state.fontFamily = "sans-serif";
         }
 
-        // Create typeface from font family using font manager
-#if defined(__APPLE__)
-        auto fontMgr = SkFontMgr_New_CoreText(nullptr);
-#else
-        auto fontMgr = SkFontMgr::RefEmpty();
-#endif
+        // Create typeface from font family using cached font manager
+        auto fontMgr = getFontManager();
         // Determine font style based on parsed keywords
         SkFontStyle skFontStyle = SkFontStyle::Normal();
         if (isBold && isItalicFont) {

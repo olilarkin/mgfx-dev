@@ -36,6 +36,7 @@ namespace mgfx {
 // Forward declarations
 class Window;
 class Canvas2D;
+class ResourceManager;
 
 // Callback types
 using JsErrorCallback = std::function<void(const std::string& message, const std::string& stack)>;
@@ -95,6 +96,10 @@ public:
     // Set current canvas for rendering (called before processAnimationFrame)
     void setCurrentCanvas(Canvas2D* canvas);
     Canvas2D* currentCanvas() const;
+
+    // Set resource manager for image loading
+    void setResourceManager(ResourceManager* resources);
+    ResourceManager* resourceManager() const;
 
 private:
     struct Impl;

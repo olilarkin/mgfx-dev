@@ -10,10 +10,12 @@
 #include "mgfx_canvas.h"
 #include "mgfx_dialogs.h"
 #include "mgfx_events.h"
+#include "mgfx_resources.h"
 #include "mgfx_shader.h"
 #include "mgfx_window.h"
 
 #include "include/core/SkCanvas.h"
+#include "include/core/SkImage.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkPath.h"
 #include "include/core/SkRect.h"
@@ -24,6 +26,7 @@
 #ifdef MGFX_HAS_SVG
 #include "mgfx_svg.h"
 #endif
+
 // Include CHOC QuickJS (this includes the entire QuickJS implementation)
 #include <choc/javascript/choc_javascript_QuickJS.h>
 
@@ -151,6 +154,29 @@ struct JsContext::Impl {
     std::map<int, SVGDocument> svgDocuments;
     int nextSvgId = 1;
 #endif
+
+    // Image storage (id -> image info)
+    struct ImageInfo {
+        sk_sp<SkImage> image;
+        std::string path;
+        int width = 0;
+        int height = 0;
+        bool complete = false;
+    };
+    std::map<int, ImageInfo> images;
+    int nextImageId = 1;
+
+    // Pattern storage (id -> pattern info)
+    struct PatternInfo {
+        int imageId;
+        std::string repeat;
+    };
+    std::map<int, PatternInfo> patterns;
+    int nextPatternId = 1;
+
+    // Resource manager for image loading
+    ResourceManager* resourceManager = nullptr;
+
     Impl(Window* win) : window(win)
     {
         basePath_ = std::filesystem::current_path();
@@ -307,6 +333,9 @@ struct JsContext::Impl {
         // SVG bindings
         registerSVGBindings();
 #endif
+
+        // Image bindings
+        registerImageBindings();
     }
 
     void registerCanvasBindings()
@@ -1534,6 +1563,205 @@ struct JsContext::Impl {
     }
 #endif
 
+    void registerImageBindings()
+    {
+        // Create an image object and return its ID
+        jsContext.registerFunction("_image_create", [this](choc::javascript::ArgumentList) {
+            int id = nextImageId++;
+            images[id] = ImageInfo();
+            return choc::value::createInt32(id);
+        });
+
+        // Set image source (path) and trigger loading
+        jsContext.registerFunction("_image_setSrc", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (! images.count(id)) return choc::value::Value();
+
+            auto path = args.get<std::string>(1, "");
+            if (path.empty()) return choc::value::Value();
+
+            auto& info = images[id];
+            info.path = path;
+            info.complete = false;
+            info.image = nullptr;
+
+            // Try to load the image
+            if (resourceManager) {
+                info.image = resourceManager->loadImage(path);
+                if (info.image) {
+                    info.width = info.image->width();
+                    info.height = info.image->height();
+                    info.complete = true;
+                }
+            }
+
+            return choc::value::Value();
+        });
+
+        // Get image width
+        jsContext.registerFunction("_image_getWidth", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (images.count(id)) {
+                return choc::value::createInt32(images[id].width);
+            }
+            return choc::value::createInt32(0);
+        });
+
+        // Get image height
+        jsContext.registerFunction("_image_getHeight", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (images.count(id)) {
+                return choc::value::createInt32(images[id].height);
+            }
+            return choc::value::createInt32(0);
+        });
+
+        // Get image naturalWidth
+        jsContext.registerFunction("_image_getNaturalWidth", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (images.count(id)) {
+                return choc::value::createInt32(images[id].width);
+            }
+            return choc::value::createInt32(0);
+        });
+
+        // Get image naturalHeight
+        jsContext.registerFunction("_image_getNaturalHeight", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (images.count(id)) {
+                return choc::value::createInt32(images[id].height);
+            }
+            return choc::value::createInt32(0);
+        });
+
+        // Get image complete status
+        jsContext.registerFunction("_image_isComplete", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (images.count(id)) {
+                return choc::value::createBool(images[id].complete);
+            }
+            return choc::value::createBool(false);
+        });
+
+        // Destroy image
+        jsContext.registerFunction("_image_destroy", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            images.erase(id);
+            return choc::value::Value();
+        });
+
+        // Draw image - basic: drawImage(imgId, dx, dy)
+        jsContext.registerFunction("_canvas_drawImage", [this](choc::javascript::ArgumentList args) {
+            if (! currentCanvas) return choc::value::Value();
+
+            auto imageId = args.get<int>(0, -1);
+            if (! images.count(imageId) || ! images[imageId].image) {
+                return choc::value::Value();
+            }
+
+            auto numArgs = args.size();
+            auto* img = images[imageId].image.get();
+
+            if (numArgs == 3) {
+                // drawImage(img, dx, dy)
+                auto dx = args.get<float>(1, 0.0f);
+                auto dy = args.get<float>(2, 0.0f);
+                currentCanvas->drawImage(img, dx, dy);
+            } else if (numArgs == 5) {
+                // drawImage(img, dx, dy, dWidth, dHeight)
+                auto dx = args.get<float>(1, 0.0f);
+                auto dy = args.get<float>(2, 0.0f);
+                auto dw = args.get<float>(3, 0.0f);
+                auto dh = args.get<float>(4, 0.0f);
+                currentCanvas->drawImage(img, dx, dy, dw, dh);
+            } else if (numArgs == 9) {
+                // drawImage(img, sx, sy, sWidth, sHeight, dx, dy, dWidth, dHeight)
+                auto sx = args.get<float>(1, 0.0f);
+                auto sy = args.get<float>(2, 0.0f);
+                auto sw = args.get<float>(3, 0.0f);
+                auto sh = args.get<float>(4, 0.0f);
+                auto dx = args.get<float>(5, 0.0f);
+                auto dy = args.get<float>(6, 0.0f);
+                auto dw = args.get<float>(7, 0.0f);
+                auto dh = args.get<float>(8, 0.0f);
+                currentCanvas->drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
+            }
+
+            return choc::value::Value();
+        });
+
+        // Create pattern - returns pattern ID
+        jsContext.registerFunction("_canvas_createPattern", [this](choc::javascript::ArgumentList args) {
+            auto imageId = args.get<int>(0, -1);
+            auto repeatStr = args.get<std::string>(1, "repeat");
+
+            if (! images.count(imageId) || ! images[imageId].image) {
+                return choc::value::createInt32(-1);
+            }
+
+            int id = nextPatternId++;
+            PatternInfo patternInfo;
+            patternInfo.imageId = imageId;
+            patternInfo.repeat = repeatStr;
+            patterns[id] = patternInfo;
+
+            return choc::value::createInt32(id);
+        });
+
+        // Set fill style to pattern
+        jsContext.registerFunction("_canvas_setFillStylePattern", [this](choc::javascript::ArgumentList args) {
+            if (! currentCanvas) return choc::value::Value();
+
+            auto patternId = args.get<int>(0, -1);
+            if (! patterns.count(patternId)) return choc::value::Value();
+
+            auto& patInfo = patterns[patternId];
+            if (! images.count(patInfo.imageId) || ! images[patInfo.imageId].image) {
+                return choc::value::Value();
+            }
+
+            PatternRepeat repeat = PatternRepeat::Repeat;
+            if (patInfo.repeat == "repeat-x") repeat = PatternRepeat::RepeatX;
+            else if (patInfo.repeat == "repeat-y") repeat = PatternRepeat::RepeatY;
+            else if (patInfo.repeat == "no-repeat") repeat = PatternRepeat::NoRepeat;
+
+            auto pattern = currentCanvas->createPattern(images[patInfo.imageId].image.get(), repeat);
+            currentCanvas->setFillStyle(pattern);
+
+            return choc::value::Value();
+        });
+
+        // Set stroke style to pattern
+        jsContext.registerFunction("_canvas_setStrokeStylePattern", [this](choc::javascript::ArgumentList args) {
+            if (! currentCanvas) return choc::value::Value();
+
+            auto patternId = args.get<int>(0, -1);
+            if (! patterns.count(patternId)) return choc::value::Value();
+
+            auto& patInfo = patterns[patternId];
+            if (! images.count(patInfo.imageId) || ! images[patInfo.imageId].image) {
+                return choc::value::Value();
+            }
+
+            PatternRepeat repeat = PatternRepeat::Repeat;
+            if (patInfo.repeat == "repeat-x") repeat = PatternRepeat::RepeatX;
+            else if (patInfo.repeat == "repeat-y") repeat = PatternRepeat::RepeatY;
+            else if (patInfo.repeat == "no-repeat") repeat = PatternRepeat::NoRepeat;
+
+            auto pattern = currentCanvas->createPattern(images[patInfo.imageId].image.get(), repeat);
+            currentCanvas->setStrokeStyle(pattern);
+
+            return choc::value::Value();
+        });
+
+        // Destroy pattern
+        jsContext.registerFunction("_pattern_destroy", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            patterns.erase(id);
+            return choc::value::Value();
+        });
+    }
+
     void injectPreamble()
     {
         // JavaScript preamble that creates user-facing API wrapping native functions
@@ -1637,6 +1865,64 @@ class CanvasGradient {
     addColorStop(offset, color) {
         _gradient_addColorStop(this._id, offset, color);
     }
+}
+
+// CanvasPattern class
+class CanvasPattern {
+    constructor(id) {
+        this._id = id;
+    }
+    setTransform(transform) {
+        // TODO: implement pattern transform
+    }
+}
+
+// Image class (HTMLImageElement-like)
+class Image {
+    constructor(width, height) {
+        this._id = _image_create();
+        this._onload = null;
+        this._onerror = null;
+        this._src = '';
+        if (width !== undefined) this._width = width;
+        if (height !== undefined) this._height = height;
+    }
+
+    get src() { return this._src; }
+    set src(value) {
+        this._src = value;
+        _image_setSrc(this._id, value);
+        // Check if load was successful and call onload
+        if (_image_isComplete(this._id)) {
+            if (this._onload) {
+                // Use setTimeout to make it async like in browser
+                const cb = this._onload;
+                setTimeout(() => cb(), 0);
+            }
+        } else {
+            if (this._onerror) {
+                const cb = this._onerror;
+                setTimeout(() => cb(new Error('Failed to load image: ' + value)), 0);
+            }
+        }
+    }
+
+    get width() { return _image_getWidth(this._id); }
+    set width(v) { this._width = v; }
+
+    get height() { return _image_getHeight(this._id); }
+    set height(v) { this._height = v; }
+
+    get naturalWidth() { return _image_getNaturalWidth(this._id); }
+    get naturalHeight() { return _image_getNaturalHeight(this._id); }
+
+    get complete() { return _image_isComplete(this._id); }
+
+    get onload() { return this._onload; }
+    set onload(fn) { this._onload = fn; }
+
+    get onerror() { return this._onerror; }
+    set onerror(fn) { this._onerror = fn; }
 }
 
 // Path2D class
@@ -2020,12 +2306,43 @@ class CanvasRenderingContext2D {
         }
     }
 
+    // Images
+    drawImage(image, ...args) {
+        if (!(image instanceof Image)) {
+            console.error('drawImage: first argument must be an Image');
+            return;
+        }
+        if (!image.complete) {
+            console.warn('drawImage: image not loaded yet');
+            return;
+        }
+        // Pass image ID and remaining args
+        _canvas_drawImage(image._id, ...args);
+    }
+
+    // Patterns
+    createPattern(image, repetition = 'repeat') {
+        if (!(image instanceof Image)) {
+            console.error('createPattern: first argument must be an Image');
+            return null;
+        }
+        if (!image.complete) {
+            console.warn('createPattern: image not loaded yet');
+            return null;
+        }
+        const id = _canvas_createPattern(image._id, repetition);
+        if (id < 0) return null;
+        return new CanvasPattern(id);
+    }
+
     // Style properties
     get fillStyle() { return this._fillStyle; }
     set fillStyle(v) {
         this._fillStyle = v;
         if (v instanceof CanvasGradient) {
             _canvas_setFillStyle('gradient', v._id);
+        } else if (v instanceof CanvasPattern) {
+            _canvas_setFillStylePattern(v._id);
         } else {
             _canvas_setFillStyle('color', v);
         }
@@ -2036,6 +2353,8 @@ class CanvasRenderingContext2D {
         this._strokeStyle = v;
         if (v instanceof CanvasGradient) {
             _canvas_setStrokeStyle('gradient', v._id);
+        } else if (v instanceof CanvasPattern) {
+            _canvas_setStrokeStylePattern(v._id);
         } else {
             _canvas_setStrokeStyle('color', v);
         }
@@ -2517,6 +2836,16 @@ void JsContext::setCurrentCanvas(Canvas2D* canvas)
 Canvas2D* JsContext::currentCanvas() const
 {
     return impl_->currentCanvas;
+}
+
+void JsContext::setResourceManager(ResourceManager* resources)
+{
+    impl_->resourceManager = resources;
+}
+
+ResourceManager* JsContext::resourceManager() const
+{
+    return impl_->resourceManager;
 }
 
 } // namespace mgfx

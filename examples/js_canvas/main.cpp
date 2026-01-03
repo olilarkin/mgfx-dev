@@ -6,6 +6,7 @@
 #ifdef MGFX_HAS_JS
 #include <mgfx_js.h>
 #include <mgfx_canvas.h>
+#include <mgfx_resources.h>
 #include <include/core/SkCanvas.h>
 #endif
 
@@ -88,6 +89,11 @@ int main(int argc, char* argv[]) {
     auto absoluteScriptPath = std::filesystem::absolute(scriptPath);
     auto basePath = absoluteScriptPath.parent_path();
     jsCtx->setBasePath(basePath);
+
+    // Create resource manager for loading images from JavaScript
+    // Uses the script's directory as the base path for "res://" paths
+    mgfx::ResourceManager resources(basePath.string());
+    jsCtx->setResourceManager(&resources);
 
     // Set error callback for JavaScript errors
     jsCtx->setErrorCallback([](const std::string& message, const std::string& stack) {

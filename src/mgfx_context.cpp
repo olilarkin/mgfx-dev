@@ -67,6 +67,25 @@ static void onDeviceError(WGPUDevice const*, WGPUErrorType type,
 }
 
 struct Context::Impl {
+    // Event watcher callback for live resize handling
+    // Called directly when events are generated, including during modal resize loops
+    static bool eventWatcherCallback(void* userdata, SDL_Event* event) {
+        auto* impl = static_cast<Impl*>(userdata);
+
+        // Handle resize events during live resize
+        if (event->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
+            event->type == SDL_EVENT_WINDOW_RESIZED) {
+            WindowID windowId = event->window.windowID;
+            if (auto it = impl->windowMap.find(windowId); it != impl->windowMap.end()) {
+                Window* window = it->second;
+                window->handleResize();
+                window->renderFrame();
+            }
+        }
+
+        return true; // Allow event to be queued normally
+    }
+
     // WebGPU shared resources
     WGPUInstance instance = nullptr;
     WGPUAdapter adapter = nullptr;
@@ -113,6 +132,8 @@ struct Context::Impl {
     void initSDL() {
         if (!sdlInitialized) {
             SDL_Init(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD);
+            // Register event watcher for live resize handling
+            SDL_AddEventWatch(&Impl::eventWatcherCallback, this);
             sdlInitialized = true;
         }
     }
@@ -214,6 +235,7 @@ struct Context::Impl {
 
         // Quit SDL
         if (sdlInitialized) {
+            SDL_RemoveEventWatch(&Impl::eventWatcherCallback, this);
             SDL_Quit();
             sdlInitialized = false;
         }
@@ -358,6 +380,10 @@ struct Context::Impl {
                     eventWindowId = sdlEvent.window.windowID;
                     event.window.data1 = sdlEvent.window.data1;
                     event.window.data2 = sdlEvent.window.data2;
+                    // Handle resize for pixel size changes (live resize)
+                    if (auto it = windowMap.find(eventWindowId); it != windowMap.end()) {
+                        it->second->handleResize();
+                    }
                     break;
 
                 case SDL_EVENT_WINDOW_MINIMIZED:

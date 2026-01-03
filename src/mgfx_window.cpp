@@ -256,6 +256,28 @@ struct Window::Impl {
             return;
         }
 
+        // On suboptimal, reconfigure surface for next frame (but still render this frame)
+        if (surfaceTexture.status == WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal) {
+            configureSurface();
+        }
+
+        // Query actual texture dimensions from swapchain texture
+        uint32_t textureWidth = wgpuTextureGetWidth(surfaceTexture.texture);
+        uint32_t textureHeight = wgpuTextureGetHeight(surfaceTexture.texture);
+
+        // Skip rendering if minimized (zero size)
+        if (textureWidth == 0 || textureHeight == 0) {
+            wgpuTextureRelease(surfaceTexture.texture);
+            return;
+        }
+
+        // Update stored dimensions if they differ (for user queries via width()/height())
+        if (textureWidth != static_cast<uint32_t>(pixelWidth_.load()) ||
+            textureHeight != static_cast<uint32_t>(pixelHeight_.load())) {
+            pixelWidth_ = static_cast<int>(textureWidth);
+            pixelHeight_ = static_cast<int>(textureHeight);
+        }
+
 #ifdef MGFX_HAS_IMGUI
         // Start ImGui frame BEFORE render pass
         if (imguiEnabled) {
@@ -277,7 +299,7 @@ struct Window::Impl {
             // Create SkSurface wrapping the swapchain texture
             skSurface = graphiteRecorder->makeSwapchainSurface(
                 surfaceTexture.texture,
-                pixelWidth_, pixelHeight_,
+                static_cast<int>(textureWidth), static_cast<int>(textureHeight),
                 surfaceFormat
             );
 

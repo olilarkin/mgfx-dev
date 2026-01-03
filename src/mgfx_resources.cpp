@@ -9,6 +9,13 @@
 #include "include/codec/SkIcoDecoder.h"
 #include "include/core/SkData.h"
 #include "include/core/SkImage.h"
+#include "include/core/SkTypeface.h"
+#include "include/core/SkFontMgr.h"
+
+// Platform-specific font manager for typeface loading
+#if defined(__APPLE__)
+#include "include/ports/SkFontMgr_mac_ct.h"
+#endif
 
 #include <mutex>
 #include <shared_mutex>
@@ -85,6 +92,7 @@ struct ResourceManager::Impl {
     std::string basePath;
     mutable std::shared_mutex cacheMutex;
     std::unordered_map<std::string, sk_sp<SkImage>> imageCache;
+    std::unordered_map<std::string, sk_sp<SkTypeface>> typefaceCache;
 
     Impl(const std::string& base) : basePath(base) {
         ensureDecodersRegistered();
@@ -156,6 +164,41 @@ struct ResourceManager::Impl {
         return image;
     }
 
+    sk_sp<SkTypeface> loadTypeface(std::string_view path) {
+        std::string pathStr(path);
+
+        // Check cache first (shared lock)
+        {
+            std::shared_lock<std::shared_mutex> lock(cacheMutex);
+            auto it = typefaceCache.find(pathStr);
+            if (it != typefaceCache.end()) {
+                return it->second;
+            }
+        }
+
+        // Load data
+        sk_sp<SkData> data = loadData(path);
+        if (!data) {
+            return nullptr;
+        }
+
+        // Create typeface from data using font manager
+#if defined(__APPLE__)
+        auto fontMgr = SkFontMgr_New_CoreText(nullptr);
+#else
+        auto fontMgr = SkFontMgr::RefEmpty();
+#endif
+        sk_sp<SkTypeface> typeface = fontMgr->makeFromData(data);
+
+        // Cache result (exclusive lock)
+        if (typeface) {
+            std::unique_lock<std::shared_mutex> lock(cacheMutex);
+            typefaceCache[pathStr] = typeface;
+        }
+
+        return typeface;
+    }
+
     bool isImageCached(std::string_view path) const {
         std::shared_lock<std::shared_mutex> lock(cacheMutex);
         return imageCache.find(std::string(path)) != imageCache.end();
@@ -164,6 +207,7 @@ struct ResourceManager::Impl {
     void clearCache() {
         std::unique_lock<std::shared_mutex> lock(cacheMutex);
         imageCache.clear();
+        typefaceCache.clear();
     }
 
     void evict(std::string_view path) {
@@ -233,6 +277,10 @@ ResourceManager& ResourceManager::operator=(ResourceManager&&) noexcept = defaul
 
 sk_sp<SkImage> ResourceManager::loadImage(std::string_view path) {
     return impl_->loadImage(path);
+}
+
+sk_sp<SkTypeface> ResourceManager::loadTypeface(std::string_view path) {
+    return impl_->loadTypeface(path);
 }
 
 ScaledImage ResourceManager::loadScaledImage(std::string_view path, float displayScale) {

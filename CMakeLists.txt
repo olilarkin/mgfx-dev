@@ -10,6 +10,7 @@ include(MgfxResources)
 option(MGFX_STATIC "Build with static linking (for VST distribution)" OFF)
 option(MGFX_ENABLE_IMGUI "Enable Dear ImGui integration" ON)
 option(SKIA_USE_GRAPHITE "Use Skia Graphite GPU backend with Dawn" ON)
+option(MGFX_ENABLE_SKPARAGRAPH "Enable SkParagraph rich text layout (requires SKIA_USE_GRAPHITE)" OFF)
 
 # Configure SDL3 build type before adding subdirectory
 if (MGFX_STATIC)
@@ -174,6 +175,13 @@ if(SKIA_USE_GRAPHITE)
   if(APPLE)
     list(APPEND MGFX_SOURCES src/mgfx_resources_mac.mm)
   endif()
+  # SkParagraph rich text support (optional)
+  if(MGFX_ENABLE_SKPARAGRAPH)
+    list(APPEND MGFX_SOURCES
+      src/mgfx_paragraph.h
+      src/mgfx_paragraph.cpp
+    )
+  endif()
 endif()
 
 # Platform-specific dialog implementations
@@ -215,6 +223,9 @@ if(MGFX_ENABLE_IMGUI)
 endif()
 if(SKIA_USE_GRAPHITE)
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_GRAPHITE)
+endif()
+if(MGFX_ENABLE_SKPARAGRAPH)
+  target_compile_definitions(mgfx PUBLIC MGFX_HAS_SKPARAGRAPH)
 endif()
 
 # Platform-specific dialog linking
@@ -372,3 +383,19 @@ mgfx_embed_resources(TARGET canvas_demo
         img/switch.png
         img/switch@2x.png
 )
+
+# Paragraph demo example (only when SkParagraph is enabled)
+if(MGFX_ENABLE_SKPARAGRAPH)
+  add_executable(paragraph_demo
+      examples/paragraph/main.cpp
+      examples/paragraph/paragraph_demo.cpp
+      examples/paragraph/paragraph_demo.h
+  )
+  target_link_libraries(paragraph_demo PRIVATE mgfx)
+  set_target_properties(paragraph_demo PROPERTIES CXX_STANDARD 17)
+  target_treat_all_warnings_as_errors(paragraph_demo)
+  target_copy_webgpu_binaries(paragraph_demo)
+  target_copy_sdl3_binaries(paragraph_demo)
+  target_copy_mgfx_binaries(paragraph_demo)
+  configure_emscripten_target(paragraph_demo)
+endif()

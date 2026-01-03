@@ -1,6 +1,10 @@
 #include "mgfx_canvas.h"
 #include "mgfx_resources.h"
 
+#ifdef MGFX_HAS_SKPARAGRAPH
+#include "mgfx_paragraph.h"
+#endif
+
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColor.h"
 #include "include/core/SkFont.h"
@@ -683,6 +687,7 @@ struct Canvas2DState {
     std::string font = "10px sans-serif";
     sk_sp<SkTypeface> typeface;
     float fontSize = 10.0f;
+    std::string fontFamily = "sans-serif";  // Extracted font family for SkParagraph
     TextAlign textAlign = TextAlign::Start;
     TextBaseline textBaseline = TextBaseline::Alphabetic;
 
@@ -781,11 +786,83 @@ struct Canvas2D::Impl {
                 start--;
             }
             state.fontSize = static_cast<float>(atof(start));
+
+            // Extract font family (everything after "px ")
+            const char* familyStart = px + 2;  // Skip "px"
+            while (*familyStart == ' ') familyStart++;  // Skip spaces
+            if (*familyStart != '\0') {
+                state.fontFamily = familyStart;
+            } else {
+                state.fontFamily = "sans-serif";
+            }
+        } else {
+            state.fontFamily = "sans-serif";
         }
 
         // For now, use default typeface
         state.typeface = SkTypeface::MakeEmpty();
     }
+
+#ifdef MGFX_HAS_SKPARAGRAPH
+    // Helper: render text using SkParagraph for better emoji/complex text support
+    void fillTextWithParagraph(const char* text, float x, float y, uint32_t color) {
+        TextStyleSpan style;
+        style.fontFamily = state.fontFamily;
+        style.fontSize = state.fontSize;
+        style.color = color;
+
+        ParagraphBuilder builder;
+        builder.pushStyle(style);
+        builder.addText(text);
+        auto para = builder.build();
+
+        // Layout with a large width (single line)
+        para->layout(100000.0f);
+
+        // Adjust for alignment
+        float dx = 0;
+        float textWidth = para->longestLine();
+        switch (state.textAlign) {
+            case TextAlign::Left:
+            case TextAlign::Start:
+                dx = 0;
+                break;
+            case TextAlign::Right:
+            case TextAlign::End:
+                dx = -textWidth;
+                break;
+            case TextAlign::Center:
+                dx = -textWidth / 2;
+                break;
+        }
+
+        // Adjust for baseline
+        float dy = 0;
+        float baseline = para->alphabeticBaseline();
+        switch (state.textBaseline) {
+            case TextBaseline::Top:
+                dy = 0;
+                break;
+            case TextBaseline::Hanging:
+                dy = baseline * 0.2f;
+                break;
+            case TextBaseline::Middle:
+                dy = -para->height() / 2 + baseline;
+                break;
+            case TextBaseline::Alphabetic:
+                dy = 0;
+                break;
+            case TextBaseline::Ideographic:
+                dy = para->height() - baseline;
+                break;
+            case TextBaseline::Bottom:
+                dy = para->height() - baseline;
+                break;
+        }
+
+        para->paint(canvas, x + dx, y + dy - baseline);
+    }
+#endif
 };
 
 Canvas2D::Canvas2D(SkCanvas* canvas) : impl_(std::make_unique<Impl>()) {
@@ -1267,6 +1344,15 @@ bool Canvas2D::isPointInStroke(const Path2D& path, float x, float y) const {
 // === Text ===
 
 void Canvas2D::fillText(const char* text, float x, float y) {
+#ifdef MGFX_HAS_SKPARAGRAPH
+    // Use SkParagraph for better emoji and complex text rendering
+    // Extract fill color from current fill style
+    uint32_t color = 0xFFFFFFFF;  // Default white
+    SkPaint fillPaint = impl_->makeFillPaint();
+    color = fillPaint.getColor();
+
+    impl_->fillTextWithParagraph(text, x, y, color);
+#else
     SkFont font = impl_->makeFont();
     SkPaint paint = impl_->makeFillPaint();
 
@@ -1316,6 +1402,7 @@ void Canvas2D::fillText(const char* text, float x, float y) {
     }
 
     impl_->canvas->drawString(text, x + dx, y + dy, font, paint);
+#endif
 }
 
 void Canvas2D::fillText(const char* text, float x, float y, float maxWidth) {

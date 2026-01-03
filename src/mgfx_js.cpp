@@ -27,6 +27,10 @@
 #include "mgfx_svg.h"
 #endif
 
+#ifdef MGFX_HAS_SKPARAGRAPH
+#include "mgfx_paragraph.h"
+#endif
+
 // Include CHOC QuickJS (this includes the entire QuickJS implementation)
 #include <choc/javascript/choc_javascript_QuickJS.h>
 
@@ -176,6 +180,16 @@ struct JsContext::Impl {
 
     // Resource manager for image loading
     ResourceManager* resourceManager = nullptr;
+
+#ifdef MGFX_HAS_SKPARAGRAPH
+    // ParagraphBuilder storage (id -> builder)
+    std::map<int, std::unique_ptr<ParagraphBuilder>> paragraphBuilders;
+    int nextParagraphBuilderId = 1;
+
+    // Paragraph storage (id -> paragraph)
+    std::map<int, std::unique_ptr<Paragraph>> paragraphs;
+    int nextParagraphId = 1;
+#endif
 
     Impl(Window* win) : window(win)
     {
@@ -336,6 +350,11 @@ struct JsContext::Impl {
 
         // Image bindings
         registerImageBindings();
+
+#ifdef MGFX_HAS_SKPARAGRAPH
+        // Paragraph bindings
+        registerParagraphBindings();
+#endif
     }
 
     void registerCanvasBindings()
@@ -1762,6 +1781,283 @@ struct JsContext::Impl {
         });
     }
 
+#ifdef MGFX_HAS_SKPARAGRAPH
+    // Helper to parse color from JS (supports "#RRGGBB", "#AARRGGBB", or number)
+    static uint32_t parseColor(const std::string& colorStr, uint32_t defaultColor = 0xFFFFFFFF)
+    {
+        if (colorStr.empty())
+            return defaultColor;
+
+        if (colorStr[0] == '#') {
+            std::string hex = colorStr.substr(1);
+            if (hex.length() == 6) {
+                // #RRGGBB -> add full alpha
+                return 0xFF000000 | static_cast<uint32_t>(std::stoul(hex, nullptr, 16));
+            } else if (hex.length() == 8) {
+                // #AARRGGBB
+                return static_cast<uint32_t>(std::stoul(hex, nullptr, 16));
+            }
+        }
+
+        // Try as number
+        try {
+            return static_cast<uint32_t>(std::stoul(colorStr));
+        } catch (...) {
+            return defaultColor;
+        }
+    }
+
+    void registerParagraphBindings()
+    {
+        // === ParagraphBuilder ===
+
+        // Create a new ParagraphBuilder with optional style config
+        // Args: textAlign, textDirection, maxLines, ellipsis, lineHeightMultiplier
+        jsContext.registerFunction("_paragraphBuilder_create", [this](choc::javascript::ArgumentList args) {
+            ParagraphStyleConfig config;
+
+            // Parse textAlign
+            auto align = args.get<std::string>(0, "left");
+            if (align == "left") config.textAlign = ParagraphAlign::Left;
+            else if (align == "right") config.textAlign = ParagraphAlign::Right;
+            else if (align == "center") config.textAlign = ParagraphAlign::Center;
+            else if (align == "justify") config.textAlign = ParagraphAlign::Justify;
+            else if (align == "start") config.textAlign = ParagraphAlign::Start;
+            else if (align == "end") config.textAlign = ParagraphAlign::End;
+
+            // Parse textDirection
+            auto dir = args.get<std::string>(1, "ltr");
+            config.textDirection = (dir == "rtl") ? TextDirection::RightToLeft : TextDirection::LeftToRight;
+
+            // maxLines (0 or negative = unlimited)
+            auto maxLines = args.get<int>(2, 0);
+            config.maxLines = (maxLines > 0) ? static_cast<size_t>(maxLines) : SIZE_MAX;
+
+            // ellipsis
+            config.ellipsis = args.get<std::string>(3, "");
+
+            // lineHeightMultiplier
+            config.lineHeightMultiplier = args.get<float>(4, 1.0f);
+
+            int id = nextParagraphBuilderId++;
+            paragraphBuilders[id] = std::make_unique<ParagraphBuilder>(config);
+            return choc::value::createInt32(id);
+        });
+
+        // Destroy a ParagraphBuilder
+        jsContext.registerFunction("_paragraphBuilder_destroy", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            paragraphBuilders.erase(id);
+            return choc::value::Value();
+        });
+
+        // Push a text style onto the style stack
+        // Args: id, fontFamily, fontSize, color, bold, italic, decoration, decorationColor,
+        //       letterSpacing, wordSpacing, backgroundColor
+        jsContext.registerFunction("_paragraphBuilder_pushStyle", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (!paragraphBuilders.count(id))
+                return choc::value::Value();
+
+            TextStyleSpan style;
+            style.fontFamily = args.get<std::string>(1, "sans-serif");
+            style.fontSize = args.get<float>(2, 14.0f);
+            style.color = parseColor(args.get<std::string>(3, "#FFFFFFFF"));
+            style.bold = args.get<bool>(4, false);
+            style.italic = args.get<bool>(5, false);
+
+            // Parse decoration flags
+            auto decStr = args.get<std::string>(6, "none");
+            style.decoration = TextDecoration::None;
+            if (decStr.find("underline") != std::string::npos)
+                style.decoration = style.decoration | TextDecoration::Underline;
+            if (decStr.find("overline") != std::string::npos)
+                style.decoration = style.decoration | TextDecoration::Overline;
+            if (decStr.find("line-through") != std::string::npos)
+                style.decoration = style.decoration | TextDecoration::LineThrough;
+
+            style.decorationColor = parseColor(args.get<std::string>(7, "#FFFFFFFF"));
+            style.letterSpacing = args.get<float>(8, 0.0f);
+            style.wordSpacing = args.get<float>(9, 0.0f);
+            style.backgroundColor = parseColor(args.get<std::string>(10, "#00000000"), 0x00000000);
+
+            paragraphBuilders[id]->pushStyle(style);
+            return choc::value::Value();
+        });
+
+        // Pop the top style from the stack
+        jsContext.registerFunction("_paragraphBuilder_pop", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paragraphBuilders.count(id)) {
+                paragraphBuilders[id]->pop();
+            }
+            return choc::value::Value();
+        });
+
+        // Add text to the paragraph
+        jsContext.registerFunction("_paragraphBuilder_addText", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paragraphBuilders.count(id)) {
+                auto text = args.get<std::string>(1, "");
+                paragraphBuilders[id]->addText(text);
+            }
+            return choc::value::Value();
+        });
+
+        // Build the paragraph (returns paragraph ID)
+        jsContext.registerFunction("_paragraphBuilder_build", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (!paragraphBuilders.count(id))
+                return choc::value::createInt32(-1);
+
+            auto paragraph = paragraphBuilders[id]->build();
+            if (!paragraph)
+                return choc::value::createInt32(-1);
+
+            int paragraphId = nextParagraphId++;
+            paragraphs[paragraphId] = std::move(paragraph);
+            return choc::value::createInt32(paragraphId);
+        });
+
+        // Reset the builder for reuse
+        jsContext.registerFunction("_paragraphBuilder_reset", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paragraphBuilders.count(id)) {
+                paragraphBuilders[id]->reset();
+            }
+            return choc::value::Value();
+        });
+
+        // === Paragraph ===
+
+        // Destroy a Paragraph
+        jsContext.registerFunction("_paragraph_destroy", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            paragraphs.erase(id);
+            return choc::value::Value();
+        });
+
+        // Layout the paragraph for a given width
+        jsContext.registerFunction("_paragraph_layout", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paragraphs.count(id)) {
+                auto width = args.get<float>(1, 0.0f);
+                paragraphs[id]->layout(width);
+            }
+            return choc::value::Value();
+        });
+
+        // Paint the paragraph at position (x, y)
+        jsContext.registerFunction("_paragraph_paint", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paragraphs.count(id) && currentCanvas) {
+                auto x = args.get<float>(1, 0.0f);
+                auto y = args.get<float>(2, 0.0f);
+                paragraphs[id]->paint(*currentCanvas, x, y);
+            }
+            return choc::value::Value();
+        });
+
+        // Get paragraph height (after layout)
+        jsContext.registerFunction("_paragraph_getHeight", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paragraphs.count(id)) {
+                return choc::value::createFloat64(paragraphs[id]->height());
+            }
+            return choc::value::createFloat64(0);
+        });
+
+        // Get paragraph width (after layout)
+        jsContext.registerFunction("_paragraph_getWidth", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paragraphs.count(id)) {
+                return choc::value::createFloat64(paragraphs[id]->width());
+            }
+            return choc::value::createFloat64(0);
+        });
+
+        // Get min intrinsic width
+        jsContext.registerFunction("_paragraph_getMinIntrinsicWidth", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paragraphs.count(id)) {
+                return choc::value::createFloat64(paragraphs[id]->minIntrinsicWidth());
+            }
+            return choc::value::createFloat64(0);
+        });
+
+        // Get max intrinsic width
+        jsContext.registerFunction("_paragraph_getMaxIntrinsicWidth", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paragraphs.count(id)) {
+                return choc::value::createFloat64(paragraphs[id]->maxIntrinsicWidth());
+            }
+            return choc::value::createFloat64(0);
+        });
+
+        // Get longest line width
+        jsContext.registerFunction("_paragraph_getLongestLine", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paragraphs.count(id)) {
+                return choc::value::createFloat64(paragraphs[id]->longestLine());
+            }
+            return choc::value::createFloat64(0);
+        });
+
+        // Get alphabetic baseline
+        jsContext.registerFunction("_paragraph_getAlphabeticBaseline", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paragraphs.count(id)) {
+                return choc::value::createFloat64(paragraphs[id]->alphabeticBaseline());
+            }
+            return choc::value::createFloat64(0);
+        });
+
+        // Get line count
+        jsContext.registerFunction("_paragraph_getLineCount", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paragraphs.count(id)) {
+                return choc::value::createInt32(static_cast<int>(paragraphs[id]->lineCount()));
+            }
+            return choc::value::createInt32(0);
+        });
+
+        // Get line metrics (returns array of objects)
+        jsContext.registerFunction("_paragraph_getLineMetrics", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (!paragraphs.count(id)) {
+                return choc::value::createEmptyArray();
+            }
+
+            auto metrics = paragraphs[id]->getLineMetrics();
+            auto result = choc::value::createEmptyArray();
+
+            for (const auto& m : metrics) {
+                auto lineObj = choc::value::createObject("LineMetrics");
+                lineObj.setMember("ascent", m.ascent);
+                lineObj.setMember("descent", m.descent);
+                lineObj.setMember("height", m.height);
+                lineObj.setMember("width", m.width);
+                lineObj.setMember("left", m.left);
+                lineObj.setMember("startIndex", static_cast<int>(m.startIndex));
+                lineObj.setMember("endIndex", static_cast<int>(m.endIndex));
+                result.addArrayElement(lineObj);
+            }
+            return result;
+        });
+
+        // Hit test - get character index at coordinate
+        jsContext.registerFunction("_paragraph_getGlyphPositionAtCoordinate", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paragraphs.count(id)) {
+                auto x = args.get<float>(1, 0.0f);
+                auto y = args.get<float>(2, 0.0f);
+                return choc::value::createInt32(static_cast<int>(paragraphs[id]->getGlyphPositionAtCoordinate(x, y)));
+            }
+            return choc::value::createInt32(0);
+        });
+    }
+#endif // MGFX_HAS_SKPARAGRAPH
+
     void injectPreamble()
     {
         // JavaScript preamble that creates user-facing API wrapping native functions
@@ -2528,6 +2824,173 @@ class PopupMenu {
             _popupmenu_destroy(this._id);
             this._id = -1;
         }
+    }
+}
+
+// TextStyle helper for ParagraphBuilder
+class TextStyle {
+    constructor(options = {}) {
+        this.fontFamily = options.fontFamily ?? 'sans-serif';
+        this.fontSize = options.fontSize ?? 14;
+        this.color = options.color ?? '#FFFFFF';
+        this.bold = options.bold ?? false;
+        this.italic = options.italic ?? false;
+        this.decoration = options.decoration ?? 'none';
+        this.decorationColor = options.decorationColor ?? '#FFFFFF';
+        this.letterSpacing = options.letterSpacing ?? 0;
+        this.wordSpacing = options.wordSpacing ?? 0;
+        this.backgroundColor = options.backgroundColor ?? '#00000000';
+    }
+}
+
+// Paragraph class - represents a built, immutable paragraph
+class Paragraph {
+    constructor(id) {
+        this._id = id;
+    }
+
+    // Layout the paragraph for a given width
+    layout(width) {
+        _paragraph_layout(this._id, width);
+    }
+
+    // Paint the paragraph at position (x, y)
+    paint(x, y) {
+        _paragraph_paint(this._id, x, y);
+    }
+
+    // Get height after layout
+    get height() {
+        return _paragraph_getHeight(this._id);
+    }
+
+    // Get width (the constraint width passed to layout)
+    get width() {
+        return _paragraph_getWidth(this._id);
+    }
+
+    // Get the minimum width that would fit the content
+    get minIntrinsicWidth() {
+        return _paragraph_getMinIntrinsicWidth(this._id);
+    }
+
+    // Get the maximum width (if content had unlimited space)
+    get maxIntrinsicWidth() {
+        return _paragraph_getMaxIntrinsicWidth(this._id);
+    }
+
+    // Get the width of the longest line
+    get longestLine() {
+        return _paragraph_getLongestLine(this._id);
+    }
+
+    // Get alphabetic baseline
+    get alphabeticBaseline() {
+        return _paragraph_getAlphabeticBaseline(this._id);
+    }
+
+    // Get number of lines
+    get lineCount() {
+        return _paragraph_getLineCount(this._id);
+    }
+
+    // Get metrics for each line
+    getLineMetrics() {
+        return _paragraph_getLineMetrics(this._id);
+    }
+
+    // Hit test - get character index at coordinate (relative to paragraph origin)
+    getGlyphPositionAtCoordinate(x, y) {
+        return _paragraph_getGlyphPositionAtCoordinate(this._id, x, y);
+    }
+
+    // Clean up native resources
+    dispose() {
+        _paragraph_destroy(this._id);
+    }
+}
+
+// ParagraphBuilder class - builds styled paragraphs
+class ParagraphBuilder {
+    /**
+     * Create a new ParagraphBuilder
+     * @param {Object} options - Paragraph style options
+     * @param {string} options.textAlign - 'left', 'right', 'center', 'justify', 'start', 'end'
+     * @param {string} options.textDirection - 'ltr' or 'rtl'
+     * @param {number} options.maxLines - Maximum number of lines (0 = unlimited)
+     * @param {string} options.ellipsis - Ellipsis string (e.g., '...')
+     * @param {number} options.lineHeight - Line height multiplier
+     */
+    constructor(options = {}) {
+        const textAlign = options.textAlign ?? 'left';
+        const textDirection = options.textDirection ?? 'ltr';
+        const maxLines = options.maxLines ?? 0;
+        const ellipsis = options.ellipsis ?? '';
+        const lineHeight = options.lineHeight ?? 1.0;
+
+        this._id = _paragraphBuilder_create(textAlign, textDirection, maxLines, ellipsis, lineHeight);
+    }
+
+    /**
+     * Push a text style onto the style stack
+     * @param {TextStyle|Object} style - Style to apply to subsequent text
+     */
+    pushStyle(style) {
+        const s = style instanceof TextStyle ? style : new TextStyle(style);
+        _paragraphBuilder_pushStyle(
+            this._id,
+            s.fontFamily,
+            s.fontSize,
+            s.color,
+            s.bold,
+            s.italic,
+            s.decoration,
+            s.decorationColor,
+            s.letterSpacing,
+            s.wordSpacing,
+            s.backgroundColor
+        );
+    }
+
+    /**
+     * Pop the top style from the stack
+     */
+    pop() {
+        _paragraphBuilder_pop(this._id);
+    }
+
+    /**
+     * Add text with the current style
+     * @param {string} text - Text to add
+     */
+    addText(text) {
+        _paragraphBuilder_addText(this._id, text);
+    }
+
+    /**
+     * Build the paragraph (can be called multiple times)
+     * @returns {Paragraph} The built paragraph
+     */
+    build() {
+        const paragraphId = _paragraphBuilder_build(this._id);
+        if (paragraphId < 0) {
+            throw new Error('Failed to build paragraph');
+        }
+        return new Paragraph(paragraphId);
+    }
+
+    /**
+     * Reset the builder for reuse
+     */
+    reset() {
+        _paragraphBuilder_reset(this._id);
+    }
+
+    /**
+     * Clean up native resources
+     */
+    dispose() {
+        _paragraphBuilder_destroy(this._id);
     }
 }
 )JS";

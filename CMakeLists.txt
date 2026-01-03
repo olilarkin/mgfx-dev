@@ -12,6 +12,7 @@ option(MGFX_ENABLE_IMGUI "Enable Dear ImGui integration" ON)
 option(SKIA_USE_GRAPHITE "Use Skia Graphite GPU backend with Dawn" ON)
 option(MGFX_ENABLE_SVG "Enable SVG support (requires libsvg.a from Skia)" ON)
 option(MGFX_ENABLE_SKPARAGRAPH "Enable SkParagraph rich text layout (requires SKIA_USE_GRAPHITE)" OFF)
+option(MGFX_ENABLE_JS "Enable JavaScript support for scripting (uses QuickJS via CHOC)" OFF)
 
 # Configure SDL3 build type before adding subdirectory
 if (MGFX_STATIC)
@@ -89,6 +90,12 @@ endif()
 # Skia 2D graphics library (must be before sdl3webgpu so webgpu target exists)
 # When using Graphite, this creates the 'webgpu' interface target from Skia's bundled Dawn
 include(FetchSkia)
+
+# CHOC library (header-only, for QuickJS JavaScript support and other utilities)
+if(MGFX_ENABLE_JS)
+  # CHOC is header-only, just need include path
+  set(CHOC_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/modules/choc)
+endif()
 
 # The sdl3webgpu target
 # NB: We specify a second argument only because this is an out-of-tree
@@ -199,6 +206,14 @@ if(SKIA_USE_GRAPHITE)
   )
 endif()
 
+# JavaScript support (optional, uses QuickJS via CHOC)
+if(MGFX_ENABLE_JS)
+  list(APPEND MGFX_SOURCES
+    src/mgfx_js.h
+    src/mgfx_js.cpp
+  )
+endif()
+
 # Platform-specific dialog implementations
 if(EMSCRIPTEN)
   list(APPEND MGFX_SOURCES src/mgfx_dialogs_web.cpp)
@@ -245,6 +260,10 @@ endif()
 if(MGFX_ENABLE_SKPARAGRAPH)
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_SKPARAGRAPH)
 endif()
+if(MGFX_ENABLE_JS)
+  target_include_directories(mgfx PRIVATE ${CHOC_INCLUDE_DIR})
+  target_compile_definitions(mgfx PUBLIC MGFX_HAS_JS)
+endif()
 
 # Platform-specific dialog linking
 if(WIN32)
@@ -256,6 +275,7 @@ elseif(APPLE)
   endif()
 endif()
 
+# C++17 is sufficient for all configurations (QuickJS via CHOC works with C++17)
 set_target_properties(mgfx PROPERTIES CXX_STANDARD 17)
 
 # Example common library (CLI args, screenshots)
@@ -434,3 +454,23 @@ target_copy_webgpu_binaries(shader_demo)
 target_copy_sdl3_binaries(shader_demo)
 target_copy_mgfx_binaries(shader_demo)
 configure_emscripten_target(shader_demo)
+# JavaScript Canvas example (only when JS is enabled)
+if(MGFX_ENABLE_JS)
+  add_executable(js_canvas_demo
+      examples/js_canvas/main.cpp
+  )
+  target_link_libraries(js_canvas_demo PRIVATE mgfx)
+  set_target_properties(js_canvas_demo PROPERTIES CXX_STANDARD 17)
+  target_treat_all_warnings_as_errors(js_canvas_demo)
+  target_copy_webgpu_binaries(js_canvas_demo)
+  target_copy_sdl3_binaries(js_canvas_demo)
+  target_copy_mgfx_binaries(js_canvas_demo)
+
+  # Copy JavaScript scripts to build directory
+  add_custom_command(TARGET js_canvas_demo POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+      ${CMAKE_SOURCE_DIR}/examples/js_canvas/scripts
+      $<TARGET_FILE_DIR:js_canvas_demo>/scripts
+    COMMENT "Copying JavaScript scripts to build directory"
+  )
+endif()

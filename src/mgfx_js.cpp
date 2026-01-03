@@ -1,0 +1,1529 @@
+// MGFX JavaScript Support - QuickJS Implementation via CHOC
+//
+// This file must be compiled exactly once in the project as it includes
+// the QuickJS implementation from CHOC.
+
+#include "mgfx_js.h"
+
+#ifdef MGFX_HAS_JS
+
+#include "mgfx_canvas.h"
+#include "mgfx_events.h"
+#include "mgfx_window.h"
+
+// Include CHOC QuickJS (this includes the entire QuickJS implementation)
+#include <choc/javascript/choc_javascript_QuickJS.h>
+
+#include <algorithm>
+#include <chrono>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <queue>
+#include <sstream>
+
+namespace mgfx {
+
+namespace {
+
+// Get current time in milliseconds
+double getCurrentTimeMs()
+{
+    static auto startTime = std::chrono::steady_clock::now();
+    auto now = std::chrono::steady_clock::now();
+    return std::chrono::duration<double, std::milli>(now - startTime).count();
+}
+
+// Read file contents
+std::optional<std::string> readFile(const std::filesystem::path& path)
+{
+    std::ifstream file(path);
+    if (! file.is_open())
+        return std::nullopt;
+
+    std::stringstream buffer;
+    buffer << file.rdbuf();
+    return buffer.str();
+}
+
+} // anonymous namespace
+
+// Timer entry for setTimeout/setInterval
+struct Timer {
+    int id;
+    double fireTime;
+    std::string callback;
+    double interval;  // 0 for setTimeout, >0 for setInterval
+    bool cancelled = false;
+};
+
+// Animation frame callback entry
+struct AnimationFrameCallback {
+    int id;
+    std::string callback;
+    bool cancelled = false;
+};
+
+// Implementation
+struct JsContext::Impl {
+    Window* window = nullptr;
+    Canvas2D* currentCanvas = nullptr;
+    choc::javascript::Context jsContext;
+    JsErrorCallback errorCallback;
+    std::filesystem::path basePath_;
+    std::string entryModulePath_;
+
+    // Timer state
+    std::vector<Timer> timers;
+    int nextTimerId = 1;
+
+    // Animation frame state
+    std::vector<AnimationFrameCallback> animationFrameCallbacks;
+    int nextAnimationFrameId = 1;
+
+    // Event listeners (type -> list of callback function names)
+    std::map<std::string, std::vector<std::string>> eventListeners;
+
+    // Path2D storage (id -> path)
+    std::map<int, Path2D> paths;
+    int nextPathId = 1;
+
+    // Gradient storage (id -> gradient info)
+    struct GradientInfo {
+        bool isLinear;
+        float x0, y0, x1, y1, r0, r1;
+        std::vector<std::pair<float, std::string>> stops;
+    };
+    std::map<int, GradientInfo> gradients;
+    int nextGradientId = 1;
+
+    Impl(Window* win) : window(win)
+    {
+        basePath_ = std::filesystem::current_path();
+        initContext();
+    }
+
+    void initContext()
+    {
+        jsContext = choc::javascript::createQuickJSContext();
+        registerBindings();
+        injectPreamble();
+    }
+
+    void registerBindings()
+    {
+        // Console
+        jsContext.registerFunction("_console_log", [](choc::javascript::ArgumentList args) {
+            for (size_t i = 0; i < args.size(); ++i) {
+                if (i > 0) std::cout << " ";
+                if (auto* v = args[i])
+                    std::cout << choc::json::toString(*v, false);
+            }
+            std::cout << std::endl;
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_console_warn", [](choc::javascript::ArgumentList args) {
+            std::cerr << "[WARN] ";
+            for (size_t i = 0; i < args.size(); ++i) {
+                if (i > 0) std::cerr << " ";
+                if (auto* v = args[i])
+                    std::cerr << choc::json::toString(*v, false);
+            }
+            std::cerr << std::endl;
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_console_error", [](choc::javascript::ArgumentList args) {
+            std::cerr << "[ERROR] ";
+            for (size_t i = 0; i < args.size(); ++i) {
+                if (i > 0) std::cerr << " ";
+                if (auto* v = args[i])
+                    std::cerr << choc::json::toString(*v, false);
+            }
+            std::cerr << std::endl;
+            return choc::value::Value();
+        });
+
+        // Timers - store callback as string to call later
+        jsContext.registerFunction("_setTimeout", [this](choc::javascript::ArgumentList args) {
+            auto callbackName = args.get<std::string>(0, "");
+            auto delay = args.get<double>(1, 0.0);
+
+            Timer timer;
+            timer.id = nextTimerId++;
+            timer.fireTime = getCurrentTimeMs() + delay;
+            timer.callback = callbackName;
+            timer.interval = 0;
+            timers.push_back(timer);
+
+            return choc::value::createInt32(timer.id);
+        });
+
+        jsContext.registerFunction("_setInterval", [this](choc::javascript::ArgumentList args) {
+            auto callbackName = args.get<std::string>(0, "");
+            auto delay = args.get<double>(1, 0.0);
+
+            Timer timer;
+            timer.id = nextTimerId++;
+            timer.fireTime = getCurrentTimeMs() + delay;
+            timer.callback = callbackName;
+            timer.interval = delay;
+            timers.push_back(timer);
+
+            return choc::value::createInt32(timer.id);
+        });
+
+        jsContext.registerFunction("_clearTimeout", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, 0);
+            for (auto& t : timers) {
+                if (t.id == id)
+                    t.cancelled = true;
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_clearInterval", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, 0);
+            for (auto& t : timers) {
+                if (t.id == id)
+                    t.cancelled = true;
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_requestAnimationFrame", [this](choc::javascript::ArgumentList args) {
+            auto callbackName = args.get<std::string>(0, "");
+
+            AnimationFrameCallback cb;
+            cb.id = nextAnimationFrameId++;
+            cb.callback = callbackName;
+            animationFrameCallbacks.push_back(cb);
+
+            return choc::value::createInt32(cb.id);
+        });
+
+        jsContext.registerFunction("_cancelAnimationFrame", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, 0);
+            for (auto& cb : animationFrameCallbacks) {
+                if (cb.id == id)
+                    cb.cancelled = true;
+            }
+            return choc::value::Value();
+        });
+
+        // Event listeners
+        jsContext.registerFunction("_addEventListener", [this](choc::javascript::ArgumentList args) {
+            auto eventType = args.get<std::string>(0, "");
+            auto callbackName = args.get<std::string>(1, "");
+            if (! eventType.empty() && ! callbackName.empty()) {
+                eventListeners[eventType].push_back(callbackName);
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_removeEventListener", [this](choc::javascript::ArgumentList args) {
+            auto eventType = args.get<std::string>(0, "");
+            auto callbackName = args.get<std::string>(1, "");
+            if (eventListeners.count(eventType)) {
+                auto& listeners = eventListeners[eventType];
+                listeners.erase(
+                    std::remove(listeners.begin(), listeners.end(), callbackName),
+                    listeners.end());
+            }
+            return choc::value::Value();
+        });
+
+        // Canvas2D bindings
+        registerCanvasBindings();
+
+        // Path2D bindings
+        registerPath2DBindings();
+
+        // Gradient bindings
+        registerGradientBindings();
+    }
+
+    void registerCanvasBindings()
+    {
+        // State
+        jsContext.registerFunction("_canvas_save", [this](choc::javascript::ArgumentList) {
+            if (currentCanvas) currentCanvas->save();
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_restore", [this](choc::javascript::ArgumentList) {
+            if (currentCanvas) currentCanvas->restore();
+            return choc::value::Value();
+        });
+
+        // Transform
+        jsContext.registerFunction("_canvas_scale", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                currentCanvas->scale(args.get<float>(0, 1.0f), args.get<float>(1, 1.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_rotate", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                currentCanvas->rotate(args.get<float>(0, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_translate", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                currentCanvas->translate(args.get<float>(0, 0.0f), args.get<float>(1, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_transform", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                currentCanvas->transform(
+                    args.get<float>(0, 1.0f), args.get<float>(1, 0.0f),
+                    args.get<float>(2, 0.0f), args.get<float>(3, 1.0f),
+                    args.get<float>(4, 0.0f), args.get<float>(5, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_setTransform", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                currentCanvas->setTransform(
+                    args.get<float>(0, 1.0f), args.get<float>(1, 0.0f),
+                    args.get<float>(2, 0.0f), args.get<float>(3, 1.0f),
+                    args.get<float>(4, 0.0f), args.get<float>(5, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_resetTransform", [this](choc::javascript::ArgumentList) {
+            if (currentCanvas) currentCanvas->resetTransform();
+            return choc::value::Value();
+        });
+
+        // Drawing rectangles
+        jsContext.registerFunction("_canvas_clearRect", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                currentCanvas->clearRect(
+                    args.get<float>(0, 0.0f), args.get<float>(1, 0.0f),
+                    args.get<float>(2, 0.0f), args.get<float>(3, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_fillRect", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                currentCanvas->fillRect(
+                    args.get<float>(0, 0.0f), args.get<float>(1, 0.0f),
+                    args.get<float>(2, 0.0f), args.get<float>(3, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_strokeRect", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                currentCanvas->strokeRect(
+                    args.get<float>(0, 0.0f), args.get<float>(1, 0.0f),
+                    args.get<float>(2, 0.0f), args.get<float>(3, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        // Path operations
+        jsContext.registerFunction("_canvas_beginPath", [this](choc::javascript::ArgumentList) {
+            if (currentCanvas) currentCanvas->beginPath();
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_closePath", [this](choc::javascript::ArgumentList) {
+            if (currentCanvas) currentCanvas->closePath();
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_moveTo", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                currentCanvas->moveTo(args.get<float>(0, 0.0f), args.get<float>(1, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_lineTo", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                currentCanvas->lineTo(args.get<float>(0, 0.0f), args.get<float>(1, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_arc", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                currentCanvas->arc(
+                    args.get<float>(0, 0.0f), args.get<float>(1, 0.0f),
+                    args.get<float>(2, 0.0f),
+                    args.get<float>(3, 0.0f), args.get<float>(4, 0.0f),
+                    args.get<bool>(5, false));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_arcTo", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                currentCanvas->arcTo(
+                    args.get<float>(0, 0.0f), args.get<float>(1, 0.0f),
+                    args.get<float>(2, 0.0f), args.get<float>(3, 0.0f),
+                    args.get<float>(4, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_bezierCurveTo", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                currentCanvas->bezierCurveTo(
+                    args.get<float>(0, 0.0f), args.get<float>(1, 0.0f),
+                    args.get<float>(2, 0.0f), args.get<float>(3, 0.0f),
+                    args.get<float>(4, 0.0f), args.get<float>(5, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_quadraticCurveTo", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                currentCanvas->quadraticCurveTo(
+                    args.get<float>(0, 0.0f), args.get<float>(1, 0.0f),
+                    args.get<float>(2, 0.0f), args.get<float>(3, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_rect", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                currentCanvas->rect(
+                    args.get<float>(0, 0.0f), args.get<float>(1, 0.0f),
+                    args.get<float>(2, 0.0f), args.get<float>(3, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_roundRect", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                currentCanvas->roundRect(
+                    args.get<float>(0, 0.0f), args.get<float>(1, 0.0f),
+                    args.get<float>(2, 0.0f), args.get<float>(3, 0.0f),
+                    args.get<float>(4, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_ellipse", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                currentCanvas->ellipse(
+                    args.get<float>(0, 0.0f), args.get<float>(1, 0.0f),
+                    args.get<float>(2, 0.0f), args.get<float>(3, 0.0f),
+                    args.get<float>(4, 0.0f),
+                    args.get<float>(5, 0.0f), args.get<float>(6, 0.0f),
+                    args.get<bool>(7, false));
+            }
+            return choc::value::Value();
+        });
+
+        // Fill and stroke
+        jsContext.registerFunction("_canvas_fill", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                auto pathId = args.get<int>(0, -1);
+                if (pathId >= 0 && paths.count(pathId)) {
+                    currentCanvas->fill(paths[pathId]);
+                } else {
+                    currentCanvas->fill();
+                }
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_stroke", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                auto pathId = args.get<int>(0, -1);
+                if (pathId >= 0 && paths.count(pathId)) {
+                    currentCanvas->stroke(paths[pathId]);
+                } else {
+                    currentCanvas->stroke();
+                }
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_clip", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                auto pathId = args.get<int>(0, -1);
+                if (pathId >= 0 && paths.count(pathId)) {
+                    currentCanvas->clip(paths[pathId]);
+                } else {
+                    currentCanvas->clip();
+                }
+            }
+            return choc::value::Value();
+        });
+
+        // Text
+        jsContext.registerFunction("_canvas_fillText", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                auto text = args.get<std::string>(0, "");
+                currentCanvas->fillText(
+                    text.c_str(),
+                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_strokeText", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                auto text = args.get<std::string>(0, "");
+                currentCanvas->strokeText(
+                    text.c_str(),
+                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_measureText", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                auto text = args.get<std::string>(0, "");
+                auto metrics = currentCanvas->measureText(text.c_str());
+                auto result = choc::value::createObject("TextMetrics");
+                result.setMember("width", metrics.width);
+                return result;
+            }
+            return choc::value::Value();
+        });
+
+        // Style setters
+        jsContext.registerFunction("_canvas_setFillStyle", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                auto styleType = args.get<std::string>(0, "color");
+                if (styleType == "color") {
+                    auto color = args.get<std::string>(1, "#000000");
+                    currentCanvas->setFillStyle(color.c_str());
+                } else if (styleType == "gradient") {
+                    auto gradId = args.get<int>(1, -1);
+                    if (gradients.count(gradId)) {
+                        auto& g = gradients[gradId];
+                        CanvasGradient grad = g.isLinear
+                            ? currentCanvas->createLinearGradient(g.x0, g.y0, g.x1, g.y1)
+                            : currentCanvas->createRadialGradient(g.x0, g.y0, g.r0, g.x1, g.y1, g.r1);
+                        for (auto& stop : g.stops) {
+                            grad.addColorStop(stop.first, stop.second.c_str());
+                        }
+                        currentCanvas->setFillStyle(grad);
+                    }
+                }
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_setStrokeStyle", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                auto styleType = args.get<std::string>(0, "color");
+                if (styleType == "color") {
+                    auto color = args.get<std::string>(1, "#000000");
+                    currentCanvas->setStrokeStyle(color.c_str());
+                } else if (styleType == "gradient") {
+                    auto gradId = args.get<int>(1, -1);
+                    if (gradients.count(gradId)) {
+                        auto& g = gradients[gradId];
+                        CanvasGradient grad = g.isLinear
+                            ? currentCanvas->createLinearGradient(g.x0, g.y0, g.x1, g.y1)
+                            : currentCanvas->createRadialGradient(g.x0, g.y0, g.r0, g.x1, g.y1, g.r1);
+                        for (auto& stop : g.stops) {
+                            grad.addColorStop(stop.first, stop.second.c_str());
+                        }
+                        currentCanvas->setStrokeStyle(grad);
+                    }
+                }
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_setLineWidth", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                currentCanvas->setLineWidth(args.get<float>(0, 1.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_setLineCap", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                auto cap = args.get<std::string>(0, "butt");
+                LineCap lineCap = LineCap::Butt;
+                if (cap == "round") lineCap = LineCap::Round;
+                else if (cap == "square") lineCap = LineCap::Square;
+                currentCanvas->setLineCap(lineCap);
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_setLineJoin", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                auto join = args.get<std::string>(0, "miter");
+                LineJoin lineJoin = LineJoin::Miter;
+                if (join == "round") lineJoin = LineJoin::Round;
+                else if (join == "bevel") lineJoin = LineJoin::Bevel;
+                currentCanvas->setLineJoin(lineJoin);
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_setMiterLimit", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                currentCanvas->setMiterLimit(args.get<float>(0, 10.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_setLineDash", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                std::vector<float> dashes;
+                if (auto* arr = args[0]) {
+                    if (arr->isArray()) {
+                        for (uint32_t i = 0; i < arr->size(); ++i) {
+                            dashes.push_back(static_cast<float>((*arr)[i].getFloat64()));
+                        }
+                    }
+                }
+                currentCanvas->setLineDash(dashes);
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_setLineDashOffset", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                currentCanvas->setLineDashOffset(args.get<float>(0, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_setFont", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                auto font = args.get<std::string>(0, "10px sans-serif");
+                currentCanvas->setFont(font.c_str());
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_setTextAlign", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                auto align = args.get<std::string>(0, "start");
+                TextAlign textAlign = TextAlign::Start;
+                if (align == "left") textAlign = TextAlign::Left;
+                else if (align == "right") textAlign = TextAlign::Right;
+                else if (align == "center") textAlign = TextAlign::Center;
+                else if (align == "end") textAlign = TextAlign::End;
+                currentCanvas->setTextAlign(textAlign);
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_setTextBaseline", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                auto baseline = args.get<std::string>(0, "alphabetic");
+                TextBaseline textBaseline = TextBaseline::Alphabetic;
+                if (baseline == "top") textBaseline = TextBaseline::Top;
+                else if (baseline == "hanging") textBaseline = TextBaseline::Hanging;
+                else if (baseline == "middle") textBaseline = TextBaseline::Middle;
+                else if (baseline == "ideographic") textBaseline = TextBaseline::Ideographic;
+                else if (baseline == "bottom") textBaseline = TextBaseline::Bottom;
+                currentCanvas->setTextBaseline(textBaseline);
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_setGlobalAlpha", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                currentCanvas->setGlobalAlpha(args.get<float>(0, 1.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_setGlobalCompositeOperation", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                auto op = args.get<std::string>(0, "source-over");
+                CompositeOperation compOp = CompositeOperation::SourceOver;
+                if (op == "source-in") compOp = CompositeOperation::SourceIn;
+                else if (op == "source-out") compOp = CompositeOperation::SourceOut;
+                else if (op == "source-atop") compOp = CompositeOperation::SourceAtop;
+                else if (op == "destination-over") compOp = CompositeOperation::DestinationOver;
+                else if (op == "destination-in") compOp = CompositeOperation::DestinationIn;
+                else if (op == "destination-out") compOp = CompositeOperation::DestinationOut;
+                else if (op == "destination-atop") compOp = CompositeOperation::DestinationAtop;
+                else if (op == "lighter") compOp = CompositeOperation::Lighter;
+                else if (op == "copy") compOp = CompositeOperation::Copy;
+                else if (op == "xor") compOp = CompositeOperation::Xor;
+                else if (op == "multiply") compOp = CompositeOperation::Multiply;
+                else if (op == "screen") compOp = CompositeOperation::Screen;
+                else if (op == "overlay") compOp = CompositeOperation::Overlay;
+                else if (op == "darken") compOp = CompositeOperation::Darken;
+                else if (op == "lighten") compOp = CompositeOperation::Lighten;
+                else if (op == "color-dodge") compOp = CompositeOperation::ColorDodge;
+                else if (op == "color-burn") compOp = CompositeOperation::ColorBurn;
+                else if (op == "hard-light") compOp = CompositeOperation::HardLight;
+                else if (op == "soft-light") compOp = CompositeOperation::SoftLight;
+                else if (op == "difference") compOp = CompositeOperation::Difference;
+                else if (op == "exclusion") compOp = CompositeOperation::Exclusion;
+                else if (op == "hue") compOp = CompositeOperation::Hue;
+                else if (op == "saturation") compOp = CompositeOperation::Saturation;
+                else if (op == "color") compOp = CompositeOperation::Color;
+                else if (op == "luminosity") compOp = CompositeOperation::Luminosity;
+                currentCanvas->setGlobalCompositeOperation(compOp);
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_setShadowColor", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                auto color = args.get<std::string>(0, "transparent");
+                currentCanvas->setShadowColor(color.c_str());
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_setShadowBlur", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                currentCanvas->setShadowBlur(args.get<float>(0, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_setShadowOffsetX", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                currentCanvas->setShadowOffsetX(args.get<float>(0, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_canvas_setShadowOffsetY", [this](choc::javascript::ArgumentList args) {
+            if (currentCanvas) {
+                currentCanvas->setShadowOffsetY(args.get<float>(0, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        // Canvas info - return logical (CSS-like) dimensions, not device pixels
+        // The host application handles HiDPI scaling, so JS works in logical pixels
+        jsContext.registerFunction("_canvas_getWidth", [this](choc::javascript::ArgumentList) {
+            if (window) {
+                return choc::value::createFloat64(window->width());
+            }
+            if (currentCanvas) {
+                return choc::value::createFloat64(currentCanvas->width());
+            }
+            return choc::value::createFloat64(0);
+        });
+
+        jsContext.registerFunction("_canvas_getHeight", [this](choc::javascript::ArgumentList) {
+            if (window) {
+                return choc::value::createFloat64(window->height());
+            }
+            if (currentCanvas) {
+                return choc::value::createFloat64(currentCanvas->height());
+            }
+            return choc::value::createFloat64(0);
+        });
+    }
+
+    void registerPath2DBindings()
+    {
+        jsContext.registerFunction("_path2d_create", [this](choc::javascript::ArgumentList args) {
+            int id = nextPathId++;
+            auto svgPath = args.get<std::string>(0, "");
+            if (! svgPath.empty()) {
+                paths[id] = Path2D(svgPath.c_str());
+            } else {
+                paths[id] = Path2D();
+            }
+            return choc::value::createInt32(id);
+        });
+
+        jsContext.registerFunction("_path2d_destroy", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            paths.erase(id);
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_path2d_moveTo", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                paths[id].moveTo(args.get<float>(1, 0.0f), args.get<float>(2, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_path2d_lineTo", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                paths[id].lineTo(args.get<float>(1, 0.0f), args.get<float>(2, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_path2d_arc", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                paths[id].arc(
+                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f),
+                    args.get<float>(3, 0.0f),
+                    args.get<float>(4, 0.0f), args.get<float>(5, 0.0f),
+                    args.get<bool>(6, false));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_path2d_arcTo", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                paths[id].arcTo(
+                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f),
+                    args.get<float>(3, 0.0f), args.get<float>(4, 0.0f),
+                    args.get<float>(5, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_path2d_bezierCurveTo", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                paths[id].bezierCurveTo(
+                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f),
+                    args.get<float>(3, 0.0f), args.get<float>(4, 0.0f),
+                    args.get<float>(5, 0.0f), args.get<float>(6, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_path2d_quadraticCurveTo", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                paths[id].quadraticCurveTo(
+                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f),
+                    args.get<float>(3, 0.0f), args.get<float>(4, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_path2d_rect", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                paths[id].rect(
+                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f),
+                    args.get<float>(3, 0.0f), args.get<float>(4, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_path2d_roundRect", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                paths[id].roundRect(
+                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f),
+                    args.get<float>(3, 0.0f), args.get<float>(4, 0.0f),
+                    args.get<float>(5, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_path2d_ellipse", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                paths[id].ellipse(
+                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f),
+                    args.get<float>(3, 0.0f), args.get<float>(4, 0.0f),
+                    args.get<float>(5, 0.0f),
+                    args.get<float>(6, 0.0f), args.get<float>(7, 0.0f),
+                    args.get<bool>(8, false));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_path2d_closePath", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (paths.count(id)) {
+                paths[id].closePath();
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_path2d_addPath", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            auto otherId = args.get<int>(1, -1);
+            if (paths.count(id) && paths.count(otherId)) {
+                paths[id].addPath(paths[otherId]);
+            }
+            return choc::value::Value();
+        });
+    }
+
+    void registerGradientBindings()
+    {
+        jsContext.registerFunction("_gradient_createLinear", [this](choc::javascript::ArgumentList args) {
+            int id = nextGradientId++;
+            GradientInfo info;
+            info.isLinear = true;
+            info.x0 = args.get<float>(0, 0.0f);
+            info.y0 = args.get<float>(1, 0.0f);
+            info.x1 = args.get<float>(2, 0.0f);
+            info.y1 = args.get<float>(3, 0.0f);
+            info.r0 = 0;
+            info.r1 = 0;
+            gradients[id] = info;
+            return choc::value::createInt32(id);
+        });
+
+        jsContext.registerFunction("_gradient_createRadial", [this](choc::javascript::ArgumentList args) {
+            int id = nextGradientId++;
+            GradientInfo info;
+            info.isLinear = false;
+            info.x0 = args.get<float>(0, 0.0f);
+            info.y0 = args.get<float>(1, 0.0f);
+            info.r0 = args.get<float>(2, 0.0f);
+            info.x1 = args.get<float>(3, 0.0f);
+            info.y1 = args.get<float>(4, 0.0f);
+            info.r1 = args.get<float>(5, 0.0f);
+            gradients[id] = info;
+            return choc::value::createInt32(id);
+        });
+
+        jsContext.registerFunction("_gradient_addColorStop", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (gradients.count(id)) {
+                auto color = args.get<std::string>(2, "#000000");
+                gradients[id].stops.push_back({
+                    args.get<float>(1, 0.0f),
+                    color
+                });
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_gradient_destroy", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            gradients.erase(id);
+            return choc::value::Value();
+        });
+    }
+
+    void injectPreamble()
+    {
+        // JavaScript preamble that creates user-facing API wrapping native functions
+        const char* preamble = R"JS(
+// Console
+const console = {
+    log: (...args) => _console_log(...args.map(a => typeof a === 'object' ? JSON.stringify(a) : String(a))),
+    warn: (...args) => _console_warn(...args.map(a => typeof a === 'object' ? JSON.stringify(a) : String(a))),
+    error: (...args) => _console_error(...args.map(a => typeof a === 'object' ? JSON.stringify(a) : String(a))),
+    info: (...args) => _console_log(...args.map(a => typeof a === 'object' ? JSON.stringify(a) : String(a))),
+    debug: (...args) => _console_log(...args.map(a => typeof a === 'object' ? JSON.stringify(a) : String(a)))
+};
+
+// Timer callback storage
+const _timerCallbacks = new Map();
+let _timerCallbackId = 0;
+
+function setTimeout(callback, delay = 0) {
+    const id = _timerCallbackId++;
+    const fnName = `_timerCb_${id}`;
+    _timerCallbacks.set(fnName, callback);
+    globalThis[fnName] = () => {
+        const cb = _timerCallbacks.get(fnName);
+        _timerCallbacks.delete(fnName);
+        delete globalThis[fnName];
+        if (cb) cb();
+    };
+    return _setTimeout(fnName, delay);
+}
+
+function setInterval(callback, delay = 0) {
+    const id = _timerCallbackId++;
+    const fnName = `_intervalCb_${id}`;
+    _timerCallbacks.set(fnName, callback);
+    globalThis[fnName] = () => {
+        const cb = _timerCallbacks.get(fnName);
+        if (cb) cb();
+    };
+    return _setInterval(fnName, delay);
+}
+
+function clearTimeout(id) {
+    _clearTimeout(id);
+}
+
+function clearInterval(id) {
+    _clearInterval(id);
+}
+
+// Animation frame callback storage
+const _rafCallbacks = new Map();
+let _rafCallbackId = 0;
+
+function requestAnimationFrame(callback) {
+    const id = _rafCallbackId++;
+    const fnName = `_rafCb_${id}`;
+    _rafCallbacks.set(fnName, callback);
+    globalThis[fnName] = (timestamp) => {
+        const cb = _rafCallbacks.get(fnName);
+        _rafCallbacks.delete(fnName);
+        delete globalThis[fnName];
+        if (cb) cb(timestamp);
+    };
+    return _requestAnimationFrame(fnName);
+}
+
+function cancelAnimationFrame(id) {
+    _cancelAnimationFrame(id);
+}
+
+// Event listener storage and canvas object
+const _eventListeners = new Map();
+let _eventListenerId = 0;
+
+const canvas = {
+    addEventListener: function(type, callback) {
+        const id = _eventListenerId++;
+        const fnName = `_eventCb_${type}_${id}`;
+        _eventListeners.set(fnName, callback);
+        globalThis[fnName] = (event) => {
+            const cb = _eventListeners.get(fnName);
+            if (cb) cb(event);
+        };
+        _addEventListener(type, fnName);
+        return fnName;
+    },
+    removeEventListener: function(type, fnName) {
+        _eventListeners.delete(fnName);
+        delete globalThis[fnName];
+        _removeEventListener(type, fnName);
+    },
+    get width() { return _canvas_getWidth(); },
+    get height() { return _canvas_getHeight(); }
+};
+
+// CanvasGradient class
+class CanvasGradient {
+    constructor(id) {
+        this._id = id;
+    }
+    addColorStop(offset, color) {
+        _gradient_addColorStop(this._id, offset, color);
+    }
+}
+
+// Path2D class
+class Path2D {
+    constructor(pathOrSvg) {
+        if (typeof pathOrSvg === 'string') {
+            this._id = _path2d_create(pathOrSvg);
+        } else if (pathOrSvg instanceof Path2D) {
+            this._id = _path2d_create('');
+            _path2d_addPath(this._id, pathOrSvg._id);
+        } else {
+            this._id = _path2d_create('');
+        }
+    }
+    moveTo(x, y) { _path2d_moveTo(this._id, x, y); }
+    lineTo(x, y) { _path2d_lineTo(this._id, x, y); }
+    arc(x, y, radius, startAngle, endAngle, ccw = false) {
+        _path2d_arc(this._id, x, y, radius, startAngle, endAngle, ccw);
+    }
+    arcTo(x1, y1, x2, y2, radius) { _path2d_arcTo(this._id, x1, y1, x2, y2, radius); }
+    bezierCurveTo(cp1x, cp1y, cp2x, cp2y, x, y) {
+        _path2d_bezierCurveTo(this._id, cp1x, cp1y, cp2x, cp2y, x, y);
+    }
+    quadraticCurveTo(cpx, cpy, x, y) { _path2d_quadraticCurveTo(this._id, cpx, cpy, x, y); }
+    rect(x, y, w, h) { _path2d_rect(this._id, x, y, w, h); }
+    roundRect(x, y, w, h, radii) { _path2d_roundRect(this._id, x, y, w, h, radii); }
+    ellipse(x, y, rx, ry, rotation, startAngle, endAngle, ccw = false) {
+        _path2d_ellipse(this._id, x, y, rx, ry, rotation, startAngle, endAngle, ccw);
+    }
+    closePath() { _path2d_closePath(this._id); }
+    addPath(path) { _path2d_addPath(this._id, path._id); }
+}
+
+// CanvasRenderingContext2D class
+class CanvasRenderingContext2D {
+    constructor() {
+        this._fillStyle = '#000000';
+        this._strokeStyle = '#000000';
+        this._lineWidth = 1;
+        this._lineCap = 'butt';
+        this._lineJoin = 'miter';
+        this._miterLimit = 10;
+        this._lineDashOffset = 0;
+        this._font = '10px sans-serif';
+        this._textAlign = 'start';
+        this._textBaseline = 'alphabetic';
+        this._globalAlpha = 1;
+        this._globalCompositeOperation = 'source-over';
+        this._shadowColor = 'transparent';
+        this._shadowBlur = 0;
+        this._shadowOffsetX = 0;
+        this._shadowOffsetY = 0;
+        this._lineDash = [];
+    }
+
+    get canvas() {
+        return { width: _canvas_getWidth(), height: _canvas_getHeight() };
+    }
+
+    // State
+    save() { _canvas_save(); }
+    restore() { _canvas_restore(); }
+
+    // Transform
+    scale(x, y) { _canvas_scale(x, y); }
+    rotate(angle) { _canvas_rotate(angle); }
+    translate(x, y) { _canvas_translate(x, y); }
+    transform(a, b, c, d, e, f) { _canvas_transform(a, b, c, d, e, f); }
+    setTransform(a, b, c, d, e, f) { _canvas_setTransform(a, b, c, d, e, f); }
+    resetTransform() { _canvas_resetTransform(); }
+
+    // Rectangles
+    clearRect(x, y, w, h) { _canvas_clearRect(x, y, w, h); }
+    fillRect(x, y, w, h) { _canvas_fillRect(x, y, w, h); }
+    strokeRect(x, y, w, h) { _canvas_strokeRect(x, y, w, h); }
+
+    // Path
+    beginPath() { _canvas_beginPath(); }
+    closePath() { _canvas_closePath(); }
+    moveTo(x, y) { _canvas_moveTo(x, y); }
+    lineTo(x, y) { _canvas_lineTo(x, y); }
+    arc(x, y, radius, startAngle, endAngle, ccw = false) {
+        _canvas_arc(x, y, radius, startAngle, endAngle, ccw);
+    }
+    arcTo(x1, y1, x2, y2, radius) { _canvas_arcTo(x1, y1, x2, y2, radius); }
+    bezierCurveTo(cp1x, cp1y, cp2x, cp2y, x, y) {
+        _canvas_bezierCurveTo(cp1x, cp1y, cp2x, cp2y, x, y);
+    }
+    quadraticCurveTo(cpx, cpy, x, y) { _canvas_quadraticCurveTo(cpx, cpy, x, y); }
+    rect(x, y, w, h) { _canvas_rect(x, y, w, h); }
+    roundRect(x, y, w, h, radii) { _canvas_roundRect(x, y, w, h, radii); }
+    ellipse(x, y, rx, ry, rotation, startAngle, endAngle, ccw = false) {
+        _canvas_ellipse(x, y, rx, ry, rotation, startAngle, endAngle, ccw);
+    }
+
+    // Fill/stroke
+    fill(pathOrRule) {
+        if (pathOrRule instanceof Path2D) {
+            _canvas_fill(pathOrRule._id);
+        } else {
+            _canvas_fill(-1);
+        }
+    }
+    stroke(path) {
+        if (path instanceof Path2D) {
+            _canvas_stroke(path._id);
+        } else {
+            _canvas_stroke(-1);
+        }
+    }
+    clip(path) {
+        if (path instanceof Path2D) {
+            _canvas_clip(path._id);
+        } else {
+            _canvas_clip(-1);
+        }
+    }
+
+    // Text
+    fillText(text, x, y, maxWidth) { _canvas_fillText(text, x, y); }
+    strokeText(text, x, y, maxWidth) { _canvas_strokeText(text, x, y); }
+    measureText(text) { return _canvas_measureText(text); }
+
+    // Gradients
+    createLinearGradient(x0, y0, x1, y1) {
+        return new CanvasGradient(_gradient_createLinear(x0, y0, x1, y1));
+    }
+    createRadialGradient(x0, y0, r0, x1, y1, r1) {
+        return new CanvasGradient(_gradient_createRadial(x0, y0, r0, x1, y1, r1));
+    }
+
+    // Style properties
+    get fillStyle() { return this._fillStyle; }
+    set fillStyle(v) {
+        this._fillStyle = v;
+        if (v instanceof CanvasGradient) {
+            _canvas_setFillStyle('gradient', v._id);
+        } else {
+            _canvas_setFillStyle('color', v);
+        }
+    }
+
+    get strokeStyle() { return this._strokeStyle; }
+    set strokeStyle(v) {
+        this._strokeStyle = v;
+        if (v instanceof CanvasGradient) {
+            _canvas_setStrokeStyle('gradient', v._id);
+        } else {
+            _canvas_setStrokeStyle('color', v);
+        }
+    }
+
+    get lineWidth() { return this._lineWidth; }
+    set lineWidth(v) { this._lineWidth = v; _canvas_setLineWidth(v); }
+
+    get lineCap() { return this._lineCap; }
+    set lineCap(v) { this._lineCap = v; _canvas_setLineCap(v); }
+
+    get lineJoin() { return this._lineJoin; }
+    set lineJoin(v) { this._lineJoin = v; _canvas_setLineJoin(v); }
+
+    get miterLimit() { return this._miterLimit; }
+    set miterLimit(v) { this._miterLimit = v; _canvas_setMiterLimit(v); }
+
+    getLineDash() { return this._lineDash.slice(); }
+    setLineDash(segments) { this._lineDash = segments.slice(); _canvas_setLineDash(segments); }
+
+    get lineDashOffset() { return this._lineDashOffset; }
+    set lineDashOffset(v) { this._lineDashOffset = v; _canvas_setLineDashOffset(v); }
+
+    get font() { return this._font; }
+    set font(v) { this._font = v; _canvas_setFont(v); }
+
+    get textAlign() { return this._textAlign; }
+    set textAlign(v) { this._textAlign = v; _canvas_setTextAlign(v); }
+
+    get textBaseline() { return this._textBaseline; }
+    set textBaseline(v) { this._textBaseline = v; _canvas_setTextBaseline(v); }
+
+    get globalAlpha() { return this._globalAlpha; }
+    set globalAlpha(v) { this._globalAlpha = v; _canvas_setGlobalAlpha(v); }
+
+    get globalCompositeOperation() { return this._globalCompositeOperation; }
+    set globalCompositeOperation(v) { this._globalCompositeOperation = v; _canvas_setGlobalCompositeOperation(v); }
+
+    get shadowColor() { return this._shadowColor; }
+    set shadowColor(v) { this._shadowColor = v; _canvas_setShadowColor(v); }
+
+    get shadowBlur() { return this._shadowBlur; }
+    set shadowBlur(v) { this._shadowBlur = v; _canvas_setShadowBlur(v); }
+
+    get shadowOffsetX() { return this._shadowOffsetX; }
+    set shadowOffsetX(v) { this._shadowOffsetX = v; _canvas_setShadowOffsetX(v); }
+
+    get shadowOffsetY() { return this._shadowOffsetY; }
+    set shadowOffsetY(v) { this._shadowOffsetY = v; _canvas_setShadowOffsetY(v); }
+
+    // Canvas element reference (for ctx.canvas.width/height)
+    get canvas() { return canvas; }
+}
+
+// Global canvas context instance (set during requestAnimationFrame callbacks)
+let ctx = new CanvasRenderingContext2D();
+)JS";
+
+        try {
+            jsContext.evaluateExpression(preamble);
+        } catch (const choc::javascript::Error& e) {
+            std::cerr << "JS preamble error: " << e.what() << std::endl;
+        }
+    }
+
+    void reportError(const std::string& message, const std::string& stack = "")
+    {
+        if (errorCallback) {
+            errorCallback(message, stack);
+        } else {
+            std::cerr << "[JS Error] " << message << std::endl;
+            if (! stack.empty()) {
+                std::cerr << stack << std::endl;
+            }
+        }
+    }
+};
+
+// JsContext implementation
+JsContext::JsContext(Window* window)
+    : impl_(std::make_unique<Impl>(window))
+{
+}
+
+JsContext::~JsContext() = default;
+
+JsContext::JsContext(JsContext&&) noexcept = default;
+JsContext& JsContext::operator=(JsContext&&) noexcept = default;
+
+bool JsContext::loadModule(const std::string& path)
+{
+    return loadModule(std::filesystem::path(path));
+}
+
+bool JsContext::loadModule(const std::filesystem::path& path)
+{
+    std::filesystem::path fullPath;
+    if (path.is_absolute()) {
+        fullPath = path;
+    } else {
+        fullPath = impl_->basePath_ / path;
+    }
+
+    impl_->entryModulePath_ = fullPath.string();
+
+    auto content = readFile(fullPath);
+    if (! content) {
+        impl_->reportError("Failed to read module: " + fullPath.string());
+        return false;
+    }
+
+    // Store base path for relative imports
+    auto moduleDir = fullPath.parent_path();
+
+    try {
+        impl_->jsContext.runModule(
+            *content,
+            [moduleDir](std::string_view specifier) -> std::optional<std::string> {
+                std::filesystem::path importPath(specifier);
+                std::filesystem::path resolvedPath;
+
+                if (importPath.is_absolute()) {
+                    resolvedPath = importPath;
+                } else {
+                    resolvedPath = moduleDir / importPath;
+                }
+
+                return readFile(resolvedPath);
+            },
+            [this](const std::string& error, const choc::value::ValueView& result) {
+                (void)result;
+                if (! error.empty()) {
+                    impl_->reportError(error);
+                }
+            }
+        );
+        return true;
+    } catch (const choc::javascript::Error& e) {
+        impl_->reportError(e.what());
+        return false;
+    }
+}
+
+bool JsContext::executeScript(const std::string& code, const std::string& filename)
+{
+    (void)filename;
+    try {
+        impl_->jsContext.evaluateExpression(code);
+        return true;
+    } catch (const choc::javascript::Error& e) {
+        impl_->reportError(e.what());
+        return false;
+    }
+}
+
+void JsContext::reload()
+{
+    // Store entry module path
+    auto entryPath = impl_->entryModulePath_;
+    auto basePath = impl_->basePath_;
+    auto errCallback = impl_->errorCallback;
+    auto win = impl_->window;
+
+    // Recreate context
+    impl_ = std::make_unique<Impl>(win);
+    impl_->basePath_ = basePath;
+    impl_->errorCallback = errCallback;
+
+    // Reload entry module if there was one
+    if (! entryPath.empty()) {
+        loadModule(entryPath);
+    }
+}
+
+// Helper function to convert keycode to JavaScript key name
+static std::string keycodeToKeyString(int32_t keycode)
+{
+    // Handle special keys (SDL scancodes use high values)
+    switch (keycode) {
+        // Arrow keys
+        case 0x4000004F: return "ArrowRight";
+        case 0x40000050: return "ArrowLeft";
+        case 0x40000051: return "ArrowDown";
+        case 0x40000052: return "ArrowUp";
+        // Control keys
+        case 0x0D: case 0x4000009C: return "Enter";
+        case 0x1B: return "Escape";
+        case 0x08: return "Backspace";
+        case 0x09: return "Tab";
+        case 0x20: return " ";
+        case 0x7F: return "Delete";
+        // Modifier keys
+        case 0x400000E0: return "Control";
+        case 0x400000E1: return "Shift";
+        case 0x400000E2: return "Alt";
+        case 0x400000E3: case 0x400000E7: return "Meta";
+        default:
+            // For printable ASCII characters
+            if (keycode >= 32 && keycode < 127) {
+                return std::string(1, static_cast<char>(keycode));
+            }
+            // Return empty string for unknown keys to avoid UTF-8 errors
+            return "";
+    }
+}
+
+void JsContext::dispatchEvent(const Event& event)
+{
+    // Convert event to JS and dispatch
+    // Mouse coordinates are already in logical pixels from SDL, no scaling needed
+    // since the host application handles HiDPI scaling at the canvas level
+    std::string eventType;
+    std::string eventInit;
+
+    switch (event.type) {
+        case Event::Type::MouseMotion:
+            eventType = "mousemove";
+            eventInit = "{ clientX: " + std::to_string(event.motion.x) +
+                       ", clientY: " + std::to_string(event.motion.y) + " }";
+            break;
+        case Event::Type::MouseButtonDown:
+            eventType = "mousedown";
+            eventInit = "{ clientX: " + std::to_string(event.button.x) +
+                       ", clientY: " + std::to_string(event.button.y) +
+                       ", button: " + std::to_string(event.button.button) + " }";
+            break;
+        case Event::Type::MouseButtonUp:
+            eventType = "mouseup";
+            eventInit = "{ clientX: " + std::to_string(event.button.x) +
+                       ", clientY: " + std::to_string(event.button.y) +
+                       ", button: " + std::to_string(event.button.button) + " }";
+            // Also dispatch click event on button up
+            if (impl_->eventListeners.count("click")) {
+                std::string clickInit = "{ clientX: " + std::to_string(event.button.x) +
+                                       ", clientY: " + std::to_string(event.button.y) +
+                                       ", button: " + std::to_string(event.button.button) + " }";
+                for (const auto& listener : impl_->eventListeners["click"]) {
+                    try {
+                        std::string code = listener + "(" + clickInit + ")";
+                        impl_->jsContext.evaluateExpression(code);
+                    } catch (const choc::javascript::Error& e) {
+                        impl_->reportError(e.what());
+                    }
+                }
+            }
+            break;
+        case Event::Type::MouseWheel:
+            eventType = "wheel";
+            eventInit = "{ deltaX: " + std::to_string(event.wheel.x) +
+                       ", deltaY: " + std::to_string(event.wheel.y) + " }";
+            break;
+        case Event::Type::KeyDown:
+            eventType = "keydown";
+            eventInit = "{ key: '" + keycodeToKeyString(event.key.keycode) +
+                       "', keyCode: " + std::to_string(event.key.keycode) + " }";
+            break;
+        case Event::Type::KeyUp:
+            eventType = "keyup";
+            eventInit = "{ key: '" + keycodeToKeyString(event.key.keycode) +
+                       "', keyCode: " + std::to_string(event.key.keycode) + " }";
+            break;
+        case Event::Type::WindowResized:
+            eventType = "resize";
+            eventInit = "{ width: " + std::to_string(event.window.data1) +
+                       ", height: " + std::to_string(event.window.data2) + " }";
+            break;
+        default:
+            return;
+    }
+
+    // Dispatch to listeners
+    if (impl_->eventListeners.count(eventType)) {
+        for (const auto& listener : impl_->eventListeners[eventType]) {
+            try {
+                std::string code = listener + "(" + eventInit + ")";
+                impl_->jsContext.evaluateExpression(code);
+            } catch (const choc::javascript::Error& e) {
+                impl_->reportError(e.what());
+            }
+        }
+    }
+}
+
+void JsContext::processAnimationFrame(double timestamp)
+{
+    // Process all pending animation frame callbacks
+    auto callbacks = std::move(impl_->animationFrameCallbacks);
+    impl_->animationFrameCallbacks.clear();
+
+    for (auto& cb : callbacks) {
+        if (cb.cancelled) continue;
+
+        try {
+            std::string code = cb.callback + "(" + std::to_string(timestamp) + ")";
+            impl_->jsContext.evaluateExpression(code);
+        } catch (const choc::javascript::Error& e) {
+            impl_->reportError(e.what());
+        }
+    }
+}
+
+void JsContext::processTimers()
+{
+    double now = getCurrentTimeMs();
+
+    // Process timers
+    std::vector<Timer> remaining;
+    for (auto& timer : impl_->timers) {
+        if (timer.cancelled) continue;
+
+        if (now >= timer.fireTime) {
+            try {
+                impl_->jsContext.evaluateExpression(timer.callback + "()");
+            } catch (const choc::javascript::Error& e) {
+                impl_->reportError(e.what());
+            }
+
+            // Re-schedule intervals
+            if (timer.interval > 0) {
+                timer.fireTime = now + timer.interval;
+                remaining.push_back(timer);
+            }
+        } else {
+            remaining.push_back(timer);
+        }
+    }
+    impl_->timers = std::move(remaining);
+}
+
+bool JsContext::hasAnimationFrameCallbacks() const
+{
+    return ! impl_->animationFrameCallbacks.empty();
+}
+
+void JsContext::setErrorCallback(JsErrorCallback callback)
+{
+    impl_->errorCallback = std::move(callback);
+}
+
+void JsContext::setBasePath(const std::filesystem::path& path)
+{
+    impl_->basePath_ = path;
+}
+
+const std::filesystem::path& JsContext::basePath() const
+{
+    return impl_->basePath_;
+}
+
+Window* JsContext::window() const
+{
+    return impl_->window;
+}
+
+void JsContext::setCurrentCanvas(Canvas2D* canvas)
+{
+    impl_->currentCanvas = canvas;
+}
+
+Canvas2D* JsContext::currentCanvas() const
+{
+    return impl_->currentCanvas;
+}
+
+} // namespace mgfx
+
+#endif // MGFX_HAS_JS

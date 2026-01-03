@@ -25,6 +25,10 @@
 #include "include/core/SkSurface.h"
 #include "include/core/SkTextBlob.h"
 #include "include/core/SkTypeface.h"
+#include "include/core/SkFontMgr.h"
+#if defined(__APPLE__)
+#include "include/ports/SkFontMgr_mac_ct.h"
+#endif
 #include "include/effects/SkDashPathEffect.h"
 #include "include/effects/SkGradientShader.h"
 #include "include/effects/SkImageFilters.h"
@@ -704,6 +708,16 @@ struct Canvas2DState {
     ImageSmoothingQuality imageSmoothingQuality = ImageSmoothingQuality::Low;
 };
 
+// Helper to create a default typeface using the system font manager
+inline sk_sp<SkTypeface> makeDefaultTypeface() {
+#if defined(__APPLE__)
+    auto fontMgr = SkFontMgr_New_CoreText(nullptr);
+#else
+    auto fontMgr = SkFontMgr::RefEmpty();
+#endif
+    return fontMgr->matchFamilyStyle(nullptr, SkFontStyle::Normal());
+}
+
 struct Canvas2D::Impl {
     SkCanvas* canvas = nullptr;
     SkPathBuilder currentPathBuilder;
@@ -779,8 +793,15 @@ struct Canvas2D::Impl {
 
     void parseFont(const char* fontStr) {
         // Simple font parsing: "size family" or "style size family"
-        // e.g., "12px Arial", "bold 16px sans-serif"
+        // e.g., "12px Arial", "bold 16px sans-serif", "italic bold 24px serif"
         state.font = fontStr;
+
+        // Check for bold/italic keywords (case-insensitive)
+        std::string fontLower = fontStr;
+        std::transform(fontLower.begin(), fontLower.end(), fontLower.begin(), ::tolower);
+        bool isBold = fontLower.find("bold") != std::string::npos;
+        bool isItalicFont = fontLower.find("italic") != std::string::npos ||
+                           fontLower.find("oblique") != std::string::npos;
 
         // Extract size
         const char* px = strstr(fontStr, "px");
@@ -803,8 +824,27 @@ struct Canvas2D::Impl {
             state.fontFamily = "sans-serif";
         }
 
-        // For now, use default typeface
-        state.typeface = SkTypeface::MakeEmpty();
+        // Create typeface from font family using font manager
+#if defined(__APPLE__)
+        auto fontMgr = SkFontMgr_New_CoreText(nullptr);
+#else
+        auto fontMgr = SkFontMgr::RefEmpty();
+#endif
+        // Determine font style based on parsed keywords
+        SkFontStyle skFontStyle = SkFontStyle::Normal();
+        if (isBold && isItalicFont) {
+            skFontStyle = SkFontStyle::BoldItalic();
+        } else if (isBold) {
+            skFontStyle = SkFontStyle::Bold();
+        } else if (isItalicFont) {
+            skFontStyle = SkFontStyle::Italic();
+        }
+
+        state.typeface = fontMgr->matchFamilyStyle(state.fontFamily.c_str(), skFontStyle);
+        if (!state.typeface) {
+            // Fall back to default system font
+            state.typeface = fontMgr->matchFamilyStyle(nullptr, skFontStyle);
+        }
     }
 
 #ifdef MGFX_HAS_SKPARAGRAPH
@@ -871,7 +911,7 @@ struct Canvas2D::Impl {
 
 Canvas2D::Canvas2D(SkCanvas* canvas) : impl_(std::make_unique<Impl>()) {
     impl_->canvas = canvas;
-    impl_->state.typeface = SkTypeface::MakeEmpty();
+    impl_->state.typeface = makeDefaultTypeface();
 }
 
 Canvas2D::~Canvas2D() = default;
@@ -905,7 +945,7 @@ void Canvas2D::restore() {
 
 void Canvas2D::reset() {
     impl_->state = Canvas2DState{};
-    impl_->state.typeface = SkTypeface::MakeEmpty();
+    impl_->state.typeface = makeDefaultTypeface();
     while (!impl_->stateStack.empty()) {
         impl_->stateStack.pop();
     }
@@ -1220,14 +1260,29 @@ void Canvas2D::arc(float x, float y, float radius, float startAngle, float endAn
 
     SkRect oval = SkRect::MakeLTRB(x - radius, y - radius, x + radius, y + radius);
 
+    // Move to start point of arc
+    float sx = x + radius * std::cos(startAngle);
+    float sy = y + radius * std::sin(startAngle);
+
     SkPath& currentPath = impl_->getCurrentPath();
     if (currentPath.isEmpty()) {
-        float sx = x + radius * std::cos(startAngle);
-        float sy = y + radius * std::sin(startAngle);
         impl_->currentPathBuilder.moveTo(sx, sy);
+    } else {
+        // Line to start of arc if path already has content
+        impl_->currentPathBuilder.lineTo(sx, sy);
     }
 
-    impl_->currentPathBuilder.arcTo(oval, startDeg, sweepDeg, false);
+    // Check if this is a full circle (or nearly full)
+    // Skia's arcTo doesn't handle 360 degree sweeps well, so split into two arcs
+    float absSweep = std::abs(sweepDeg);
+    if (absSweep >= 359.9f) {
+        // Split into two 180-degree arcs for full circle
+        float halfSweep = sweepDeg / 2.0f;
+        impl_->currentPathBuilder.arcTo(oval, startDeg, halfSweep, false);
+        impl_->currentPathBuilder.arcTo(oval, startDeg + halfSweep, halfSweep, false);
+    } else {
+        impl_->currentPathBuilder.arcTo(oval, startDeg, sweepDeg, false);
+    }
     impl_->markPathDirty();
 }
 

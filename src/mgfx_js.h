@@ -1,0 +1,106 @@
+#pragma once
+
+// MGFX JavaScript Support
+//
+// Provides QuickJS JavaScript integration for scripting MGFX applications.
+// Enable with CMake option: -DMGFX_ENABLE_JS=ON
+//
+// Usage:
+//   // Create graphics context and window
+//   mgfx::Context ctx;
+//   auto* window = ctx.createWindow({.title = "JS Canvas", .width = 800, .height = 600});
+//
+//   // Create JavaScript context for window
+//   auto jsCtx = std::make_unique<mgfx::JsContext>(window);
+//   jsCtx->loadModule("scripts/main.js");
+//
+//   // In render callback:
+//   jsCtx->processTimers();
+//   jsCtx->processAnimationFrame(timestamp);
+//
+//   // Run
+//   ctx.run();
+
+#ifdef MGFX_HAS_JS
+
+#include "mgfx_types.h"
+
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace mgfx {
+
+// Forward declarations
+class Window;
+class Canvas2D;
+
+// Callback types
+using JsErrorCallback = std::function<void(const std::string& message, const std::string& stack)>;
+
+// JsContext - Per-window JavaScript execution context
+//
+// Each JsContext owns a QuickJS context, providing:
+// - ES Module loading
+// - Script execution
+// - Event dispatch
+// - Timer management (setTimeout, requestAnimationFrame)
+// - Hot reload support
+// - Canvas2D API bindings
+class MGFX_API JsContext {
+public:
+    explicit JsContext(Window* window);
+    ~JsContext();
+
+    // Non-copyable, movable
+    JsContext(const JsContext&) = delete;
+    JsContext& operator=(const JsContext&) = delete;
+    JsContext(JsContext&&) noexcept;
+    JsContext& operator=(JsContext&&) noexcept;
+
+    // Module loading
+    bool loadModule(const std::string& path);
+    bool loadModule(const std::filesystem::path& path);
+
+    // Script execution (for inline scripts, REPL, etc.)
+    bool executeScript(const std::string& code, const std::string& filename = "<script>");
+
+    // Hot reload - destroys and recreates context, reloads entry module
+    void reload();
+
+    // Event dispatch (called from mgfx event loop)
+    void dispatchEvent(const struct Event& event);
+
+    // Animation frame handling (call each frame with timestamp in ms)
+    void processAnimationFrame(double timestamp);
+
+    // Timer processing (call each frame)
+    void processTimers();
+
+    // Check if there are pending animation frames
+    bool hasAnimationFrameCallbacks() const;
+
+    // Set callback for JavaScript errors
+    void setErrorCallback(JsErrorCallback callback);
+
+    // Set base path for module resolution (defaults to current directory)
+    void setBasePath(const std::filesystem::path& path);
+    const std::filesystem::path& basePath() const;
+
+    // Access window
+    Window* window() const;
+
+    // Set current canvas for rendering (called before processAnimationFrame)
+    void setCurrentCanvas(Canvas2D* canvas);
+    Canvas2D* currentCanvas() const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+} // namespace mgfx
+
+#endif // MGFX_HAS_JS

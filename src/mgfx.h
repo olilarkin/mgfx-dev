@@ -12,6 +12,7 @@
 #include "mgfx_graphite.h"
 #include "mgfx_canvas.h"
 #include "mgfx_resources.h"
+#include "mgfx_shader.h"
 #ifdef MGFX_HAS_SVG
 #include "mgfx_svg.h"
 #endif

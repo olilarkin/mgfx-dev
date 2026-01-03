@@ -1,0 +1,21 @@
+// Soft Light Blend Mode
+// Custom blender implementing soft light compositing
+
+vec4 main(vec4 src, vec4 dst) {
+    vec3 result;
+
+    for (int i = 0; i < 3; i++) {
+        if (src[i] <= 0.5) {
+            result[i] = dst[i] - (1.0 - 2.0 * src[i]) * dst[i] * (1.0 - dst[i]);
+        } else {
+            float d = (dst[i] <= 0.25) ?
+                ((16.0 * dst[i] - 12.0) * dst[i] + 4.0) * dst[i] :
+                sqrt(dst[i]);
+            result[i] = dst[i] + (2.0 * src[i] - 1.0) * (d - dst[i]);
+        }
+    }
+
+    // Porter-Duff compositing
+    float outA = src.a + dst.a * (1.0 - src.a);
+    return vec4(result * outA, outA);
+}

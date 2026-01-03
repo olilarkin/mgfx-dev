@@ -23,6 +23,7 @@ cmake --build build
 ./build/event_viewer       # Event testing/debugging
 ./build/dialogs_test       # Native dialog testing
 ./build/multiwindow_demo   # Multi-window support demo
+./build/shader_demo        # SkSL runtime shader gallery
 ```
 
 ## Architecture
@@ -36,11 +37,13 @@ MGFX is a multi-window WebGPU graphics framework using SDL3 for window managemen
 - `mgfx_context.h/.cpp` - `Context` class: WebGPU setup, window management, run loop
 - `mgfx_window.h/.cpp` - `Window` class: per-window rendering and event handling
 - `mgfx_dialogs.h` - Cross-platform native dialogs (file picker, message box, color picker)
+- `mgfx_shader.h/.cpp` - Runtime shader support (SkSL) for custom GPU effects
 
 **Key Classes:**
 - `mgfx::Context` - Owns WebGPU instance/adapter/device, manages multiple windows
 - `mgfx::Window` - Individual window with its own surface, callbacks, optional ImGui
 - `mgfx::dialogs::DialogContext` - Native dialogs attached to a parent window
+- `mgfx::RuntimeShader` - Compiles and manages SkSL runtime shaders
 
 **Run Modes:**
 - `run()` - Blocking event loop for standalone apps (main thread, required on macOS)
@@ -50,6 +53,7 @@ MGFX is a multi-window WebGPU graphics framework using SDL3 for window managemen
 **Examples (`examples/`):**
 - `triangle/` - Basic WebGPU rendering with interaction
 - `skia/` - 2D graphics using Skia
+- `shader/` - SkSL runtime shader gallery with file loading
 - `event_viewer/` - Debug/test all event types
 - `dialogs/` - Native dialog integration
 - `multiwindow/` - Multiple window management
@@ -90,6 +94,57 @@ auto ctx = std::make_unique<mgfx::Context>(config);
 ctx->setRenderCallback([](WGPURenderPassEncoder e) { /* render */ });
 ctx->start();  // Vsync-driven thread
 ```
+
+## Runtime Shaders (SkSL)
+
+MGFX supports custom GPU shaders via SkSL (Skia Shading Language). SkSL has GLSL-like syntax and compiles to native GPU code (WGSL/Metal/SPIR-V).
+
+**Three shader types:**
+
+| Type | Entry Point | Use Case |
+|------|-------------|----------|
+| Shader | `vec4 main(vec2 fragCoord)` | Full-screen effects, procedural graphics |
+| ColorFilter | `vec4 main(vec4 inColor)` | Post-processing, color adjustments |
+| Blender | `vec4 main(vec4 src, vec4 dst)` | Custom blend modes |
+
+**Basic usage:**
+
+```cpp
+// Compile shader from string
+const char* sksl = R"(
+    uniform float2 iResolution;
+    uniform float iTime;
+
+    vec4 main(vec2 fragCoord) {
+        vec2 uv = fragCoord / iResolution;
+        vec3 col = 0.5 + 0.5 * cos(iTime + uv.xyx + vec3(0, 2, 4));
+        return vec4(col, 1.0);
+    }
+)";
+
+auto result = mgfx::RuntimeShader::MakeShader(sksl);
+if (!result.ok()) {
+    printf("Error: %s\n", result.error.c_str());
+    return;
+}
+
+// Set uniforms and render
+mgfx::UniformData uniforms;
+uniforms.set("iResolution", width, height);
+uniforms.set("iTime", time);
+
+SkPaint paint;
+paint.setShader(result->makeShader(uniforms));
+canvas->drawRect(SkRect::MakeWH(width, height), paint);
+```
+
+**Load from file:**
+
+```cpp
+auto result = mgfx::RuntimeShader::MakeShaderFromFile("shaders/plasma.sksl");
+```
+
+**Supported uniform types:** `float`, `float2`, `float3`, `float4`, `float2x2`, `float3x3`, `float4x4`, `int`, `int2`, `int3`, `int4`, and arrays.
 
 ## Build Options
 

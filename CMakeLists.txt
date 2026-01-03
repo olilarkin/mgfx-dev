@@ -191,6 +191,12 @@ if(SKIA_USE_GRAPHITE)
       src/mgfx_paragraph.cpp
     )
   endif()
+
+  # Runtime shader support (SkSL)
+  list(APPEND MGFX_SOURCES
+    src/mgfx_shader.h
+    src/mgfx_shader.cpp
+  )
 endif()
 
 # Platform-specific dialog implementations
@@ -414,3 +420,17 @@ if(MGFX_ENABLE_SKPARAGRAPH)
   target_copy_mgfx_binaries(paragraph_demo)
   configure_emscripten_target(paragraph_demo)
 endif()
+
+# Shader demo example (SkSL runtime shaders)
+add_executable(shader_demo
+    examples/shader/main.cpp
+    examples/shader/shader_demo.cpp
+    examples/shader/shader_demo.h
+)
+target_link_libraries(shader_demo PRIVATE mgfx example_common)
+set_target_properties(shader_demo PROPERTIES CXX_STANDARD 17)
+target_treat_all_warnings_as_errors(shader_demo)
+target_copy_webgpu_binaries(shader_demo)
+target_copy_sdl3_binaries(shader_demo)
+target_copy_mgfx_binaries(shader_demo)
+configure_emscripten_target(shader_demo)

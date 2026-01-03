@@ -10,14 +10,14 @@
 
 #include "include/core/SkCanvas.h"
 
-ParagraphDemo::ParagraphDemo(mgfx::Context& ctx) : ctx_(ctx) {
+ParagraphDemo::ParagraphDemo(mgfx::Context& ctx) : window_(ctx.windows()[0]) {
 #ifdef MGFX_HAS_GRAPHITE
-    ctx_.setSkiaRenderCallback([this](SkCanvas* canvas) {
+    window_->setSkiaRenderCallback([this](SkCanvas* canvas) {
         onRender(canvas);
     });
 #endif
 
-    ctx_.setEventCallback([this](const mgfx::Event& event) {
+    window_->setEventCallback([this](const mgfx::Event& event) {
         onEvent(event);
     });
 }
@@ -29,10 +29,8 @@ void ParagraphDemo::onRender(SkCanvas* skCanvas) {
 
     // Get display scale on first render
     if (!scaleInitialized_) {
-        if (auto* window = ctx_.primaryWindow()) {
-            displayScale_ = window->displayScale();
-            scaleInitialized_ = true;
-        }
+        displayScale_ = window_->displayScale();
+        scaleInitialized_ = true;
     }
 
 #ifdef MGFX_HAS_GRAPHITE

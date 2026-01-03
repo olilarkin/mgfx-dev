@@ -8,7 +8,7 @@
 // Instanced rendering example - many objects with one draw call
 class InstancingExample : public Example {
 public:
-    explicit InstancingExample(mgfx::Context& ctx) : ctx_(ctx) {
+    explicit InstancingExample(mgfx::Context& ctx) : ctx_(ctx), window_(ctx.windows()[0]) {
         createPipeline();
         createBuffers();
     }
@@ -56,6 +56,7 @@ public:
 
 private:
     mgfx::Context& ctx_;
+    mgfx::Window* window_;
     WGPUShaderModule shaderModule_ = nullptr;
     WGPURenderPipeline pipeline_ = nullptr;
     WGPUBuffer vertexBuffer_ = nullptr;
@@ -205,7 +206,7 @@ fn fs_main(@location(0) color: vec3f) -> @location(0) vec4f {
         bufferLayouts[1].attributes = instanceAttrs;
 
         WGPUColorTargetState colorTarget = {};
-        colorTarget.format = ctx_.surfaceFormat();
+        colorTarget.format = window_->surfaceFormat();
         colorTarget.writeMask = WGPUColorWriteMask_All;
 
         WGPUFragmentState fragmentState = {};

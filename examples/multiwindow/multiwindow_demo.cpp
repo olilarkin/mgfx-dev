@@ -202,7 +202,7 @@ void matTranslate(float* m, float x, float y, float z) {
 
 } // anonymous namespace
 
-MultiWindowDemo::MultiWindowDemo(mgfx::Context& ctx) : ctx_(ctx) {
+MultiWindowDemo::MultiWindowDemo(mgfx::Context& ctx) : ctx_(ctx), mainWindow_(ctx.windows()[0]) {
     createTrianglePipeline();
 }
 
@@ -274,7 +274,7 @@ void MultiWindowDemo::createTrianglePipeline() {
     triangleShader_ = wgpuDeviceCreateShaderModule(device, &shaderDesc);
 
     WGPUColorTargetState colorTarget = {};
-    colorTarget.format = ctx_.surfaceFormat();
+    colorTarget.format = mainWindow_->surfaceFormat();
     colorTarget.writeMask = WGPUColorWriteMask_All;
 
     WGPUFragmentState fragmentState = {};

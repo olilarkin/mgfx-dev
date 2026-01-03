@@ -1055,14 +1055,6 @@ const std::vector<Window*>& Context::windows() const {
     return impl_->windowPtrs;
 }
 
-Window* Context::primaryWindow() {
-    return impl_->windowPtrs.empty() ? nullptr : impl_->windowPtrs[0];
-}
-
-const Window* Context::primaryWindow() const {
-    return impl_->windowPtrs.empty() ? nullptr : impl_->windowPtrs[0];
-}
-
 size_t Context::windowCount() const {
     return impl_->windows.size();
 }
@@ -1092,7 +1084,7 @@ void Context::run(const RunOptions& options) {
     impl_->shouldStop = false;
 
     int frameCount = 0;
-    Window* win = primaryWindow();
+    Window* win = impl_->windowPtrs.empty() ? nullptr : impl_->windowPtrs[0];
 
 #ifdef MGFX_HAS_GRAPHITE
     // Screenshot state
@@ -1284,64 +1276,9 @@ WGPUQueue Context::queue() const {
     return impl_->queue;
 }
 
-// Legacy API - delegates to primaryWindow()
-
-void Context::setRenderCallback(RenderCallback callback) {
-    if (auto* w = primaryWindow()) w->setRenderCallback(std::move(callback));
-}
-
-void Context::setEventCallback(EventCallback callback) {
-    if (auto* w = primaryWindow()) w->setEventCallback(std::move(callback));
-}
-
-WGPUTextureFormat Context::surfaceFormat() const {
-    if (auto* w = primaryWindow()) return w->surfaceFormat();
-    return WGPUTextureFormat_Undefined;
-}
-
-int Context::width() const {
-    if (auto* w = primaryWindow()) return w->width();
-    return 0;
-}
-
-int Context::height() const {
-    if (auto* w = primaryWindow()) return w->height();
-    return 0;
-}
-
-#ifdef MGFX_HAS_IMGUI
-void Context::setImGuiCallback(ImGuiCallback callback) {
-    if (auto* w = primaryWindow()) w->setImGuiCallback(std::move(callback));
-}
-
-bool Context::imguiEnabled() const {
-    if (auto* w = primaryWindow()) return w->imguiEnabled();
-    return false;
-}
-
-ImGuiContext* Context::imguiContext() const {
-    if (auto* w = primaryWindow()) return w->imguiContext();
-    return nullptr;
-}
-
-bool Context::imguiWantCaptureMouse() const {
-    if (auto* w = primaryWindow()) return w->imguiWantCaptureMouse();
-    return false;
-}
-
-bool Context::imguiWantCaptureKeyboard() const {
-    if (auto* w = primaryWindow()) return w->imguiWantCaptureKeyboard();
-    return false;
-}
-#endif
-
 #ifdef MGFX_HAS_GRAPHITE
 GraphiteContext* Context::graphiteContext() const {
     return impl_->graphiteContext.get();
-}
-
-void Context::setSkiaRenderCallback(SkiaRenderCallback callback) {
-    if (auto* w = primaryWindow()) w->setSkiaRenderCallback(std::move(callback));
 }
 #endif
 

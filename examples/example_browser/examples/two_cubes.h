@@ -8,7 +8,7 @@
 // Demonstrates uniform buffer offset alignment with two rotating cubes
 class TwoCubesExample : public Example {
 public:
-    explicit TwoCubesExample(mgfx::Context& ctx) : ctx_(ctx) {
+    explicit TwoCubesExample(mgfx::Context& ctx) : ctx_(ctx), window_(ctx.windows()[0]) {
         createOffscreenResources();
         createCubePipeline();
         createBlitPipeline();
@@ -72,6 +72,7 @@ public:
 
 private:
     mgfx::Context& ctx_;
+    mgfx::Window* window_;
     WGPUShaderModule shaderModule_ = nullptr;
     WGPURenderPipeline pipeline_ = nullptr;
     WGPUBuffer vertexBuffer_ = nullptr;
@@ -448,7 +449,7 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
         WGPUPipelineLayout pipelineLayout = wgpuDeviceCreatePipelineLayout(device, &plDesc);
 
         WGPUColorTargetState colorTarget = {};
-        colorTarget.format = ctx_.surfaceFormat();
+        colorTarget.format = window_->surfaceFormat();
         colorTarget.writeMask = WGPUColorWriteMask_All;
 
         WGPUFragmentState fragmentState = {};

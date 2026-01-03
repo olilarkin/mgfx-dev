@@ -26,7 +26,7 @@ private:
     void nextShader();
     void prevShader();
 
-    mgfx::Context& ctx_;
+    mgfx::Window* window_;
     std::string shaderDir_;
     bool shouldClose_ = false;
     float time_ = 0.0f;

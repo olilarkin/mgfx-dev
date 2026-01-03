@@ -8,7 +8,7 @@
 // Demonstrates render-to-texture with recursive cube rendering
 class FractalCubeExample : public Example {
 public:
-    explicit FractalCubeExample(mgfx::Context& ctx) : ctx_(ctx) {
+    explicit FractalCubeExample(mgfx::Context& ctx) : ctx_(ctx), window_(ctx.windows()[0]) {
         createRenderTexture();
         createPipeline();
         createBuffers();
@@ -66,6 +66,7 @@ public:
 
 private:
     mgfx::Context& ctx_;
+    mgfx::Window* window_;
     WGPUShaderModule shaderModule_ = nullptr;
     WGPURenderPipeline pipeline_ = nullptr;
     WGPUBuffer vertexBuffer_ = nullptr;

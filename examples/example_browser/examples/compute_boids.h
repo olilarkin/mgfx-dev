@@ -9,7 +9,7 @@
 // Demonstrates compute shaders for particle simulation (flocking behavior)
 class ComputeBoidsExample : public Example {
 public:
-    explicit ComputeBoidsExample(mgfx::Context& ctx) : ctx_(ctx) {
+    explicit ComputeBoidsExample(mgfx::Context& ctx) : ctx_(ctx), window_(ctx.windows()[0]) {
         createComputePipeline();
         createRenderPipeline();
         createBuffers();
@@ -80,6 +80,7 @@ public:
 
 private:
     mgfx::Context& ctx_;
+    mgfx::Window* window_;
 
     WGPUShaderModule computeShader_ = nullptr;
     WGPUShaderModule renderShader_ = nullptr;
@@ -409,7 +410,7 @@ fn fs_main(@location(0) color: vec4f) -> @location(0) vec4f {
         vertexLayouts[1].attributes = &spriteAttr;
 
         WGPUColorTargetState colorTarget = {};
-        colorTarget.format = ctx_.surfaceFormat();
+        colorTarget.format = window_->surfaceFormat();
         colorTarget.writeMask = WGPUColorWriteMask_All;
 
         WGPUFragmentState fragmentState = {};
@@ -472,7 +473,7 @@ fn fs_main(@location(0) color: vec4f) -> @location(0) vec4f {
         aspectDesc.size = sizeof(float);
         aspectDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
         WGPUBuffer aspectBuffer = wgpuDeviceCreateBuffer(device, &aspectDesc);
-        float aspect = static_cast<float>(ctx_.width()) / static_cast<float>(ctx_.height());
+        float aspect = static_cast<float>(window_->width()) / static_cast<float>(window_->height());
         wgpuQueueWriteBuffer(ctx_.queue(), aspectBuffer, 0, &aspect, sizeof(float));
 
         // Compute bind groups (ping-pong)

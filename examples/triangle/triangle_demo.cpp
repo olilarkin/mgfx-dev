@@ -44,7 +44,7 @@ fn fs_main(@location(0) color: vec3f) -> @location(0) vec4f {
 
 } // anonymous namespace
 
-TriangleDemo::TriangleDemo(mgfx::Context& ctx) : ctx_(ctx) {
+TriangleDemo::TriangleDemo(mgfx::Context& ctx) : ctx_(ctx), window_(ctx.windows()[0]) {
     createPipeline();
 }
 
@@ -84,7 +84,7 @@ void TriangleDemo::createPipeline() {
 
     // Create render pipeline
     WGPUColorTargetState colorTarget = {};
-    colorTarget.format = ctx_.surfaceFormat();
+    colorTarget.format = window_->surfaceFormat();
     colorTarget.writeMask = WGPUColorWriteMask_All;
 
     WGPUFragmentState fragmentState = {};

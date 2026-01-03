@@ -19,6 +19,7 @@ public:
 
 private:
     mgfx::Context& ctx_;
+    mgfx::Window* mainWindow_ = nullptr;
     mgfx::Window* cubeWindow_ = nullptr;
 
     // Triangle resources

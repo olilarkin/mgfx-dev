@@ -24,19 +24,20 @@ int main(int argc, char* argv[]) {
     mgfx::applyArgsToConfig(args, config);
 
     mgfx::Context ctx(config);
+    auto* window = ctx.windows()[0];
     TriangleDemo demo(ctx);
 
-    ctx.setRenderCallback([&](WGPURenderPassEncoder encoder) {
+    window->setRenderCallback([&](WGPURenderPassEncoder encoder) {
         demo.onRender(encoder);
     });
 
-    ctx.setEventCallback([&](const mgfx::Event& event) {
+    window->setEventCallback([&](const mgfx::Event& event) {
         demo.onEvent(event);
     });
 
 #ifdef MGFX_HAS_IMGUI
     bool showDemo = false;
-    ctx.setImGuiCallback([&]() {
+    window->setImGuiCallback([&]() {
         ImGui::Begin("Triangle Demo");
         ImGui::Text("FPS: %.1f", ImGui::GetIO().Framerate);
         ImGui::Checkbox("Show ImGui Demo", &showDemo);

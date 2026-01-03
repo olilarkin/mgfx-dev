@@ -57,10 +57,11 @@ int main(int argc, char* argv[]) {
     mgfx::applyArgsToConfig(args, config);
 
     mgfx::Context ctx(config);
+    auto* window = ctx.windows()[0];
     ShaderDemo demo(ctx, shaderDir);
 
 #ifdef MGFX_HAS_IMGUI
-    ctx.setImGuiCallback([&]() {
+    window->setImGuiCallback([&]() {
         ImGui::Begin("SkSL Shader Gallery");
         ImGui::Text("FPS: %.1f", ImGui::GetIO().Framerate);
         ImGui::Separator();

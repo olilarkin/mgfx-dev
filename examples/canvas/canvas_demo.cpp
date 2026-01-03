@@ -7,14 +7,14 @@
 #include <iostream>
 
 CanvasDemo::CanvasDemo(mgfx::Context& ctx)
-    : ctx_(ctx), resources_("examples/canvas/resources") {
+    : window_(ctx.windows()[0]), resources_("examples/canvas/resources") {
 #ifdef MGFX_HAS_GRAPHITE
-    ctx_.setSkiaRenderCallback([this](SkCanvas* canvas) {
+    window_->setSkiaRenderCallback([this](SkCanvas* canvas) {
         onRender(canvas);
     });
 #endif
 
-    ctx_.setEventCallback([this](const mgfx::Event& event) {
+    window_->setEventCallback([this](const mgfx::Event& event) {
         onEvent(event);
     });
 
@@ -26,11 +26,8 @@ CanvasDemo::~CanvasDemo() = default;
 void CanvasDemo::loadResources() {
     if (resourcesLoaded_) return;
 
-    // Get display scale from the primary window
-    auto* window = ctx_.primaryWindow();
-    if (!window) return;
-
-    displayScale_ = window->displayScale();
+    // Get display scale from the window
+    displayScale_ = window_->displayScale();
     std::cout << "Display scale: " << displayScale_ << "x\n";
 
     // Load UI assets with HiDPI support

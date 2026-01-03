@@ -12,7 +12,7 @@ public:
     // Create context without initial window
     Context();
 
-    // Create context with initial window (legacy/convenience API)
+    // Create context with initial window (convenience for single-window apps)
     explicit Context(const Config& config);
 
     ~Context();
@@ -29,8 +29,6 @@ public:
     Window* createWindow(const Config& config);
     Window* windowById(WindowID id);
     const std::vector<Window*>& windows() const;
-    Window* primaryWindow();              // First window created, for legacy API
-    const Window* primaryWindow() const;  // Const version
     size_t windowCount() const;
 
     // Global event callback (Quit, device changes, etc.)
@@ -54,28 +52,9 @@ public:
     WGPUDevice device() const;
     WGPUQueue queue() const;
 
-    // Legacy API - operates on primaryWindow()
-    void setRenderCallback(RenderCallback callback);
-    void setEventCallback(EventCallback callback);
-    WGPUTextureFormat surfaceFormat() const;
-    int width() const;
-    int height() const;
-
-#ifdef MGFX_HAS_IMGUI
-    // Legacy ImGui API - operates on primaryWindow()
-    void setImGuiCallback(ImGuiCallback callback);
-    bool imguiEnabled() const;
-    ImGuiContext* imguiContext() const;
-    bool imguiWantCaptureMouse() const;
-    bool imguiWantCaptureKeyboard() const;
-#endif
-
 #ifdef MGFX_HAS_GRAPHITE
     // Skia Graphite API
     class GraphiteContext* graphiteContext() const;
-
-    // Legacy API - operates on primaryWindow()
-    void setSkiaRenderCallback(SkiaRenderCallback callback);
 #endif
 
 private:

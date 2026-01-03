@@ -8,7 +8,7 @@
 // Conway's Game of Life using compute shaders
 class GameOfLifeExample : public Example {
 public:
-    explicit GameOfLifeExample(mgfx::Context& ctx) : ctx_(ctx) {
+    explicit GameOfLifeExample(mgfx::Context& ctx) : ctx_(ctx), window_(ctx.windows()[0]) {
         initializeGrid();
         createComputePipeline();
         createRenderPipeline();
@@ -83,6 +83,7 @@ public:
 
 private:
     mgfx::Context& ctx_;
+    mgfx::Window* window_;
     WGPUShaderModule computeShader_ = nullptr;
     WGPUShaderModule renderShader_ = nullptr;
     WGPUComputePipeline computePipeline_ = nullptr;
@@ -326,7 +327,7 @@ fn fs_main(@location(0) color: vec3f) -> @location(0) vec4f {
         bufferLayouts[1].attributes = &posAttr;
 
         WGPUColorTargetState colorTarget = {};
-        colorTarget.format = ctx_.surfaceFormat();
+        colorTarget.format = window_->surfaceFormat();
         colorTarget.writeMask = WGPUColorWriteMask_All;
 
         WGPUFragmentState fragmentState = {};

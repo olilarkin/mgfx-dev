@@ -39,7 +39,7 @@ std::string getBaseName(const std::string& path) {
 } // anonymous namespace
 
 ShaderDemo::ShaderDemo(mgfx::Context& ctx, const std::string& shaderDir)
-    : ctx_(ctx), shaderDir_(shaderDir) {
+    : window_(ctx.windows()[0]), shaderDir_(shaderDir) {
 
     loadShaders();
 
@@ -57,13 +57,13 @@ ShaderDemo::ShaderDemo(mgfx::Context& ctx, const std::string& shaderDir)
 
     // Set up the Skia render callback
 #ifdef MGFX_HAS_GRAPHITE
-    ctx_.setSkiaRenderCallback([this](SkCanvas* canvas) {
+    window_->setSkiaRenderCallback([this](SkCanvas* canvas) {
         onRender(canvas);
     });
 #endif
 
     // Set up event callback
-    ctx_.setEventCallback([this](const mgfx::Event& event) {
+    window_->setEventCallback([this](const mgfx::Event& event) {
         onEvent(event);
     });
 }
@@ -148,9 +148,8 @@ void ShaderDemo::prevShader() {
 
 void ShaderDemo::onRender(SkCanvas* canvas) {
     // Use pixel dimensions for shader coordinates (accounts for HiDPI)
-    auto* window = ctx_.primaryWindow();
-    float width = static_cast<float>(window ? window->pixelWidth() : ctx_.width());
-    float height = static_cast<float>(window ? window->pixelHeight() : ctx_.height());
+    float width = static_cast<float>(window_->pixelWidth());
+    float height = static_cast<float>(window_->pixelHeight());
 
     // Clear background
     canvas->clear(SkColorSetRGB(20, 20, 25));

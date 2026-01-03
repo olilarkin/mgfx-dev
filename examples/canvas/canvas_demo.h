@@ -19,7 +19,7 @@ public:
 private:
     void loadResources();
 
-    mgfx::Context& ctx_;
+    mgfx::Window* window_;
     mgfx::ResourceManager resources_;
     float displayScale_ = 1.0f;
 

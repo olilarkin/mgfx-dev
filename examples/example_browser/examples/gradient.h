@@ -7,7 +7,7 @@
 // Animated gradient example - demonstrates uniforms and animation
 class GradientExample : public Example {
 public:
-    explicit GradientExample(mgfx::Context& ctx) : ctx_(ctx) {
+    explicit GradientExample(mgfx::Context& ctx) : ctx_(ctx), window_(ctx.windows()[0]) {
         createPipeline();
         createBuffers();
     }
@@ -61,6 +61,7 @@ public:
 
 private:
     mgfx::Context& ctx_;
+    mgfx::Window* window_;
     WGPUShaderModule shaderModule_ = nullptr;
     WGPURenderPipeline pipeline_ = nullptr;
     WGPUBuffer vertexBuffer_ = nullptr;
@@ -200,7 +201,7 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
         vertexLayout.attributes = &attr;
 
         WGPUColorTargetState colorTarget = {};
-        colorTarget.format = ctx_.surfaceFormat();
+        colorTarget.format = window_->surfaceFormat();
         colorTarget.writeMask = WGPUColorWriteMask_All;
 
         WGPUFragmentState fragmentState = {};

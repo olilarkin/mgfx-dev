@@ -17,7 +17,7 @@ public:
     bool shouldClose() const { return shouldClose_; }
 
 private:
-    mgfx::Context& ctx_;
+    mgfx::Window* window_;
     bool shouldClose_ = false;
     float animationTime_ = 0.0f;
     float displayScale_ = 1.0f;

@@ -14,7 +14,7 @@
 
 class StencilMaskExample : public Example {
 public:
-    explicit StencilMaskExample(mgfx::Context& ctx) : ctx_(ctx) {
+    explicit StencilMaskExample(mgfx::Context& ctx) : ctx_(ctx), window_(ctx.windows()[0]) {
         createResources();
         createPipelines();
     }
@@ -58,6 +58,7 @@ public:
 
 private:
     mgfx::Context& ctx_;
+    mgfx::Window* window_;
 
     static constexpr uint32_t kRenderSize = 512;
 
@@ -492,7 +493,7 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
         WGPUPipelineLayout blitPipelineLayout = wgpuDeviceCreatePipelineLayout(device, &blitPipelineLayoutDesc);
 
         WGPUColorTargetState blitColorTarget = {};
-        blitColorTarget.format = ctx_.surfaceFormat();
+        blitColorTarget.format = window_->surfaceFormat();
         blitColorTarget.writeMask = WGPUColorWriteMask_All;
 
         WGPUFragmentState blitFragment = {};

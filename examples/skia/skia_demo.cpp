@@ -115,16 +115,16 @@ void drawSkiaLogo(SkCanvas* canvas, float scale = 1.0f) {
 
 } // anonymous namespace
 
-SkiaDemo::SkiaDemo(mgfx::Context& ctx) : ctx_(ctx) {
+SkiaDemo::SkiaDemo(mgfx::Context& ctx) : window_(ctx.windows()[0]) {
     // Set up the Skia render callback
 #ifdef MGFX_HAS_GRAPHITE
-    ctx_.setSkiaRenderCallback([this](SkCanvas* canvas) {
+    window_->setSkiaRenderCallback([this](SkCanvas* canvas) {
         onRender(canvas);
     });
 #endif
 
     // Set up event callback
-    ctx_.setEventCallback([this](const mgfx::Event& event) {
+    window_->setEventCallback([this](const mgfx::Event& event) {
         onEvent(event);
     });
 }
@@ -137,8 +137,8 @@ void SkiaDemo::onRender(SkCanvas* canvas) {
 
     // Get canvas dimensions
     SkRect bounds = SkRect::MakeWH(
-        static_cast<float>(ctx_.width()),
-        static_cast<float>(ctx_.height())
+        static_cast<float>(window_->width()),
+        static_cast<float>(window_->height())
     );
 
     // Center the logo

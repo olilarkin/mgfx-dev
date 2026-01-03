@@ -12,13 +12,14 @@ int main(int argc, char* argv[]) {
     config.enableImGui = true;
 
     mgfx::Context ctx(config);
+    auto* window = ctx.windows()[0];
     MultiWindowDemo demo(ctx);
 
-    ctx.setRenderCallback([&](WGPURenderPassEncoder encoder) {
+    window->setRenderCallback([&](WGPURenderPassEncoder encoder) {
         demo.onTriangleRender(encoder);
     });
 
-    ctx.setImGuiCallback([&]() {
+    window->setImGuiCallback([&]() {
         demo.onImGui();
         demo.update();
     });

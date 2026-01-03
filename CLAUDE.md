@@ -91,7 +91,8 @@ config.width = 800;
 config.height = 600;
 
 auto ctx = std::make_unique<mgfx::Context>(config);
-ctx->setRenderCallback([](WGPURenderPassEncoder e) { /* render */ });
+auto* window = ctx->windows()[0];
+window->setRenderCallback([](WGPURenderPassEncoder e) { /* render */ });
 ctx->start();  // Vsync-driven thread
 ```
 

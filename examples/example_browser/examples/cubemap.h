@@ -8,7 +8,7 @@
 // Demonstrates cubemap textures for skybox rendering
 class CubemapExample : public Example {
 public:
-    explicit CubemapExample(mgfx::Context& ctx) : ctx_(ctx) {
+    explicit CubemapExample(mgfx::Context& ctx) : ctx_(ctx), window_(ctx.windows()[0]) {
         createCubemapTexture();
         createPipeline();
         createBuffers();
@@ -72,6 +72,7 @@ public:
 
 private:
     mgfx::Context& ctx_;
+    mgfx::Window* window_;
     WGPUShaderModule shaderModule_ = nullptr;
     WGPURenderPipeline pipeline_ = nullptr;
     WGPUBuffer vertexBuffer_ = nullptr;
@@ -136,7 +137,7 @@ private:
         matMultiply(view, rotX, rotY);
 
         float proj[16];
-        float aspect = static_cast<float>(ctx_.width()) / static_cast<float>(ctx_.height());
+        float aspect = static_cast<float>(window_->width()) / static_cast<float>(window_->height());
         matPerspective(proj, 3.14159f / 2.0f, aspect, 0.1f, 100.0f);
 
         float vp[16];
@@ -306,7 +307,7 @@ fn fs_main(@location(0) texCoord: vec3f) -> @location(0) vec4f {
         vertexLayout.attributes = &attr;
 
         WGPUColorTargetState colorTarget = {};
-        colorTarget.format = ctx_.surfaceFormat();
+        colorTarget.format = window_->surfaceFormat();
         colorTarget.writeMask = WGPUColorWriteMask_All;
 
         WGPUFragmentState fragmentState = {};

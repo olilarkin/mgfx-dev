@@ -8,7 +8,7 @@
 // Demonstrates wireframe rendering using line primitives
 class WireframeExample : public Example {
 public:
-    explicit WireframeExample(mgfx::Context& ctx) : ctx_(ctx) {
+    explicit WireframeExample(mgfx::Context& ctx) : ctx_(ctx), window_(ctx.windows()[0]) {
         createPipeline();
         createBuffers();
     }
@@ -59,6 +59,7 @@ public:
 
 private:
     mgfx::Context& ctx_;
+    mgfx::Window* window_;
     WGPUShaderModule shaderModule_ = nullptr;
     WGPURenderPipeline pipeline_ = nullptr;
     WGPUBuffer vertexBuffer_ = nullptr;
@@ -143,7 +144,7 @@ private:
         matTranslate(view, 0.0f, 0.0f, -5.0f);
 
         float proj[16];
-        float aspect = static_cast<float>(ctx_.width()) / static_cast<float>(ctx_.height());
+        float aspect = static_cast<float>(window_->width()) / static_cast<float>(window_->height());
         matPerspective(proj, 3.14159f / 4.0f, aspect, 0.1f, 100.0f);
 
         float mv[16], mvp[16];
@@ -228,7 +229,7 @@ fn fs_main() -> @location(0) vec4f {
         vertexLayout.attributes = &attr;
 
         WGPUColorTargetState colorTarget = {};
-        colorTarget.format = ctx_.surfaceFormat();
+        colorTarget.format = window_->surfaceFormat();
         colorTarget.writeMask = WGPUColorWriteMask_All;
 
         WGPUFragmentState fragmentState = {};

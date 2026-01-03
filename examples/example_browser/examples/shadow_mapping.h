@@ -13,7 +13,7 @@
 
 class ShadowMappingExample : public Example {
 public:
-    explicit ShadowMappingExample(mgfx::Context& ctx) : ctx_(ctx) {
+    explicit ShadowMappingExample(mgfx::Context& ctx) : ctx_(ctx), window_(ctx.windows()[0]) {
         createResources();
         createShadowPipeline();
         createScenePipeline();
@@ -116,6 +116,7 @@ public:
 
 private:
     mgfx::Context& ctx_;
+    mgfx::Window* window_;
 
     static constexpr uint32_t kShadowMapSize = 1024;
     static constexpr uint32_t kRenderSize = 512;
@@ -709,7 +710,7 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
         WGPUPipelineLayout pipelineLayout = wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc);
 
         WGPUColorTargetState colorTarget = {};
-        colorTarget.format = ctx_.surfaceFormat();
+        colorTarget.format = window_->surfaceFormat();
         colorTarget.writeMask = WGPUColorWriteMask_All;
 
         WGPUFragmentState fragment = {};

@@ -202,7 +202,7 @@ bool savePixelsToFile(const uint8_t* pixels, int width, int height,
 
 Screenshot::Screenshot(Context& ctx, Window* window)
     : ctx_(ctx)
-    , window_(window ? window : ctx.primaryWindow()) {
+    , window_(window ? window : (ctx.windows().empty() ? nullptr : ctx.windows()[0])) {
     // Set up post-render callback to capture when pending
     if (window_) {
         window_->setPostRenderCallback([this](WGPUTexture texture, int width, int height) {
@@ -386,6 +386,7 @@ ExampleApp::ExampleApp(int argc, char* argv[], const char* title, int defaultWid
 
     // Create context with primary window
     ctx_ = Context(config_);
+    window_ = ctx_.windows().empty() ? nullptr : ctx_.windows()[0];
 }
 
 ExampleApp::~ExampleApp() = default;
@@ -395,29 +396,28 @@ int ExampleApp::run() {
         return 0;
     }
 
-    Window* win = ctx_.primaryWindow();
-    if (!win) {
+    if (!window_) {
         fprintf(stderr, "Failed to create window\n");
         return 1;
     }
 
     // Set up callbacks
-    ctx_.setRenderCallback([this](WGPURenderPassEncoder encoder) {
+    window_->setRenderCallback([this](WGPURenderPassEncoder encoder) {
         onRender(encoder);
     });
 
-    ctx_.setEventCallback([this](const mgfx::Event& event) {
+    window_->setEventCallback([this](const mgfx::Event& event) {
         onEvent(event);
     });
 
 #ifdef MGFX_HAS_IMGUI
-    ctx_.setImGuiCallback([this]() {
+    window_->setImGuiCallback([this]() {
         onImGui();
     });
 #endif
 
 #ifdef MGFX_HAS_GRAPHITE
-    ctx_.setSkiaRenderCallback([this](SkCanvas* canvas) {
+    window_->setSkiaRenderCallback([this](SkCanvas* canvas) {
         onSkiaRender(canvas);
     });
 #endif

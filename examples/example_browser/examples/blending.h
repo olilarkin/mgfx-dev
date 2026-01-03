@@ -8,7 +8,7 @@
 // Demonstrates alpha blending with multiple overlapping quads
 class BlendingExample : public Example {
 public:
-    explicit BlendingExample(mgfx::Context& ctx) : ctx_(ctx) {
+    explicit BlendingExample(mgfx::Context& ctx) : ctx_(ctx), window_(ctx.windows()[0]) {
         createPipeline();
         createBuffers();
     }
@@ -59,6 +59,7 @@ public:
 
 private:
     mgfx::Context& ctx_;
+    mgfx::Window* window_;
     WGPUShaderModule shaderModule_ = nullptr;
     WGPURenderPipeline pipeline_ = nullptr;
     WGPUBuffer vertexBuffer_ = nullptr;
@@ -224,7 +225,7 @@ fn fs_main() -> @location(0) vec4f {
         blendState.alpha = alphaBlend;
 
         WGPUColorTargetState colorTarget = {};
-        colorTarget.format = ctx_.surfaceFormat();
+        colorTarget.format = window_->surfaceFormat();
         colorTarget.blend = &blendState;
         colorTarget.writeMask = WGPUColorWriteMask_All;
 

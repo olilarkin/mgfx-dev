@@ -25,11 +25,12 @@ int main(int argc, char* argv[]) {
     mgfx::applyArgsToConfig(args, config);
 
     mgfx::Context ctx(config);
+    auto* window = ctx.windows()[0];
     SkiaDemo demo(ctx);
 
 #ifdef MGFX_HAS_IMGUI
     bool showDemo = false;
-    ctx.setImGuiCallback([&]() {
+    window->setImGuiCallback([&]() {
         ImGui::Begin("Skia Graphite Demo");
         ImGui::Text("FPS: %.1f", ImGui::GetIO().Framerate);
         ImGui::Text("Rendering with Skia Graphite + Dawn");

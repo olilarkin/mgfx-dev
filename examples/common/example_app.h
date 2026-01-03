@@ -95,7 +95,7 @@ public:
 
     // Access the context and primary window
     Context& context() { return ctx_; }
-    Window* window() { return ctx_.primaryWindow(); }
+    Window* window() { return window_; }
 
     // Check if we should exit (--help was passed)
     bool shouldExit() const { return args_.help; }
@@ -113,6 +113,7 @@ protected:
     ExampleArgs args_;
     Config config_;
     Context ctx_;
+    Window* window_ = nullptr;
 };
 
 } // namespace mgfx

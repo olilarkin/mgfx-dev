@@ -6,7 +6,7 @@
 // Classic colored triangle example
 class TriangleExample : public Example {
 public:
-    explicit TriangleExample(mgfx::Context& ctx) : ctx_(ctx) {
+    explicit TriangleExample(mgfx::Context& ctx) : ctx_(ctx), window_(ctx.windows()[0]) {
         createPipeline();
     }
 
@@ -37,6 +37,7 @@ public:
 
 private:
     mgfx::Context& ctx_;
+    mgfx::Window* window_;
     WGPUShaderModule shaderModule_ = nullptr;
     WGPURenderPipeline pipeline_ = nullptr;
 
@@ -85,7 +86,7 @@ fn fs_main(@location(0) color: vec3f) -> @location(0) vec4f {
         shaderModule_ = wgpuDeviceCreateShaderModule(device, &shaderDesc);
 
         WGPUColorTargetState colorTarget = {};
-        colorTarget.format = ctx_.surfaceFormat();
+        colorTarget.format = window_->surfaceFormat();
         colorTarget.writeMask = WGPUColorWriteMask_All;
 
         WGPUFragmentState fragmentState = {};

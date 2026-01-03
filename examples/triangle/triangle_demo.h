@@ -18,6 +18,7 @@ public:
 
 private:
     mgfx::Context& ctx_;
+    mgfx::Window* window_;
 
     WGPUShaderModule shaderModule_ = nullptr;
     WGPURenderPipeline pipeline_ = nullptr;

@@ -17,18 +17,19 @@ int main(int argc, char* argv[]) {
 #endif
 
     mgfx::Context ctx(config);
+    auto* window = ctx.windows()[0];
     EventViewer viewer(ctx);
 
-    ctx.setRenderCallback([&](WGPURenderPassEncoder encoder) {
+    window->setRenderCallback([&](WGPURenderPassEncoder encoder) {
         viewer.onRender(encoder);
     });
 
-    ctx.setEventCallback([&](const mgfx::Event& event) {
+    window->setEventCallback([&](const mgfx::Event& event) {
         viewer.onEvent(event);
     });
 
 #ifdef MGFX_HAS_IMGUI
-    ctx.setImGuiCallback([&]() {
+    window->setImGuiCallback([&]() {
         viewer.onImGui();
     });
 #endif

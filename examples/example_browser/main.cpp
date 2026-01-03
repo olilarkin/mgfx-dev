@@ -29,6 +29,7 @@ int main(int argc, char* argv[]) {
     mgfx::applyArgsToConfig(args, config);
 
     mgfx::Context ctx(config);
+    auto* window = ctx.windows()[0];
     ExampleBrowser browser(ctx);
 
     // Select example by name if specified
@@ -38,15 +39,15 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    ctx.setRenderCallback([&](WGPURenderPassEncoder encoder) {
+    window->setRenderCallback([&](WGPURenderPassEncoder encoder) {
         browser.onRender(encoder);
     });
 
-    ctx.setEventCallback([&](const mgfx::Event& event) {
+    window->setEventCallback([&](const mgfx::Event& event) {
         browser.onEvent(event);
     });
 
-    ctx.setImGuiCallback([&]() {
+    window->setImGuiCallback([&]() {
         browser.onImGui();
     });
 

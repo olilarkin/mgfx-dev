@@ -10,45 +10,44 @@ int main() {
     config.enableImGui = true;
 
     mgfx::Context ctx(config);
+    auto* window = ctx.windows()[0];
 
     DialogsTest test;
 
     // Get native window handle for dialogs
-    if (auto* window = ctx.primaryWindow()) {
-        SDL_Window* sdlWindow = window->sdlWindow();
-        if (sdlWindow) {
+    SDL_Window* sdlWindow = window->sdlWindow();
+    if (sdlWindow) {
 #ifdef __APPLE__
-            // On macOS, get the NSView from SDL window properties
-            void* nsView = SDL_GetPointerProperty(
-                SDL_GetWindowProperties(sdlWindow),
-                SDL_PROP_WINDOW_COCOA_WINDOW_POINTER,
-                nullptr
-            );
-            test.setNativeWindow(nsView);
+        // On macOS, get the NSView from SDL window properties
+        void* nsView = SDL_GetPointerProperty(
+            SDL_GetWindowProperties(sdlWindow),
+            SDL_PROP_WINDOW_COCOA_WINDOW_POINTER,
+            nullptr
+        );
+        test.setNativeWindow(nsView);
 #elif defined(_WIN32)
-            // On Windows, get the HWND
-            void* hwnd = SDL_GetPointerProperty(
-                SDL_GetWindowProperties(sdlWindow),
-                SDL_PROP_WINDOW_WIN32_HWND_POINTER,
-                nullptr
-            );
-            test.setNativeWindow(hwnd);
+        // On Windows, get the HWND
+        void* hwnd = SDL_GetPointerProperty(
+            SDL_GetWindowProperties(sdlWindow),
+            SDL_PROP_WINDOW_WIN32_HWND_POINTER,
+            nullptr
+        );
+        test.setNativeWindow(hwnd);
 #else
-            test.setNativeWindow(nullptr);
+        test.setNativeWindow(nullptr);
 #endif
-        }
     }
 
-    ctx.setRenderCallback([&](WGPURenderPassEncoder encoder) {
+    window->setRenderCallback([&](WGPURenderPassEncoder encoder) {
         test.onRender(encoder);
     });
 
-    ctx.setEventCallback([&](const mgfx::Event& event) {
+    window->setEventCallback([&](const mgfx::Event& event) {
         test.onEvent(event);
     });
 
 #ifdef MGFX_HAS_IMGUI
-    ctx.setImGuiCallback([&]() {
+    window->setImGuiCallback([&]() {
         test.onImGui();
     });
 #endif

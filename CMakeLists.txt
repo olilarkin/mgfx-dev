@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.11.0...3.25.0)
 project(mygraphics-examples VERSION 1.0.0 LANGUAGES C CXX)
 
 include(FetchContent)
-include(utils.cmake)
+include(cmake/utils.cmake)
 list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
 include(MgfxResources)
 

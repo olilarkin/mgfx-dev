@@ -191,9 +191,7 @@ else()
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON
   )
-  if(WIN32)
-    target_compile_definitions(mgfx PRIVATE MGFX_EXPORTS)
-  endif()
+  target_compile_definitions(mgfx PRIVATE MGFX_EXPORTS)
 endif()
 target_include_directories(mgfx PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 if (MGFX_STATIC)

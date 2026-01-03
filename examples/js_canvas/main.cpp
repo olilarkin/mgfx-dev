@@ -79,7 +79,7 @@ int main(int argc, char* argv[]) {
     config.resizable = true;
 
     mgfx::Context ctx(config);
-    auto* window = ctx.primaryWindow();
+    auto* window = ctx.windows()[0];
 
     // Create JavaScript context for this window
     auto jsCtx = std::make_unique<mgfx::JsContext>(window);
@@ -112,7 +112,7 @@ int main(int argc, char* argv[]) {
     }
 
     // Set up event handling
-    ctx.setEventCallback([&](const mgfx::Event& event) {
+    window->setEventCallback([&](const mgfx::Event& event) {
         // Pass events to JavaScript
         jsCtx->dispatchEvent(event);
 
@@ -133,7 +133,7 @@ int main(int argc, char* argv[]) {
 
 #ifdef MGFX_HAS_GRAPHITE
     // Set up Skia Canvas rendering callback
-    ctx.setSkiaRenderCallback([&](SkCanvas* skCanvas) {
+    window->setSkiaRenderCallback([&](SkCanvas* skCanvas) {
         // Apply HiDPI scaling so JS works in logical pixels
         float scale = window->displayScale();
         skCanvas->save();

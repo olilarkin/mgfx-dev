@@ -20,6 +20,10 @@
 #include "include/core/SkShader.h"
 
 #include <SDL3/SDL.h>
+
+#ifdef MGFX_HAS_SVG
+#include "mgfx_svg.h"
+#endif
 // Include CHOC QuickJS (this includes the entire QuickJS implementation)
 #include <choc/javascript/choc_javascript_QuickJS.h>
 
@@ -142,6 +146,11 @@ struct JsContext::Impl {
     std::map<int, std::unique_ptr<dialogs::PopupMenu>> popupMenus;
     int nextPopupMenuId = 1;
 
+#ifdef MGFX_HAS_SVG
+    // SVG storage (id -> SVGDocument)
+    std::map<int, SVGDocument> svgDocuments;
+    int nextSvgId = 1;
+#endif
     Impl(Window* win) : window(win)
     {
         basePath_ = std::filesystem::current_path();
@@ -293,6 +302,11 @@ struct JsContext::Impl {
 
         // Popup menu bindings
         registerPopupMenuBindings();
+
+#ifdef MGFX_HAS_SVG
+        // SVG bindings
+        registerSVGBindings();
+#endif
     }
 
     void registerCanvasBindings()
@@ -1410,6 +1424,116 @@ struct JsContext::Impl {
         });
     }
 
+#ifdef MGFX_HAS_SVG
+    void registerSVGBindings()
+    {
+        // Load SVG from string content
+        jsContext.registerFunction("_svg_loadFromString", [this](choc::javascript::ArgumentList args) {
+            auto svgContent = args.get<std::string>(0, "");
+            if (svgContent.empty()) {
+                return choc::value::createInt32(-1);
+            }
+
+            SVGDocument doc = SVGDocument::MakeFromString(svgContent);
+            if (!doc) {
+                return choc::value::createInt32(-1);
+            }
+
+            int id = nextSvgId++;
+            svgDocuments.emplace(id, std::move(doc));
+            return choc::value::createInt32(id);
+        });
+
+        // Load SVG from file path (relative to basePath)
+        jsContext.registerFunction("_svg_loadFromFile", [this](choc::javascript::ArgumentList args) {
+            auto path = args.get<std::string>(0, "");
+            if (path.empty()) {
+                return choc::value::createInt32(-1);
+            }
+
+            // Resolve path relative to basePath
+            std::filesystem::path fullPath;
+            if (std::filesystem::path(path).is_absolute()) {
+                fullPath = path;
+            } else {
+                fullPath = basePath_ / path;
+            }
+
+            // Read file content
+            auto content = readFile(fullPath);
+            if (!content) {
+                return choc::value::createInt32(-1);
+            }
+
+            SVGDocument doc = SVGDocument::MakeFromString(*content);
+            if (!doc) {
+                return choc::value::createInt32(-1);
+            }
+
+            int id = nextSvgId++;
+            svgDocuments.emplace(id, std::move(doc));
+            return choc::value::createInt32(id);
+        });
+
+        // Get SVG intrinsic width
+        jsContext.registerFunction("_svg_getWidth", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (svgDocuments.count(id)) {
+                return choc::value::createFloat64(svgDocuments.at(id).intrinsicWidth());
+            }
+            return choc::value::createFloat64(0);
+        });
+
+        // Get SVG intrinsic height
+        jsContext.registerFunction("_svg_getHeight", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (svgDocuments.count(id)) {
+                return choc::value::createFloat64(svgDocuments.at(id).intrinsicHeight());
+            }
+            return choc::value::createFloat64(0);
+        });
+
+        // Set container size for responsive SVGs
+        jsContext.registerFunction("_svg_setContainerSize", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (svgDocuments.count(id)) {
+                svgDocuments.at(id).setContainerSize(
+                    args.get<float>(1, 0.0f),
+                    args.get<float>(2, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        // Destroy SVG document
+        jsContext.registerFunction("_svg_destroy", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            svgDocuments.erase(id);
+            return choc::value::Value();
+        });
+
+        // Draw SVG on canvas (with optional size)
+        jsContext.registerFunction("_canvas_drawSVG", [this](choc::javascript::ArgumentList args) {
+            auto svgId = args.get<int>(0, -1);
+            if (!currentCanvas || !svgDocuments.count(svgId)) {
+                return choc::value::Value();
+            }
+
+            float dx = args.get<float>(1, 0.0f);
+            float dy = args.get<float>(2, 0.0f);
+
+            // Check if width and height are provided
+            if (args.size() >= 5) {
+                float dWidth = args.get<float>(3, 0.0f);
+                float dHeight = args.get<float>(4, 0.0f);
+                currentCanvas->drawSVG(svgDocuments.at(svgId), dx, dy, dWidth, dHeight);
+            } else {
+                currentCanvas->drawSVG(svgDocuments.at(svgId), dx, dy);
+            }
+            return choc::value::Value();
+        });
+    }
+#endif
+
     void injectPreamble()
     {
         // JavaScript preamble that creates user-facing API wrapping native functions
@@ -1670,6 +1794,91 @@ class RuntimeShader {
     }
 }
 
+// SVGImage class - similar to HTML Image but for SVG
+class SVGImage {
+    constructor() {
+        this._id = -1;
+        this._loaded = false;
+        this._onload = null;
+        this._onerror = null;
+    }
+
+    /**
+     * Load SVG from a file path (relative to script base path)
+     * @param {string} path - Path to SVG file
+     */
+    static async load(path) {
+        const img = new SVGImage();
+        return new Promise((resolve, reject) => {
+            const id = _svg_loadFromFile(path);
+            if (id < 0) {
+                reject(new Error(`Failed to load SVG: ${path}`));
+            } else {
+                img._id = id;
+                img._loaded = true;
+                resolve(img);
+            }
+        });
+    }
+
+    /**
+     * Create SVG from string content
+     * @param {string} svgContent - SVG markup string
+     */
+    static fromString(svgContent) {
+        const img = new SVGImage();
+        const id = _svg_loadFromString(svgContent);
+        if (id < 0) {
+            throw new Error('Failed to parse SVG content');
+        }
+        img._id = id;
+        img._loaded = true;
+        return img;
+    }
+
+    /**
+     * Get intrinsic width of SVG
+     */
+    get width() {
+        return this._id >= 0 ? _svg_getWidth(this._id) : 0;
+    }
+
+    /**
+     * Get intrinsic height of SVG
+     */
+    get height() {
+        return this._id >= 0 ? _svg_getHeight(this._id) : 0;
+    }
+
+    /**
+     * Check if the SVG is loaded and valid
+     */
+    get loaded() {
+        return this._loaded && this._id >= 0;
+    }
+
+    /**
+     * Set container size for responsive SVGs (percentage dimensions)
+     * @param {number} width - Container width
+     * @param {number} height - Container height
+     */
+    setContainerSize(width, height) {
+        if (this._id >= 0) {
+            _svg_setContainerSize(this._id, width, height);
+        }
+    }
+
+    /**
+     * Clean up resources when done with the SVG
+     */
+    dispose() {
+        if (this._id >= 0) {
+            _svg_destroy(this._id);
+            this._id = -1;
+            this._loaded = false;
+        }
+    }
+}
 // CanvasRenderingContext2D class
 class CanvasRenderingContext2D {
     constructor() {
@@ -1759,6 +1968,27 @@ class CanvasRenderingContext2D {
     fillText(text, x, y, maxWidth) { _canvas_fillText(text, x, y); }
     strokeText(text, x, y, maxWidth) { _canvas_strokeText(text, x, y); }
     measureText(text) { return _canvas_measureText(text); }
+
+    // SVG drawing
+    /**
+     * Draw an SVG image on the canvas
+     * @param {SVGImage} svg - The SVGImage to draw
+     * @param {number} dx - X position to draw at
+     * @param {number} dy - Y position to draw at
+     * @param {number} [dWidth] - Optional width to scale to
+     * @param {number} [dHeight] - Optional height to scale to
+     */
+    drawSVG(svg, dx, dy, dWidth, dHeight) {
+        if (!(svg instanceof SVGImage) || !svg.loaded) {
+            console.warn('drawSVG: invalid or unloaded SVGImage');
+            return;
+        }
+        if (dWidth !== undefined && dHeight !== undefined) {
+            _canvas_drawSVG(svg._id, dx, dy, dWidth, dHeight);
+        } else {
+            _canvas_drawSVG(svg._id, dx, dy);
+        }
+    }
 
     // Gradients
     createLinearGradient(x0, y0, x1, y1) {

@@ -6,6 +6,7 @@
 #include "include/core/SkSize.h"
 
 #include <memory>
+#include <string_view>
 
 class SkCanvas;
 class SkSVGDOM;
@@ -43,6 +44,14 @@ public:
     // Movable
     SVGDocument(SVGDocument&&) noexcept;
     SVGDocument& operator=(SVGDocument&&) noexcept;
+
+    /**
+     * Create an SVGDocument from SVG string content.
+     *
+     * @param svgContent The SVG markup string
+     * @return SVGDocument, or empty document on failure
+     */
+    static SVGDocument MakeFromString(std::string_view svgContent);
 
     /**
      * Check if the document is valid (successfully loaded).

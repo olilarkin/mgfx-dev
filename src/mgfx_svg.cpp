@@ -3,6 +3,7 @@
 #include "modules/svg/include/SkSVGDOM.h"
 #include "modules/svg/include/SkSVGSVG.h"
 #include "modules/svg/include/SkSVGRenderContext.h"
+#include "include/core/SkStream.h"
 
 namespace mgfx {
 
@@ -15,6 +16,20 @@ SVGDocument::~SVGDocument() = default;
 
 SVGDocument::SVGDocument(SVGDocument&&) noexcept = default;
 SVGDocument& SVGDocument::operator=(SVGDocument&&) noexcept = default;
+
+SVGDocument SVGDocument::MakeFromString(std::string_view svgContent) {
+    if (svgContent.empty()) {
+        return SVGDocument();
+    }
+
+    SkMemoryStream stream(svgContent.data(), svgContent.size());
+    sk_sp<SkSVGDOM> dom = SkSVGDOM::MakeFromStream(stream);
+    if (!dom) {
+        return SVGDocument();
+    }
+
+    return SVGDocument(std::move(dom));
+}
 
 SVGDocument::operator bool() const {
     return dom_ != nullptr;

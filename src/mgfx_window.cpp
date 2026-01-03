@@ -433,6 +433,10 @@ int Window::pixelHeight() const {
     return impl_->pixelHeight_;
 }
 
+float Window::displayScale() const {
+    return SDL_GetWindowDisplayScale(impl_->window);
+}
+
 WGPUTextureFormat Window::surfaceFormat() const {
     return impl_->surfaceFormat;
 }

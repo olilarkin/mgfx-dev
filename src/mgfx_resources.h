@@ -1,0 +1,144 @@
+#pragma once
+
+#include "mgfx_types.h"
+#include "include/core/SkRefCnt.h"
+
+#include <memory>
+#include <string>
+#include <string_view>
+
+// Forward declarations
+class SkImage;
+
+namespace mgfx {
+
+/**
+ * Image with associated metadata for HiDPI support.
+ */
+struct MGFX_API ScaledImage {
+    sk_sp<SkImage> image;
+    float scale = 1.0f;  // 1.0 for @1x, 2.0 for @2x, etc.
+
+    explicit operator bool() const { return image != nullptr; }
+    SkImage* get() const;
+
+    // Logical dimensions (for layout purposes)
+    int width() const;
+    int height() const;
+};
+
+/**
+ * Resource manager for loading and caching images, fonts, and other assets.
+ *
+ * Supports multiple loading strategies:
+ * - File system (development)
+ * - Embedded resources (distribution)
+ * - macOS bundle resources
+ * - Emscripten preloaded files
+ *
+ * Virtual path scheme: "res://images/logo.png" works uniformly across all backends.
+ */
+class MGFX_API ResourceManager {
+public:
+    /**
+     * Create a resource manager.
+     * @param basePath Base directory for file-based resource loading.
+     *                 If empty, uses current working directory.
+     */
+    explicit ResourceManager(const std::string& basePath = "");
+    ~ResourceManager();
+
+    // Non-copyable
+    ResourceManager(const ResourceManager&) = delete;
+    ResourceManager& operator=(const ResourceManager&) = delete;
+
+    // Movable
+    ResourceManager(ResourceManager&&) noexcept;
+    ResourceManager& operator=(ResourceManager&&) noexcept;
+
+    /**
+     * Load an image from a virtual path.
+     *
+     * Path format: "res://path/to/image.png"
+     * Supported formats: PNG, JPEG, GIF, BMP, ICO
+     *
+     * Images are cached after first load. Returns nullptr if loading fails.
+     *
+     * @param path Virtual path starting with "res://"
+     * @return Loaded image, or nullptr on failure
+     */
+    sk_sp<SkImage> loadImage(std::string_view path);
+
+    /**
+     * Load an image with automatic HiDPI variant selection.
+     *
+     * If displayScale >= 2 and a @2x variant exists, loads the @2x image.
+     * For "res://img/knob.png" with scale 2.0, tries "res://img/knob@2x.png" first.
+     *
+     * The returned ScaledImage contains the actual scale factor of the loaded image,
+     * which should be used when drawing to ensure correct sizing.
+     *
+     * @param path Virtual path starting with "res://"
+     * @param displayScale Current display scale factor (1.0 = standard, 2.0 = Retina)
+     * @return ScaledImage with the image and its scale factor
+     */
+    ScaledImage loadScaledImage(std::string_view path, float displayScale);
+
+    /**
+     * Check if an image is already in the cache.
+     * @param path Virtual path
+     * @return true if the image is cached
+     */
+    bool isImageCached(std::string_view path) const;
+
+    /**
+     * Clear all cached resources.
+     */
+    void clearCache();
+
+    /**
+     * Remove a specific resource from the cache.
+     * @param path Virtual path of resource to evict
+     */
+    void evict(std::string_view path);
+
+    /**
+     * Get the number of cached images.
+     */
+    size_t cacheCount() const;
+
+    /**
+     * Set the base path for file-based resource loading.
+     * @param basePath New base directory path
+     */
+    void setBasePath(const std::string& basePath);
+
+    /**
+     * Get the current base path.
+     */
+    std::string basePath() const;
+
+    /**
+     * Resolve a virtual path to an actual file system path.
+     * Useful for debugging.
+     * @param virtualPath Path starting with "res://"
+     * @return Resolved file system path, or empty string if not resolvable
+     */
+    std::string resolvePath(std::string_view virtualPath) const;
+
+    /**
+     * Register an embedded resource.
+     * Called by auto-generated code from mgfx_embed_resources() CMake function.
+     *
+     * @param virtualPath Virtual path (e.g., "res://images/logo.png")
+     * @param data Pointer to embedded data (must remain valid for program lifetime)
+     * @param size Size of embedded data in bytes
+     */
+    static void registerEmbedded(const char* virtualPath, const void* data, size_t size);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+} // namespace mgfx

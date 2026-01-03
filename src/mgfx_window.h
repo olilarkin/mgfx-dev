@@ -36,6 +36,9 @@ public:
     int pixelWidth() const;
     int pixelHeight() const;
 
+    // Display scale factor (1.0 = standard, 2.0 = Retina/HiDPI)
+    float displayScale() const;
+
     // Surface format
     WGPUTextureFormat surfaceFormat() const;
 

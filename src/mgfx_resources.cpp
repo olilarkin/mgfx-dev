@@ -1,0 +1,294 @@
+#include "mgfx_resources.h"
+#include "mgfx_resources_bundle.h"
+
+#include "include/codec/SkCodec.h"
+#include "include/codec/SkPngDecoder.h"
+#include "include/codec/SkJpegDecoder.h"
+#include "include/codec/SkGifDecoder.h"
+#include "include/codec/SkBmpDecoder.h"
+#include "include/codec/SkIcoDecoder.h"
+#include "include/core/SkData.h"
+#include "include/core/SkImage.h"
+
+#include <mutex>
+#include <shared_mutex>
+#include <unordered_map>
+#include <filesystem>
+
+namespace mgfx {
+
+namespace {
+
+// Global registry of embedded resources
+struct EmbeddedResource {
+    const void* data;
+    size_t size;
+};
+
+class EmbeddedRegistry {
+public:
+    static EmbeddedRegistry& instance() {
+        static EmbeddedRegistry registry;
+        return registry;
+    }
+
+    void registerResource(const char* path, const void* data, size_t size) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        resources_[path] = {data, size};
+    }
+
+    sk_sp<SkData> load(const std::string& path) const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto it = resources_.find(path);
+        if (it != resources_.end()) {
+            // Use MakeWithoutCopy since embedded data is static
+            return SkData::MakeWithoutCopy(it->second.data, it->second.size);
+        }
+        return nullptr;
+    }
+
+    bool has(const std::string& path) const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return resources_.find(path) != resources_.end();
+    }
+
+private:
+    EmbeddedRegistry() = default;
+    mutable std::mutex mutex_;
+    std::unordered_map<std::string, EmbeddedResource> resources_;
+};
+
+// Ensure decoders are registered once
+void ensureDecodersRegistered() {
+    static std::once_flag flag;
+    std::call_once(flag, []() {
+        SkCodecs::Register(SkPngDecoder::Decoder());
+        SkCodecs::Register(SkJpegDecoder::Decoder());
+        SkCodecs::Register(SkGifDecoder::Decoder());
+        SkCodecs::Register(SkBmpDecoder::Decoder());
+        SkCodecs::Register(SkIcoDecoder::Decoder());
+    });
+}
+
+// Strip "res://" prefix from virtual path
+std::string stripPrefix(std::string_view path) {
+    constexpr std::string_view prefix = "res://";
+    if (path.substr(0, prefix.size()) == prefix) {
+        return std::string(path.substr(prefix.size()));
+    }
+    return std::string(path);
+}
+
+} // namespace
+
+struct ResourceManager::Impl {
+    std::string basePath;
+    mutable std::shared_mutex cacheMutex;
+    std::unordered_map<std::string, sk_sp<SkImage>> imageCache;
+
+    Impl(const std::string& base) : basePath(base) {
+        ensureDecodersRegistered();
+
+        // Default to current directory if empty
+        if (basePath.empty()) {
+            basePath = ".";
+        }
+    }
+
+    sk_sp<SkData> loadData(std::string_view virtualPath) const {
+        std::string path(virtualPath);
+        std::string relativePath = stripPrefix(virtualPath);
+
+        // 1. Try embedded resources first
+        if (auto data = EmbeddedRegistry::instance().load(path)) {
+            return data;
+        }
+
+        // 2. Try macOS/iOS app bundle (if running in a bundle)
+        if (bundle::isRunningInBundle()) {
+            std::string bundlePath = bundle::resolvePathInBundle(relativePath);
+            if (!bundlePath.empty()) {
+                return SkData::MakeFromFileName(bundlePath.c_str());
+            }
+        }
+
+        // 3. Try file system relative to basePath
+        std::filesystem::path fsPath = std::filesystem::path(basePath) / relativePath;
+        if (std::filesystem::exists(fsPath)) {
+            return SkData::MakeFromFileName(fsPath.string().c_str());
+        }
+
+        // 4. Try relative to current directory (fallback)
+        if (std::filesystem::exists(relativePath)) {
+            return SkData::MakeFromFileName(relativePath.c_str());
+        }
+
+        return nullptr;
+    }
+
+    sk_sp<SkImage> loadImage(std::string_view path) {
+        std::string pathStr(path);
+
+        // Check cache first (shared lock)
+        {
+            std::shared_lock<std::shared_mutex> lock(cacheMutex);
+            auto it = imageCache.find(pathStr);
+            if (it != imageCache.end()) {
+                return it->second;
+            }
+        }
+
+        // Load data
+        sk_sp<SkData> data = loadData(path);
+        if (!data) {
+            return nullptr;
+        }
+
+        // Create deferred image (lazy decode)
+        sk_sp<SkImage> image = SkImages::DeferredFromEncodedData(data);
+
+        // Cache result (exclusive lock)
+        if (image) {
+            std::unique_lock<std::shared_mutex> lock(cacheMutex);
+            imageCache[pathStr] = image;
+        }
+
+        return image;
+    }
+
+    bool isImageCached(std::string_view path) const {
+        std::shared_lock<std::shared_mutex> lock(cacheMutex);
+        return imageCache.find(std::string(path)) != imageCache.end();
+    }
+
+    void clearCache() {
+        std::unique_lock<std::shared_mutex> lock(cacheMutex);
+        imageCache.clear();
+    }
+
+    void evict(std::string_view path) {
+        std::unique_lock<std::shared_mutex> lock(cacheMutex);
+        imageCache.erase(std::string(path));
+    }
+
+    size_t cacheCount() const {
+        std::shared_lock<std::shared_mutex> lock(cacheMutex);
+        return imageCache.size();
+    }
+
+    std::string resolvePath(std::string_view virtualPath) const {
+        std::string relativePath = stripPrefix(virtualPath);
+
+        // Check embedded first
+        if (EmbeddedRegistry::instance().has(std::string(virtualPath))) {
+            return "[embedded]";
+        }
+
+        // Check bundle
+        if (bundle::isRunningInBundle()) {
+            std::string bundlePath = bundle::resolvePathInBundle(relativePath);
+            if (!bundlePath.empty()) {
+                return bundlePath;
+            }
+        }
+
+        // Check file system
+        std::filesystem::path fsPath = std::filesystem::path(basePath) / relativePath;
+        if (std::filesystem::exists(fsPath)) {
+            return fsPath.string();
+        }
+
+        // Check relative
+        if (std::filesystem::exists(relativePath)) {
+            return relativePath;
+        }
+
+        return "";
+    }
+};
+
+// === ScaledImage Implementation ===
+
+SkImage* ScaledImage::get() const {
+    return image.get();
+}
+
+int ScaledImage::width() const {
+    return image ? static_cast<int>(image->width() / scale) : 0;
+}
+
+int ScaledImage::height() const {
+    return image ? static_cast<int>(image->height() / scale) : 0;
+}
+
+// === ResourceManager Implementation ===
+
+ResourceManager::ResourceManager(const std::string& basePath)
+    : impl_(std::make_unique<Impl>(basePath)) {}
+
+ResourceManager::~ResourceManager() = default;
+
+ResourceManager::ResourceManager(ResourceManager&&) noexcept = default;
+ResourceManager& ResourceManager::operator=(ResourceManager&&) noexcept = default;
+
+sk_sp<SkImage> ResourceManager::loadImage(std::string_view path) {
+    return impl_->loadImage(path);
+}
+
+ScaledImage ResourceManager::loadScaledImage(std::string_view path, float displayScale) {
+    // If high DPI, try loading @2x variant first
+    if (displayScale >= 1.5f) {
+        std::string pathStr(path);
+
+        // Find the extension
+        auto dotPos = pathStr.rfind('.');
+        if (dotPos != std::string::npos) {
+            // Construct @2x path: "res://img/knob.png" -> "res://img/knob@2x.png"
+            std::string path2x = pathStr.substr(0, dotPos) + "@2x" + pathStr.substr(dotPos);
+
+            // Try loading @2x variant
+            auto image2x = impl_->loadImage(path2x);
+            if (image2x) {
+                return ScaledImage{std::move(image2x), 2.0f};
+            }
+        }
+    }
+
+    // Fall back to 1x image
+    auto image = impl_->loadImage(path);
+    return ScaledImage{std::move(image), 1.0f};
+}
+
+bool ResourceManager::isImageCached(std::string_view path) const {
+    return impl_->isImageCached(path);
+}
+
+void ResourceManager::clearCache() {
+    impl_->clearCache();
+}
+
+void ResourceManager::evict(std::string_view path) {
+    impl_->evict(path);
+}
+
+size_t ResourceManager::cacheCount() const {
+    return impl_->cacheCount();
+}
+
+void ResourceManager::setBasePath(const std::string& basePath) {
+    impl_->basePath = basePath.empty() ? "." : basePath;
+}
+
+std::string ResourceManager::basePath() const {
+    return impl_->basePath;
+}
+
+std::string ResourceManager::resolvePath(std::string_view virtualPath) const {
+    return impl_->resolvePath(virtualPath);
+}
+
+void ResourceManager::registerEmbedded(const char* virtualPath, const void* data, size_t size) {
+    EmbeddedRegistry::instance().registerResource(virtualPath, data, size);
+}
+
+} // namespace mgfx

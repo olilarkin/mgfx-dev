@@ -10,4 +10,6 @@
 
 #ifdef MGFX_HAS_GRAPHITE
 #include "mgfx_graphite.h"
+#include "mgfx_canvas.h"
+#include "mgfx_resources.h"
 #endif

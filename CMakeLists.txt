@@ -4,6 +4,7 @@ project(mygraphics-examples VERSION 1.0.0 LANGUAGES C CXX)
 include(FetchContent)
 include(utils.cmake)
 list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
+include(MgfxResources)
 
 # Options
 option(MGFX_STATIC "Build with static linking (for VST distribution)" OFF)
@@ -163,7 +164,16 @@ if(SKIA_USE_GRAPHITE)
   list(APPEND MGFX_SOURCES
     src/mgfx_graphite.h
     src/mgfx_graphite.cpp
+    src/mgfx_canvas.h
+    src/mgfx_canvas.cpp
+    src/mgfx_resources.h
+    src/mgfx_resources.cpp
+    src/mgfx_resources_bundle.h
   )
+  # macOS/iOS bundle resource support
+  if(APPLE)
+    list(APPEND MGFX_SOURCES src/mgfx_resources_mac.mm)
+  endif()
 endif()
 
 # Platform-specific dialog implementations
@@ -288,3 +298,36 @@ target_copy_webgpu_binaries(multiwindow_demo)
 target_copy_sdl3_binaries(multiwindow_demo)
 target_copy_mgfx_binaries(multiwindow_demo)
 configure_emscripten_target(multiwindow_demo)
+
+# Canvas 2D demo example
+add_executable(canvas_demo
+    examples/canvas/main.cpp
+    examples/canvas/canvas_demo.cpp
+    examples/canvas/canvas_demo.h
+)
+target_link_libraries(canvas_demo PRIVATE mgfx)
+set_target_properties(canvas_demo PROPERTIES CXX_STANDARD 17)
+target_treat_all_warnings_as_errors(canvas_demo)
+target_copy_webgpu_binaries(canvas_demo)
+target_copy_sdl3_binaries(canvas_demo)
+target_copy_mgfx_binaries(canvas_demo)
+configure_emscripten_target(canvas_demo)
+
+# Embed resources for distribution (also works alongside file loading)
+# Includes both 1x and 2x variants for HiDPI support
+mgfx_embed_resources(TARGET canvas_demo
+    BASE_DIR examples/canvas/resources
+    RESOURCES
+        img/knob.png
+        img/knob@2x.png
+        img/knob-rotate.png
+        img/knob-rotate@2x.png
+        img/button.png
+        img/button@2x.png
+        img/slider-track.png
+        img/slider-track@2x.png
+        img/slider-handle.png
+        img/slider-handle@2x.png
+        img/switch.png
+        img/switch@2x.png
+)

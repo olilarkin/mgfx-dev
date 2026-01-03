@@ -8,6 +8,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 # Configure (from project root)
 cmake -B build
 
+# With Ninja (faster)
+cmake -B build -G Ninja
+
+# With Ninja + ccache (fastest rebuilds)
+cmake -B build -G Ninja -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+
 # Build all examples
 cmake --build build
 
@@ -51,9 +57,9 @@ MGFX is a multi-window WebGPU graphics framework using SDL3 for window managemen
 **Dependencies (git submodules in `modules/`):**
 - SDL3 - Window/event handling
 - sdl3webgpu - Bridge between SDL3 windows and WebGPU surfaces
-- WebGPU-distribution - Fetches wgpu-native binaries
+- WebGPU-distribution - WebGPU backends (emdawnwebgpu for Emscripten, wgpu-native when SKIA_USE_GRAPHITE=OFF)
 - imgui - Optional Dear ImGui integration
-- Skia - 2D graphics (fetched via CMake)
+- Skia - 2D graphics with Graphite GPU backend and bundled Dawn (fetched via CMake)
 
 ## Multi-Window API
 
@@ -89,9 +95,11 @@ ctx->start();  // Vsync-driven thread
 
 - `MGFX_STATIC` - Static linking for VST distribution
 - `MGFX_ENABLE_IMGUI` - Enable Dear ImGui integration (default: ON)
+- `SKIA_USE_GRAPHITE` - Use Skia Graphite GPU backend with Dawn (default: ON)
 
 ## Build Notes
 
 - Treats all warnings as errors (`-Wall -Wextra -pedantic` or `/W4`)
 - C++17 required
-- WebGPU binaries are fetched by WebGPU-distribution on first build
+- Skia and Dawn are fetched via CMake on first build (when SKIA_USE_GRAPHITE=ON)
+- For Emscripten builds, emdawnwebgpu is used from WebGPU-distribution

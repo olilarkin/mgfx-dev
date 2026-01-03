@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <string>
 #include <webgpu/webgpu.h>
 
 // Export macro for shared library builds
@@ -60,6 +61,9 @@ using RenderCallback = std::function<void(WGPURenderPassEncoder)>;
 using EventCallback = std::function<void(const Event&)>;
 using GlobalEventCallback = std::function<void(const Event&)>;
 
+// Post-render callback for screenshot/capture - called after rendering, before present
+using PostRenderCallback = std::function<void(WGPUTexture texture, int width, int height)>;
+
 #ifdef MGFX_HAS_IMGUI
 using ImGuiCallback = std::function<void()>;
 #endif
@@ -67,5 +71,13 @@ using ImGuiCallback = std::function<void()>;
 #ifdef MGFX_HAS_GRAPHITE
 using SkiaRenderCallback = std::function<void(SkCanvas*)>;
 #endif
+
+// Run loop options for Context::run()
+struct RunOptions {
+    int maxFrames = 0;              // Exit after N frames (0 = unlimited)
+    std::string screenshotPath;     // Output path for screenshot (empty = no screenshot)
+    int screenshotFrame = 1;        // Frame to capture (1-indexed)
+    int jpegQuality = 90;           // JPEG quality (1-100)
+};
 
 } // namespace mgfx

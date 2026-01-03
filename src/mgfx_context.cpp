@@ -13,9 +13,16 @@
 // Dawn native initialization
 #include <dawn/dawn_proc.h>
 #include <dawn/native/DawnNative.h>
+// Skia image encoding for screenshots
+#include "include/core/SkBitmap.h"
+#include "include/core/SkPixmap.h"
+#include "include/core/SkStream.h"
+#include "include/encode/SkJpegEncoder.h"
+#include "include/encode/SkPngEncoder.h"
 #endif
 
 #include <thread>
+#include <algorithm>
 #include <mutex>
 #include <queue>
 #include <atomic>
@@ -65,6 +72,85 @@ static void onDeviceError(WGPUDevice const*, WGPUErrorType type,
     fprintf(stderr, "MGFX: WebGPU device error (%d): %.*s\n",
             type, (int)message.length, message.data);
 }
+
+#ifdef MGFX_HAS_GRAPHITE
+// Screenshot helper functions
+namespace {
+
+constexpr uint32_t kBytesPerRowAlignment = 256;
+
+uint32_t alignedBytesPerRow(int width) {
+    uint32_t bytesPerRow = static_cast<uint32_t>(width) * 4;
+    return (bytesPerRow + kBytesPerRowAlignment - 1) & ~(kBytesPerRowAlignment - 1);
+}
+
+bool hasExtension(const std::string& path, const char* ext) {
+    if (path.length() < strlen(ext)) return false;
+    std::string lower = path.substr(path.length() - strlen(ext));
+    std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
+    return lower == ext;
+}
+
+bool savePixelsToFile(const uint8_t* pixels, int width, int height,
+                      size_t srcRowBytes, WGPUTextureFormat format,
+                      const std::string& path, int quality) {
+    SkColorType colorType;
+    switch (format) {
+        case WGPUTextureFormat_RGBA8Unorm:
+        case WGPUTextureFormat_RGBA8UnormSrgb:
+            colorType = kRGBA_8888_SkColorType;
+            break;
+        case WGPUTextureFormat_BGRA8Unorm:
+        case WGPUTextureFormat_BGRA8UnormSrgb:
+            colorType = kBGRA_8888_SkColorType;
+            break;
+        default:
+            fprintf(stderr, "Screenshot: Unsupported texture format %d\n", static_cast<int>(format));
+            return false;
+    }
+
+    SkImageInfo info = SkImageInfo::Make(width, height, colorType, kPremul_SkAlphaType);
+    SkPixmap srcPixmap(info, pixels, srcRowBytes);
+
+    SkBitmap bitmap;
+    if (!bitmap.tryAllocPixels(info)) {
+        fprintf(stderr, "Screenshot: Failed to allocate bitmap\n");
+        return false;
+    }
+
+    for (int y = 0; y < height; ++y) {
+        memcpy(bitmap.getAddr(0, y), srcPixmap.addr(0, y), static_cast<size_t>(width) * 4);
+    }
+
+    SkFILEWStream stream(path.c_str());
+    if (!stream.isValid()) {
+        fprintf(stderr, "Screenshot: Failed to open file '%s' for writing\n", path.c_str());
+        return false;
+    }
+
+    bool success = false;
+    if (hasExtension(path, ".png")) {
+        SkPngEncoder::Options options;
+        success = SkPngEncoder::Encode(&stream, bitmap.pixmap(), options);
+    } else if (hasExtension(path, ".jpg") || hasExtension(path, ".jpeg")) {
+        SkJpegEncoder::Options options;
+        options.fQuality = quality;
+        success = SkJpegEncoder::Encode(&stream, bitmap.pixmap(), options);
+    } else {
+        fprintf(stderr, "Screenshot: Unsupported file format. Use .png or .jpg\n");
+        return false;
+    }
+
+    if (success) {
+        fprintf(stderr, "Screenshot saved to: %s\n", path.c_str());
+    } else {
+        fprintf(stderr, "Screenshot: Failed to encode image\n");
+    }
+    return success;
+}
+
+} // anonymous namespace
+#endif // MGFX_HAS_GRAPHITE
 
 struct Context::Impl {
     // Event watcher callback for live resize handling
@@ -994,7 +1080,9 @@ void Context::setGlobalEventCallback(GlobalEventCallback callback) {
 static struct {
     void* impl;
     void (*tick)(void*);
-} g_emscriptenLoop = {nullptr, nullptr};
+    int frameCount;
+    int maxFrames;
+} g_emscriptenLoop = {nullptr, nullptr, 0, 0};
 
 static void emscriptenMainLoop() {
     if (g_emscriptenLoop.impl && g_emscriptenLoop.tick) {
@@ -1003,19 +1091,117 @@ static void emscriptenMainLoop() {
 }
 #endif
 
-void Context::run() {
+void Context::run(const RunOptions& options) {
     impl_->running = true;
     impl_->shouldStop = false;
 
+    int frameCount = 0;
+    Window* win = primaryWindow();
+
+#ifdef MGFX_HAS_GRAPHITE
+    // Screenshot state
+    bool screenshotPending = !options.screenshotPath.empty();
+    bool screenshotTaken = false;
+    WGPUBuffer stagingBuffer = nullptr;
+    size_t stagingBufferSize = 0;
+
+    // Set up post-render callback for screenshot if needed
+    if (screenshotPending && win) {
+        win->setPostRenderCallback([&](WGPUTexture texture, int width, int height) {
+            if (!screenshotPending || screenshotTaken) return;
+            if (frameCount != options.screenshotFrame) return;
+
+            // Create staging buffer
+            uint32_t rowBytes = alignedBytesPerRow(width);
+            size_t requiredSize = static_cast<size_t>(rowBytes) * static_cast<size_t>(height);
+
+            if (!stagingBuffer || stagingBufferSize < requiredSize) {
+                if (stagingBuffer) wgpuBufferRelease(stagingBuffer);
+                WGPUBufferDescriptor bufferDesc = {};
+                bufferDesc.usage = WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst;
+                bufferDesc.size = requiredSize;
+                stagingBuffer = wgpuDeviceCreateBuffer(device(), &bufferDesc);
+                stagingBufferSize = requiredSize;
+            }
+
+            if (!stagingBuffer) {
+                fprintf(stderr, "Screenshot: Failed to create staging buffer\n");
+                return;
+            }
+
+            // Copy texture to buffer
+            WGPUCommandEncoderDescriptor encoderDesc = {};
+            WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device(), &encoderDesc);
+
+            WGPUTexelCopyTextureInfo srcCopy = {};
+            srcCopy.texture = texture;
+            srcCopy.mipLevel = 0;
+            srcCopy.origin = {0, 0, 0};
+            srcCopy.aspect = WGPUTextureAspect_All;
+
+            WGPUTexelCopyBufferInfo dstCopy = {};
+            dstCopy.buffer = stagingBuffer;
+            dstCopy.layout.bytesPerRow = rowBytes;
+            dstCopy.layout.rowsPerImage = static_cast<uint32_t>(height);
+            dstCopy.layout.offset = 0;
+
+            WGPUExtent3D copySize = {static_cast<uint32_t>(width), static_cast<uint32_t>(height), 1};
+            wgpuCommandEncoderCopyTextureToBuffer(encoder, &srcCopy, &dstCopy, &copySize);
+
+            WGPUCommandBufferDescriptor cmdBufferDesc = {};
+            WGPUCommandBuffer cmdBuffer = wgpuCommandEncoderFinish(encoder, &cmdBufferDesc);
+            wgpuQueueSubmit(queue(), 1, &cmdBuffer);
+            wgpuCommandBufferRelease(cmdBuffer);
+            wgpuCommandEncoderRelease(encoder);
+
+            // Map and save
+            bool mappingSuccess = false;
+            WGPUBufferMapCallbackInfo callbackInfo = {};
+            callbackInfo.mode = WGPUCallbackMode_WaitAnyOnly;
+            callbackInfo.callback = [](WGPUMapAsyncStatus status, WGPUStringView, void* userdata1, void*) {
+                *static_cast<bool*>(userdata1) = (status == WGPUMapAsyncStatus_Success);
+            };
+            callbackInfo.userdata1 = &mappingSuccess;
+
+            WGPUFuture future = wgpuBufferMapAsync(stagingBuffer, WGPUMapMode_Read, 0, requiredSize, callbackInfo);
+            WGPUFutureWaitInfo waitInfo = {};
+            waitInfo.future = future;
+            WGPUWaitStatus waitStatus = wgpuInstanceWaitAny(instance(), 1, &waitInfo, 5000000000ULL);
+
+            if (waitStatus == WGPUWaitStatus_Success && waitInfo.completed && mappingSuccess) {
+                const void* data = wgpuBufferGetConstMappedRange(stagingBuffer, 0, requiredSize);
+                if (data) {
+                    savePixelsToFile(static_cast<const uint8_t*>(data), width, height,
+                                     rowBytes, win->surfaceFormat(),
+                                     options.screenshotPath, options.jpegQuality);
+                }
+                wgpuBufferUnmap(stagingBuffer);
+            } else {
+                fprintf(stderr, "Screenshot: Buffer map failed or timed out\n");
+            }
+
+            screenshotTaken = true;
+        });
+    }
+#endif // MGFX_HAS_GRAPHITE
+
 #ifdef __EMSCRIPTEN__
     g_emscriptenLoop.impl = impl_.get();
+    g_emscriptenLoop.frameCount = 0;
+    g_emscriptenLoop.maxFrames = options.maxFrames;
     g_emscriptenLoop.tick = [](void* ptr) {
         auto* impl = static_cast<Impl*>(ptr);
         impl->processUpdates();
         impl->processEvents();
         impl->renderAllWindows();
+        g_emscriptenLoop.frameCount++;
 
-        if (impl->shouldStop) {
+        bool shouldExit = impl->shouldStop;
+        if (g_emscriptenLoop.maxFrames > 0 && g_emscriptenLoop.frameCount >= g_emscriptenLoop.maxFrames) {
+            shouldExit = true;
+        }
+
+        if (shouldExit) {
             emscripten_cancel_main_loop();
             impl->running = false;
             g_emscriptenLoop.impl = nullptr;
@@ -1029,8 +1215,23 @@ void Context::run() {
         impl_->processUpdates();
         impl_->processEvents();
         impl_->renderAllWindows();
+        frameCount++;
+
+        if (options.maxFrames > 0 && frameCount >= options.maxFrames) {
+            impl_->shouldStop = true;
+        }
     }
     impl_->running = false;
+#endif
+
+#ifdef MGFX_HAS_GRAPHITE
+    // Cleanup screenshot resources
+    if (win) {
+        win->setPostRenderCallback(nullptr);
+    }
+    if (stagingBuffer) {
+        wgpuBufferRelease(stagingBuffer);
+    }
 #endif
 }
 

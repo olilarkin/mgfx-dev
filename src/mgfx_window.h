@@ -27,6 +27,7 @@ public:
     // Callbacks
     void setRenderCallback(RenderCallback callback);
     void setEventCallback(EventCallback callback);
+    void setPostRenderCallback(PostRenderCallback callback);
 
     // Dimensions (logical coordinates)
     int width() const;

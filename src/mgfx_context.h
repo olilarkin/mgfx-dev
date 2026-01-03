@@ -37,7 +37,7 @@ public:
     void setGlobalEventCallback(GlobalEventCallback callback);
 
     // Run loop
-    void run();             // Blocks until all windows closed or quit()
+    void run(const RunOptions& options = {});  // Blocks until conditions met or quit()
     void quit();            // Signal to stop run loop
 
     // Plugin mode: vsync-driven render thread

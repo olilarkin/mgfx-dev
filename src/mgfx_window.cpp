@@ -47,6 +47,7 @@ struct Window::Impl {
     // Callbacks
     RenderCallback renderCallback;
     EventCallback eventCallback;
+    PostRenderCallback postRenderCallback;
 
 #ifdef MGFX_HAS_GRAPHITE
     std::unique_ptr<GraphiteRecorder> graphiteRecorder;
@@ -385,6 +386,13 @@ struct Window::Impl {
             wgpuTextureViewRelease(targetView);
         }
 
+        // Call post-render callback (for screenshots) before present
+        if (postRenderCallback) {
+            postRenderCallback(surfaceTexture.texture,
+                               static_cast<int>(textureWidth),
+                               static_cast<int>(textureHeight));
+        }
+
         // Present (vsync happens here with Fifo mode)
         // On Emscripten, the browser handles presentation via requestAnimationFrame
 #ifndef __EMSCRIPTEN__
@@ -415,6 +423,10 @@ void Window::setRenderCallback(RenderCallback callback) {
 
 void Window::setEventCallback(EventCallback callback) {
     impl_->eventCallback = std::move(callback);
+}
+
+void Window::setPostRenderCallback(PostRenderCallback callback) {
+    impl_->postRenderCallback = std::move(callback);
 }
 
 int Window::width() const {

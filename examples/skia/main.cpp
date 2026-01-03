@@ -1,12 +1,16 @@
 #include "skia_demo.h"
+#include "example_app.h"
 
 #ifdef MGFX_HAS_IMGUI
 #include <imgui.h>
 #endif
 
 int main(int argc, char* argv[]) {
-    (void)argc;
-    (void)argv;
+    // Parse command-line arguments
+    mgfx::ExampleArgs args;
+    if (!mgfx::parseArgs(argc, argv, args, "skia_demo")) {
+        return args.help ? 0 : 1;
+    }
 
     mgfx::Config config;
     config.title = "MGFX Skia Graphite Demo";
@@ -16,6 +20,9 @@ int main(int argc, char* argv[]) {
 #ifdef MGFX_HAS_IMGUI
     config.enableImGui = true;
 #endif
+
+    // Apply CLI overrides
+    mgfx::applyArgsToConfig(args, config);
 
     mgfx::Context ctx(config);
     SkiaDemo demo(ctx);
@@ -32,7 +39,6 @@ int main(int argc, char* argv[]) {
     });
 #endif
 
-    ctx.run();
-
+    ctx.run(mgfx::toRunOptions(args));
     return 0;
 }

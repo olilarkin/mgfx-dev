@@ -229,13 +229,22 @@ endif()
 
 set_target_properties(mgfx PROPERTIES CXX_STANDARD 17)
 
+# Example common library (CLI args, screenshots)
+add_library(example_common STATIC
+    examples/common/example_app.cpp
+    examples/common/example_app.h
+)
+target_include_directories(example_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/examples/common)
+target_link_libraries(example_common PUBLIC mgfx)
+set_target_properties(example_common PROPERTIES CXX_STANDARD 17)
+
 # Triangle demo example
 add_executable(triangle_demo
     examples/triangle/main.cpp
     examples/triangle/triangle_demo.cpp
     examples/triangle/triangle_demo.h
 )
-target_link_libraries(triangle_demo PRIVATE mgfx)
+target_link_libraries(triangle_demo PRIVATE mgfx example_common)
 set_target_properties(triangle_demo PROPERTIES CXX_STANDARD 17)
 target_treat_all_warnings_as_errors(triangle_demo)
 target_copy_webgpu_binaries(triangle_demo)
@@ -249,7 +258,7 @@ add_executable(skia_demo
     examples/skia/skia_demo.cpp
     examples/skia/skia_demo.h
 )
-target_link_libraries(skia_demo PRIVATE mgfx)
+target_link_libraries(skia_demo PRIVATE mgfx example_common)
 set_target_properties(skia_demo PROPERTIES CXX_STANDARD 17)
 target_treat_all_warnings_as_errors(skia_demo)
 target_copy_webgpu_binaries(skia_demo)
@@ -298,6 +307,38 @@ target_copy_webgpu_binaries(multiwindow_demo)
 target_copy_sdl3_binaries(multiwindow_demo)
 target_copy_mgfx_binaries(multiwindow_demo)
 configure_emscripten_target(multiwindow_demo)
+
+# WebGPU Example Browser
+add_executable(example_browser
+    examples/example_browser/main.cpp
+    examples/example_browser/example_browser.cpp
+    examples/example_browser/example_browser.h
+    examples/example_browser/example.h
+    examples/example_browser/examples/clear_screen.h
+    examples/example_browser/examples/triangle.h
+    examples/example_browser/examples/spinning_cube.h
+    examples/example_browser/examples/textured_quad.h
+    examples/example_browser/examples/instancing.h
+    examples/example_browser/examples/gradient.h
+    examples/example_browser/examples/points.h
+    examples/example_browser/examples/lines.h
+    examples/example_browser/examples/blending.h
+    examples/example_browser/examples/depth_test.h
+    examples/example_browser/examples/game_of_life.h
+    examples/example_browser/examples/two_cubes.h
+    examples/example_browser/examples/wireframe.h
+    examples/example_browser/examples/compute_boids.h
+    examples/example_browser/examples/cubemap.h
+    examples/example_browser/examples/fractal_cube.h
+    examples/example_browser/examples/shadow_mapping.h
+    examples/example_browser/examples/stencil_mask.h
+)
+target_link_libraries(example_browser PRIVATE mgfx example_common)
+set_target_properties(example_browser PROPERTIES CXX_STANDARD 17)
+target_treat_all_warnings_as_errors(example_browser)
+target_copy_webgpu_binaries(example_browser)
+target_copy_sdl3_binaries(example_browser)
+configure_emscripten_target(example_browser)
 
 # Canvas 2D demo example
 add_executable(canvas_demo

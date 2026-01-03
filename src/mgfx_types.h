@@ -8,6 +8,10 @@
 struct ImGuiContext;
 #endif
 
+#ifdef MGFX_HAS_GRAPHITE
+class SkCanvas;
+#endif
+
 namespace mgfx {
 
 using WindowID = uint32_t;
@@ -41,6 +45,10 @@ using GlobalEventCallback = std::function<void(const Event&)>;
 
 #ifdef MGFX_HAS_IMGUI
 using ImGuiCallback = std::function<void()>;
+#endif
+
+#ifdef MGFX_HAS_GRAPHITE
+using SkiaRenderCallback = std::function<void(SkCanvas*)>;
 #endif
 
 } // namespace mgfx

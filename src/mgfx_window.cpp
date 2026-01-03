@@ -11,6 +11,12 @@
 #include <imgui_impl_wgpu.h>
 #endif
 
+#ifdef MGFX_HAS_GRAPHITE
+#include "mgfx_graphite.h"
+#include "include/core/SkCanvas.h"
+#include "include/core/SkSurface.h"
+#endif
+
 #include <atomic>
 #include <cstring>
 
@@ -41,6 +47,11 @@ struct Window::Impl {
     // Callbacks
     RenderCallback renderCallback;
     EventCallback eventCallback;
+
+#ifdef MGFX_HAS_GRAPHITE
+    std::unique_ptr<GraphiteRecorder> graphiteRecorder;
+    SkiaRenderCallback skiaRenderCallback;
+#endif
 
 #ifdef MGFX_HAS_IMGUI
     bool imguiEnabled = false;
@@ -151,7 +162,11 @@ struct Window::Impl {
         surfaceConfig = {};
         surfaceConfig.device = context.device();
         surfaceConfig.format = surfaceFormat;
-        surfaceConfig.usage = WGPUTextureUsage_RenderAttachment;
+        // Graphite needs TextureBinding and CopySrc/CopyDst in addition to RenderAttachment
+        surfaceConfig.usage = WGPUTextureUsage_RenderAttachment |
+                              WGPUTextureUsage_TextureBinding |
+                              WGPUTextureUsage_CopySrc |
+                              WGPUTextureUsage_CopyDst;
         surfaceConfig.width = w;
         surfaceConfig.height = h;
         surfaceConfig.presentMode = WGPUPresentMode_Fifo;  // Vsync
@@ -239,52 +254,98 @@ struct Window::Impl {
         }
 #endif
 
-        // Create texture view
-        WGPUTextureViewDescriptor viewDesc = {};
-        viewDesc.format = surfaceFormat;
-        viewDesc.dimension = WGPUTextureViewDimension_2D;
-        viewDesc.mipLevelCount = 1;
-        viewDesc.arrayLayerCount = 1;
-        WGPUTextureView targetView = wgpuTextureCreateView(surfaceTexture.texture, &viewDesc);
+#ifdef MGFX_HAS_GRAPHITE
+        // Skia Graphite rendering path
+        std::unique_ptr<SkSurface> skSurface;
+        if (skiaRenderCallback && graphiteRecorder) {
+            // Create SkSurface wrapping the swapchain texture
+            skSurface = graphiteRecorder->makeSwapchainSurface(
+                surfaceTexture.texture,
+                pixelWidth_, pixelHeight_,
+                surfaceFormat
+            );
 
-        // Create command encoder
-        WGPUCommandEncoderDescriptor encoderDesc = {};
-        WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(context.device(), &encoderDesc);
+            if (skSurface) {
+                // Call user's Skia render callback
+                SkCanvas* canvas = skSurface->getCanvas();
+                skiaRenderCallback(canvas);
+            }
 
-        // Begin render pass
-        WGPURenderPassColorAttachment colorAttachment = {};
-        colorAttachment.view = targetView;
-        colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
-        colorAttachment.loadOp = WGPULoadOp_Clear;
-        colorAttachment.storeOp = WGPUStoreOp_Store;
-        colorAttachment.clearValue = {0.05, 0.05, 0.05, 1.0};
+            // Snap and submit the recording to the GPU
+            // NOTE: Keep skSurface alive until after snap - the surface destructor will
+            // flush pending work, but snap() needs the device to still be tracked
+            graphiteRecorder->snapAndSubmit();
 
-        WGPURenderPassDescriptor renderPassDesc = {};
-        renderPassDesc.colorAttachmentCount = 1;
-        renderPassDesc.colorAttachments = &colorAttachment;
-
-        WGPURenderPassEncoder renderPass = wgpuCommandEncoderBeginRenderPass(encoder, &renderPassDesc);
-
-        // Call user's render callback
-        if (renderCallback) {
-            renderCallback(renderPass);
+            // Now we can destroy the surface
+            skSurface.reset();
         }
-
-#ifdef MGFX_HAS_IMGUI
-        // ImGui overlay on top
-        if (imguiEnabled) {
-            ImGui::SetCurrentContext(imguiContext);
-            ImGui_ImplWGPU_RenderDrawData(ImGui::GetDrawData(), renderPass);
-        }
+        // skSurface can now be destroyed after recording is submitted
 #endif
 
-        wgpuRenderPassEncoderEnd(renderPass);
-        wgpuRenderPassEncoderRelease(renderPass);
+        // Raw WebGPU rendering path (and ImGui overlay)
+        bool needsWebGPUPass = static_cast<bool>(renderCallback);
+#ifdef MGFX_HAS_IMGUI
+        needsWebGPUPass = needsWebGPUPass || imguiEnabled;
+#endif
 
-        // Submit
-        WGPUCommandBufferDescriptor cmdBufferDesc = {};
-        WGPUCommandBuffer cmdBuffer = wgpuCommandEncoderFinish(encoder, &cmdBufferDesc);
-        wgpuQueueSubmit(context.queue(), 1, &cmdBuffer);
+        if (needsWebGPUPass) {
+            // Create texture view
+            WGPUTextureViewDescriptor viewDesc = {};
+            viewDesc.format = surfaceFormat;
+            viewDesc.dimension = WGPUTextureViewDimension_2D;
+            viewDesc.mipLevelCount = 1;
+            viewDesc.arrayLayerCount = 1;
+            WGPUTextureView targetView = wgpuTextureCreateView(surfaceTexture.texture, &viewDesc);
+
+            // Create command encoder
+            WGPUCommandEncoderDescriptor encoderDesc = {};
+            WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(context.device(), &encoderDesc);
+
+            // Begin render pass
+            WGPURenderPassColorAttachment colorAttachment = {};
+            colorAttachment.view = targetView;
+            colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+#ifdef MGFX_HAS_GRAPHITE
+            // If Skia already rendered, load the content instead of clearing
+            colorAttachment.loadOp = (skiaRenderCallback && graphiteRecorder) ? WGPULoadOp_Load : WGPULoadOp_Clear;
+#else
+            colorAttachment.loadOp = WGPULoadOp_Clear;
+#endif
+            colorAttachment.storeOp = WGPUStoreOp_Store;
+            colorAttachment.clearValue = {0.05, 0.05, 0.05, 1.0};
+
+            WGPURenderPassDescriptor renderPassDesc = {};
+            renderPassDesc.colorAttachmentCount = 1;
+            renderPassDesc.colorAttachments = &colorAttachment;
+
+            WGPURenderPassEncoder renderPass = wgpuCommandEncoderBeginRenderPass(encoder, &renderPassDesc);
+
+            // Call user's render callback
+            if (renderCallback) {
+                renderCallback(renderPass);
+            }
+
+#ifdef MGFX_HAS_IMGUI
+            // ImGui overlay on top
+            if (imguiEnabled) {
+                ImGui::SetCurrentContext(imguiContext);
+                ImGui_ImplWGPU_RenderDrawData(ImGui::GetDrawData(), renderPass);
+            }
+#endif
+
+            wgpuRenderPassEncoderEnd(renderPass);
+            wgpuRenderPassEncoderRelease(renderPass);
+
+            // Submit
+            WGPUCommandBufferDescriptor cmdBufferDesc = {};
+            WGPUCommandBuffer cmdBuffer = wgpuCommandEncoderFinish(encoder, &cmdBufferDesc);
+            wgpuQueueSubmit(context.queue(), 1, &cmdBuffer);
+
+            // Cleanup frame resources
+            wgpuCommandBufferRelease(cmdBuffer);
+            wgpuCommandEncoderRelease(encoder);
+            wgpuTextureViewRelease(targetView);
+        }
 
         // Present (vsync happens here with Fifo mode)
         // On Emscripten, the browser handles presentation via requestAnimationFrame
@@ -292,10 +353,6 @@ struct Window::Impl {
         wgpuSurfacePresent(surface);
 #endif
 
-        // Cleanup frame resources
-        wgpuCommandBufferRelease(cmdBuffer);
-        wgpuCommandEncoderRelease(encoder);
-        wgpuTextureViewRelease(targetView);
         wgpuTextureRelease(surfaceTexture.texture);
     }
 };
@@ -401,6 +458,24 @@ bool Window::isMouseEvent(Event::Type type) const {
 
 bool Window::isKeyboardEvent(Event::Type type) const {
     return impl_->isKeyboardEvent(type);
+}
+#endif
+
+#ifdef MGFX_HAS_GRAPHITE
+void Window::setSkiaRenderCallback(SkiaRenderCallback callback) {
+    impl_->skiaRenderCallback = std::move(callback);
+
+    // Create recorder if we have a callback and don't have one yet
+    if (impl_->skiaRenderCallback && !impl_->graphiteRecorder) {
+        GraphiteContext* graphiteCtx = impl_->context.graphiteContext();
+        if (graphiteCtx) {
+            impl_->graphiteRecorder = graphiteCtx->makeRecorder();
+        }
+    }
+}
+
+bool Window::skiaEnabled() const {
+    return impl_->graphiteRecorder != nullptr && impl_->skiaRenderCallback != nullptr;
 }
 #endif
 

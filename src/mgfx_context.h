@@ -70,6 +70,14 @@ public:
     bool imguiWantCaptureKeyboard() const;
 #endif
 
+#ifdef MGFX_HAS_GRAPHITE
+    // Skia Graphite API
+    class GraphiteContext* graphiteContext() const;
+
+    // Legacy API - operates on primaryWindow()
+    void setSkiaRenderCallback(SkiaRenderCallback callback);
+#endif
+
 private:
     friend class Window;
     struct Impl;

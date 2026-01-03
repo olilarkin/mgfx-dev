@@ -9,9 +9,10 @@ int main(int argc, char* argv[]) {
     (void)argv;
 
     mgfx::Config config;
-    config.title = "MGFX Skia Demo";
-    config.width = SkiaDemo::kWidth;
-    config.height = SkiaDemo::kHeight;
+    config.title = "MGFX Skia Graphite Demo";
+    config.width = 800;
+    config.height = 600;
+    config.resizable = true;
 #ifdef MGFX_HAS_IMGUI
     config.enableImGui = true;
 #endif
@@ -19,19 +20,12 @@ int main(int argc, char* argv[]) {
     mgfx::Context ctx(config);
     SkiaDemo demo(ctx);
 
-    ctx.setRenderCallback([&](WGPURenderPassEncoder encoder) {
-        demo.onRender(encoder);
-    });
-
-    ctx.setEventCallback([&](const mgfx::Event& event) {
-        demo.onEvent(event);
-    });
-
 #ifdef MGFX_HAS_IMGUI
     bool showDemo = false;
     ctx.setImGuiCallback([&]() {
-        ImGui::Begin("Skia Demo");
+        ImGui::Begin("Skia Graphite Demo");
         ImGui::Text("FPS: %.1f", ImGui::GetIO().Framerate);
+        ImGui::Text("Rendering with Skia Graphite + Dawn");
         ImGui::Checkbox("Show ImGui Demo", &showDemo);
         ImGui::End();
         if (showDemo) ImGui::ShowDemoWindow(&showDemo);

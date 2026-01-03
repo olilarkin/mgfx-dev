@@ -8,6 +8,7 @@ list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
 # Options
 option(MGFX_STATIC "Build with static linking (for VST distribution)" OFF)
 option(MGFX_ENABLE_IMGUI "Enable Dear ImGui integration" ON)
+option(SKIA_USE_GRAPHITE "Use Skia Graphite GPU backend with Dawn" ON)
 
 # Configure SDL3 build type before adding subdirectory
 if (MGFX_STATIC)
@@ -38,7 +39,10 @@ else()
 
   add_subdirectory(modules/SDL)
 
-  add_subdirectory(modules/webgpu)
+  # WebGPU: Use Skia's bundled Dawn when Graphite is enabled, otherwise use modules/webgpu
+  if(NOT SKIA_USE_GRAPHITE)
+    add_subdirectory(modules/webgpu)
+  endif()
 
   if (MGFX_STATIC)
     function(target_copy_sdl3_binaries Target)
@@ -92,10 +96,14 @@ if(MGFX_ENABLE_IMGUI)
     ${CMAKE_CURRENT_SOURCE_DIR}/modules/imgui
     ${CMAKE_CURRENT_SOURCE_DIR}/modules/imgui/backends
   )
-  if(WEBGPU_BACKEND STREQUAL "WGPU")
+  # Determine WebGPU backend for ImGui
+  if(SKIA_USE_GRAPHITE OR WEBGPU_BACKEND STREQUAL "DAWN")
+    # Graphite uses Dawn, and native Dawn builds
+    target_compile_definitions(imgui PUBLIC IMGUI_IMPL_WEBGPU_BACKEND_DAWN)
+  elseif(WEBGPU_BACKEND STREQUAL "WGPU")
     target_compile_definitions(imgui PUBLIC IMGUI_IMPL_WEBGPU_BACKEND_WGPU)
   else()
-    # Dawn backend (including emdawnwebgpu for Emscripten)
+    # Default to Dawn (including emdawnwebgpu for Emscripten)
     target_compile_definitions(imgui PUBLIC IMGUI_IMPL_WEBGPU_BACKEND_DAWN)
   endif()
   if(MGFX_STATIC)
@@ -130,6 +138,14 @@ set(MGFX_SOURCES
   src/mgfx_popup_menu.h
 )
 
+# Graphite integration (when using Skia GPU backend)
+if(SKIA_USE_GRAPHITE)
+  list(APPEND MGFX_SOURCES
+    src/mgfx_graphite.h
+    src/mgfx_graphite.cpp
+  )
+endif()
+
 # Platform-specific dialog implementations
 if(EMSCRIPTEN)
   list(APPEND MGFX_SOURCES src/mgfx_dialogs_web.cpp)
@@ -155,6 +171,9 @@ endif()
 if(MGFX_ENABLE_IMGUI)
   target_link_libraries(mgfx PUBLIC imgui)
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_IMGUI)
+endif()
+if(SKIA_USE_GRAPHITE)
+  target_compile_definitions(mgfx PUBLIC MGFX_HAS_GRAPHITE)
 endif()
 
 # Platform-specific dialog linking

@@ -8,6 +8,13 @@
 #include <imgui_impl_sdl3.h>
 #endif
 
+#ifdef MGFX_HAS_GRAPHITE
+#include "mgfx_graphite.h"
+// Dawn native initialization
+#include <dawn/dawn_proc.h>
+#include <dawn/native/DawnNative.h>
+#endif
+
 #include <thread>
 #include <mutex>
 #include <queue>
@@ -66,6 +73,11 @@ struct Context::Impl {
     WGPUDevice device = nullptr;
     WGPUQueue queue = nullptr;
 
+#ifdef MGFX_HAS_GRAPHITE
+    // Skia Graphite context (shared across all windows)
+    std::unique_ptr<GraphiteContext> graphiteContext;
+#endif
+
     // Windows
     std::vector<std::unique_ptr<Window>> windows;
     std::vector<Window*> windowPtrs;
@@ -89,6 +101,9 @@ struct Context::Impl {
     Impl() {
         initSDL();
         initWebGPU();
+#ifdef MGFX_HAS_GRAPHITE
+        initGraphite();
+#endif
     }
 
     ~Impl() {
@@ -103,8 +118,20 @@ struct Context::Impl {
     }
 
     void initWebGPU() {
+#ifdef MGFX_HAS_GRAPHITE
+        // Initialize Dawn's proc table for native Dawn usage
+        dawnProcSetProcs(&dawn::native::GetProcs());
+
+        // Create instance with TimedWaitAny feature for Graphite
+        WGPUInstanceDescriptor instanceDesc = {};
+        WGPUInstanceFeatureName timedWaitAnyFeature = WGPUInstanceFeatureName_TimedWaitAny;
+        instanceDesc.requiredFeatureCount = 1;
+        instanceDesc.requiredFeatures = &timedWaitAnyFeature;
+        instance = wgpuCreateInstance(&instanceDesc);
+#else
         // Create instance
         instance = wgpuCreateInstance(nullptr);
+#endif
         if (!instance) {
             fprintf(stderr, "MGFX: Could not create WebGPU instance\n");
             return;
@@ -151,11 +178,30 @@ struct Context::Impl {
         queue = wgpuDeviceGetQueue(device);
     }
 
+#ifdef MGFX_HAS_GRAPHITE
+    void initGraphite() {
+        if (!instance || !device || !queue) {
+            fprintf(stderr, "MGFX: Cannot initialize Graphite - WebGPU not ready\n");
+            return;
+        }
+
+        graphiteContext = GraphiteContext::Create(instance, device, queue);
+        if (!graphiteContext) {
+            fprintf(stderr, "MGFX: Failed to create Skia Graphite context\n");
+        }
+    }
+#endif
+
     void cleanup() {
         // Destroy all windows first
         windows.clear();
         windowPtrs.clear();
         windowMap.clear();
+
+#ifdef MGFX_HAS_GRAPHITE
+        // Release Graphite context before WebGPU resources
+        graphiteContext.reset();
+#endif
 
         // Release WebGPU resources
         if (device) wgpuDeviceRelease(device);
@@ -1063,6 +1109,16 @@ bool Context::imguiWantCaptureMouse() const {
 bool Context::imguiWantCaptureKeyboard() const {
     if (auto* w = primaryWindow()) return w->imguiWantCaptureKeyboard();
     return false;
+}
+#endif
+
+#ifdef MGFX_HAS_GRAPHITE
+GraphiteContext* Context::graphiteContext() const {
+    return impl_->graphiteContext.get();
+}
+
+void Context::setSkiaRenderCallback(SkiaRenderCallback callback) {
+    if (auto* w = primaryWindow()) w->setSkiaRenderCallback(std::move(callback));
 }
 #endif
 

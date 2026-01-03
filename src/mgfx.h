@@ -7,3 +7,7 @@
 #include "mgfx_events.h"
 #include "mgfx_window.h"
 #include "mgfx_context.h"
+
+#ifdef MGFX_HAS_GRAPHITE
+#include "mgfx_graphite.h"
+#endif

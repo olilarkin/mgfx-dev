@@ -1,7 +1,5 @@
 #include "skia_demo.h"
 
-#include <cstring>
-
 // Skia headers
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColor.h"
@@ -10,20 +8,15 @@
 #include "include/core/SkPathBuilder.h"
 #include "include/core/SkRRect.h"
 #include "include/effects/SkGradientShader.h"
-#include "include/core/SkColorSpace.h"
-#include "include/core/SkImageInfo.h"
+
+#include <cmath>
 
 namespace {
 
-WGPUStringView toStringView(const char* str) {
-    WGPUStringView sv;
-    sv.data = str;
-    sv.length = strlen(str);
-    return sv;
-}
+void drawSkiaLogo(SkCanvas* canvas, float scale = 1.0f) {
+    canvas->save();
+    canvas->scale(scale, scale);
 
-void drawSkiaLogo(SkCanvas* canvas) {
-    canvas->scale(4.0f, 4.0f);
     const SkColor background = SK_ColorWHITE;
     const SkColor rgb[] = {0xFFE94037, 0xFF70BF4F, 0xFF465BA6};
     const SkColor lettering = 0xFF292929;
@@ -116,74 +109,69 @@ void drawSkiaLogo(SkCanvas* canvas) {
     SkRRect rrect;
     rrect.setRectXY({138.0f, 291.0f, 341.0f, 300.0f}, 25.0f, 5.0f);
     canvas->drawRRect(rrect, p);
-}
 
-const char* blitShaderSource = R"(
-struct VertexOutput {
-    @builtin(position) position: vec4f,
-    @location(0) uv: vec2f,
+    canvas->restore();
 }
-
-@vertex
-fn vs_main(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
-    // Full-screen triangle
-    var pos = array<vec2f, 3>(
-        vec2f(-1.0, -1.0),
-        vec2f( 3.0, -1.0),
-        vec2f(-1.0,  3.0)
-    );
-    var uv = array<vec2f, 3>(
-        vec2f(0.0, 1.0),
-        vec2f(2.0, 1.0),
-        vec2f(0.0, -1.0)
-    );
-    var output: VertexOutput;
-    output.position = vec4f(pos[vertexIndex], 0.0, 1.0);
-    output.uv = uv[vertexIndex];
-    return output;
-}
-
-@group(0) @binding(0) var texSampler: sampler;
-@group(0) @binding(1) var tex: texture_2d<f32>;
-
-@fragment
-fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
-    return textureSample(tex, texSampler, uv);
-}
-)";
 
 } // anonymous namespace
 
 SkiaDemo::SkiaDemo(mgfx::Context& ctx) : ctx_(ctx) {
-    // Create Skia bitmap with explicit sRGB color space
-    SkImageInfo info = SkImageInfo::Make(kWidth, kHeight, kBGRA_8888_SkColorType,
-                                          kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
-    bitmap_.allocPixels(info);
+    // Set up the Skia render callback
+#ifdef MGFX_HAS_GRAPHITE
+    ctx_.setSkiaRenderCallback([this](SkCanvas* canvas) {
+        onRender(canvas);
+    });
+#endif
+
+    // Set up event callback
+    ctx_.setEventCallback([this](const mgfx::Event& event) {
+        onEvent(event);
+    });
+}
+
+SkiaDemo::~SkiaDemo() = default;
+
+void SkiaDemo::onRender(SkCanvas* canvas) {
+    // Clear with a dark background
+    canvas->clear(SkColorSetRGB(13, 13, 13));
+
+    // Get canvas dimensions
+    SkRect bounds = SkRect::MakeWH(
+        static_cast<float>(ctx_.width()),
+        static_cast<float>(ctx_.height())
+    );
+
+    // Center the logo
+    canvas->save();
+    float logoWidth = 200.0f;  // Approximate width at scale 1
+    float logoHeight = 120.0f; // Approximate height at scale 1
+    float scale = 2.0f;
+    float x = (bounds.width() - logoWidth * scale) / 2.0f;
+    float y = (bounds.height() - logoHeight * scale) / 2.0f;
+    canvas->translate(x, y);
 
     // Draw the Skia logo
-    SkCanvas canvas(bitmap_);
-    drawSkiaLogo(&canvas);
+    drawSkiaLogo(canvas, scale);
+    canvas->restore();
 
-    // Create WebGPU resources
-    createTexture();
-    createPipeline();
-}
+    // Draw some animated content to show Graphite is working
+    animationTime_ += 0.016f; // ~60fps
 
-SkiaDemo::~SkiaDemo() {
-    wgpuRenderPipelineRelease(pipeline_);
-    wgpuPipelineLayoutRelease(pipelineLayout_);
-    wgpuBindGroupRelease(bindGroup_);
-    wgpuBindGroupLayoutRelease(bindGroupLayout_);
-    wgpuSamplerRelease(sampler_);
-    wgpuTextureViewRelease(textureView_);
-    wgpuTextureRelease(texture_);
-    wgpuShaderModuleRelease(shaderModule_);
-}
+    SkPaint circlePaint;
+    circlePaint.setAntiAlias(true);
+    circlePaint.setColor(SkColorSetARGB(200, 70, 130, 180)); // Steel blue
 
-void SkiaDemo::onRender(WGPURenderPassEncoder encoder) {
-    wgpuRenderPassEncoderSetPipeline(encoder, pipeline_);
-    wgpuRenderPassEncoderSetBindGroup(encoder, 0, bindGroup_, 0, nullptr);
-    wgpuRenderPassEncoderDraw(encoder, 3, 1, 0, 0);
+    float radius = 30.0f + 10.0f * std::sin(animationTime_ * 2.0f);
+    float cx = bounds.width() / 2.0f + 150.0f * std::cos(animationTime_);
+    float cy = bounds.height() - 60.0f;
+    canvas->drawCircle(cx, cy, radius, circlePaint);
+
+    // Draw "Graphite" label
+    SkPaint textBgPaint;
+    textBgPaint.setColor(SkColorSetARGB(180, 0, 0, 0));
+    SkRRect labelBg;
+    labelBg.setRectXY(SkRect::MakeXYWH(10, bounds.height() - 40, 120, 30), 5, 5);
+    canvas->drawRRect(labelBg, textBgPaint);
 }
 
 void SkiaDemo::onEvent(const mgfx::Event& event) {
@@ -195,136 +183,4 @@ void SkiaDemo::onEvent(const mgfx::Event& event) {
         default:
             break;
     }
-}
-
-void SkiaDemo::createTexture() {
-    WGPUDevice device = ctx_.device();
-
-    // Create texture
-    WGPUTextureDescriptor texDesc = {};
-    texDesc.label = toStringView("Skia Texture");
-    texDesc.size = {static_cast<uint32_t>(kWidth), static_cast<uint32_t>(kHeight), 1};
-    texDesc.mipLevelCount = 1;
-    texDesc.sampleCount = 1;
-    texDesc.dimension = WGPUTextureDimension_2D;
-    texDesc.format = WGPUTextureFormat_BGRA8Unorm;
-    texDesc.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
-    texture_ = wgpuDeviceCreateTexture(device, &texDesc);
-
-    // Create texture view
-    WGPUTextureViewDescriptor viewDesc = {};
-    viewDesc.format = WGPUTextureFormat_BGRA8Unorm;
-    viewDesc.dimension = WGPUTextureViewDimension_2D;
-    viewDesc.mipLevelCount = 1;
-    viewDesc.arrayLayerCount = 1;
-    textureView_ = wgpuTextureCreateView(texture_, &viewDesc);
-
-    // Upload pixel data directly - Skia N32 on macOS is BGRA, matching our texture format
-    const uint8_t* pixels = static_cast<const uint8_t*>(bitmap_.getPixels());
-
-    WGPUTexelCopyTextureInfo destInfo = {};
-    destInfo.texture = texture_;
-    destInfo.mipLevel = 0;
-    destInfo.origin = {0, 0, 0};
-    destInfo.aspect = WGPUTextureAspect_All;
-
-    WGPUTexelCopyBufferLayout dataLayout = {};
-    dataLayout.offset = 0;
-    dataLayout.bytesPerRow = kWidth * 4;
-    dataLayout.rowsPerImage = kHeight;
-
-    WGPUExtent3D writeSize = {static_cast<uint32_t>(kWidth), static_cast<uint32_t>(kHeight), 1};
-    wgpuQueueWriteTexture(ctx_.queue(), &destInfo, pixels, kWidth * kHeight * 4, &dataLayout, &writeSize);
-
-    // Create sampler
-    WGPUSamplerDescriptor samplerDesc = {};
-    samplerDesc.label = toStringView("Blit Sampler");
-    samplerDesc.addressModeU = WGPUAddressMode_ClampToEdge;
-    samplerDesc.addressModeV = WGPUAddressMode_ClampToEdge;
-    samplerDesc.addressModeW = WGPUAddressMode_ClampToEdge;
-    samplerDesc.magFilter = WGPUFilterMode_Linear;
-    samplerDesc.minFilter = WGPUFilterMode_Linear;
-    samplerDesc.mipmapFilter = WGPUMipmapFilterMode_Nearest;
-    samplerDesc.maxAnisotropy = 1;
-    sampler_ = wgpuDeviceCreateSampler(device, &samplerDesc);
-}
-
-void SkiaDemo::createPipeline() {
-    WGPUDevice device = ctx_.device();
-
-    // Create shader module
-    WGPUShaderSourceWGSL wgslSource = {};
-    wgslSource.chain.sType = WGPUSType_ShaderSourceWGSL;
-    wgslSource.code = toStringView(blitShaderSource);
-
-    WGPUShaderModuleDescriptor shaderDesc = {};
-    shaderDesc.nextInChain = &wgslSource.chain;
-    shaderDesc.label = toStringView("Blit Shader");
-    shaderModule_ = wgpuDeviceCreateShaderModule(device, &shaderDesc);
-
-    // Create bind group layout
-    WGPUBindGroupLayoutEntry bindGroupLayoutEntries[2] = {};
-
-    // Sampler
-    bindGroupLayoutEntries[0].binding = 0;
-    bindGroupLayoutEntries[0].visibility = WGPUShaderStage_Fragment;
-    bindGroupLayoutEntries[0].sampler.type = WGPUSamplerBindingType_Filtering;
-
-    // Texture
-    bindGroupLayoutEntries[1].binding = 1;
-    bindGroupLayoutEntries[1].visibility = WGPUShaderStage_Fragment;
-    bindGroupLayoutEntries[1].texture.sampleType = WGPUTextureSampleType_Float;
-    bindGroupLayoutEntries[1].texture.viewDimension = WGPUTextureViewDimension_2D;
-
-    WGPUBindGroupLayoutDescriptor bindGroupLayoutDesc = {};
-    bindGroupLayoutDesc.label = toStringView("Blit Bind Group Layout");
-    bindGroupLayoutDesc.entryCount = 2;
-    bindGroupLayoutDesc.entries = bindGroupLayoutEntries;
-    bindGroupLayout_ = wgpuDeviceCreateBindGroupLayout(device, &bindGroupLayoutDesc);
-
-    // Create bind group
-    WGPUBindGroupEntry bindGroupEntries[2] = {};
-    bindGroupEntries[0].binding = 0;
-    bindGroupEntries[0].sampler = sampler_;
-    bindGroupEntries[1].binding = 1;
-    bindGroupEntries[1].textureView = textureView_;
-
-    WGPUBindGroupDescriptor bindGroupDesc = {};
-    bindGroupDesc.label = toStringView("Blit Bind Group");
-    bindGroupDesc.layout = bindGroupLayout_;
-    bindGroupDesc.entryCount = 2;
-    bindGroupDesc.entries = bindGroupEntries;
-    bindGroup_ = wgpuDeviceCreateBindGroup(device, &bindGroupDesc);
-
-    // Create pipeline layout
-    WGPUPipelineLayoutDescriptor pipelineLayoutDesc = {};
-    pipelineLayoutDesc.label = toStringView("Blit Pipeline Layout");
-    pipelineLayoutDesc.bindGroupLayoutCount = 1;
-    pipelineLayoutDesc.bindGroupLayouts = &bindGroupLayout_;
-    pipelineLayout_ = wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc);
-
-    // Create render pipeline
-    WGPUColorTargetState colorTarget = {};
-    colorTarget.format = ctx_.surfaceFormat();
-    colorTarget.writeMask = WGPUColorWriteMask_All;
-
-    WGPUFragmentState fragmentState = {};
-    fragmentState.module = shaderModule_;
-    fragmentState.entryPoint = toStringView("fs_main");
-    fragmentState.targetCount = 1;
-    fragmentState.targets = &colorTarget;
-
-    WGPURenderPipelineDescriptor pipelineDesc = {};
-    pipelineDesc.label = toStringView("Blit Pipeline");
-    pipelineDesc.layout = pipelineLayout_;
-    pipelineDesc.vertex.module = shaderModule_;
-    pipelineDesc.vertex.entryPoint = toStringView("vs_main");
-    pipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
-    pipelineDesc.primitive.frontFace = WGPUFrontFace_CCW;
-    pipelineDesc.primitive.cullMode = WGPUCullMode_None;
-    pipelineDesc.multisample.count = 1;
-    pipelineDesc.multisample.mask = ~0u;
-    pipelineDesc.fragment = &fragmentState;
-
-    pipeline_ = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
 }

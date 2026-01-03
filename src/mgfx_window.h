@@ -69,6 +69,12 @@ public:
     bool imguiWantCaptureKeyboard() const;
 #endif
 
+#ifdef MGFX_HAS_GRAPHITE
+    // Skia Graphite integration
+    void setSkiaRenderCallback(SkiaRenderCallback callback);
+    bool skiaEnabled() const;
+#endif
+
 private:
     friend class Context;
     Window(Context& ctx, const Config& config);

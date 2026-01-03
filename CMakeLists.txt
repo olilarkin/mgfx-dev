@@ -64,6 +64,10 @@ else()
 
 endif()
 
+# Skia 2D graphics library (must be before sdl3webgpu so webgpu target exists)
+# When using Graphite, this creates the 'webgpu' interface target from Skia's bundled Dawn
+include(FetchSkia)
+
 # The sdl3webgpu target
 # NB: We specify a second argument only because this is an out-of-tree
 # directory, no need to do this in your case.
@@ -119,9 +123,6 @@ if(MGFX_ENABLE_IMGUI)
     )
   endif()
 endif()
-
-# Skia 2D graphics library
-include(FetchSkia)
 
 # MGFX library
 set(MGFX_SOURCES

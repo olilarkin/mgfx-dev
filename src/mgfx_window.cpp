@@ -235,8 +235,24 @@ struct Window::Impl {
         // Get current texture
         WGPUSurfaceTexture surfaceTexture;
         wgpuSurfaceGetCurrentTexture(surface, &surfaceTexture);
+
+        // Handle non-success statuses
+        if (surfaceTexture.status == WGPUSurfaceGetCurrentTextureStatus_Timeout) {
+            // Timeout waiting for texture - skip this frame
+            return;
+        }
+        if (surfaceTexture.status == WGPUSurfaceGetCurrentTextureStatus_Outdated ||
+            surfaceTexture.status == WGPUSurfaceGetCurrentTextureStatus_Lost) {
+            // Surface needs reconfiguration
+            configureSurface();
+            return;
+        }
         if (surfaceTexture.status != WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal &&
             surfaceTexture.status != WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal) {
+            // Other error - skip frame
+            return;
+        }
+        if (!surfaceTexture.texture) {
             return;
         }
 

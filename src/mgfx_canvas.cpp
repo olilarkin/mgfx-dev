@@ -1069,6 +1069,7 @@ inline sk_sp<SkTypeface> makeDefaultTypeface() {
 
 struct Canvas2D::Impl {
     SkCanvas* canvas = nullptr;
+    SkMatrix baseTransform;  // Initial transform (for HiDPI scaling)
     SkPathBuilder currentPathBuilder;
     mutable SkPath currentPathCache;
     mutable bool currentPathDirty = true;
@@ -1256,6 +1257,7 @@ struct Canvas2D::Impl {
 
 Canvas2D::Canvas2D(SkCanvas* canvas) : impl_(std::make_unique<Impl>()) {
     impl_->canvas = canvas;
+    impl_->baseTransform = canvas ? canvas->getTotalMatrix() : SkMatrix::I();
     impl_->state.typeface = makeDefaultTypeface();
 }
 
@@ -1319,8 +1321,11 @@ void Canvas2D::transform(float a, float b, float c, float d, float e, float f) {
 }
 
 void Canvas2D::setTransform(float a, float b, float c, float d, float e, float f) {
+    // Apply the specified transform on top of the base transform
+    // This preserves HiDPI scaling while allowing JS to set its own transform
     SkMatrix m = SkMatrix::MakeAll(a, c, e, b, d, f, 0, 0, 1);
-    impl_->canvas->setMatrix(m);
+    SkMatrix combined = SkMatrix::Concat(impl_->baseTransform, m);
+    impl_->canvas->setMatrix(combined);
 }
 
 void Canvas2D::setTransform(const TransformMatrix& matrix) {
@@ -1337,7 +1342,8 @@ TransformMatrix Canvas2D::getTransform() const {
 }
 
 void Canvas2D::resetTransform() {
-    impl_->canvas->resetMatrix();
+    // Reset to the base transform, not identity (preserves HiDPI scaling)
+    impl_->canvas->setMatrix(impl_->baseTransform);
 }
 
 // === Compositing ===

@@ -153,11 +153,18 @@ struct Window::Impl {
         configureSurface();
     }
 
-    void configureSurface() {
+    void configureSurface(int explicitPixelWidth = 0, int explicitPixelHeight = 0) {
         if (!surface || !context.device()) return;
 
         int w, h;
-        SDL_GetWindowSizeInPixels(window, &w, &h);
+        if (explicitPixelWidth > 0 && explicitPixelHeight > 0) {
+            // Use explicit dimensions (e.g., from programmatic resize)
+            w = explicitPixelWidth;
+            h = explicitPixelHeight;
+        } else {
+            // Query SDL for current dimensions
+            SDL_GetWindowSizeInPixels(window, &w, &h);
+        }
 
         // Skip reconfiguration if size hasn't changed (reduces jitter during rapid resize)
         if (w == static_cast<int>(surfaceConfig.width) &&
@@ -168,7 +175,9 @@ struct Window::Impl {
 
         pixelWidth_ = w;
         pixelHeight_ = h;
-        SDL_GetWindowSize(window, &logicalWidth_, &logicalHeight_);
+        if (explicitPixelWidth == 0) {
+            SDL_GetWindowSize(window, &logicalWidth_, &logicalHeight_);
+        }
 
         surfaceConfig = {};
         surfaceConfig.device = context.device();
@@ -508,6 +517,40 @@ WGPUTextureFormat Window::surfaceFormat() const {
 void Window::setTitle(const char* title) {
     if (impl_->window) {
         SDL_SetWindowTitle(impl_->window, title);
+    }
+}
+
+void Window::setSize(int width, int height) {
+    if (impl_->window) {
+        // Update logical dimensions immediately so JS sees new values
+        impl_->logicalWidth_ = width;
+        impl_->logicalHeight_ = height;
+
+        // Calculate pixel dimensions based on display scale
+        float scale = SDL_GetWindowDisplayScale(impl_->window);
+        if (scale <= 0.0f) scale = 1.0f;
+        int pixelWidth = static_cast<int>(width * scale);
+        int pixelHeight = static_cast<int>(height * scale);
+        impl_->pixelWidth_ = pixelWidth;
+        impl_->pixelHeight_ = pixelHeight;
+
+        // Set the window size
+        SDL_SetWindowSize(impl_->window, width, height);
+
+        // Reconfigure the surface immediately with the new dimensions
+        // (don't wait for SDL's resize event, as the first frame would render wrong)
+        impl_->configureSurface(pixelWidth, pixelHeight);
+    }
+}
+
+void Window::setAspectRatio(int numerator, int denominator) {
+    if (impl_->window) {
+        if (numerator > 0 && denominator > 0) {
+            float ratio = static_cast<float>(numerator) / denominator;
+            SDL_SetWindowAspectRatio(impl_->window, ratio, ratio);
+        } else {
+            SDL_SetWindowAspectRatio(impl_->window, 0.0f, 0.0f);
+        }
     }
 }
 

@@ -47,6 +47,8 @@ public:
 
     // Window control
     void setTitle(const char* title);
+    void setSize(int width, int height);
+    void setAspectRatio(int numerator, int denominator);  // 0,0 to disable constraint
     void close();
     bool shouldClose() const;
 

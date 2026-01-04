@@ -349,6 +349,9 @@ struct JsContext::Impl {
         // Canvas2D bindings
         registerCanvasBindings();
 
+        // Window bindings
+        registerWindowBindings();
+
         // Path2D bindings
         registerPath2DBindings();
 
@@ -935,6 +938,34 @@ struct JsContext::Impl {
                 return choc::value::createFloat64(currentCanvas->height());
             }
             return choc::value::createFloat64(0);
+        });
+    }
+
+    void registerWindowBindings()
+    {
+        jsContext.registerFunction("_window_setSize", [this](choc::javascript::ArgumentList args) {
+            auto width = args.get<int>(0, 800);
+            auto height = args.get<int>(1, 600);
+            if (window) window->setSize(width, height);
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_window_setTitle", [this](choc::javascript::ArgumentList args) {
+            auto title = args.get<std::string>(0, "");
+            if (window) window->setTitle(title.c_str());
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_window_setAspectRatio", [this](choc::javascript::ArgumentList args) {
+            auto num = args.get<int>(0, 0);
+            auto den = args.get<int>(1, 0);
+            if (window) window->setAspectRatio(num, den);
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_window_close", [this](choc::javascript::ArgumentList) {
+            if (window) window->close();
+            return choc::value::Value();
         });
     }
 
@@ -2990,6 +3021,37 @@ const canvas = {
     },
     get width() { return _canvas_getWidth(); },
     get height() { return _canvas_getHeight(); }
+};
+
+// Window object for controlling window properties
+let _keepAspectRatio = false;
+
+const window = {
+    get width() { return _canvas_getWidth(); },
+    set width(v) {
+        const h = _keepAspectRatio ? Math.round(v * this.height / this.width) : this.height;
+        _window_setSize(v, h);
+    },
+
+    get height() { return _canvas_getHeight(); },
+    set height(v) {
+        const w = _keepAspectRatio ? Math.round(v * this.width / this.height) : this.width;
+        _window_setSize(w, v);
+    },
+
+    get keepAspectRatio() { return _keepAspectRatio; },
+    set keepAspectRatio(v) {
+        _keepAspectRatio = !!v;
+        if (_keepAspectRatio) {
+            _window_setAspectRatio(this.width, this.height);
+        } else {
+            _window_setAspectRatio(0, 0);
+        }
+    },
+
+    set title(v) { _window_setTitle(String(v)); },
+
+    close: function() { _window_close(); }
 };
 
 // CanvasGradient class

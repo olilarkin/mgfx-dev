@@ -5,6 +5,10 @@
 #include <cmath>
 #include <cstring>
 
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/type_ptr.hpp>
+
 // Demonstrates cubemap textures for skybox rendering
 class CubemapExample : public Example {
 public:
@@ -90,60 +94,19 @@ private:
 
     static constexpr int kFaceSize = 64;
 
-    void matIdentity(float* m) {
-        memset(m, 0, 16 * sizeof(float));
-        m[0] = m[5] = m[10] = m[15] = 1.0f;
-    }
-
-    void matRotateY(float* m, float a) {
-        float c = cosf(a), s = sinf(a);
-        matIdentity(m);
-        m[0] = c; m[2] = -s; m[8] = s; m[10] = c;
-    }
-
-    void matRotateX(float* m, float a) {
-        float c = cosf(a), s = sinf(a);
-        matIdentity(m);
-        m[5] = c; m[6] = s; m[9] = -s; m[10] = c;
-    }
-
-    void matMultiply(float* result, const float* a, const float* b) {
-        float tmp[16];
-        for (int col = 0; col < 4; col++) {
-            for (int row = 0; row < 4; row++) {
-                tmp[col * 4 + row] = 0;
-                for (int k = 0; k < 4; k++) {
-                    tmp[col * 4 + row] += a[k * 4 + row] * b[col * 4 + k];
-                }
-            }
-        }
-        memcpy(result, tmp, 16 * sizeof(float));
-    }
-
-    void matPerspective(float* m, float fovY, float aspect, float nearZ, float farZ) {
-        float f = 1.0f / tanf(fovY / 2.0f);
-        memset(m, 0, 16 * sizeof(float));
-        m[0] = f / aspect;
-        m[5] = f;
-        m[10] = farZ / (nearZ - farZ);
-        m[11] = -1.0f;
-        m[14] = (nearZ * farZ) / (nearZ - farZ);
-    }
-
     void updateUniforms() {
-        float rotY[16], rotX[16], view[16];
-        matRotateY(rotY, rotationY_);
-        matRotateX(rotX, rotationX_);
-        matMultiply(view, rotX, rotY);
+        // View matrix: rotation around X and Y axes
+        glm::mat4 view = glm::rotate(glm::mat4(1.0f), rotationX_, glm::vec3(1.0f, 0.0f, 0.0f));
+        view = glm::rotate(view, rotationY_, glm::vec3(0.0f, 1.0f, 0.0f));
 
-        float proj[16];
+        // Projection matrix
         float aspect = static_cast<float>(window_->width()) / static_cast<float>(window_->height());
-        matPerspective(proj, 3.14159f / 2.0f, aspect, 0.1f, 100.0f);
+        glm::mat4 proj = glm::perspective(glm::radians(90.0f), aspect, 0.1f, 100.0f);
 
-        float vp[16];
-        matMultiply(vp, proj, view);
+        // View-projection matrix
+        glm::mat4 vp = proj * view;
 
-        wgpuQueueWriteBuffer(ctx_.queue(), uniformBuffer_, 0, vp, 64);
+        wgpuQueueWriteBuffer(ctx_.queue(), uniformBuffer_, 0, glm::value_ptr(vp), 64);
     }
 
     void createCubemapTexture() {

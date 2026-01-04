@@ -5,6 +5,10 @@
 #include <cmath>
 #include <cstring>
 
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/type_ptr.hpp>
+
 // Demonstrates uniform buffer offset alignment with two rotating cubes
 class TwoCubesExample : public Example {
 public:
@@ -105,88 +109,28 @@ private:
         float color[3];
     };
 
-    void matIdentity(float* m) {
-        memset(m, 0, 16 * sizeof(float));
-        m[0] = m[5] = m[10] = m[15] = 1.0f;
-    }
-
-    void matRotateY(float* m, float a) {
-        float c = cosf(a), s = sinf(a);
-        matIdentity(m);
-        m[0] = c; m[2] = -s; m[8] = s; m[10] = c;
-    }
-
-    void matRotateX(float* m, float a) {
-        float c = cosf(a), s = sinf(a);
-        matIdentity(m);
-        m[5] = c; m[6] = s; m[9] = -s; m[10] = c;
-    }
-
-    void matMultiply(float* result, const float* a, const float* b) {
-        float tmp[16];
-        for (int col = 0; col < 4; col++) {
-            for (int row = 0; row < 4; row++) {
-                tmp[col * 4 + row] = 0;
-                for (int k = 0; k < 4; k++) {
-                    tmp[col * 4 + row] += a[k * 4 + row] * b[col * 4 + k];
-                }
-            }
-        }
-        memcpy(result, tmp, 16 * sizeof(float));
-    }
-
-    void matPerspective(float* m, float fovY, float aspect, float nearZ, float farZ) {
-        float f = 1.0f / tanf(fovY / 2.0f);
-        memset(m, 0, 16 * sizeof(float));
-        m[0] = f / aspect;
-        m[5] = f;
-        m[10] = farZ / (nearZ - farZ);
-        m[11] = -1.0f;
-        m[14] = (nearZ * farZ) / (nearZ - farZ);
-    }
-
-    void matTranslate(float* m, float x, float y, float z) {
-        matIdentity(m);
-        m[12] = x; m[13] = y; m[14] = z;
-    }
-
     void updateUniforms() {
-        float proj[16];
-        matPerspective(proj, 3.14159f / 4.0f, 1.0f, 0.1f, 100.0f);
-
-        float view[16];
-        matTranslate(view, 0.0f, 0.0f, -10.0f);
+        glm::mat4 proj = glm::perspective(glm::radians(45.0f), 1.0f, 0.1f, 100.0f);
+        glm::mat4 view = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -10.0f));
 
         // Cube 1
         {
-            float rotY[16], rotX[16], model[16], trans[16];
-            matRotateY(rotY, time_);
-            matRotateX(rotX, time_ * 0.7f);
-            matMultiply(model, rotX, rotY);
-            matTranslate(trans, -separation_, 0.0f, 0.0f);
-            matMultiply(model, trans, model);
+            glm::mat4 model = glm::rotate(glm::mat4(1.0f), time_ * 0.7f, glm::vec3(1.0f, 0.0f, 0.0f));
+            model = glm::rotate(model, time_, glm::vec3(0.0f, 1.0f, 0.0f));
+            model = glm::translate(glm::mat4(1.0f), glm::vec3(-separation_, 0.0f, 0.0f)) * model;
 
-            float mv[16], mvp[16];
-            matMultiply(mv, view, model);
-            matMultiply(mvp, proj, mv);
-
-            wgpuQueueWriteBuffer(ctx_.queue(), uniformBuffer_, 0, mvp, kMatrixSize);
+            glm::mat4 mvp = proj * view * model;
+            wgpuQueueWriteBuffer(ctx_.queue(), uniformBuffer_, 0, glm::value_ptr(mvp), kMatrixSize);
         }
 
         // Cube 2
         {
-            float rotY[16], rotX[16], model[16], trans[16];
-            matRotateY(rotY, -time_ * 1.3f);
-            matRotateX(rotX, time_ * 0.5f);
-            matMultiply(model, rotX, rotY);
-            matTranslate(trans, separation_, 0.0f, 0.0f);
-            matMultiply(model, trans, model);
+            glm::mat4 model = glm::rotate(glm::mat4(1.0f), time_ * 0.5f, glm::vec3(1.0f, 0.0f, 0.0f));
+            model = glm::rotate(model, -time_ * 1.3f, glm::vec3(0.0f, 1.0f, 0.0f));
+            model = glm::translate(glm::mat4(1.0f), glm::vec3(separation_, 0.0f, 0.0f)) * model;
 
-            float mv[16], mvp[16];
-            matMultiply(mv, view, model);
-            matMultiply(mvp, proj, mv);
-
-            wgpuQueueWriteBuffer(ctx_.queue(), uniformBuffer_, kUniformOffset, mvp, kMatrixSize);
+            glm::mat4 mvp = proj * view * model;
+            wgpuQueueWriteBuffer(ctx_.queue(), uniformBuffer_, kUniformOffset, glm::value_ptr(mvp), kMatrixSize);
         }
     }
 

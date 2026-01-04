@@ -2,8 +2,11 @@
 
 #include "../example.h"
 #include <webgpu/webgpu.h>
-#include <cmath>
 #include <cstring>
+
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/type_ptr.hpp>
 
 // Shadow Mapping Example
 // Demonstrates:
@@ -53,36 +56,28 @@ public:
     void onRender(WGPURenderPassEncoder encoder) override {
         // Update light position (orbiting)
         float lightAngle = time_ * 0.5f;
-        float lightX = std::cos(lightAngle) * 4.0f;
-        float lightZ = std::sin(lightAngle) * 4.0f;
-        float lightY = 5.0f;
+        glm::vec3 lightPos(std::cos(lightAngle) * 4.0f, 5.0f, std::sin(lightAngle) * 4.0f);
 
         // Light view matrix (looking at origin)
-        float lightView[16];
-        lookAt(lightView, lightX, lightY, lightZ, 0, 0, 0, 0, 1, 0);
+        glm::mat4 lightView = glm::lookAt(lightPos, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
 
         // Light projection (orthographic for directional light)
-        float lightProj[16];
-        orthographic(lightProj, -5, 5, -5, 5, 0.1f, 20.0f);
+        glm::mat4 lightProj = glm::ortho(-5.0f, 5.0f, -5.0f, 5.0f, 0.1f, 20.0f);
 
         // Light MVP
-        float lightMVP[16];
-        multiplyMatrix(lightMVP, lightProj, lightView);
+        glm::mat4 lightMVP = lightProj * lightView;
 
         // Camera view matrix
-        float camView[16];
-        lookAt(camView, 3.0f, 3.0f, 5.0f, 0, 0, 0, 0, 1, 0);
+        glm::mat4 camView = glm::lookAt(glm::vec3(3.0f, 3.0f, 5.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
 
         // Camera projection
-        float camProj[16];
-        perspective(camProj, 45.0f * 3.14159f / 180.0f, 1.0f, 0.1f, 100.0f);
+        glm::mat4 camProj = glm::perspective(glm::radians(45.0f), 1.0f, 0.1f, 100.0f);
 
         // Camera MVP
-        float camMVP[16];
-        multiplyMatrix(camMVP, camProj, camView);
+        glm::mat4 camMVP = camProj * camView;
 
         // Update shadow uniform buffer (light MVP)
-        wgpuQueueWriteBuffer(ctx_.queue(), shadowUniformBuffer_, 0, lightMVP, 64);
+        wgpuQueueWriteBuffer(ctx_.queue(), shadowUniformBuffer_, 0, glm::value_ptr(lightMVP), 64);
 
         // Scene uniforms: camera MVP + light MVP + light position
         struct {
@@ -90,11 +85,11 @@ public:
             float lightMVP[16];
             float lightPos[4];
         } sceneUniforms;
-        std::memcpy(sceneUniforms.cameraMVP, camMVP, 64);
-        std::memcpy(sceneUniforms.lightMVP, lightMVP, 64);
-        sceneUniforms.lightPos[0] = lightX;
-        sceneUniforms.lightPos[1] = lightY;
-        sceneUniforms.lightPos[2] = lightZ;
+        std::memcpy(sceneUniforms.cameraMVP, glm::value_ptr(camMVP), 64);
+        std::memcpy(sceneUniforms.lightMVP, glm::value_ptr(lightMVP), 64);
+        sceneUniforms.lightPos[0] = lightPos.x;
+        sceneUniforms.lightPos[1] = lightPos.y;
+        sceneUniforms.lightPos[2] = lightPos.z;
         sceneUniforms.lightPos[3] = 1.0f;
         wgpuQueueWriteBuffer(ctx_.queue(), sceneUniformBuffer_, 0, &sceneUniforms, sizeof(sceneUniforms));
 
@@ -747,66 +742,5 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
         wgpuBindGroupLayoutRelease(bindGroupLayout);
         wgpuPipelineLayoutRelease(pipelineLayout);
         wgpuShaderModuleRelease(shaderModule);
-    }
-
-    // Matrix math helpers
-    static void lookAt(float* out, float eyeX, float eyeY, float eyeZ,
-                       float centerX, float centerY, float centerZ,
-                       float upX, float upY, float upZ) {
-        float fx = centerX - eyeX, fy = centerY - eyeY, fz = centerZ - eyeZ;
-        float len = std::sqrt(fx*fx + fy*fy + fz*fz);
-        fx /= len; fy /= len; fz /= len;
-
-        float sx = fy * upZ - fz * upY;
-        float sy = fz * upX - fx * upZ;
-        float sz = fx * upY - fy * upX;
-        len = std::sqrt(sx*sx + sy*sy + sz*sz);
-        sx /= len; sy /= len; sz /= len;
-
-        float ux = sy * fz - sz * fy;
-        float uy = sz * fx - sx * fz;
-        float uz = sx * fy - sy * fx;
-
-        out[0] = sx;  out[1] = ux;  out[2] = -fx;  out[3] = 0;
-        out[4] = sy;  out[5] = uy;  out[6] = -fy;  out[7] = 0;
-        out[8] = sz;  out[9] = uz;  out[10] = -fz; out[11] = 0;
-        out[12] = -(sx*eyeX + sy*eyeY + sz*eyeZ);
-        out[13] = -(ux*eyeX + uy*eyeY + uz*eyeZ);
-        out[14] = fx*eyeX + fy*eyeY + fz*eyeZ;
-        out[15] = 1;
-    }
-
-    static void perspective(float* out, float fovy, float aspect, float near, float far) {
-        float f = 1.0f / std::tan(fovy / 2.0f);
-        std::memset(out, 0, 64);
-        out[0] = f / aspect;
-        out[5] = f;
-        out[10] = (far + near) / (near - far);
-        out[11] = -1;
-        out[14] = (2 * far * near) / (near - far);
-    }
-
-    static void orthographic(float* out, float left, float right, float bottom, float top, float near, float far) {
-        std::memset(out, 0, 64);
-        out[0] = 2.0f / (right - left);
-        out[5] = 2.0f / (top - bottom);
-        out[10] = -2.0f / (far - near);
-        out[12] = -(right + left) / (right - left);
-        out[13] = -(top + bottom) / (top - bottom);
-        out[14] = -(far + near) / (far - near);
-        out[15] = 1.0f;
-    }
-
-    static void multiplyMatrix(float* out, const float* a, const float* b) {
-        float tmp[16];
-        for (int i = 0; i < 4; i++) {
-            for (int j = 0; j < 4; j++) {
-                tmp[j*4 + i] = 0;
-                for (int k = 0; k < 4; k++) {
-                    tmp[j*4 + i] += a[k*4 + i] * b[j*4 + k];
-                }
-            }
-        }
-        std::memcpy(out, tmp, 64);
     }
 };

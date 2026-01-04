@@ -20,11 +20,14 @@ public:
         if (uniformBuffer_) wgpuBufferRelease(uniformBuffer_);
         if (vertexBuffer_) wgpuBufferRelease(vertexBuffer_);
         if (sampler_) wgpuSamplerRelease(sampler_);
-        if (renderTextureView_) wgpuTextureViewRelease(renderTextureView_);
-        if (renderTexture_) wgpuTextureRelease(renderTexture_);
+        if (renderTextureView_[0]) wgpuTextureViewRelease(renderTextureView_[0]);
+        if (renderTextureView_[1]) wgpuTextureViewRelease(renderTextureView_[1]);
+        if (renderTexture_[0]) wgpuTextureRelease(renderTexture_[0]);
+        if (renderTexture_[1]) wgpuTextureRelease(renderTexture_[1]);
         if (depthTextureView_) wgpuTextureViewRelease(depthTextureView_);
         if (depthTexture_) wgpuTextureRelease(depthTexture_);
-        if (pipeline_) wgpuRenderPipelineRelease(pipeline_);
+        if (rttPipeline_) wgpuRenderPipelineRelease(rttPipeline_);
+        if (screenPipeline_) wgpuRenderPipelineRelease(screenPipeline_);
         if (shaderModule_) wgpuShaderModuleRelease(shaderModule_);
     }
 
@@ -46,9 +49,9 @@ public:
     }
 
     void onRender(WGPURenderPassEncoder encoder) override {
-        // Draw textured cube to screen
+        // Draw textured cube to screen (using screen pipeline without depth)
         updateUniforms(1.0f);
-        wgpuRenderPassEncoderSetPipeline(encoder, pipeline_);
+        wgpuRenderPassEncoderSetPipeline(encoder, screenPipeline_);
         wgpuRenderPassEncoderSetVertexBuffer(encoder, 0, vertexBuffer_, 0, sizeof(CubeVertex) * 36);
         wgpuRenderPassEncoderSetBindGroup(encoder, 0, bindGroup_, 0, nullptr);
         wgpuRenderPassEncoderDraw(encoder, 36, 1, 0, 0);
@@ -68,16 +71,18 @@ private:
     mgfx::Context& ctx_;
     mgfx::Window* window_;
     WGPUShaderModule shaderModule_ = nullptr;
-    WGPURenderPipeline pipeline_ = nullptr;
+    WGPURenderPipeline rttPipeline_ = nullptr;     // For render-to-texture (with depth)
+    WGPURenderPipeline screenPipeline_ = nullptr;  // For screen rendering (no depth)
     WGPUBuffer vertexBuffer_ = nullptr;
     WGPUBuffer uniformBuffer_ = nullptr;
-    WGPUTexture renderTexture_ = nullptr;
-    WGPUTextureView renderTextureView_ = nullptr;
+    WGPUTexture renderTexture_[2] = {nullptr, nullptr};      // Ping-pong textures
+    WGPUTextureView renderTextureView_[2] = {nullptr, nullptr};
     WGPUTexture depthTexture_ = nullptr;
     WGPUTextureView depthTextureView_ = nullptr;
     WGPUSampler sampler_ = nullptr;
     WGPUBindGroupLayout bindGroupLayout_ = nullptr;
     WGPUBindGroup bindGroup_ = nullptr;
+    int currentTexture_ = 0;  // Index into ping-pong textures
 
     float time_ = 0.0f;
     float rotationSpeed_ = 1.0f;
@@ -166,11 +171,18 @@ private:
     }
 
     void renderToTexture() {
+        // Ping-pong: read from currentTexture_, write to 1 - currentTexture_
+        int readTex = currentTexture_;
+        int writeTex = 1 - currentTexture_;
+
+        // Update bind group to sample from the read texture
+        updateBindGroup(readTex);
+
         // Update uniforms for square aspect ratio
         updateUniforms(1.0f);
 
         WGPURenderPassColorAttachment colorAttachment = {};
-        colorAttachment.view = renderTextureView_;
+        colorAttachment.view = renderTextureView_[writeTex];
         colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
         colorAttachment.loadOp = WGPULoadOp_Clear;
         colorAttachment.storeOp = WGPUStoreOp_Store;
@@ -190,7 +202,7 @@ private:
         WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(ctx_.device(), nullptr);
         WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(encoder, &renderPassDesc);
 
-        wgpuRenderPassEncoderSetPipeline(pass, pipeline_);
+        wgpuRenderPassEncoderSetPipeline(pass, rttPipeline_);
         wgpuRenderPassEncoderSetVertexBuffer(pass, 0, vertexBuffer_, 0, sizeof(CubeVertex) * 36);
         wgpuRenderPassEncoderSetBindGroup(pass, 0, bindGroup_, 0, nullptr);
         wgpuRenderPassEncoderDraw(pass, 36, 1, 0, 0);
@@ -203,12 +215,38 @@ private:
 
         wgpuQueueSubmit(ctx_.queue(), 1, &cmd);
         wgpuCommandBufferRelease(cmd);
+
+        // Swap textures for next frame
+        currentTexture_ = writeTex;
+    }
+
+    void updateBindGroup(int textureIndex) {
+        if (bindGroup_) {
+            wgpuBindGroupRelease(bindGroup_);
+        }
+
+        WGPUBindGroupEntry bgEntries[3] = {};
+        bgEntries[0].binding = 0;
+        bgEntries[0].buffer = uniformBuffer_;
+        bgEntries[0].size = sizeof(Uniforms);
+
+        bgEntries[1].binding = 1;
+        bgEntries[1].textureView = renderTextureView_[textureIndex];
+
+        bgEntries[2].binding = 2;
+        bgEntries[2].sampler = sampler_;
+
+        WGPUBindGroupDescriptor bgDesc = {};
+        bgDesc.layout = bindGroupLayout_;
+        bgDesc.entryCount = 3;
+        bgDesc.entries = bgEntries;
+        bindGroup_ = wgpuDeviceCreateBindGroup(ctx_.device(), &bgDesc);
     }
 
     void createRenderTexture() {
         WGPUDevice device = ctx_.device();
 
-        // Color texture for rendering
+        // Create two color textures for ping-pong rendering
         WGPUTextureDescriptor texDesc = {};
         texDesc.size = {kTextureSize, kTextureSize, 1};
         texDesc.mipLevelCount = 1;
@@ -216,14 +254,17 @@ private:
         texDesc.dimension = WGPUTextureDimension_2D;
         texDesc.format = WGPUTextureFormat_BGRA8Unorm;
         texDesc.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
-        renderTexture_ = wgpuDeviceCreateTexture(device, &texDesc);
 
         WGPUTextureViewDescriptor viewDesc = {};
         viewDesc.format = WGPUTextureFormat_BGRA8Unorm;
         viewDesc.dimension = WGPUTextureViewDimension_2D;
         viewDesc.mipLevelCount = 1;
         viewDesc.arrayLayerCount = 1;
-        renderTextureView_ = wgpuTextureCreateView(renderTexture_, &viewDesc);
+
+        for (int i = 0; i < 2; i++) {
+            renderTexture_[i] = wgpuDeviceCreateTexture(device, &texDesc);
+            renderTextureView_[i] = wgpuTextureCreateView(renderTexture_[i], &viewDesc);
+        }
 
         // Depth texture
         WGPUTextureDescriptor depthDesc = {};
@@ -346,37 +387,66 @@ fn fs_main(@location(0) uv: vec2f, @location(1) color: vec3f) -> @location(0) ve
         vertexLayout.attributeCount = 2;
         vertexLayout.attributes = attrs;
 
-        WGPUColorTargetState colorTarget = {};
-        colorTarget.format = WGPUTextureFormat_BGRA8Unorm;  // Match render texture
-        colorTarget.writeMask = WGPUColorWriteMask_All;
+        // --- RTT Pipeline (with depth, for render-to-texture) ---
+        WGPUColorTargetState rttColorTarget = {};
+        rttColorTarget.format = WGPUTextureFormat_BGRA8Unorm;  // Match render texture
+        rttColorTarget.writeMask = WGPUColorWriteMask_All;
 
-        WGPUFragmentState fragmentState = {};
-        fragmentState.module = shaderModule_;
-        fragmentState.entryPoint = toStringView("fs_main");
-        fragmentState.targetCount = 1;
-        fragmentState.targets = &colorTarget;
+        WGPUFragmentState rttFragmentState = {};
+        rttFragmentState.module = shaderModule_;
+        rttFragmentState.entryPoint = toStringView("fs_main");
+        rttFragmentState.targetCount = 1;
+        rttFragmentState.targets = &rttColorTarget;
 
         WGPUDepthStencilState depthStencil = {};
         depthStencil.format = WGPUTextureFormat_Depth24Plus;
         depthStencil.depthWriteEnabled = WGPUOptionalBool_True;
         depthStencil.depthCompare = WGPUCompareFunction_Less;
 
-        WGPURenderPipelineDescriptor pipelineDesc = {};
-        pipelineDesc.label = toStringView("Fractal Cube Pipeline");
-        pipelineDesc.layout = pipelineLayout;
-        pipelineDesc.vertex.module = shaderModule_;
-        pipelineDesc.vertex.entryPoint = toStringView("vs_main");
-        pipelineDesc.vertex.bufferCount = 1;
-        pipelineDesc.vertex.buffers = &vertexLayout;
-        pipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
-        pipelineDesc.primitive.frontFace = WGPUFrontFace_CCW;
-        pipelineDesc.primitive.cullMode = WGPUCullMode_Back;
-        pipelineDesc.multisample.count = 1;
-        pipelineDesc.multisample.mask = ~0u;
-        pipelineDesc.fragment = &fragmentState;
-        pipelineDesc.depthStencil = &depthStencil;
+        WGPURenderPipelineDescriptor rttPipelineDesc = {};
+        rttPipelineDesc.label = toStringView("Fractal Cube RTT Pipeline");
+        rttPipelineDesc.layout = pipelineLayout;
+        rttPipelineDesc.vertex.module = shaderModule_;
+        rttPipelineDesc.vertex.entryPoint = toStringView("vs_main");
+        rttPipelineDesc.vertex.bufferCount = 1;
+        rttPipelineDesc.vertex.buffers = &vertexLayout;
+        rttPipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+        rttPipelineDesc.primitive.frontFace = WGPUFrontFace_CCW;
+        rttPipelineDesc.primitive.cullMode = WGPUCullMode_Back;
+        rttPipelineDesc.multisample.count = 1;
+        rttPipelineDesc.multisample.mask = ~0u;
+        rttPipelineDesc.fragment = &rttFragmentState;
+        rttPipelineDesc.depthStencil = &depthStencil;
 
-        pipeline_ = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
+        rttPipeline_ = wgpuDeviceCreateRenderPipeline(device, &rttPipelineDesc);
+
+        // --- Screen Pipeline (no depth, for rendering to screen) ---
+        WGPUColorTargetState screenColorTarget = {};
+        screenColorTarget.format = window_->surfaceFormat();  // Match window surface
+        screenColorTarget.writeMask = WGPUColorWriteMask_All;
+
+        WGPUFragmentState screenFragmentState = {};
+        screenFragmentState.module = shaderModule_;
+        screenFragmentState.entryPoint = toStringView("fs_main");
+        screenFragmentState.targetCount = 1;
+        screenFragmentState.targets = &screenColorTarget;
+
+        WGPURenderPipelineDescriptor screenPipelineDesc = {};
+        screenPipelineDesc.label = toStringView("Fractal Cube Screen Pipeline");
+        screenPipelineDesc.layout = pipelineLayout;
+        screenPipelineDesc.vertex.module = shaderModule_;
+        screenPipelineDesc.vertex.entryPoint = toStringView("vs_main");
+        screenPipelineDesc.vertex.bufferCount = 1;
+        screenPipelineDesc.vertex.buffers = &vertexLayout;
+        screenPipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+        screenPipelineDesc.primitive.frontFace = WGPUFrontFace_CCW;
+        screenPipelineDesc.primitive.cullMode = WGPUCullMode_Back;
+        screenPipelineDesc.multisample.count = 1;
+        screenPipelineDesc.multisample.mask = ~0u;
+        screenPipelineDesc.fragment = &screenFragmentState;
+        // No depth stencil for screen pipeline
+
+        screenPipeline_ = wgpuDeviceCreateRenderPipeline(device, &screenPipelineDesc);
         wgpuPipelineLayoutRelease(pipelineLayout);
     }
 
@@ -417,14 +487,14 @@ fn fs_main(@location(0) uv: vec2f, @location(1) color: vec3f) -> @location(0) ve
         ubDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
         uniformBuffer_ = wgpuDeviceCreateBuffer(device, &ubDesc);
 
-        // Bind group
+        // Initial bind group (will be updated each frame with ping-pong texture)
         WGPUBindGroupEntry bgEntries[3] = {};
         bgEntries[0].binding = 0;
         bgEntries[0].buffer = uniformBuffer_;
         bgEntries[0].size = sizeof(Uniforms);
 
         bgEntries[1].binding = 1;
-        bgEntries[1].textureView = renderTextureView_;
+        bgEntries[1].textureView = renderTextureView_[0];
 
         bgEntries[2].binding = 2;
         bgEntries[2].sampler = sampler_;

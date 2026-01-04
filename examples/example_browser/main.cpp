@@ -20,7 +20,7 @@ int main(int argc, char* argv[]) {
     }
 
     mgfx::Config config;
-    config.title = "WebGPU Example Browser";
+    config.title = "WebGPU Demo";
     config.width = 1024;
     config.height = 768;
     config.enableImGui = true;

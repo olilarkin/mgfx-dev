@@ -243,7 +243,7 @@ private:
     void createPipelines() {
         WGPUDevice device = ctx_.device();
 
-        // Mask shader - just draws solid color and writes stencil
+        // Mask shader - just writes to stencil (color write is disabled in pipeline)
         const char* maskShaderSource = R"(
 @vertex
 fn vs_main(@location(0) position: vec2f) -> @builtin(position) vec4f {
@@ -252,8 +252,8 @@ fn vs_main(@location(0) position: vec2f) -> @builtin(position) vec4f {
 
 @fragment
 fn fs_main() -> @location(0) vec4f {
-    // Draw nothing visible, just use stencil write
-    discard;
+    // Color write is disabled, just return dummy value for stencil write
+    return vec4f(0.0, 0.0, 0.0, 0.0);
 }
 )";
 

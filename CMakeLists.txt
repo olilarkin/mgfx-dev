@@ -396,8 +396,8 @@ target_copy_sdl3_binaries(multiwindow_demo)
 target_copy_mgfx_binaries(multiwindow_demo)
 configure_emscripten_target(multiwindow_demo)
 
-# WebGPU Example Browser
-add_executable(example_browser
+# WebGPU Demo
+add_executable(wgpu_demo
     examples/example_browser/main.cpp
     examples/example_browser/example_browser.cpp
     examples/example_browser/example_browser.h
@@ -421,12 +421,12 @@ add_executable(example_browser
     examples/example_browser/examples/shadow_mapping.h
     examples/example_browser/examples/stencil_mask.h
 )
-target_link_libraries(example_browser PRIVATE mgfx example_common)
-set_target_properties(example_browser PROPERTIES CXX_STANDARD 17)
-target_treat_all_warnings_as_errors(example_browser)
-target_copy_webgpu_binaries(example_browser)
-target_copy_sdl3_binaries(example_browser)
-configure_emscripten_target(example_browser)
+target_link_libraries(wgpu_demo PRIVATE mgfx example_common)
+set_target_properties(wgpu_demo PROPERTIES CXX_STANDARD 17)
+target_treat_all_warnings_as_errors(wgpu_demo)
+target_copy_webgpu_binaries(wgpu_demo)
+target_copy_sdl3_binaries(wgpu_demo)
+configure_emscripten_target(wgpu_demo)
 
 # Canvas 2D demo example
 add_executable(canvas_demo

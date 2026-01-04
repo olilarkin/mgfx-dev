@@ -101,6 +101,8 @@ private:
     bool depthEnabled_ = true;
 
     static constexpr int kTextureSize = 512;
+    static constexpr int kMaxCubes = 6;
+    static constexpr size_t kUniformAlignment = 256;  // WebGPU min uniform buffer offset alignment
 
     struct CubeVertex {
         float position[3];
@@ -153,6 +155,11 @@ private:
     }
 
     void renderOffscreen() {
+        // Update ALL uniform data BEFORE starting the render pass
+        for (int i = 0; i < cubeCount_; i++) {
+            updateUniformsForCube(i);
+        }
+
         WGPURenderPassColorAttachment colorAttachment = {};
         colorAttachment.view = colorTextureView_;
         colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
@@ -177,10 +184,10 @@ private:
         wgpuRenderPassEncoderSetPipeline(pass, depthEnabled_ ? pipeline_ : pipelineNoDepth_);
         wgpuRenderPassEncoderSetVertexBuffer(pass, 0, vertexBuffer_, 0, sizeof(CubeVertex) * 36);
 
-        // Draw multiple cubes
+        // Draw multiple cubes using dynamic uniform buffer offsets
         for (int i = 0; i < cubeCount_; i++) {
-            updateUniformsForCube(i);
-            wgpuRenderPassEncoderSetBindGroup(pass, 0, bindGroup_, 0, nullptr);
+            uint32_t offset = static_cast<uint32_t>(i * kUniformAlignment);
+            wgpuRenderPassEncoderSetBindGroup(pass, 0, bindGroup_, 1, &offset);
             wgpuRenderPassEncoderDraw(pass, 36, 1, 0, 0);
         }
 
@@ -217,7 +224,9 @@ private:
         matMultiply(mv, view, model);
         matMultiply(mvp, proj, mv);
 
-        wgpuQueueWriteBuffer(ctx_.queue(), uniformBuffer_, 0, mvp, 64);
+        // Write to the correct offset in the uniform buffer
+        size_t offset = index * kUniformAlignment;
+        wgpuQueueWriteBuffer(ctx_.queue(), uniformBuffer_, offset, mvp, 64);
     }
 
     void createOffscreenResources() {
@@ -310,11 +319,12 @@ fn fs_main(@location(0) color: vec3f) -> @location(0) vec4f {
         shaderDesc.label = toStringView("Depth Test Shader");
         shaderModule_ = wgpuDeviceCreateShaderModule(device, &shaderDesc);
 
-        // Bind group layout
+        // Bind group layout with dynamic uniform buffer
         WGPUBindGroupLayoutEntry bglEntry = {};
         bglEntry.binding = 0;
         bglEntry.visibility = WGPUShaderStage_Vertex;
         bglEntry.buffer.type = WGPUBufferBindingType_Uniform;
+        bglEntry.buffer.hasDynamicOffset = true;
         bglEntry.buffer.minBindingSize = 64;
 
         WGPUBindGroupLayoutDescriptor bglDesc = {};
@@ -548,17 +558,17 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
         vertexBuffer_ = wgpuDeviceCreateBuffer(device, &vbDesc);
         wgpuQueueWriteBuffer(ctx_.queue(), vertexBuffer_, 0, vertices, sizeof(vertices));
 
-        // Uniform buffer
+        // Uniform buffer - large enough for all cubes with proper alignment
         WGPUBufferDescriptor ubDesc = {};
-        ubDesc.size = 64;
+        ubDesc.size = kMaxCubes * kUniformAlignment;
         ubDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
         uniformBuffer_ = wgpuDeviceCreateBuffer(device, &ubDesc);
 
-        // Bind group
+        // Bind group - size is per-cube uniform size (64 bytes for mat4x4)
         WGPUBindGroupEntry bgEntry = {};
         bgEntry.binding = 0;
         bgEntry.buffer = uniformBuffer_;
-        bgEntry.size = 64;
+        bgEntry.size = 64;  // Size of one uniform struct
 
         WGPUBindGroupDescriptor bgDesc = {};
         bgDesc.layout = bindGroupLayout_;

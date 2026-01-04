@@ -27,9 +27,10 @@
 #include "include/ports/SkFontMgr_mac_ct.h"
 #elif defined(_WIN32)
 #include "include/ports/SkTypeface_win.h"
-#else
+#elif defined(__linux__)
 #include "include/ports/SkFontMgr_fontconfig.h"
 #endif
+#include "include/ports/SkFontMgr_empty.h"  // Fallback
 
 #include <mutex>
 
@@ -86,8 +87,12 @@ private:
         // Set up default font manager (system fonts)
 #if defined(__APPLE__)
         auto defaultFontMgr = SkFontMgr_New_CoreText(nullptr);
+#elif defined(_WIN32)
+        auto defaultFontMgr = SkFontMgr_New_DirectWrite();
+#elif defined(__linux__)
+        auto defaultFontMgr = SkFontMgr_New_FontConfig(nullptr, nullptr);
 #else
-        auto defaultFontMgr = SkFontMgr::RefEmpty();
+        auto defaultFontMgr = SkFontMgr_New_Custom_Empty();
 #endif
         collection_->setDefaultFontManager(defaultFontMgr);
 

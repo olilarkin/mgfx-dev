@@ -2055,6 +2055,41 @@ struct JsContext::Impl {
             }
             return choc::value::createInt32(0);
         });
+
+        // Register a custom font file for use with ParagraphBuilder
+        // Args: path (relative to script), familyName
+        // Returns: true on success, false on failure
+        jsContext.registerFunction("_font_register", [this](choc::javascript::ArgumentList args) {
+            auto path = args.get<std::string>(0, "");
+            auto familyName = args.get<std::string>(1, "");
+
+            if (path.empty() || familyName.empty()) {
+                return choc::value::createBool(false);
+            }
+
+            if (!resourceManager) {
+                std::cerr << "[JS] Font registration failed: no ResourceManager available" << std::endl;
+                return choc::value::createBool(false);
+            }
+
+            // Resolve path relative to basePath
+            std::filesystem::path fullPath;
+            std::filesystem::path filePath(path);
+            if (filePath.is_absolute()) {
+                fullPath = filePath;
+            } else {
+                fullPath = basePath_ / filePath;
+            }
+
+            bool success = mgfx::ParagraphBuilder::registerFont(
+                *resourceManager, fullPath.string(), familyName);
+
+            if (!success) {
+                std::cerr << "[JS] Failed to register font: " << fullPath << " as '" << familyName << "'" << std::endl;
+            }
+
+            return choc::value::createBool(success);
+        });
     }
 #endif // MGFX_HAS_SKPARAGRAPH
 
@@ -2991,6 +3026,17 @@ class ParagraphBuilder {
      */
     dispose() {
         _paragraphBuilder_destroy(this._id);
+    }
+
+    /**
+     * Register a custom font file for use with ParagraphBuilder
+     * @param {string} path - Path to font file (relative to script or absolute)
+     * @param {string} familyName - Family name to register the font under
+     * @returns {boolean} True if font was registered successfully
+     * @static
+     */
+    static registerFont(path, familyName) {
+        return _font_register(path, familyName);
     }
 }
 )JS";

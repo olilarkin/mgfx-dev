@@ -21,7 +21,12 @@
 // Platform-specific font manager for typeface loading
 #if defined(__APPLE__)
 #include "include/ports/SkFontMgr_mac_ct.h"
+#elif defined(_WIN32)
+#include "include/ports/SkTypeface_win.h"
+#elif defined(__linux__)
+#include "include/ports/SkFontMgr_fontconfig.h"
 #endif
+#include "include/ports/SkFontMgr_empty.h"
 
 #include <mutex>
 #include <shared_mutex>
@@ -191,8 +196,12 @@ struct ResourceManager::Impl {
         // Create typeface from data using font manager
 #if defined(__APPLE__)
         auto fontMgr = SkFontMgr_New_CoreText(nullptr);
+#elif defined(_WIN32)
+        auto fontMgr = SkFontMgr_New_DirectWrite();
+#elif defined(__linux__)
+        auto fontMgr = SkFontMgr_New_FontConfig(nullptr, nullptr);
 #else
-        auto fontMgr = SkFontMgr::RefEmpty();
+        auto fontMgr = SkFontMgr_New_Custom_Empty();
 #endif
         sk_sp<SkTypeface> typeface = fontMgr->makeFromData(data);
 

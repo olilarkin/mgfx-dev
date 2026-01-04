@@ -18,6 +18,33 @@ let currentDemo = 0;
 let paragraphCache = new Map();
 let lastWidth = 0;
 
+// Register custom fonts from the bundled fonts folder
+const customFonts = [
+    { path: '../fonts/Roboto/Roboto-Regular.ttf', family: 'Roboto' },
+    { path: '../fonts/Roboto/Roboto-Bold.ttf', family: 'Roboto' },
+    { path: '../fonts/Roboto/Roboto-RegularItalic.ttf', family: 'Roboto' },
+    { path: '../fonts/Roboto/Roboto-BoldItalic.ttf', family: 'Roboto' },
+    { path: '../fonts/DroidSans.ttf', family: 'Droid Sans' },
+    { path: '../fonts/Akronim-Regular.ttf', family: 'Akronim' },
+    { path: '../fonts/Inconsolata-Medium.ttf', family: 'Inconsolata' },
+    { path: '../fonts/SourceCodePro-Regular.ttf', family: 'Source Code Pro' },
+];
+
+let fontsRegistered = false;
+function registerFonts() {
+    if (fontsRegistered) return;
+    console.log('Registering custom fonts...');
+    for (const font of customFonts) {
+        const success = ParagraphBuilder.registerFont(font.path, font.family);
+        if (success) {
+            console.log(`  Registered: ${font.family} from ${font.path}`);
+        } else {
+            console.log(`  Failed: ${font.path}`);
+        }
+    }
+    fontsRegistered = true;
+}
+
 // Color palette
 const COLORS = {
     background: '#1a1a2e',
@@ -476,37 +503,77 @@ function renderCustomFonts(x, y, width) {
     titlePara.dispose();
     titleBuilder.dispose();
 
-    // Subtitle
-    const subtitleBuilder = new ParagraphBuilder({ textAlign: 'left' });
-    subtitleBuilder.pushStyle({ fontSize: 14, color: COLORS.textDim, italic: true });
-    subtitleBuilder.addText('Showcasing various system fonts available on macOS');
-    const subtitlePara = subtitleBuilder.build();
-    subtitlePara.layout(width);
-    subtitlePara.paint(x, currentY);
-    currentY += subtitlePara.height + 20;
-    subtitlePara.dispose();
-    subtitleBuilder.dispose();
+    // Custom bundled fonts section
+    const customSubtitle = new ParagraphBuilder({ textAlign: 'left' });
+    customSubtitle.pushStyle({ fontSize: 14, color: COLORS.orange, bold: true });
+    customSubtitle.addText('Custom Bundled Fonts (loaded via registerFont)');
+    const customSubPara = customSubtitle.build();
+    customSubPara.layout(width);
+    customSubPara.paint(x, currentY);
+    currentY += customSubPara.height + 10;
+    customSubPara.dispose();
+    customSubtitle.dispose();
 
-    // System fonts on macOS
-    const systemFonts = [
-        { name: 'Helvetica Neue', style: 'Sans-serif (Swiss)' },
-        { name: 'San Francisco', style: 'Sans-serif (Apple UI)' },
-        { name: 'Avenir', style: 'Sans-serif (Geometric)' },
-        { name: 'Futura', style: 'Sans-serif (Geometric)' },
-        { name: 'Gill Sans', style: 'Sans-serif (Humanist)' },
-        { name: 'Times New Roman', style: 'Serif (Old Style)' },
-        { name: 'Georgia', style: 'Serif (Transitional)' },
-        { name: 'Baskerville', style: 'Serif (Transitional)' },
-        { name: 'Palatino', style: 'Serif (Old Style)' },
-        { name: 'Menlo', style: 'Monospace (Coding)' },
-        { name: 'Monaco', style: 'Monospace (Coding)' },
-        { name: 'Courier New', style: 'Monospace (Typewriter)' },
-        { name: 'American Typewriter', style: 'Slab Serif' },
-        { name: 'Didot', style: 'Serif (Didone)' },
-        { name: 'Copperplate', style: 'Display (Glyphic)' },
+    // Custom bundled fonts
+    const bundledFonts = [
+        { name: 'Roboto', style: 'Sans-serif (Google)' },
+        { name: 'Droid Sans', style: 'Sans-serif (Android)' },
+        { name: 'Akronim', style: 'Display (Decorative)' },
+        { name: 'Inconsolata', style: 'Monospace (Coding)' },
+        { name: 'Source Code Pro', style: 'Monospace (Adobe)' },
     ];
 
     const sampleText = 'The quick brown fox jumps over the lazy dog.';
+
+    for (const font of bundledFonts) {
+        // Font name and style label
+        const labelBuilder = new ParagraphBuilder({ textAlign: 'left' });
+        labelBuilder.pushStyle({ fontSize: 11, color: COLORS.accent });
+        labelBuilder.addText(font.name);
+        labelBuilder.pop();
+        labelBuilder.pushStyle({ fontSize: 11, color: COLORS.textDim });
+        labelBuilder.addText(' — ' + font.style);
+        const labelPara = labelBuilder.build();
+        labelPara.layout(width);
+        labelPara.paint(x, currentY);
+        currentY += labelPara.height + 2;
+        labelPara.dispose();
+        labelBuilder.dispose();
+
+        // Sample text in font
+        const builder = new ParagraphBuilder({ textAlign: 'left' });
+        builder.pushStyle({ fontFamily: font.name, fontSize: 20, color: COLORS.text });
+        builder.addText(sampleText);
+        const para = builder.build();
+        para.layout(width);
+        para.paint(x, currentY);
+        currentY += para.height + 10;
+        para.dispose();
+        builder.dispose();
+    }
+
+    currentY += 15;
+
+    // System fonts section
+    const subtitleBuilder = new ParagraphBuilder({ textAlign: 'left' });
+    subtitleBuilder.pushStyle({ fontSize: 14, color: COLORS.blue, bold: true });
+    subtitleBuilder.addText('System Fonts (platform-native)');
+    const subtitlePara = subtitleBuilder.build();
+    subtitlePara.layout(width);
+    subtitlePara.paint(x, currentY);
+    currentY += subtitlePara.height + 10;
+    subtitlePara.dispose();
+    subtitleBuilder.dispose();
+
+    // System fonts on macOS (fewer to fit screen)
+    const systemFonts = [
+        { name: 'Helvetica Neue', style: 'Sans-serif (Swiss)' },
+        { name: 'Avenir', style: 'Sans-serif (Geometric)' },
+        { name: 'Times New Roman', style: 'Serif (Old Style)' },
+        { name: 'Georgia', style: 'Serif (Transitional)' },
+        { name: 'Menlo', style: 'Monospace (Coding)' },
+        { name: 'American Typewriter', style: 'Slab Serif' },
+    ];
 
     for (const font of systemFonts) {
         // Font name and style label
@@ -730,4 +797,8 @@ canvas.addEventListener('keydown', (event) => {
 // Start
 console.log('Font Rendering Demo starting...');
 console.log('ParagraphBuilder and Paragraph classes available:', typeof ParagraphBuilder !== 'undefined');
+
+// Register custom fonts before starting
+registerFonts();
+
 requestAnimationFrame(gameLoop);

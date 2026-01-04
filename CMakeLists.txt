@@ -275,6 +275,12 @@ elseif(APPLE)
   if(IOS)
     target_link_libraries(mgfx PRIVATE "-framework UIKit")
   endif()
+elseif(UNIX)
+  # Linux: fontconfig for system font discovery
+  find_package(Fontconfig)
+  if(Fontconfig_FOUND)
+    target_link_libraries(mgfx PRIVATE Fontconfig::Fontconfig)
+  endif()
 endif()
 
 # C++17 is sufficient for all configurations (QuickJS via CHOC works with C++17)

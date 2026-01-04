@@ -28,7 +28,12 @@
 #include "include/core/SkFontMgr.h"
 #if defined(__APPLE__)
 #include "include/ports/SkFontMgr_mac_ct.h"
+#elif defined(_WIN32)
+#include "include/ports/SkTypeface_win.h"
+#elif defined(__linux__)
+#include "include/ports/SkFontMgr_fontconfig.h"
 #endif
+#include "include/ports/SkFontMgr_empty.h"
 #include "include/effects/SkDashPathEffect.h"
 #include "include/effects/SkGradientShader.h"
 #include "include/effects/SkImageFilters.h"
@@ -713,8 +718,12 @@ inline sk_sp<SkFontMgr> getFontManager() {
     static sk_sp<SkFontMgr> fontMgr = []() {
 #if defined(__APPLE__)
         return SkFontMgr_New_CoreText(nullptr);
+#elif defined(_WIN32)
+        return SkFontMgr_New_DirectWrite();
+#elif defined(__linux__)
+        return SkFontMgr_New_FontConfig(nullptr, nullptr);
 #else
-        return SkFontMgr::RefEmpty();
+        return SkFontMgr_New_Custom_Empty();
 #endif
     }();
     return fontMgr;

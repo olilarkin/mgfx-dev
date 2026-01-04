@@ -211,6 +211,8 @@ if(MGFX_ENABLE_JS)
   list(APPEND MGFX_SOURCES
     src/mgfx_js.h
     src/mgfx_js.cpp
+    src/mgfx_audio.h
+    src/mgfx_audio.cpp
   )
 endif()
 
@@ -472,5 +474,24 @@ if(MGFX_ENABLE_JS)
       ${CMAKE_SOURCE_DIR}/examples/js_canvas/scripts
       $<TARGET_FILE_DIR:js_canvas_demo>/scripts
     COMMENT "Copying JavaScript scripts to build directory"
+  )
+
+  # Audio Visualization example (JS + audio data bridge)
+  add_executable(audio_viz_demo
+      examples/audio_viz/main.cpp
+  )
+  target_link_libraries(audio_viz_demo PRIVATE mgfx)
+  set_target_properties(audio_viz_demo PROPERTIES CXX_STANDARD 17)
+  target_treat_all_warnings_as_errors(audio_viz_demo)
+  target_copy_webgpu_binaries(audio_viz_demo)
+  target_copy_sdl3_binaries(audio_viz_demo)
+  target_copy_mgfx_binaries(audio_viz_demo)
+
+  # Copy JavaScript scripts to build directory
+  add_custom_command(TARGET audio_viz_demo POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+      ${CMAKE_SOURCE_DIR}/examples/audio_viz/scripts
+      $<TARGET_FILE_DIR:audio_viz_demo>/scripts
+    COMMENT "Copying audio visualization scripts to build directory"
   )
 endif()

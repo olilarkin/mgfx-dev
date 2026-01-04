@@ -1524,6 +1524,240 @@ Canvas2D* JsContext::currentCanvas() const
     return impl_->currentCanvas;
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Audio Data Bridge Integration
+// ─────────────────────────────────────────────────────────────────────────────
+
+} // namespace mgfx
+
+// Include audio bridge header for binding implementation
+#include "mgfx_audio.h"
+
+namespace mgfx {
+
+// Forward declaration of the bridge's internal read buffer accessor
+// (needed because we can't include the full Impl in the header)
+
+void registerAudioBridgeBindings(JsContext& js, AudioDataBridge& bridge, const char* name)
+{
+    // Store a pointer to the bridge for use in callbacks
+    // We use a raw pointer here since the bridge lifetime is managed externally
+    AudioDataBridge* bridgePtr = &bridge;
+
+    // Get the underlying CHOC context for registration
+    auto& jsContext = js.impl_->jsContext;
+
+    // Register native functions for audio data access
+    // These provide a polling-based API since we can't use true SharedArrayBuffer
+    // without extending CHOC's QuickJS bindings
+
+    std::string prefix = std::string("_audio_") + name + "_";
+
+    // Get buffer configuration
+    jsContext.registerFunction((prefix + "getFftSize").c_str(),
+        [bridgePtr](choc::javascript::ArgumentList) {
+            return choc::value::createInt32(static_cast<int32_t>(bridgePtr->fftSize()));
+        });
+
+    jsContext.registerFunction((prefix + "getWaveformSize").c_str(),
+        [bridgePtr](choc::javascript::ArgumentList) {
+            return choc::value::createInt32(static_cast<int32_t>(bridgePtr->waveformSize()));
+        });
+
+    jsContext.registerFunction((prefix + "getNumChannels").c_str(),
+        [bridgePtr](choc::javascript::ArgumentList) {
+            return choc::value::createInt32(static_cast<int32_t>(bridgePtr->numChannels()));
+        });
+
+    jsContext.registerFunction((prefix + "getCustomDataSize").c_str(),
+        [bridgePtr](choc::javascript::ArgumentList) {
+            return choc::value::createInt32(static_cast<int32_t>(bridgePtr->customDataSize()));
+        });
+
+    jsContext.registerFunction((prefix + "getFrameCounter").c_str(),
+        [bridgePtr](choc::javascript::ArgumentList) {
+            return choc::value::createInt32(static_cast<int32_t>(bridgePtr->frameCounter()));
+        });
+
+    // Get FFT data for a channel as an array
+    jsContext.registerFunction((prefix + "getFFT").c_str(),
+        [bridgePtr](choc::javascript::ArgumentList args) {
+            auto channel = static_cast<size_t>(args.get<int>(0, 0));
+            if (channel >= bridgePtr->numChannels())
+                return choc::value::Value();
+
+            const auto* buffer = static_cast<const uint8_t*>(bridgePtr->readBuffer());
+            const auto* header = reinterpret_cast<const AudioDataHeader*>(buffer);
+            const float* fftData = reinterpret_cast<const float*>(buffer + header->fftOffset);
+            fftData += channel * header->fftSize;
+
+            auto arr = choc::value::createEmptyArray();
+            for (size_t i = 0; i < header->fftSize; ++i)
+                arr.addArrayElement(choc::value::createFloat64(fftData[i]));
+
+            return arr;
+        });
+
+    // Get waveform data for a channel as an array
+    jsContext.registerFunction((prefix + "getWaveform").c_str(),
+        [bridgePtr](choc::javascript::ArgumentList args) {
+            auto channel = static_cast<size_t>(args.get<int>(0, 0));
+            if (channel >= bridgePtr->numChannels())
+                return choc::value::Value();
+
+            const auto* buffer = static_cast<const uint8_t*>(bridgePtr->readBuffer());
+            const auto* header = reinterpret_cast<const AudioDataHeader*>(buffer);
+            const float* waveData = reinterpret_cast<const float*>(buffer + header->waveformOffset);
+            waveData += channel * header->waveformSize;
+
+            auto arr = choc::value::createEmptyArray();
+            for (size_t i = 0; i < header->waveformSize; ++i)
+                arr.addArrayElement(choc::value::createFloat64(waveData[i]));
+
+            return arr;
+        });
+
+    // Get custom data as an array
+    jsContext.registerFunction((prefix + "getCustom").c_str(),
+        [bridgePtr](choc::javascript::ArgumentList args) {
+            auto offset = static_cast<size_t>(args.get<int>(0, 0));
+            auto length = static_cast<size_t>(args.get<int>(1, -1));
+
+            const auto* buffer = static_cast<const uint8_t*>(bridgePtr->readBuffer());
+            const auto* header = reinterpret_cast<const AudioDataHeader*>(buffer);
+
+            if (header->customDataSize == 0 || offset >= header->customDataSize)
+                return choc::value::createEmptyArray();
+
+            const float* customData = reinterpret_cast<const float*>(buffer + header->customOffset);
+            customData += offset;
+
+            if (length == static_cast<size_t>(-1) || offset + length > header->customDataSize)
+                length = header->customDataSize - offset;
+
+            auto arr = choc::value::createEmptyArray();
+            for (size_t i = 0; i < length; ++i)
+                arr.addArrayElement(choc::value::createFloat64(customData[i]));
+
+            return arr;
+        });
+
+    // Optimized: Get a single FFT value (avoid full array copy for peak detection)
+    jsContext.registerFunction((prefix + "getFFTValue").c_str(),
+        [bridgePtr](choc::javascript::ArgumentList args) {
+            auto channel = static_cast<size_t>(args.get<int>(0, 0));
+            auto index = static_cast<size_t>(args.get<int>(1, 0));
+
+            if (channel >= bridgePtr->numChannels())
+                return choc::value::createFloat64(0.0);
+
+            const auto* buffer = static_cast<const uint8_t*>(bridgePtr->readBuffer());
+            const auto* header = reinterpret_cast<const AudioDataHeader*>(buffer);
+
+            if (index >= header->fftSize)
+                return choc::value::createFloat64(0.0);
+
+            const float* fftData = reinterpret_cast<const float*>(buffer + header->fftOffset);
+            fftData += channel * header->fftSize;
+
+            return choc::value::createFloat64(fftData[index]);
+        });
+
+    // Optimized: Get a single waveform value
+    jsContext.registerFunction((prefix + "getWaveformValue").c_str(),
+        [bridgePtr](choc::javascript::ArgumentList args) {
+            auto channel = static_cast<size_t>(args.get<int>(0, 0));
+            auto index = static_cast<size_t>(args.get<int>(1, 0));
+
+            if (channel >= bridgePtr->numChannels())
+                return choc::value::createFloat64(0.0);
+
+            const auto* buffer = static_cast<const uint8_t*>(bridgePtr->readBuffer());
+            const auto* header = reinterpret_cast<const AudioDataHeader*>(buffer);
+
+            if (index >= header->waveformSize)
+                return choc::value::createFloat64(0.0);
+
+            const float* waveData = reinterpret_cast<const float*>(buffer + header->waveformOffset);
+            waveData += channel * header->waveformSize;
+
+            return choc::value::createFloat64(waveData[index]);
+        });
+
+    // Inject JavaScript wrapper object
+    std::string jsWrapper = R"JS(
+(function() {
+    const _name = ')JS" + std::string(name) + R"JS(';
+    const _prefix = '_audio_' + _name + '_';
+
+    let _lastFrame = 0;
+
+    globalThis[_name] = {
+        get fftSize() { return globalThis[_prefix + 'getFftSize'](); },
+        get waveformSize() { return globalThis[_prefix + 'getWaveformSize'](); },
+        get numChannels() { return globalThis[_prefix + 'getNumChannels'](); },
+        get customDataSize() { return globalThis[_prefix + 'getCustomDataSize'](); },
+        get frameCounter() { return globalThis[_prefix + 'getFrameCounter'](); },
+
+        hasNewData() {
+            const current = this.frameCounter;
+            if (current !== _lastFrame) {
+                _lastFrame = current;
+                return true;
+            }
+            return false;
+        },
+
+        getFFT(channel = 0) {
+            return globalThis[_prefix + 'getFFT'](channel);
+        },
+
+        getWaveform(channel = 0) {
+            return globalThis[_prefix + 'getWaveform'](channel);
+        },
+
+        getCustom(offset = 0, length = -1) {
+            return globalThis[_prefix + 'getCustom'](offset, length);
+        },
+
+        getFFTValue(channel, index) {
+            return globalThis[_prefix + 'getFFTValue'](channel, index);
+        },
+
+        getWaveformValue(channel, index) {
+            return globalThis[_prefix + 'getWaveformValue'](channel, index);
+        },
+
+        // Convenience: get peak value from FFT
+        getFFTPeak(channel = 0) {
+            const fft = this.getFFT(channel);
+            let max = 0;
+            for (let i = 0; i < fft.length; i++) {
+                if (fft[i] > max) max = fft[i];
+            }
+            return max;
+        },
+
+        // Convenience: get RMS from waveform
+        getWaveformRMS(channel = 0) {
+            const wave = this.getWaveform(channel);
+            let sum = 0;
+            for (let i = 0; i < wave.length; i++) {
+                sum += wave[i] * wave[i];
+            }
+            return Math.sqrt(sum / wave.length);
+        }
+    };
+})();
+)JS";
+
+    try {
+        jsContext.evaluateExpression(jsWrapper);
+    } catch (const choc::javascript::Error& e) {
+        std::cerr << "Error registering audio bridge: " << e.what() << std::endl;
+    }
+}
+
 } // namespace mgfx
 
 #endif // MGFX_HAS_JS

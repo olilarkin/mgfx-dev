@@ -22,3 +22,6 @@
 [submodule "modules/lygia"]
 	path = modules/lygia
 	url = git@github.com:olilarkin/lygia.git
+[submodule "modules/glm"]
+	path = modules/glm
+	url = git@github.com:g-truc/glm.git

@@ -26,6 +26,11 @@
 #include "include/core/SkSamplingOptions.h"
 #include "include/effects/SkGradientShader.h"
 
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/type_ptr.hpp>
+
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -33,6 +38,75 @@
 static inline WGPUStringView toStringView(const char* s) {
     return {s, s ? strlen(s) : 0};
 }
+
+// Orbit camera using spherical coordinates
+struct OrbitCamera {
+    // Spherical coordinates
+    float azimuth = 0.0f;      // Horizontal angle (radians)
+    float elevation = 0.3f;    // Vertical angle (radians)
+    float distance = 4.0f;     // Distance from target
+    glm::vec3 target{0.0f};    // Look-at target
+
+    // Mouse drag state
+    bool isDragging = false;
+    float lastMouseX = 0.0f;
+    float lastMouseY = 0.0f;
+
+    // Sensitivity and limits
+    static constexpr float rotationSensitivity = 0.01f;
+    static constexpr float zoomSensitivity = 0.3f;
+    static constexpr float minDistance = 2.0f;
+    static constexpr float maxDistance = 20.0f;
+    static constexpr float minElevation = -1.4f;  // ~-80 degrees
+    static constexpr float maxElevation = 1.4f;   // ~+80 degrees
+
+    glm::vec3 getEyePosition() const {
+        return target + glm::vec3(
+            distance * cosf(elevation) * sinf(azimuth),
+            distance * sinf(elevation),
+            distance * cosf(elevation) * cosf(azimuth)
+        );
+    }
+
+    glm::mat4 getViewMatrix() const {
+        return glm::lookAt(getEyePosition(), target, glm::vec3(0.0f, 1.0f, 0.0f));
+    }
+
+    void onMouseDown(float x, float y, uint8_t button) {
+        if (button == 1) {  // Left button
+            isDragging = true;
+            lastMouseX = x;
+            lastMouseY = y;
+        }
+    }
+
+    void onMouseUp(uint8_t button) {
+        if (button == 1) {
+            isDragging = false;
+        }
+    }
+
+    void onMouseMotion(float x, float y) {
+        if (isDragging) {
+            float deltaX = x - lastMouseX;
+            float deltaY = y - lastMouseY;
+
+            azimuth -= deltaX * rotationSensitivity;
+            elevation += deltaY * rotationSensitivity;
+
+            // Clamp elevation to avoid gimbal lock
+            elevation = std::clamp(elevation, minElevation, maxElevation);
+
+            lastMouseX = x;
+            lastMouseY = y;
+        }
+    }
+
+    void onScroll(float deltaY) {
+        distance -= deltaY * zoomSensitivity;
+        distance = std::clamp(distance, minDistance, maxDistance);
+    }
+};
 
 // 3D Cube Renderer using WebGPU
 class CubeRenderer {
@@ -50,8 +124,9 @@ public:
         if (shaderModule_) wgpuShaderModuleRelease(shaderModule_);
     }
 
-    void render(WGPURenderPassEncoder encoder, int width, int height, float angle) {
-        updateUniforms(width, height, angle);
+    void render(WGPURenderPassEncoder encoder, int width, int height,
+                 float angle, const glm::mat4& view) {
+        updateUniforms(width, height, angle, view);
         wgpuRenderPassEncoderSetPipeline(encoder, pipeline_);
         wgpuRenderPassEncoderSetBindGroup(encoder, 0, bindGroup_, 0, nullptr);
         wgpuRenderPassEncoderSetVertexBuffer(encoder, 0, vertexBuffer_, 0, sizeof(Vertex) * 36);
@@ -72,70 +147,20 @@ private:
     WGPUBindGroupLayout bindGroupLayout_ = nullptr;
     WGPUBindGroup bindGroup_ = nullptr;
 
-    // Matrix helpers
-    void matIdentity(float* m) {
-        memset(m, 0, 16 * sizeof(float));
-        m[0] = m[5] = m[10] = m[15] = 1.0f;
-    }
+    void updateUniforms(int width, int height, float angle, const glm::mat4& view) {
+        // Model matrix: rotate the cube
+        glm::mat4 model = glm::mat4(1.0f);
+        model = glm::rotate(model, angle * 0.7f, glm::vec3(1.0f, 0.0f, 0.0f));
+        model = glm::rotate(model, angle, glm::vec3(0.0f, 1.0f, 0.0f));
 
-    void matRotateY(float* m, float a) {
-        float c = cosf(a), s = sinf(a);
-        matIdentity(m);
-        m[0] = c; m[2] = -s; m[8] = s; m[10] = c;
-    }
-
-    void matRotateX(float* m, float a) {
-        float c = cosf(a), s = sinf(a);
-        matIdentity(m);
-        m[5] = c; m[6] = s; m[9] = -s; m[10] = c;
-    }
-
-    void matMultiply(float* result, const float* a, const float* b) {
-        float tmp[16];
-        for (int col = 0; col < 4; col++) {
-            for (int row = 0; row < 4; row++) {
-                tmp[col * 4 + row] = 0;
-                for (int k = 0; k < 4; k++) {
-                    tmp[col * 4 + row] += a[k * 4 + row] * b[col * 4 + k];
-                }
-            }
-        }
-        memcpy(result, tmp, 16 * sizeof(float));
-    }
-
-    void matPerspective(float* m, float fovY, float aspect, float nearZ, float farZ) {
-        float f = 1.0f / tanf(fovY / 2.0f);
-        memset(m, 0, 16 * sizeof(float));
-        m[0] = f / aspect;
-        m[5] = f;
-        m[10] = farZ / (nearZ - farZ);
-        m[11] = -1.0f;
-        m[14] = (nearZ * farZ) / (nearZ - farZ);
-    }
-
-    void matTranslate(float* m, float x, float y, float z) {
-        matIdentity(m);
-        m[12] = x; m[13] = y; m[14] = z;
-    }
-
-    void updateUniforms(int width, int height, float angle) {
-        float rotY[16], rotX[16], model[16];
-        matRotateY(rotY, angle);
-        matRotateX(rotX, angle * 0.7f);
-        matMultiply(model, rotX, rotY);
-
-        float view[16];
-        matTranslate(view, 0.0f, 0.0f, -4.0f);
-
-        float proj[16];
+        // Projection matrix
         float aspect = static_cast<float>(width) / static_cast<float>(height);
-        matPerspective(proj, 3.14159f / 4.0f, aspect, 0.1f, 100.0f);
+        glm::mat4 proj = glm::perspective(glm::radians(45.0f), aspect, 0.1f, 100.0f);
 
-        float mv[16], mvp[16];
-        matMultiply(mv, view, model);
-        matMultiply(mvp, proj, mv);
+        // MVP matrix
+        glm::mat4 mvp = proj * view * model;
 
-        wgpuQueueWriteBuffer(ctx_.queue(), uniformBuffer_, 0, mvp, 64);
+        wgpuQueueWriteBuffer(ctx_.queue(), uniformBuffer_, 0, glm::value_ptr(mvp), 64);
     }
 
     void createResources() {
@@ -336,31 +361,153 @@ public:
         window_->setSkiaRenderCallback([this](SkCanvas* canvas) {
             onSkiaRender(canvas);
         });
+
+        // Setup event callback for camera controls
+        window_->setEventCallback([this](const mgfx::Event& event) {
+            onEvent(event);
+        });
     }
+
+    const OrbitCamera& camera() const { return camera_; }
 
 private:
     mgfx::Window* window_;
     CubeRenderer cubeRenderer_;
     std::unique_ptr<mgfx::Offscreen3DTexture> offscreen_;
     float angle_ = 0.0f;
+    OrbitCamera camera_;
+
+    // Spin animation state
+    bool spinning_ = false;
+    float spinStartAngle_ = 0.0f;
+    float spinProgress_ = 0.0f;
+    static constexpr float spinDuration_ = 0.5f;  // seconds
+    static constexpr float spinSpeed_ = 0.016f;   // ~60fps frame time
+    static constexpr float spinAngle_ = 3.14159f / 2.0f;  // 90 degrees (one face)
+
+    // Viewport bounds for click detection
+    float viewportX_ = 0.0f;
+    float viewportY_ = 0.0f;
+    float viewportSize_ = 0.0f;
+
+    bool isClickInViewport(float x, float y) const {
+        return x >= viewportX_ && x < viewportX_ + viewportSize_ &&
+               y >= viewportY_ && y < viewportY_ + viewportSize_;
+    }
+
+    // Ease-out cubic for smooth deceleration
+    static float easeOutCubic(float t) {
+        return 1.0f - powf(1.0f - t, 3.0f);
+    }
+
+    void onEvent(const mgfx::Event& event) {
+        switch (event.type) {
+            case mgfx::Event::Type::MouseButtonDown:
+                camera_.onMouseDown(event.button.x, event.button.y, event.button.button);
+                break;
+            case mgfx::Event::Type::MouseButtonUp:
+                camera_.onMouseUp(event.button.button);
+                break;
+            case mgfx::Event::Type::MouseMotion:
+                camera_.onMouseMotion(event.motion.x, event.motion.y);
+                break;
+            case mgfx::Event::Type::MouseWheel:
+                camera_.onScroll(event.wheel.y);
+                break;
+            case mgfx::Event::Type::KeyDown:
+                onKeyDown(event.key.scancode);
+                break;
+            default:
+                break;
+        }
+    }
+
+    void onKeyDown(uint32_t scancode) {
+        constexpr float keyRotateSpeed = 0.1f;
+        constexpr float keyZoomSpeed = 0.5f;
+
+        // SDL scancodes: Space=44, Left=80, Right=79, Up=82, Down=81, W=26, S=22
+        switch (scancode) {
+            case 44:  // Space - spin cube
+                if (!spinning_) {
+                    spinning_ = true;
+                    spinStartAngle_ = angle_;
+                    spinProgress_ = 0.0f;
+                }
+                break;
+            case 80:  // Left arrow
+                camera_.azimuth += keyRotateSpeed;
+                break;
+            case 79:  // Right arrow
+                camera_.azimuth -= keyRotateSpeed;
+                break;
+            case 82:  // Up arrow
+                camera_.elevation = std::clamp(
+                    camera_.elevation + keyRotateSpeed,
+                    OrbitCamera::minElevation, OrbitCamera::maxElevation);
+                break;
+            case 81:  // Down arrow
+                camera_.elevation = std::clamp(
+                    camera_.elevation - keyRotateSpeed,
+                    OrbitCamera::minElevation, OrbitCamera::maxElevation);
+                break;
+            case 26:  // W - zoom in
+                camera_.distance = std::clamp(
+                    camera_.distance - keyZoomSpeed,
+                    OrbitCamera::minDistance, OrbitCamera::maxDistance);
+                break;
+            case 22:  // S - zoom out
+                camera_.distance = std::clamp(
+                    camera_.distance + keyZoomSpeed,
+                    OrbitCamera::minDistance, OrbitCamera::maxDistance);
+                break;
+            default:
+                break;
+        }
+    }
 
     void onSkiaRender(SkCanvas* canvas) {
-        // Update animation
-        angle_ += 0.02f;
+        // Update spin animation
+        if (spinning_) {
+            spinProgress_ += spinSpeed_ / spinDuration_;
+            if (spinProgress_ >= 1.0f) {
+                spinProgress_ = 1.0f;
+                spinning_ = false;
+                angle_ = spinStartAngle_ + spinAngle_;  // Complete rotation
+            } else {
+                float easedProgress = easeOutCubic(spinProgress_);
+                angle_ = spinStartAngle_ + easedProgress * spinAngle_;
+            }
+        }
 
         int canvasWidth = canvas->imageInfo().width();
         int canvasHeight = canvas->imageInfo().height();
 
-        // Draw gradient background
+        // Draw colorful sweep gradient background
         SkPaint bgPaint;
-        SkPoint pts[] = {{0, 0}, {0, static_cast<float>(canvasHeight)}};
-        SkColor colors[] = {SkColorSetRGB(30, 30, 50), SkColorSetRGB(60, 60, 100)};
-        bgPaint.setShader(SkGradientShader::MakeLinear(pts, colors, nullptr, 2, SkTileMode::kClamp));
+        SkPoint center = {canvasWidth / 2.0f, canvasHeight / 2.0f};
+        SkColor colors[] = {
+            SkColorSetRGB(255, 100, 150),  // Pink
+            SkColorSetRGB(255, 180, 80),   // Orange
+            SkColorSetRGB(255, 240, 100),  // Yellow
+            SkColorSetRGB(100, 255, 150),  // Green
+            SkColorSetRGB(80, 200, 255),   // Cyan
+            SkColorSetRGB(150, 100, 255),  // Purple
+            SkColorSetRGB(255, 100, 150),  // Pink (wrap)
+        };
+        float positions[] = {0.0f, 0.17f, 0.33f, 0.5f, 0.67f, 0.83f, 1.0f};
+        bgPaint.setShader(SkGradientShader::MakeSweep(
+            center.x(), center.y(), colors, positions, 7));
         canvas->drawPaint(bgPaint);
 
         // Calculate 3D viewport size (fit nicely in window)
         int viewportSize = std::min(canvasWidth, canvasHeight) - 100;
         viewportSize = std::max(viewportSize, 100);
+
+        // Store viewport bounds for click detection
+        viewportX_ = (canvasWidth - viewportSize) / 2.0f;
+        viewportY_ = (canvasHeight - viewportSize) / 2.0f;
+        viewportSize_ = static_cast<float>(viewportSize);
 
         // Resize offscreen texture if needed
         if (offscreen_->width() != viewportSize || offscreen_->height() != viewportSize) {
@@ -368,11 +515,12 @@ private:
         }
 
         // Render 3D cube to offscreen texture
+        glm::mat4 view = camera_.getViewMatrix();
         offscreen_->render(
-            [this](WGPURenderPassEncoder encoder, int w, int h) {
-                cubeRenderer_.render(encoder, w, h, angle_);
+            [this, view](WGPURenderPassEncoder encoder, int w, int h) {
+                cubeRenderer_.render(encoder, w, h, angle_, view);
             },
-            0.1f, 0.1f, 0.15f, 1.0f  // Dark blue-gray clear color
+            0.0f, 0.0f, 0.0f, 0.0f  // Transparent background
         );
 
         // Get the 3D render as a Skia image
@@ -382,35 +530,8 @@ private:
         sk_sp<SkImage> cubeImage = offscreen_->makeImage(graphiteRecorder);
         if (!cubeImage) return;
 
-        // Draw the 3D viewport with a nice frame
-        float x = (canvasWidth - viewportSize) / 2.0f;
-        float y = (canvasHeight - viewportSize) / 2.0f;
-
-        // Shadow
-        SkPaint shadowPaint;
-        shadowPaint.setColor(SkColorSetARGB(80, 0, 0, 0));
-        SkRect shadowRect = SkRect::MakeXYWH(x + 8, y + 8, viewportSize, viewportSize);
-        canvas->drawRRect(SkRRect::MakeRectXY(shadowRect, 12, 12), shadowPaint);
-
-        // Frame background
-        SkPaint framePaint;
-        framePaint.setColor(SkColorSetRGB(40, 40, 60));
-        SkRect frameRect = SkRect::MakeXYWH(x - 4, y - 4, viewportSize + 8, viewportSize + 8);
-        canvas->drawRRect(SkRRect::MakeRectXY(frameRect, 12, 12), framePaint);
-
         // Draw the 3D rendered image
-        SkRect destRect = SkRect::MakeXYWH(x, y, viewportSize, viewportSize);
-        canvas->save();
-        canvas->clipRRect(SkRRect::MakeRectXY(destRect, 8, 8));
-        canvas->drawImage(cubeImage, x, y, SkSamplingOptions(SkFilterMode::kLinear));
-        canvas->restore();
-
-        // Frame border
-        SkPaint borderPaint;
-        borderPaint.setStyle(SkPaint::kStroke_Style);
-        borderPaint.setStrokeWidth(2);
-        borderPaint.setColor(SkColorSetRGB(100, 100, 140));
-        canvas->drawRRect(SkRRect::MakeRectXY(destRect, 8, 8), borderPaint);
+        canvas->drawImage(cubeImage, viewportX_, viewportY_, SkSamplingOptions(SkFilterMode::kLinear));
 
         // Title text
         SkFont font;
@@ -418,13 +539,13 @@ private:
         SkPaint textPaint;
         textPaint.setColor(SK_ColorWHITE);
         textPaint.setAntiAlias(true);
-        canvas->drawString("WebGPU 3D -> Skia Image", x, y - 15, font, textPaint);
+        canvas->drawString("WebGPU 3D -> Skia Image", viewportX_, viewportY_ - 15, font, textPaint);
 
         // Info text
         font.setSize(14);
         textPaint.setColor(SkColorSetRGB(180, 180, 200));
-        canvas->drawString("3D rendered to offscreen texture, composited as Skia image",
-                           x, canvasHeight - y + 25, font, textPaint);
+        canvas->drawString("Space: spin | Drag/Arrows: orbit | W/S/Scroll: zoom",
+                           viewportX_, canvasHeight - viewportY_ + 25, font, textPaint);
     }
 };
 
@@ -444,17 +565,19 @@ int main(int argc, char* argv[]) {
     Offscreen3DDemo demo(ctx);
 
 #ifdef MGFX_HAS_IMGUI
-    ctx.windows()[0]->setImGuiCallback([]() {
+    ctx.windows()[0]->setImGuiCallback([&demo]() {
         ImGui::Begin("Offscreen 3D Demo");
         ImGui::Text("FPS: %.1f", ImGui::GetIO().Framerate);
         ImGui::Separator();
-        ImGui::TextWrapped(
-            "This demo renders a 3D spinning cube to an offscreen "
-            "WebGPU texture, then wraps it as a Skia image and "
-            "draws it to the canvas.\n\n"
-            "This technique enables embedding 3D views in Skia-based "
-            "2D UIs, such as audio plugin interfaces."
-        );
+        ImGui::Text("Controls:");
+        ImGui::BulletText("Space: Spin cube");
+        ImGui::BulletText("Drag / Arrows: Orbit camera");
+        ImGui::BulletText("Scroll / W/S: Zoom");
+        ImGui::Separator();
+        const auto& cam = demo.camera();
+        ImGui::Text("Distance: %.2f", cam.distance);
+        ImGui::Text("Azimuth: %.2f rad", cam.azimuth);
+        ImGui::Text("Elevation: %.2f rad", cam.elevation);
         ImGui::End();
     });
 #endif

@@ -140,6 +140,9 @@ if(MGFX_USE_GRAPHITE)
   add_subdirectory(modules/sdl3webgpu)
 endif()
 
+# GLM math library (header-only)
+add_subdirectory(modules/glm)
+
 # Helper function to configure Emscripten targets
 function(configure_emscripten_target Target)
   if(EMSCRIPTEN)
@@ -638,7 +641,7 @@ if(SKIA_USE_GRAPHITE)
   add_executable(offscreen3d_demo
       examples/offscreen3d/main.cpp
   )
-  target_link_libraries(offscreen3d_demo PRIVATE mgfx)
+  target_link_libraries(offscreen3d_demo PRIVATE mgfx glm::glm)
   set_target_properties(offscreen3d_demo PROPERTIES CXX_STANDARD 17)
   target_treat_all_warnings_as_errors(offscreen3d_demo)
   target_copy_webgpu_binaries(offscreen3d_demo)

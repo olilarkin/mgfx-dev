@@ -89,6 +89,10 @@ function drawPlaceholderImage(x, y, w, h, label) {
 
 // Main render function
 function render(timestamp) {
+    // Update dimensions in case window was resized
+    width = ctx.canvas.width;
+    height = ctx.canvas.height;
+
     animTime = timestamp / 1000;
 
     // Clear background

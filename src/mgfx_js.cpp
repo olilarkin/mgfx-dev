@@ -38,6 +38,10 @@
 #endif
 
 // Include CHOC QuickJS (this includes the entire QuickJS implementation)
+#ifdef __EMSCRIPTEN__
+// Emscripten needs sys/time.h for struct timeval used in QuickJS
+#include <sys/time.h>
+#endif
 #include <choc/javascript/choc_javascript_QuickJS.h>
 
 #include <algorithm>
@@ -918,9 +922,16 @@ struct JsContext::Impl {
             return choc::value::Value();
         });
 
-        // Canvas info - return logical (CSS-like) dimensions, not device pixels
-        // The host application handles HiDPI scaling, so JS works in logical pixels
+        // Canvas info - return logical (CSS-like) dimensions
+        // JS draws in logical coordinates, host applies HiDPI scaling
         jsContext.registerFunction("_canvas_getWidth", [this](choc::javascript::ArgumentList) {
+#ifdef __EMSCRIPTEN__
+            // Web: use SkCanvas dimensions (always current) divided by DPR
+            if (currentCanvas && window) {
+                float scale = window->displayScale();
+                return choc::value::createFloat64(currentCanvas->width() / scale);
+            }
+#endif
             if (window) {
                 return choc::value::createFloat64(window->width());
             }
@@ -931,6 +942,13 @@ struct JsContext::Impl {
         });
 
         jsContext.registerFunction("_canvas_getHeight", [this](choc::javascript::ArgumentList) {
+#ifdef __EMSCRIPTEN__
+            // Web: use SkCanvas dimensions (always current) divided by DPR
+            if (currentCanvas && window) {
+                float scale = window->displayScale();
+                return choc::value::createFloat64(currentCanvas->height() / scale);
+            }
+#endif
             if (window) {
                 return choc::value::createFloat64(window->height());
             }
@@ -4400,27 +4418,35 @@ void JsContext::dispatchEvent(const Event& event)
                        ", clientY: " + std::to_string(event.motion.y) + " }";
             break;
         case Event::Type::MouseButtonDown:
-            eventType = "mousedown";
-            eventInit = "{ clientX: " + std::to_string(event.button.x) +
-                       ", clientY: " + std::to_string(event.button.y) +
-                       ", button: " + std::to_string(event.button.button) + " }";
+            {
+                // Convert SDL button (1=left, 2=middle, 3=right) to JS button (0=left, 1=middle, 2=right)
+                int jsButton = event.button.button > 0 ? event.button.button - 1 : 0;
+                eventType = "mousedown";
+                eventInit = "{ clientX: " + std::to_string(event.button.x) +
+                           ", clientY: " + std::to_string(event.button.y) +
+                           ", button: " + std::to_string(jsButton) + " }";
+            }
             break;
         case Event::Type::MouseButtonUp:
-            eventType = "mouseup";
-            eventInit = "{ clientX: " + std::to_string(event.button.x) +
-                       ", clientY: " + std::to_string(event.button.y) +
-                       ", button: " + std::to_string(event.button.button) + " }";
-            // Also dispatch click event on button up
-            if (impl_->eventListeners.count("click")) {
-                std::string clickInit = "{ clientX: " + std::to_string(event.button.x) +
-                                       ", clientY: " + std::to_string(event.button.y) +
-                                       ", button: " + std::to_string(event.button.button) + " }";
-                for (const auto& listener : impl_->eventListeners["click"]) {
-                    try {
-                        std::string code = listener + "(" + clickInit + ")";
-                        impl_->jsContext.evaluateExpression(code);
-                    } catch (const choc::javascript::Error& e) {
-                        impl_->reportError(e.what());
+            {
+                // Convert SDL button (1=left, 2=middle, 3=right) to JS button (0=left, 1=middle, 2=right)
+                int jsButton = event.button.button > 0 ? event.button.button - 1 : 0;
+                eventType = "mouseup";
+                eventInit = "{ clientX: " + std::to_string(event.button.x) +
+                           ", clientY: " + std::to_string(event.button.y) +
+                           ", button: " + std::to_string(jsButton) + " }";
+                // Also dispatch click event on button up
+                if (impl_->eventListeners.count("click")) {
+                    std::string clickInit = "{ clientX: " + std::to_string(event.button.x) +
+                                           ", clientY: " + std::to_string(event.button.y) +
+                                           ", button: " + std::to_string(jsButton) + " }";
+                    for (const auto& listener : impl_->eventListeners["click"]) {
+                        try {
+                            std::string code = listener + "(" + clickInit + ")";
+                            impl_->jsContext.evaluateExpression(code);
+                        } catch (const choc::javascript::Error& e) {
+                            impl_->reportError(e.what());
+                        }
                     }
                 }
             }
@@ -4472,6 +4498,7 @@ void JsContext::dispatchEvent(const Event& event)
 
     // Dispatch to listeners
     if (impl_->eventListeners.count(eventType)) {
+        fprintf(stderr, "Found %zu listeners for '%s'\n", impl_->eventListeners[eventType].size(), eventType.c_str());
         for (const auto& listener : impl_->eventListeners[eventType]) {
             try {
                 std::string code = listener + "(" + eventInit + ")";
@@ -4480,6 +4507,8 @@ void JsContext::dispatchEvent(const Event& event)
                 impl_->reportError(e.what());
             }
         }
+    } else {
+        fprintf(stderr, "No listeners for '%s'\n", eventType.c_str());
     }
 }
 

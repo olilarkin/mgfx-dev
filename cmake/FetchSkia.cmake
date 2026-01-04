@@ -32,8 +32,11 @@ else()
     message(FATAL_ERROR "Unsupported platform for Skia")
 endif()
 
-# Use GPU variant for Graphite, CPU variant otherwise
-if(SKIA_USE_GRAPHITE)
+# Determine GPU or CPU variant
+# - Graphite always needs GPU
+# - Emscripten always needs GPU (Ganesh/WebGL)
+# - Native can use CPU if no GPU backend needed
+if(SKIA_USE_GRAPHITE OR EMSCRIPTEN)
     set(SKIA_VARIANT "gpu")
 else()
     set(SKIA_VARIANT "cpu")
@@ -81,8 +84,8 @@ target_include_directories(skia INTERFACE
     ${SKIA_INCLUDE_DIR}/include  # Headers use #include "include/core/..."
 )
 
-# Add Dawn headers for Graphite builds
-if(SKIA_USE_GRAPHITE AND EXISTS "${SKIA_DAWN_INCLUDE_DIR}")
+# Add Dawn headers for Graphite builds (NOT for Emscripten - uses emdawnwebgpu)
+if(SKIA_USE_GRAPHITE AND EXISTS "${SKIA_DAWN_INCLUDE_DIR}" AND NOT EMSCRIPTEN)
     target_include_directories(skia INTERFACE ${SKIA_DAWN_INCLUDE_DIR})
     message(STATUS "Skia Dawn include dir: ${SKIA_DAWN_INCLUDE_DIR}")
 endif()

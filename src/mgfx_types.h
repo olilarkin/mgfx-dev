@@ -46,6 +46,11 @@ struct Config {
     void* nativeView = nullptr;     // NSView* on macOS, HWND on Windows
     void* nativeWindow = nullptr;   // NSWindow* on macOS (optional)
 
+#ifdef __EMSCRIPTEN__
+    // Canvas selector for Emscripten (CSS selector, e.g., "#canvas" or "#my-canvas")
+    const char* canvasSelector = "#canvas";
+#endif
+
 #ifdef MGFX_HAS_IMGUI
     bool enableImGui = false;
 #endif

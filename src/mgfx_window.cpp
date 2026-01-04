@@ -2,8 +2,10 @@
 #include "mgfx_context.h"
 
 #define SDL_MAIN_HANDLED
-#include "sdl3webgpu.h"
 #include <SDL3/SDL.h>
+#ifdef MGFX_HAS_GRAPHITE
+#include "sdl3webgpu.h"
+#endif
 
 #ifdef MGFX_HAS_IMGUI
 #include <imgui.h>
@@ -15,6 +17,11 @@
 #include "mgfx_graphite.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkSurface.h"
+#endif
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#include <emscripten/html5.h>
 #endif
 
 #include <atomic>
@@ -31,10 +38,12 @@ struct Window::Impl {
     SDL_Window* window = nullptr;
     WindowID windowId = 0;
 
-    // WebGPU surface
+#ifdef MGFX_HAS_GRAPHITE
+    // WebGPU surface (only for Graphite builds)
     WGPUSurface surface = nullptr;
     WGPUTextureFormat surfaceFormat = WGPUTextureFormat_Undefined;
     WGPUSurfaceConfiguration surfaceConfig = {};
+#endif
 
     // Dimensions
     std::atomic<int> pixelWidth_{0};
@@ -64,7 +73,10 @@ struct Window::Impl {
 
     Impl(Context& ctx, const Config& cfg) : context(ctx), config(cfg) {
         initSDL();
+#ifdef MGFX_HAS_GRAPHITE
+        // Only initialize WebGPU surface for Graphite builds
         initSurface();
+#endif
 #ifdef MGFX_HAS_IMGUI
         if (config.enableImGui) {
             initImGui();
@@ -106,6 +118,35 @@ struct Window::Impl {
             if (config.highDPI) flags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
             if (config.resizable) flags |= SDL_WINDOW_RESIZABLE;
 
+#ifdef __EMSCRIPTEN__
+            // Tell SDL which canvas to use (must be set before window creation)
+            SDL_SetHint("SDL_VIDEO_EMSCRIPTEN_CANVAS_SELECTOR", config.canvasSelector);
+            // Register keyboard events on the same element as the canvas
+            SDL_SetHint("SDL_EMSCRIPTEN_KEYBOARD_ELEMENT", config.canvasSelector);
+#endif
+
+#ifdef SK_GANESH
+            // Ganesh needs OpenGL window
+            flags |= SDL_WINDOW_OPENGL;
+
+            // Set GL attributes BEFORE window creation (required by SDL)
+#ifdef __EMSCRIPTEN__
+            // WebGL2 (OpenGL ES 3.0)
+            SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+            SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+            SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+#else
+            // Desktop OpenGL 3.2+ Core Profile
+            SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+            SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 2);
+            SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+#endif
+            // Request stencil buffer (required for Skia path rendering)
+            SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
+            // Double buffering
+            SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+#endif
+
             window = SDL_CreateWindow(config.title, config.width, config.height, flags);
         }
 
@@ -123,6 +164,7 @@ struct Window::Impl {
         SDL_GetWindowSize(window, &logicalWidth_, &logicalHeight_);
     }
 
+#ifdef MGFX_HAS_GRAPHITE
     void initSurface() {
         if (!window) return;
 
@@ -193,6 +235,7 @@ struct Window::Impl {
         surfaceConfig.alphaMode = WGPUCompositeAlphaMode_Auto;
         wgpuSurfaceConfigure(surface, &surfaceConfig);
     }
+#endif  // MGFX_HAS_GRAPHITE
 
 #ifdef MGFX_HAS_IMGUI
     void initImGui() {
@@ -281,17 +324,22 @@ struct Window::Impl {
 #endif
 
     void cleanup() {
+#ifdef MGFX_HAS_GRAPHITE
         if (surface) wgpuSurfaceRelease(surface);
-        if (window) SDL_DestroyWindow(window);
         surface = nullptr;
+#endif
+        if (window) SDL_DestroyWindow(window);
         window = nullptr;
     }
 
     void handleResize() {
+#ifdef MGFX_HAS_GRAPHITE
         configureSurface();
+#endif
     }
 
     void renderFrame() {
+#ifdef MGFX_HAS_GRAPHITE
         if (shouldClose_ || !surface) return;
 
         // Get current texture
@@ -461,6 +509,7 @@ struct Window::Impl {
 #endif
 
         wgpuTextureRelease(surfaceTexture.texture);
+#endif // MGFX_HAS_GRAPHITE
     }
 };
 
@@ -507,11 +556,20 @@ int Window::pixelHeight() const {
 }
 
 float Window::displayScale() const {
+#ifdef __EMSCRIPTEN__
+    // SDL doesn't report HiDPI correctly in Emscripten, use browser API
+    return static_cast<float>(emscripten_get_device_pixel_ratio());
+#else
     return SDL_GetWindowDisplayScale(impl_->window);
+#endif
 }
 
 WGPUTextureFormat Window::surfaceFormat() const {
+#ifdef MGFX_HAS_GRAPHITE
     return impl_->surfaceFormat;
+#else
+    return WGPUTextureFormat_Undefined;
+#endif
 }
 
 void Window::setTitle(const char* title) {
@@ -537,9 +595,11 @@ void Window::setSize(int width, int height) {
         // Set the window size
         SDL_SetWindowSize(impl_->window, width, height);
 
+#ifdef MGFX_HAS_GRAPHITE
         // Reconfigure the surface immediately with the new dimensions
         // (don't wait for SDL's resize event, as the first frame would render wrong)
         impl_->configureSurface(pixelWidth, pixelHeight);
+#endif
     }
 }
 
@@ -567,7 +627,11 @@ SDL_Window* Window::sdlWindow() const {
 }
 
 WGPUSurface Window::surface() const {
+#ifdef MGFX_HAS_GRAPHITE
     return impl_->surface;
+#else
+    return nullptr;
+#endif
 }
 
 #ifdef MGFX_HAS_IMGUI
@@ -663,7 +727,11 @@ bool Window::hasEventCallback() const {
 }
 
 void Window::setPresentsWithTransaction(bool enabled) {
+#ifdef MGFX_HAS_GRAPHITE
     SDL_SetWGPUSurfacePresentsWithTransaction(impl_->window, enabled);
+#else
+    (void)enabled;  // No-op for Ganesh builds
+#endif
 }
 
 } // namespace mgfx

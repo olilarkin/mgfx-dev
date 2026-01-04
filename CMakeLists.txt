@@ -15,6 +15,37 @@ option(MGFX_ENABLE_SKPARAGRAPH "Enable SkParagraph rich text layout (requires SK
 option(MGFX_ENABLE_JS "Enable JavaScript support for scripting (uses QuickJS via CHOC)" ON)
 option(MGFX_ENABLE_CLAY "Enable Clay UI layout library" OFF)
 
+# Skia backend selection: auto, graphite, ganesh
+set(MGFX_SKIA_BACKEND "auto" CACHE STRING "Skia GPU backend: auto, graphite, ganesh")
+
+# Determine which backend to use based on platform and options
+if(MGFX_SKIA_BACKEND STREQUAL "auto")
+    if(EMSCRIPTEN)
+        # Emscripten: Use Ganesh/WebGL (Graphite WASM has Dawn compatibility issues)
+        set(MGFX_USE_GANESH ON)
+        set(MGFX_USE_GRAPHITE OFF)
+        message(STATUS "MGFX: Using Ganesh/WebGL backend for Emscripten")
+    elseif(SKIA_USE_GRAPHITE)
+        # Native with Graphite enabled: Use Graphite/Dawn
+        set(MGFX_USE_GANESH OFF)
+        set(MGFX_USE_GRAPHITE ON)
+        message(STATUS "MGFX: Using Graphite/Dawn backend")
+    else()
+        # Native without Graphite: Use Ganesh/GL
+        set(MGFX_USE_GANESH ON)
+        set(MGFX_USE_GRAPHITE OFF)
+        message(STATUS "MGFX: Using Ganesh/GL backend")
+    endif()
+elseif(MGFX_SKIA_BACKEND STREQUAL "graphite")
+    set(MGFX_USE_GRAPHITE ON)
+    set(MGFX_USE_GANESH OFF)
+    message(STATUS "MGFX: Using Graphite backend (forced)")
+else()
+    set(MGFX_USE_GANESH ON)
+    set(MGFX_USE_GRAPHITE OFF)
+    message(STATUS "MGFX: Using Ganesh backend (forced)")
+endif()
+
 set(FETCHCONTENT_QUIET OFF)
 
 # Configure SDL3 build type before adding subdirectory
@@ -39,7 +70,9 @@ if (EMSCRIPTEN)
   function(target_copy_sdl3_binaries Target)
   endfunction()
 
-  # WebGPU via emdawnwebgpu (provides proper WebGPU bindings)
+  # WebGPU via emdawnwebgpu
+  # Always include for headers (MGFX types depend on WebGPU types)
+  # For Ganesh builds, we don't use WebGPU for rendering but still need the types
   add_subdirectory(modules/webgpu)
 
 else()
@@ -100,10 +133,12 @@ if(MGFX_ENABLE_JS)
   set(CHOC_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/modules/choc)
 endif()
 
-# The sdl3webgpu target
+# The sdl3webgpu target (only for Graphite/WebGPU builds)
 # NB: We specify a second argument only because this is an out-of-tree
 # directory, no need to do this in your case.
-add_subdirectory(modules/sdl3webgpu)
+if(MGFX_USE_GRAPHITE)
+  add_subdirectory(modules/sdl3webgpu)
+endif()
 
 # Helper function to configure Emscripten targets
 function(configure_emscripten_target Target)
@@ -171,9 +206,17 @@ set(MGFX_SOURCES
   src/mgfx_popup_menu.h
 )
 
-# Graphite integration (when using Skia GPU backend)
-if(SKIA_USE_GRAPHITE)
+# Unified Skia backend abstraction (always included when using GPU rendering)
+list(APPEND MGFX_SOURCES
+  src/mgfx_skia.h
+  src/mgfx_skia.cpp
+)
+
+# Graphite backend (Graphite/Dawn)
+if(MGFX_USE_GRAPHITE)
   list(APPEND MGFX_SOURCES
+    src/mgfx_skia_graphite.h
+    src/mgfx_skia_graphite.cpp
     src/mgfx_graphite.h
     src/mgfx_graphite.cpp
     src/mgfx_canvas.h
@@ -182,27 +225,49 @@ if(SKIA_USE_GRAPHITE)
     src/mgfx_resources.cpp
     src/mgfx_resources_bundle.h
   )
-  # macOS/iOS bundle resource support
-  if(APPLE)
-    list(APPEND MGFX_SOURCES src/mgfx_resources_mac.mm)
-  endif()
+endif()
 
-  # SVG support (optional, requires libsvg.a)
-  if(MGFX_ENABLE_SVG)
+# Ganesh backend (OpenGL/WebGL)
+if(MGFX_USE_GANESH)
+  list(APPEND MGFX_SOURCES
+    src/mgfx_skia_ganesh.h
+    src/mgfx_skia_ganesh.cpp
+  )
+  # Also need canvas/resources for Ganesh builds
+  if(NOT MGFX_USE_GRAPHITE)
     list(APPEND MGFX_SOURCES
-      src/mgfx_svg.h
-      src/mgfx_svg.cpp
+      src/mgfx_canvas.h
+      src/mgfx_canvas.cpp
+      src/mgfx_resources.h
+      src/mgfx_resources.cpp
+      src/mgfx_resources_bundle.h
     )
   endif()
-  # SkParagraph rich text support (optional)
-  if(MGFX_ENABLE_SKPARAGRAPH)
-    list(APPEND MGFX_SOURCES
-      src/mgfx_paragraph.h
-      src/mgfx_paragraph.cpp
-    )
-  endif()
+endif()
 
-  # Runtime shader support (SkSL)
+# macOS/iOS bundle resource support (for GPU builds)
+if((MGFX_USE_GRAPHITE OR MGFX_USE_GANESH) AND APPLE)
+  list(APPEND MGFX_SOURCES src/mgfx_resources_mac.mm)
+endif()
+
+# SVG support (optional, requires libsvg.a from Skia GPU build)
+if(MGFX_ENABLE_SVG AND (MGFX_USE_GRAPHITE OR MGFX_USE_GANESH))
+  list(APPEND MGFX_SOURCES
+    src/mgfx_svg.h
+    src/mgfx_svg.cpp
+  )
+endif()
+
+# SkParagraph rich text support (optional)
+if(MGFX_ENABLE_SKPARAGRAPH AND (MGFX_USE_GRAPHITE OR MGFX_USE_GANESH))
+  list(APPEND MGFX_SOURCES
+    src/mgfx_paragraph.h
+    src/mgfx_paragraph.cpp
+  )
+endif()
+
+# Runtime shader support (SkSL)
+if(MGFX_USE_GRAPHITE OR MGFX_USE_GANESH)
   list(APPEND MGFX_SOURCES
     src/mgfx_shader.h
     src/mgfx_shader.cpp
@@ -286,20 +351,67 @@ else()
 endif()
 target_include_directories(mgfx PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_include_directories(mgfx PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/texteditor)
+
+# Emscripten compile flags to match prebuilt Skia ABI
+if(EMSCRIPTEN)
+  # Match Skia's is_trivial_abi=true setting - affects how sk_sp and other types are returned
+  # This is critical for ABI compatibility with prebuilt Skia WASM libraries
+  # SK_TRIVIAL_ABI must match what was used to build the Skia library
+  # Note: Cannot use -fno-exceptions because CHOC library requires exceptions
+  target_compile_definitions(mgfx PUBLIC
+    "SK_TRIVIAL_ABI=[[clang::trivial_abi]]"
+  )
+endif()
+
+# Base libraries
 if (MGFX_STATIC)
-  target_link_libraries(mgfx PUBLIC SDL3::SDL3-static sdl3webgpu skia::skia webgpu)
+  target_link_libraries(mgfx PUBLIC SDL3::SDL3-static skia::skia)
 else()
-  target_link_libraries(mgfx PUBLIC SDL3::SDL3 sdl3webgpu skia::skia webgpu)
+  target_link_libraries(mgfx PUBLIC SDL3::SDL3 skia::skia)
+endif()
+
+# WebGPU libraries
+if(MGFX_USE_GRAPHITE)
+  # Graphite uses WebGPU for rendering
+  target_link_libraries(mgfx PUBLIC sdl3webgpu webgpu)
+elseif(EMSCRIPTEN)
+  # Emscripten Ganesh builds need webgpu headers (MGFX types depend on WGPUTexture, etc.)
+  # Link webgpu for the emdawnwebgpu compile/link options and header paths
+  target_link_libraries(mgfx PUBLIC webgpu)
+elseif(MGFX_USE_GANESH)
+  # Native Ganesh builds don't need sdl3webgpu, but might need a dummy target
+  if(TARGET sdl3webgpu)
+    # Link it anyway in case raw WebGPU usage is desired
+    target_link_libraries(mgfx PUBLIC sdl3webgpu webgpu)
+  endif()
 endif()
 if(MGFX_ENABLE_IMGUI)
   target_link_libraries(mgfx PUBLIC imgui)
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_IMGUI)
 endif()
-if(SKIA_USE_GRAPHITE)
+
+# Skia backend compile definitions
+if(MGFX_USE_GRAPHITE)
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_GRAPHITE)
-  if(MGFX_ENABLE_SVG)
-    target_compile_definitions(mgfx PUBLIC MGFX_HAS_SVG)
+endif()
+if(MGFX_USE_GANESH)
+  # SK_GANESH enables Ganesh API in Skia headers
+  target_compile_definitions(mgfx PUBLIC SK_GANESH SK_GL)
+  # OpenGL linking
+  if(EMSCRIPTEN)
+    # WebGL is provided by the browser, link with OpenGL ES
+    target_link_options(mgfx PUBLIC -sUSE_WEBGL2=1)
+  elseif(APPLE)
+    target_link_libraries(mgfx PRIVATE "-framework OpenGL")
+  elseif(WIN32)
+    target_link_libraries(mgfx PRIVATE opengl32)
+  else()
+    target_link_libraries(mgfx PRIVATE GL)
   endif()
+endif()
+
+if(MGFX_ENABLE_SVG AND (MGFX_USE_GRAPHITE OR MGFX_USE_GANESH))
+  target_compile_definitions(mgfx PUBLIC MGFX_HAS_SVG)
 endif()
 if(MGFX_ENABLE_SKPARAGRAPH)
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_SKPARAGRAPH)
@@ -552,5 +664,32 @@ if(MGFX_ENABLE_JS)
       ${CMAKE_SOURCE_DIR}/examples/js_canvas/scripts
       $<TARGET_FILE_DIR:js_canvas_demo>/scripts
     COMMENT "Copying JavaScript scripts to build directory"
+  )
+endif()
+
+# MGFX Web Module (Emscripten-only, for browser-based editor)
+if(EMSCRIPTEN AND MGFX_ENABLE_JS)
+  add_executable(mgfx_web
+      wasm/mgfx_web.cpp
+  )
+  target_link_libraries(mgfx_web PRIVATE mgfx)
+  set_target_properties(mgfx_web PROPERTIES CXX_STANDARD 17)
+
+  # Emscripten-specific link options for the web module
+  # Note: NOT using -sEXPORT_ES6 so the module can be loaded via script tag
+  target_link_options(mgfx_web PRIVATE
+    -sASYNCIFY
+    -sALLOW_MEMORY_GROWTH=1
+    -sMODULARIZE=1
+    -sEXPORT_NAME="MgfxModule"
+    -sENVIRONMENT=web
+    -lembind
+    --bind
+  )
+
+  # Output as .js (the .wasm is generated alongside)
+  set_target_properties(mgfx_web PROPERTIES
+    SUFFIX ".js"
+    OUTPUT_NAME "mgfx"
   )
 endif()

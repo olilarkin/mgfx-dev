@@ -23,7 +23,10 @@
 #include "include/core/SkTypeface.h"
 
 // Platform-specific font manager
-#if defined(__APPLE__)
+#if defined(__EMSCRIPTEN__)
+// Emscripten: Use empty font manager, fonts loaded via ResourceManager
+#include "include/ports/SkFontMgr_empty.h"
+#elif defined(__APPLE__)
 #include "include/ports/SkFontMgr_mac_ct.h"
 #elif defined(_WIN32)
 #include "include/ports/SkTypeface_win.h"

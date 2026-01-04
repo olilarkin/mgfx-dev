@@ -10,9 +10,11 @@
 
 #ifdef MGFX_HAS_GRAPHITE
 #include "mgfx_graphite.h"
-// Dawn native initialization
+// Dawn native initialization (not needed for Emscripten - uses browser WebGPU)
+#ifndef __EMSCRIPTEN__
 #include <dawn/dawn_proc.h>
 #include <dawn/native/DawnNative.h>
+#endif
 // Skia image encoding for screenshots
 #include "include/core/SkBitmap.h"
 #include "include/core/SkPixmap.h"
@@ -239,8 +241,9 @@ struct Context::Impl {
 
     Impl() {
         initSDL();
-        initWebGPU();
 #ifdef MGFX_HAS_GRAPHITE
+        // Only initialize WebGPU for Graphite builds
+        initWebGPU();
         initGraphite();
 #endif
     }
@@ -260,6 +263,7 @@ struct Context::Impl {
 
     void initWebGPU() {
 #ifdef MGFX_HAS_GRAPHITE
+#ifndef __EMSCRIPTEN__
         // Initialize Dawn's proc table for native Dawn usage
         dawnProcSetProcs(&dawn::native::GetProcs());
 
@@ -269,6 +273,10 @@ struct Context::Impl {
         instanceDesc.requiredFeatureCount = 1;
         instanceDesc.requiredFeatures = &timedWaitAnyFeature;
         instance = wgpuCreateInstance(&instanceDesc);
+#else
+        // Emscripten uses browser WebGPU, create simple instance
+        instance = wgpuCreateInstance(nullptr);
+#endif
 #else
         // Create instance
         instance = wgpuCreateInstance(nullptr);

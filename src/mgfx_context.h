@@ -27,6 +27,7 @@ public:
 
     // Window management
     Window* createWindow(const Config& config);
+    void destroyWindow(Window* window);
     Window* windowById(WindowID id);
     const std::vector<Window*>& windows() const;
     size_t windowCount() const;

@@ -164,6 +164,18 @@ struct Context::Impl {
             WindowID windowId = event->window.windowID;
             if (auto it = impl->windowMap.find(windowId); it != impl->windowMap.end()) {
                 Window* window = it->second;
+
+                // Enable presentsWithTransaction for smooth resize
+                // (will be disabled after resize ends)
+                if (!impl->inLiveResize) {
+                    impl->inLiveResize = true;
+                    for (auto* w : impl->windowPtrs) {
+                        w->setPresentsWithTransaction(true);
+                    }
+                }
+                impl->lastResizeTime = SDL_GetTicks();
+
+                // Handle resize for the target window
                 window->handleResize();
 
                 // Dispatch resize event to callbacks during live resize
@@ -175,14 +187,23 @@ struct Context::Impl {
                 resizeEvent.window.data2 = event->window.data2;
                 window->dispatchEvent(resizeEvent);
 
-                window->renderFrame();
-                // Return true to also queue the event for normal processing
-                // This ensures the final state is correct after resize completes
+                // Render ALL windows to keep animations running in other windows
+                // (macOS modal resize loop blocks main run loop, so we render here)
+                for (auto* w : impl->windowPtrs) {
+                    w->renderFrame();
+                }
             }
         }
 
-        return true; // Allow other events to be queued normally
+        // Return true to also queue the event for normal processing
+        // This ensures the final state is correct after resize completes
+        return true;
     }
+
+    // Live resize tracking for presentsWithTransaction toggling
+    bool inLiveResize = false;
+    Uint64 lastResizeTime = 0;
+    static constexpr Uint64 RESIZE_TIMEOUT_MS = 150; // Time after last resize to disable presentsWithTransaction
 
     // WebGPU shared resources
     WGPUInstance instance = nullptr;
@@ -199,6 +220,7 @@ struct Context::Impl {
     std::vector<std::unique_ptr<Window>> windows;
     std::vector<Window*> windowPtrs;
     std::unordered_map<WindowID, Window*> windowMap;
+    std::vector<Window*> pendingDestroyWindows;  // Deferred destruction
 
     // Callbacks
     GlobalEventCallback globalEventCallback;
@@ -360,6 +382,31 @@ struct Context::Impl {
             pending.front()();
             pending.pop();
         }
+    }
+
+    void processPendingDestructions() {
+        if (pendingDestroyWindows.empty()) return;
+
+        for (Window* window : pendingDestroyWindows) {
+            WindowID id = window->id();
+
+            // Remove from windowMap
+            windowMap.erase(id);
+
+            // Remove from windowPtrs
+            auto ptrIt = std::find(windowPtrs.begin(), windowPtrs.end(), window);
+            if (ptrIt != windowPtrs.end()) {
+                windowPtrs.erase(ptrIt);
+            }
+
+            // Find and remove from windows (unique_ptr), which destroys the window
+            auto it = std::find_if(windows.begin(), windows.end(),
+                [window](const std::unique_ptr<Window>& w) { return w.get() == window; });
+            if (it != windows.end()) {
+                windows.erase(it);
+            }
+        }
+        pendingDestroyWindows.clear();
     }
 
     void processEvents() {
@@ -1039,6 +1086,7 @@ struct Context::Impl {
             processUpdates();
             processEvents();
             renderAllWindows();
+            processPendingDestructions();
         }
         running = false;
     }
@@ -1063,6 +1111,16 @@ Context& Context::operator=(Context&&) noexcept = default;
 
 Window* Context::createWindow(const Config& config) {
     return impl_->createWindowInternal(*this, config);
+}
+
+void Context::destroyWindow(Window* window) {
+    if (!window) return;
+
+    // Mark window as should close (stops rendering)
+    window->close();
+
+    // Defer actual destruction to avoid issues with mid-frame destruction
+    impl_->pendingDestroyWindows.push_back(window);
 }
 
 Window* Context::windowById(WindowID id) {
@@ -1201,6 +1259,7 @@ void Context::run(const RunOptions& options) {
         impl->processUpdates();
         impl->processEvents();
         impl->renderAllWindows();
+        impl->processPendingDestructions();
         g_emscriptenLoop.frameCount++;
 
         bool shouldExit = impl->shouldStop;
@@ -1222,7 +1281,20 @@ void Context::run(const RunOptions& options) {
         impl_->processUpdates();
         impl_->processEvents();
         impl_->renderAllWindows();
+        impl_->processPendingDestructions();
         frameCount++;
+
+        // Check if live resize has ended (timeout since last resize event)
+        // When resize ends, disable presentsWithTransaction to restore normal vsync
+        if (impl_->inLiveResize) {
+            Uint64 now = SDL_GetTicks();
+            if (now - impl_->lastResizeTime > Impl::RESIZE_TIMEOUT_MS) {
+                impl_->inLiveResize = false;
+                for (auto* w : impl_->windowPtrs) {
+                    w->setPresentsWithTransaction(false);
+                }
+            }
+        }
 
         if (options.maxFrames > 0 && frameCount >= options.maxFrames) {
             impl_->shouldStop = true;

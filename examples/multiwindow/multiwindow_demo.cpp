@@ -461,6 +461,6 @@ void MultiWindowDemo::closeCubeWindow() {
     if (cubePipeline_) { wgpuRenderPipelineRelease(cubePipeline_); cubePipeline_ = nullptr; }
     if (cubeShader_) { wgpuShaderModuleRelease(cubeShader_); cubeShader_ = nullptr; }
 
-    cubeWindow_->close();
+    ctx_.destroyWindow(cubeWindow_);
     cubeWindow_ = nullptr;
 }

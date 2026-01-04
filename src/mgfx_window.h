@@ -59,6 +59,7 @@ public:
     void renderFrame();
     void dispatchEvent(const Event& event);
     bool hasEventCallback() const;
+    void setPresentsWithTransaction(bool enabled);  // macOS: toggle smooth resize mode
 
 #ifdef MGFX_HAS_IMGUI
     void processSDLEvent(const SDL_Event& sdlEvent);

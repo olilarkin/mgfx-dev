@@ -605,6 +605,11 @@ void Window::renderFrame() {
 }
 
 void Window::dispatchEvent(const Event& event) {
+    // Handle close event automatically (even without user callback)
+    if (event.type == Event::Type::WindowCloseRequested) {
+        impl_->shouldClose_ = true;
+    }
+
     if (impl_->eventCallback) {
         impl_->eventCallback(event);
     }
@@ -612,6 +617,10 @@ void Window::dispatchEvent(const Event& event) {
 
 bool Window::hasEventCallback() const {
     return static_cast<bool>(impl_->eventCallback);
+}
+
+void Window::setPresentsWithTransaction(bool enabled) {
+    SDL_SetWGPUSurfacePresentsWithTransaction(impl_->window, enabled);
 }
 
 } // namespace mgfx

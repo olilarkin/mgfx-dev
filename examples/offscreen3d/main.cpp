@@ -12,6 +12,7 @@
 #include "mgfx.h"
 #include "mgfx_graphite.h"
 #include "mgfx_offscreen3d.h"
+#include "mgfx_svg.h"
 
 #ifdef MGFX_HAS_IMGUI
 #include <imgui.h>
@@ -23,8 +24,15 @@
 #include "include/core/SkImage.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkRRect.h"
+#include "include/core/SkPath.h"
+#include "include/core/SkPathBuilder.h"
 #include "include/core/SkSamplingOptions.h"
+#include "include/core/SkSurface.h"
 #include "include/effects/SkGradientShader.h"
+
+#include <fstream>
+#include <sstream>
+#include <mach-o/dyld.h>  // For _NSGetExecutablePath on macOS
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -108,44 +116,289 @@ struct OrbitCamera {
     }
 };
 
-// 3D Cube Renderer using WebGPU
+// Helper to get the directory containing the executable
+static std::string getExecutableDir() {
+    char path[1024];
+    uint32_t size = sizeof(path);
+    if (_NSGetExecutablePath(path, &size) == 0) {
+        std::string fullPath(path);
+        size_t lastSlash = fullPath.find_last_of('/');
+        if (lastSlash != std::string::npos) {
+            return fullPath.substr(0, lastSlash);
+        }
+    }
+    return ".";
+}
+
+// Helper to load file contents
+static std::string loadFile(const std::string& path) {
+    std::ifstream file(path);
+    if (!file) return "";
+    std::stringstream buffer;
+    buffer << file.rdbuf();
+    return buffer.str();
+}
+
+// Draw the Skia logo (from skia_demo.cpp)
+static void drawSkiaLogo(SkCanvas* canvas, float scale = 1.0f) {
+    canvas->save();
+    canvas->scale(scale, scale);
+
+    const SkColor rgb[] = {0xFFE94037, 0xFF70BF4F, 0xFF465BA6};
+    const SkColor lettering = 0xFF292929;
+    const SkColor lineColors[2] = {0x30565656, 0xFF565656};
+    SkPaint p;
+    p.setAntiAlias(true);
+
+    canvas->scale(0.363f, 0.363f);
+
+    p.setColor(rgb[1]);
+    canvas->drawRect({326.0f, 82.25f, 343.9f, 249.2f}, p);
+    p.setColor(rgb[0]);
+    canvas->drawRect({310.2f, 82.25f, 327.0f, 249.2f}, p);
+    p.setColor(rgb[2]);
+    canvas->drawRect({342.9f, 82.25f, 358.87f, 249.2f}, p);
+
+    p.setColor(lettering);
+    canvas->drawCircle(335.355f, 45.965f, 29.25f, p);
+
+    // Build 'S' path
+    SkPathBuilder sBuilder;
+    sBuilder.moveTo(34.63f, 100.63f);
+    sBuilder.cubicTo(44.38f, 88.57f, 59.87f, 82.86f, 74.88f, 81.2f);
+    sBuilder.cubicTo(97.4f, 78.5f, 120.27f, 83.25f, 140.87f, 92.37f);
+    sBuilder.lineTo(127.12f, 127.14f);
+    sBuilder.cubicTo(113.55f, 121.16f, 99.04f, 115.9f, 83.98f, 116.56f);
+    sBuilder.cubicTo(78.86f, 116.75f, 72.88f, 118.54f, 70.71f, 123.69f);
+    sBuilder.cubicTo(68.62f, 128.43f, 71.52f, 133.68f, 75.58f, 136.27f);
+    sBuilder.cubicTo(91.49f, 146.66f, 110.67f, 151.38f, 125.46f, 163.6f);
+    sBuilder.cubicTo(132.35f, 169.11f, 137.33f, 176.9f, 139.36f, 185.49f);
+    sBuilder.cubicTo(142.55f, 199.14f, 140.94f, 214.31f, 133.13f, 226.17f);
+    sBuilder.cubicTo(126.23f, 236.96f, 114.82f, 244.16f, 102.75f, 247.89f);
+    sBuilder.cubicTo(87.95f, 252.51f, 72.16f, 252.21f, 56.88f, 250.78f);
+    sBuilder.cubicTo(45.54f, 249.72f, 34.64f, 246.05f, 24.32f, 241.36f);
+    sBuilder.lineTo(24.25f, 201.1f);
+    sBuilder.cubicTo(38.23f, 208.15f, 53.37f, 213.15f, 68.98f, 214.75f);
+    sBuilder.cubicTo(75.42f, 215.25f, 82.17f, 215.63f, 88.31f, 213.27f);
+    sBuilder.cubicTo(92.84f, 211.53f, 96.4f, 206.93f, 95.86f, 201.93f);
+    sBuilder.cubicTo(95.64f, 196.77f, 91.1f, 193.38f, 87.03f, 190.99f);
+    sBuilder.cubicTo(71.96f, 182.67f, 54.94f, 177.66f, 41.5f, 166.57f);
+    sBuilder.cubicTo(33.19f, 159.73f, 27.51f, 149.8f, 26.1f, 139.11f);
+    sBuilder.cubicTo(24.09f, 125.88f, 25.91f, 111.25f, 34.63f, 100.63f);
+    canvas->drawPath(sBuilder.detach(), p);
+
+    // Build 'K' path
+    SkPathBuilder kBuilder;
+    kBuilder.moveTo(160.82f, 82.85f);
+    kBuilder.lineTo(206.05f, 82.85f);
+    kBuilder.lineTo(206.05f, 155.15f);
+    kBuilder.lineTo(254.83f, 82.84f);
+    kBuilder.lineTo(304.01f, 82.85f);
+    kBuilder.lineTo(251.52f, 157.27f);
+    kBuilder.lineTo(303.09f, 249.42f);
+    kBuilder.lineTo(252.28f, 249.4f);
+    kBuilder.lineTo(219.18f, 185.75f);
+    kBuilder.lineTo(206.23f, 193.45f);
+    kBuilder.lineTo(206.05f, 249.42f);
+    kBuilder.lineTo(160.82f, 249.42f);
+    kBuilder.lineTo(160.82f, 82.85f);
+    canvas->drawPath(kBuilder.detach(), p);
+
+    // Build 'A' path
+    SkPathBuilder aBuilder;
+    aBuilder.moveTo(426.45f, 218.16f);
+    aBuilder.lineTo(480.705f, 218.16f);
+    aBuilder.lineTo(489.31f, 249.4f);
+    aBuilder.lineTo(538.54f, 249.42f);
+    aBuilder.lineTo(483.56f, 82.18f);
+    aBuilder.lineTo(423.43f, 82.17f);
+    aBuilder.lineTo(369.13f, 249.42f);
+    aBuilder.lineTo(418.5f, 249.47f);
+    aBuilder.lineTo(453.75f, 109.83f);
+    aBuilder.lineTo(471.77f, 181.28f);
+    aBuilder.lineTo(430.5f, 181.28f);
+    canvas->drawPath(aBuilder.detach(), p);
+
+    // Build triangle path
+    SkPathBuilder triBuilder;
+    triBuilder.moveTo(362.64f, 257.32f);
+    triBuilder.lineTo(335.292f, 293.392f);
+    triBuilder.lineTo(307.8f, 257.48f);
+    triBuilder.lineTo(362.64f, 257.32f);
+    p.setColor(lettering);
+    canvas->drawPath(triBuilder.detach(), p);
+
+    // line with gradient
+    const SkPoint pts[2] = {{160.0f, 290.0f}, {341.0f, 290.0f}};
+    p.setShader(SkGradientShader::MakeLinear(pts, lineColors, nullptr, 2, SkTileMode::kClamp));
+    SkRRect rrect;
+    rrect.setRectXY({138.0f, 291.0f, 341.0f, 300.0f}, 25.0f, 5.0f);
+    canvas->drawRRect(rrect, p);
+
+    canvas->restore();
+}
+
+// 3D Cube Renderer using WebGPU with SVG texture
 class CubeRenderer {
 public:
-    explicit CubeRenderer(mgfx::Context& ctx) : ctx_(ctx) {
+    explicit CubeRenderer(mgfx::Context& ctx, const std::string& svgPath, int sampleCount = 1)
+        : ctx_(ctx), sampleCount_(sampleCount) {
+        createTexture(svgPath);
         createResources();
     }
 
     ~CubeRenderer() {
         if (bindGroup_) wgpuBindGroupRelease(bindGroup_);
         if (bindGroupLayout_) wgpuBindGroupLayoutRelease(bindGroupLayout_);
+        if (sampler_) wgpuSamplerRelease(sampler_);
+        if (textureView_) wgpuTextureViewRelease(textureView_);
+        if (texture_) wgpuTextureRelease(texture_);
         if (uniformBuffer_) wgpuBufferRelease(uniformBuffer_);
         if (vertexBuffer_) wgpuBufferRelease(vertexBuffer_);
         if (pipeline_) wgpuRenderPipelineRelease(pipeline_);
         if (shaderModule_) wgpuShaderModuleRelease(shaderModule_);
+        // Line rendering resources
+        if (linePipeline_) wgpuRenderPipelineRelease(linePipeline_);
+        if (lineShaderModule_) wgpuShaderModuleRelease(lineShaderModule_);
+        if (lineVertexBuffer_) wgpuBufferRelease(lineVertexBuffer_);
+        if (lineBindGroup_) wgpuBindGroupRelease(lineBindGroup_);
     }
 
     void render(WGPURenderPassEncoder encoder, int width, int height,
                  float angle, const glm::mat4& view) {
         updateUniforms(width, height, angle, view);
+
+        // Draw textured cube faces
         wgpuRenderPassEncoderSetPipeline(encoder, pipeline_);
         wgpuRenderPassEncoderSetBindGroup(encoder, 0, bindGroup_, 0, nullptr);
         wgpuRenderPassEncoderSetVertexBuffer(encoder, 0, vertexBuffer_, 0, sizeof(Vertex) * 36);
         wgpuRenderPassEncoderDraw(encoder, 36, 1, 0, 0);
+
+        // Draw wireframe edges
+        wgpuRenderPassEncoderSetPipeline(encoder, linePipeline_);
+        wgpuRenderPassEncoderSetBindGroup(encoder, 0, lineBindGroup_, 0, nullptr);
+        wgpuRenderPassEncoderSetVertexBuffer(encoder, 0, lineVertexBuffer_, 0, sizeof(LineVertex) * 24);
+        wgpuRenderPassEncoderDraw(encoder, 24, 1, 0, 0);
     }
 
 private:
     struct Vertex {
         float position[3];
-        float color[3];
+        float uv[2];
     };
 
+    struct LineVertex {
+        float position[3];
+    };
+
+    static constexpr int textureSize_ = 256;
+
     mgfx::Context& ctx_;
+    int sampleCount_ = 1;
     WGPUShaderModule shaderModule_ = nullptr;
     WGPURenderPipeline pipeline_ = nullptr;
     WGPUBuffer vertexBuffer_ = nullptr;
     WGPUBuffer uniformBuffer_ = nullptr;
+    WGPUTexture texture_ = nullptr;
+    WGPUTextureView textureView_ = nullptr;
+    WGPUSampler sampler_ = nullptr;
     WGPUBindGroupLayout bindGroupLayout_ = nullptr;
     WGPUBindGroup bindGroup_ = nullptr;
+
+    // Line rendering resources
+    WGPUShaderModule lineShaderModule_ = nullptr;
+    WGPURenderPipeline linePipeline_ = nullptr;
+    WGPUBuffer lineVertexBuffer_ = nullptr;
+    WGPUBindGroup lineBindGroup_ = nullptr;
+
+    void createTexture(const std::string& svgPath) {
+        WGPUDevice device = ctx_.device();
+
+        // Load and render SVG to Skia surface
+        std::string svgContent = loadFile(svgPath);
+        auto svgDoc = mgfx::SVGDocument::MakeFromString(svgContent);
+
+        // Create a Skia raster surface to render the SVG
+        // Use BGRA which is Skia's native format on most platforms
+        SkImageInfo imageInfo = SkImageInfo::Make(
+            textureSize_, textureSize_,
+            kBGRA_8888_SkColorType, kPremul_SkAlphaType);
+        auto surface = SkSurfaces::Raster(imageInfo);
+        SkCanvas* canvas = surface->getCanvas();
+
+        // Clear with transparent background
+        canvas->clear(SK_ColorTRANSPARENT);
+
+        // Render SVG scaled to fit the texture
+        if (svgDoc) {
+            float svgWidth = svgDoc.intrinsicWidth();
+            float svgHeight = svgDoc.intrinsicHeight();
+            if (svgWidth > 0 && svgHeight > 0) {
+                // Scale to fit while maintaining aspect ratio
+                float scale = std::min(static_cast<float>(textureSize_) / svgWidth,
+                                       static_cast<float>(textureSize_) / svgHeight);
+                // Center the SVG
+                float offsetX = (textureSize_ - svgWidth * scale) / 2.0f;
+                float offsetY = (textureSize_ - svgHeight * scale) / 2.0f;
+                canvas->save();
+                canvas->translate(offsetX, offsetY);
+                canvas->scale(scale, scale);
+                svgDoc.render(canvas);
+                canvas->restore();
+            }
+        }
+
+        // Get pixel data
+        SkPixmap pixmap;
+        surface->peekPixels(&pixmap);
+
+        // Create WebGPU texture
+        WGPUTextureDescriptor texDesc = {};
+        texDesc.size = {static_cast<uint32_t>(textureSize_),
+                        static_cast<uint32_t>(textureSize_), 1};
+        texDesc.mipLevelCount = 1;
+        texDesc.sampleCount = 1;
+        texDesc.dimension = WGPUTextureDimension_2D;
+        texDesc.format = WGPUTextureFormat_BGRA8Unorm;
+        texDesc.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+        texture_ = wgpuDeviceCreateTexture(device, &texDesc);
+
+        // Upload pixel data
+        WGPUTexelCopyTextureInfo destInfo = {};
+        destInfo.texture = texture_;
+        destInfo.mipLevel = 0;
+        destInfo.origin = {0, 0, 0};
+
+        WGPUTexelCopyBufferLayout layout = {};
+        layout.offset = 0;
+        layout.bytesPerRow = textureSize_ * 4;
+        layout.rowsPerImage = textureSize_;
+
+        WGPUExtent3D size = {static_cast<uint32_t>(textureSize_),
+                            static_cast<uint32_t>(textureSize_), 1};
+
+        wgpuQueueWriteTexture(ctx_.queue(), &destInfo, pixmap.addr(),
+                              textureSize_ * textureSize_ * 4, &layout, &size);
+
+        // Create texture view
+        WGPUTextureViewDescriptor viewDesc = {};
+        viewDesc.format = WGPUTextureFormat_BGRA8Unorm;
+        viewDesc.dimension = WGPUTextureViewDimension_2D;
+        viewDesc.mipLevelCount = 1;
+        viewDesc.arrayLayerCount = 1;
+        textureView_ = wgpuTextureCreateView(texture_, &viewDesc);
+
+        // Create sampler
+        WGPUSamplerDescriptor samplerDesc = {};
+        samplerDesc.magFilter = WGPUFilterMode_Linear;
+        samplerDesc.minFilter = WGPUFilterMode_Linear;
+        samplerDesc.mipmapFilter = WGPUMipmapFilterMode_Nearest;
+        samplerDesc.addressModeU = WGPUAddressMode_ClampToEdge;
+        samplerDesc.addressModeV = WGPUAddressMode_ClampToEdge;
+        samplerDesc.addressModeW = WGPUAddressMode_ClampToEdge;
+        samplerDesc.maxAnisotropy = 1;
+        sampler_ = wgpuDeviceCreateSampler(device, &samplerDesc);
+    }
 
     void updateUniforms(int width, int height, float angle, const glm::mat4& view) {
         // Model matrix: rotate the cube
@@ -166,32 +419,34 @@ private:
     void createResources() {
         WGPUDevice device = ctx_.device();
 
-        // Shader
+        // Shader with texture sampling
         const char* shaderSource = R"(
 struct Uniforms { mvp: mat4x4f }
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
+@group(0) @binding(1) var myTexture: texture_2d<f32>;
+@group(0) @binding(2) var mySampler: sampler;
 
 struct VertexInput {
     @location(0) position: vec3f,
-    @location(1) color: vec3f,
+    @location(1) uv: vec2f,
 }
 
 struct VertexOutput {
     @builtin(position) position: vec4f,
-    @location(0) color: vec3f,
+    @location(0) uv: vec2f,
 }
 
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
     var output: VertexOutput;
     output.position = uniforms.mvp * vec4f(in.position, 1.0);
-    output.color = in.color;
+    output.uv = in.uv;
     return output;
 }
 
 @fragment
-fn fs_main(@location(0) color: vec3f) -> @location(0) vec4f {
-    return vec4f(color, 1.0);
+fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
+    return textureSample(myTexture, mySampler, uv);
 }
 )";
 
@@ -201,19 +456,28 @@ fn fs_main(@location(0) color: vec3f) -> @location(0) vec4f {
 
         WGPUShaderModuleDescriptor shaderDesc = {};
         shaderDesc.nextInChain = &wgslSource.chain;
-        shaderDesc.label = toStringView("Cube Shader");
+        shaderDesc.label = toStringView("Textured Cube Shader");
         shaderModule_ = wgpuDeviceCreateShaderModule(device, &shaderDesc);
 
-        // Bind group layout
-        WGPUBindGroupLayoutEntry bglEntry = {};
-        bglEntry.binding = 0;
-        bglEntry.visibility = WGPUShaderStage_Vertex;
-        bglEntry.buffer.type = WGPUBufferBindingType_Uniform;
-        bglEntry.buffer.minBindingSize = 64;
+        // Bind group layout with uniform, texture, and sampler
+        WGPUBindGroupLayoutEntry bglEntries[3] = {};
+        bglEntries[0].binding = 0;
+        bglEntries[0].visibility = WGPUShaderStage_Vertex;
+        bglEntries[0].buffer.type = WGPUBufferBindingType_Uniform;
+        bglEntries[0].buffer.minBindingSize = 64;
+
+        bglEntries[1].binding = 1;
+        bglEntries[1].visibility = WGPUShaderStage_Fragment;
+        bglEntries[1].texture.sampleType = WGPUTextureSampleType_Float;
+        bglEntries[1].texture.viewDimension = WGPUTextureViewDimension_2D;
+
+        bglEntries[2].binding = 2;
+        bglEntries[2].visibility = WGPUShaderStage_Fragment;
+        bglEntries[2].sampler.type = WGPUSamplerBindingType_Filtering;
 
         WGPUBindGroupLayoutDescriptor bglDesc = {};
-        bglDesc.entryCount = 1;
-        bglDesc.entries = &bglEntry;
+        bglDesc.entryCount = 3;
+        bglDesc.entries = bglEntries;
         bindGroupLayout_ = wgpuDeviceCreateBindGroupLayout(device, &bglDesc);
 
         // Pipeline layout
@@ -222,13 +486,13 @@ fn fs_main(@location(0) color: vec3f) -> @location(0) vec4f {
         plDesc.bindGroupLayouts = &bindGroupLayout_;
         WGPUPipelineLayout pipelineLayout = wgpuDeviceCreatePipelineLayout(device, &plDesc);
 
-        // Vertex attributes
+        // Vertex attributes: position + uv
         WGPUVertexAttribute attrs[2] = {};
         attrs[0].format = WGPUVertexFormat_Float32x3;
         attrs[0].offset = offsetof(Vertex, position);
         attrs[0].shaderLocation = 0;
-        attrs[1].format = WGPUVertexFormat_Float32x3;
-        attrs[1].offset = offsetof(Vertex, color);
+        attrs[1].format = WGPUVertexFormat_Float32x2;
+        attrs[1].offset = offsetof(Vertex, uv);
         attrs[1].shaderLocation = 1;
 
         WGPUVertexBufferLayout vertexLayout = {};
@@ -238,8 +502,18 @@ fn fs_main(@location(0) color: vec3f) -> @location(0) vec4f {
         vertexLayout.attributes = attrs;
 
         // Use BGRA8Unorm to match the offscreen texture format
+        // Enable alpha blending for transparent texture
+        WGPUBlendState blendState = {};
+        blendState.color.srcFactor = WGPUBlendFactor_SrcAlpha;
+        blendState.color.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha;
+        blendState.color.operation = WGPUBlendOperation_Add;
+        blendState.alpha.srcFactor = WGPUBlendFactor_One;
+        blendState.alpha.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha;
+        blendState.alpha.operation = WGPUBlendOperation_Add;
+
         WGPUColorTargetState colorTarget = {};
         colorTarget.format = WGPUTextureFormat_BGRA8Unorm;
+        colorTarget.blend = &blendState;
         colorTarget.writeMask = WGPUColorWriteMask_All;
 
         WGPUFragmentState fragmentState = {};
@@ -255,7 +529,7 @@ fn fs_main(@location(0) color: vec3f) -> @location(0) vec4f {
         depthState.depthCompare = WGPUCompareFunction_Less;
 
         WGPURenderPipelineDescriptor pipelineDesc = {};
-        pipelineDesc.label = toStringView("Cube Pipeline");
+        pipelineDesc.label = toStringView("Textured Cube Pipeline");
         pipelineDesc.layout = pipelineLayout;
         pipelineDesc.vertex.module = shaderModule_;
         pipelineDesc.vertex.entryPoint = toStringView("vs_main");
@@ -265,57 +539,33 @@ fn fs_main(@location(0) color: vec3f) -> @location(0) vec4f {
         pipelineDesc.primitive.frontFace = WGPUFrontFace_CCW;
         pipelineDesc.primitive.cullMode = WGPUCullMode_Back;
         pipelineDesc.depthStencil = &depthState;
-        pipelineDesc.multisample.count = 1;
+        pipelineDesc.multisample.count = static_cast<uint32_t>(sampleCount_);
         pipelineDesc.multisample.mask = ~0u;
         pipelineDesc.fragment = &fragmentState;
 
         pipeline_ = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
         wgpuPipelineLayoutRelease(pipelineLayout);
 
-        // Cube vertices
+        // Cube vertices with UV coordinates (same texture on each face)
         static const Vertex vertices[] = {
-            // Front face - red
-            {{-1, -1,  1}, {1.0f, 0.3f, 0.3f}},
-            {{ 1, -1,  1}, {1.0f, 0.3f, 0.3f}},
-            {{ 1,  1,  1}, {1.0f, 0.3f, 0.3f}},
-            {{-1, -1,  1}, {1.0f, 0.3f, 0.3f}},
-            {{ 1,  1,  1}, {1.0f, 0.3f, 0.3f}},
-            {{-1,  1,  1}, {1.0f, 0.3f, 0.3f}},
-            // Back face - green
-            {{ 1, -1, -1}, {0.3f, 1.0f, 0.3f}},
-            {{-1, -1, -1}, {0.3f, 1.0f, 0.3f}},
-            {{-1,  1, -1}, {0.3f, 1.0f, 0.3f}},
-            {{ 1, -1, -1}, {0.3f, 1.0f, 0.3f}},
-            {{-1,  1, -1}, {0.3f, 1.0f, 0.3f}},
-            {{ 1,  1, -1}, {0.3f, 1.0f, 0.3f}},
-            // Top face - blue
-            {{-1,  1,  1}, {0.3f, 0.3f, 1.0f}},
-            {{ 1,  1,  1}, {0.3f, 0.3f, 1.0f}},
-            {{ 1,  1, -1}, {0.3f, 0.3f, 1.0f}},
-            {{-1,  1,  1}, {0.3f, 0.3f, 1.0f}},
-            {{ 1,  1, -1}, {0.3f, 0.3f, 1.0f}},
-            {{-1,  1, -1}, {0.3f, 0.3f, 1.0f}},
-            // Bottom face - yellow
-            {{-1, -1, -1}, {1.0f, 1.0f, 0.3f}},
-            {{ 1, -1, -1}, {1.0f, 1.0f, 0.3f}},
-            {{ 1, -1,  1}, {1.0f, 1.0f, 0.3f}},
-            {{-1, -1, -1}, {1.0f, 1.0f, 0.3f}},
-            {{ 1, -1,  1}, {1.0f, 1.0f, 0.3f}},
-            {{-1, -1,  1}, {1.0f, 1.0f, 0.3f}},
-            // Right face - magenta
-            {{ 1, -1,  1}, {1.0f, 0.3f, 1.0f}},
-            {{ 1, -1, -1}, {1.0f, 0.3f, 1.0f}},
-            {{ 1,  1, -1}, {1.0f, 0.3f, 1.0f}},
-            {{ 1, -1,  1}, {1.0f, 0.3f, 1.0f}},
-            {{ 1,  1, -1}, {1.0f, 0.3f, 1.0f}},
-            {{ 1,  1,  1}, {1.0f, 0.3f, 1.0f}},
-            // Left face - cyan
-            {{-1, -1, -1}, {0.3f, 1.0f, 1.0f}},
-            {{-1, -1,  1}, {0.3f, 1.0f, 1.0f}},
-            {{-1,  1,  1}, {0.3f, 1.0f, 1.0f}},
-            {{-1, -1, -1}, {0.3f, 1.0f, 1.0f}},
-            {{-1,  1,  1}, {0.3f, 1.0f, 1.0f}},
-            {{-1,  1, -1}, {0.3f, 1.0f, 1.0f}},
+            // Front face
+            {{-1, -1,  1}, {0, 1}}, {{ 1, -1,  1}, {1, 1}}, {{ 1,  1,  1}, {1, 0}},
+            {{-1, -1,  1}, {0, 1}}, {{ 1,  1,  1}, {1, 0}}, {{-1,  1,  1}, {0, 0}},
+            // Back face
+            {{ 1, -1, -1}, {0, 1}}, {{-1, -1, -1}, {1, 1}}, {{-1,  1, -1}, {1, 0}},
+            {{ 1, -1, -1}, {0, 1}}, {{-1,  1, -1}, {1, 0}}, {{ 1,  1, -1}, {0, 0}},
+            // Top face
+            {{-1,  1,  1}, {0, 1}}, {{ 1,  1,  1}, {1, 1}}, {{ 1,  1, -1}, {1, 0}},
+            {{-1,  1,  1}, {0, 1}}, {{ 1,  1, -1}, {1, 0}}, {{-1,  1, -1}, {0, 0}},
+            // Bottom face
+            {{-1, -1, -1}, {0, 1}}, {{ 1, -1, -1}, {1, 1}}, {{ 1, -1,  1}, {1, 0}},
+            {{-1, -1, -1}, {0, 1}}, {{ 1, -1,  1}, {1, 0}}, {{-1, -1,  1}, {0, 0}},
+            // Right face
+            {{ 1, -1,  1}, {0, 1}}, {{ 1, -1, -1}, {1, 1}}, {{ 1,  1, -1}, {1, 0}},
+            {{ 1, -1,  1}, {0, 1}}, {{ 1,  1, -1}, {1, 0}}, {{ 1,  1,  1}, {0, 0}},
+            // Left face
+            {{-1, -1, -1}, {0, 1}}, {{-1, -1,  1}, {1, 1}}, {{-1,  1,  1}, {1, 0}},
+            {{-1, -1, -1}, {0, 1}}, {{-1,  1,  1}, {1, 0}}, {{-1,  1, -1}, {0, 0}},
         };
 
         WGPUBufferDescriptor vbDesc = {};
@@ -329,32 +579,174 @@ fn fs_main(@location(0) color: vec3f) -> @location(0) vec4f {
         ubDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
         uniformBuffer_ = wgpuDeviceCreateBuffer(device, &ubDesc);
 
+        // Bind group with uniform buffer, texture, and sampler
+        WGPUBindGroupEntry bgEntries[3] = {};
+        bgEntries[0].binding = 0;
+        bgEntries[0].buffer = uniformBuffer_;
+        bgEntries[0].size = 64;
+
+        bgEntries[1].binding = 1;
+        bgEntries[1].textureView = textureView_;
+
+        bgEntries[2].binding = 2;
+        bgEntries[2].sampler = sampler_;
+
+        WGPUBindGroupDescriptor bgDesc = {};
+        bgDesc.layout = bindGroupLayout_;
+        bgDesc.entryCount = 3;
+        bgDesc.entries = bgEntries;
+        bindGroup_ = wgpuDeviceCreateBindGroup(device, &bgDesc);
+
+        // Create line rendering resources
+        createLineResources();
+    }
+
+    void createLineResources() {
+        WGPUDevice device = ctx_.device();
+
+        // Simple line shader (solid color)
+        const char* lineShaderSource = R"(
+struct Uniforms { mvp: mat4x4f }
+@group(0) @binding(0) var<uniform> uniforms: Uniforms;
+
+@vertex
+fn vs_main(@location(0) position: vec3f) -> @builtin(position) vec4f {
+    return uniforms.mvp * vec4f(position, 1.0);
+}
+
+@fragment
+fn fs_main() -> @location(0) vec4f {
+    return vec4f(1.0, 1.0, 1.0, 1.0);  // White wireframe
+}
+)";
+
+        WGPUShaderSourceWGSL wgslSource = {};
+        wgslSource.chain.sType = WGPUSType_ShaderSourceWGSL;
+        wgslSource.code = toStringView(lineShaderSource);
+
+        WGPUShaderModuleDescriptor shaderDesc = {};
+        shaderDesc.nextInChain = &wgslSource.chain;
+        shaderDesc.label = toStringView("Line Shader");
+        lineShaderModule_ = wgpuDeviceCreateShaderModule(device, &shaderDesc);
+
+        // Bind group layout for lines (just uniform buffer)
+        WGPUBindGroupLayoutEntry bglEntry = {};
+        bglEntry.binding = 0;
+        bglEntry.visibility = WGPUShaderStage_Vertex;
+        bglEntry.buffer.type = WGPUBufferBindingType_Uniform;
+        bglEntry.buffer.minBindingSize = 64;
+
+        WGPUBindGroupLayoutDescriptor bglDesc = {};
+        bglDesc.entryCount = 1;
+        bglDesc.entries = &bglEntry;
+        WGPUBindGroupLayout lineBindGroupLayout = wgpuDeviceCreateBindGroupLayout(device, &bglDesc);
+
+        // Pipeline layout
+        WGPUPipelineLayoutDescriptor plDesc = {};
+        plDesc.bindGroupLayoutCount = 1;
+        plDesc.bindGroupLayouts = &lineBindGroupLayout;
+        WGPUPipelineLayout pipelineLayout = wgpuDeviceCreatePipelineLayout(device, &plDesc);
+
+        // Vertex attribute (just position)
+        WGPUVertexAttribute attr = {};
+        attr.format = WGPUVertexFormat_Float32x3;
+        attr.offset = 0;
+        attr.shaderLocation = 0;
+
+        WGPUVertexBufferLayout vertexLayout = {};
+        vertexLayout.arrayStride = sizeof(LineVertex);
+        vertexLayout.stepMode = WGPUVertexStepMode_Vertex;
+        vertexLayout.attributeCount = 1;
+        vertexLayout.attributes = &attr;
+
+        WGPUColorTargetState colorTarget = {};
+        colorTarget.format = WGPUTextureFormat_BGRA8Unorm;
+        colorTarget.writeMask = WGPUColorWriteMask_All;
+
+        WGPUFragmentState fragmentState = {};
+        fragmentState.module = lineShaderModule_;
+        fragmentState.entryPoint = toStringView("fs_main");
+        fragmentState.targetCount = 1;
+        fragmentState.targets = &colorTarget;
+
+        WGPUDepthStencilState depthState = {};
+        depthState.format = WGPUTextureFormat_Depth24Plus;
+        depthState.depthWriteEnabled = WGPUOptionalBool_True;
+        depthState.depthCompare = WGPUCompareFunction_LessEqual;  // LessEqual to draw on top
+
+        WGPURenderPipelineDescriptor pipelineDesc = {};
+        pipelineDesc.label = toStringView("Line Pipeline");
+        pipelineDesc.layout = pipelineLayout;
+        pipelineDesc.vertex.module = lineShaderModule_;
+        pipelineDesc.vertex.entryPoint = toStringView("vs_main");
+        pipelineDesc.vertex.bufferCount = 1;
+        pipelineDesc.vertex.buffers = &vertexLayout;
+        pipelineDesc.primitive.topology = WGPUPrimitiveTopology_LineList;
+        pipelineDesc.depthStencil = &depthState;
+        pipelineDesc.multisample.count = static_cast<uint32_t>(sampleCount_);
+        pipelineDesc.multisample.mask = ~0u;
+        pipelineDesc.fragment = &fragmentState;
+
+        linePipeline_ = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
+        wgpuPipelineLayoutRelease(pipelineLayout);
+
+        // 12 edges of the cube (24 vertices for LineList)
+        // Cube vertices: 0=(-1,-1,-1), 1=(1,-1,-1), 2=(1,1,-1), 3=(-1,1,-1)
+        //                4=(-1,-1,1),  5=(1,-1,1),  6=(1,1,1),  7=(-1,1,1)
+        static const LineVertex lineVertices[] = {
+            // Bottom face edges
+            {{-1, -1, -1}}, {{ 1, -1, -1}},  // 0-1
+            {{ 1, -1, -1}}, {{ 1, -1,  1}},  // 1-5
+            {{ 1, -1,  1}}, {{-1, -1,  1}},  // 5-4
+            {{-1, -1,  1}}, {{-1, -1, -1}},  // 4-0
+            // Top face edges
+            {{-1,  1, -1}}, {{ 1,  1, -1}},  // 3-2
+            {{ 1,  1, -1}}, {{ 1,  1,  1}},  // 2-6
+            {{ 1,  1,  1}}, {{-1,  1,  1}},  // 6-7
+            {{-1,  1,  1}}, {{-1,  1, -1}},  // 7-3
+            // Vertical edges
+            {{-1, -1, -1}}, {{-1,  1, -1}},  // 0-3
+            {{ 1, -1, -1}}, {{ 1,  1, -1}},  // 1-2
+            {{ 1, -1,  1}}, {{ 1,  1,  1}},  // 5-6
+            {{-1, -1,  1}}, {{-1,  1,  1}},  // 4-7
+        };
+
+        WGPUBufferDescriptor vbDesc = {};
+        vbDesc.size = sizeof(lineVertices);
+        vbDesc.usage = WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst;
+        lineVertexBuffer_ = wgpuDeviceCreateBuffer(device, &vbDesc);
+        wgpuQueueWriteBuffer(ctx_.queue(), lineVertexBuffer_, 0, lineVertices, sizeof(lineVertices));
+
+        // Bind group (reuse uniform buffer)
         WGPUBindGroupEntry bgEntry = {};
         bgEntry.binding = 0;
         bgEntry.buffer = uniformBuffer_;
         bgEntry.size = 64;
 
         WGPUBindGroupDescriptor bgDesc = {};
-        bgDesc.layout = bindGroupLayout_;
+        bgDesc.layout = lineBindGroupLayout;
         bgDesc.entryCount = 1;
         bgDesc.entries = &bgEntry;
-        bindGroup_ = wgpuDeviceCreateBindGroup(device, &bgDesc);
+        lineBindGroup_ = wgpuDeviceCreateBindGroup(device, &bgDesc);
+
+        wgpuBindGroupLayoutRelease(lineBindGroupLayout);
     }
 };
 
 // Main application
 class Offscreen3DDemo {
 public:
-    Offscreen3DDemo(mgfx::Context& ctx)
+    Offscreen3DDemo(mgfx::Context& ctx, const std::string& svgPath)
         : window_(ctx.windows()[0])
-        , cubeRenderer_(ctx) {
+        , cubeRenderer_(ctx, svgPath, 4) {  // 4x MSAA
 
-        // Create offscreen 3D texture (will be resized on first render)
+        // Create offscreen 3D texture with 4x MSAA (will be resized on first render)
         offscreen_ = mgfx::Offscreen3DTexture::Create(
             ctx.device(), ctx.queue(),
             256, 256,  // Initial size, will resize
             WGPUTextureFormat_BGRA8Unorm,
-            true  // with depth buffer
+            true,  // with depth buffer
+            4      // 4x MSAA for anti-aliased lines
         );
 
         // Setup Skia render callback
@@ -483,35 +875,32 @@ private:
         int canvasWidth = canvas->imageInfo().width();
         int canvasHeight = canvas->imageInfo().height();
 
-        // Draw colorful sweep gradient background
+        // Draw white-to-black vertical gradient background
         SkPaint bgPaint;
-        SkPoint center = {canvasWidth / 2.0f, canvasHeight / 2.0f};
-        SkColor colors[] = {
-            SkColorSetRGB(255, 100, 150),  // Pink
-            SkColorSetRGB(255, 180, 80),   // Orange
-            SkColorSetRGB(255, 240, 100),  // Yellow
-            SkColorSetRGB(100, 255, 150),  // Green
-            SkColorSetRGB(80, 200, 255),   // Cyan
-            SkColorSetRGB(150, 100, 255),  // Purple
-            SkColorSetRGB(255, 100, 150),  // Pink (wrap)
-        };
-        float positions[] = {0.0f, 0.17f, 0.33f, 0.5f, 0.67f, 0.83f, 1.0f};
-        bgPaint.setShader(SkGradientShader::MakeSweep(
-            center.x(), center.y(), colors, positions, 7));
+        SkPoint pts[] = {{0, 0}, {0, static_cast<float>(canvasHeight)}};
+        SkColor colors[] = {SK_ColorWHITE, SK_ColorBLACK};
+        bgPaint.setShader(SkGradientShader::MakeLinear(
+            pts, colors, nullptr, 2, SkTileMode::kClamp));
         canvas->drawPaint(bgPaint);
 
-        // Calculate 3D viewport size (fit nicely in window)
-        int viewportSize = std::min(canvasWidth, canvasHeight) - 100;
-        viewportSize = std::max(viewportSize, 100);
+        // Draw Skia logo in top right corner
+        canvas->save();
+        float logoScale = 1.5f;
+        float logoWidth = 200.0f * logoScale;
+        float logoX = canvasWidth - logoWidth - 20.0f;  // 20px padding from right
+        float logoY = 20.0f;  // 20px padding from top
+        canvas->translate(logoX, logoY);
+        drawSkiaLogo(canvas, logoScale);
+        canvas->restore();
 
-        // Store viewport bounds for click detection
-        viewportX_ = (canvasWidth - viewportSize) / 2.0f;
-        viewportY_ = (canvasHeight - viewportSize) / 2.0f;
-        viewportSize_ = static_cast<float>(viewportSize);
+        // Use full canvas for 3D viewport
+        viewportX_ = 0.0f;
+        viewportY_ = 0.0f;
+        viewportSize_ = static_cast<float>(std::max(canvasWidth, canvasHeight));
 
         // Resize offscreen texture if needed
-        if (offscreen_->width() != viewportSize || offscreen_->height() != viewportSize) {
-            offscreen_->resize(viewportSize, viewportSize);
+        if (offscreen_->width() != canvasWidth || offscreen_->height() != canvasHeight) {
+            offscreen_->resize(canvasWidth, canvasHeight);
         }
 
         // Render 3D cube to offscreen texture
@@ -539,13 +928,13 @@ private:
         SkPaint textPaint;
         textPaint.setColor(SK_ColorWHITE);
         textPaint.setAntiAlias(true);
-        canvas->drawString("WebGPU 3D -> Skia Image", viewportX_, viewportY_ - 15, font, textPaint);
+        canvas->drawString("WebGPU 3D -> Skia Image", 20, 30, font, textPaint);
 
         // Info text
         font.setSize(14);
         textPaint.setColor(SkColorSetRGB(180, 180, 200));
         canvas->drawString("Space: spin | Drag/Arrows: orbit | W/S/Scroll: zoom",
-                           viewportX_, canvasHeight - viewportY_ + 25, font, textPaint);
+                           20, canvasHeight - 20, font, textPaint);
     }
 };
 
@@ -562,7 +951,10 @@ int main(int argc, char* argv[]) {
 #endif
 
     mgfx::Context ctx(config);
-    Offscreen3DDemo demo(ctx);
+
+    // Path to SVG file (relative to executable)
+    std::string svgPath = getExecutableDir() + "/resources/webgpu.svg";
+    Offscreen3DDemo demo(ctx, svgPath);
 
 #ifdef MGFX_HAS_IMGUI
     ctx.windows()[0]->setImGuiCallback([&demo]() {
@@ -578,6 +970,18 @@ int main(int argc, char* argv[]) {
         ImGui::Text("Distance: %.2f", cam.distance);
         ImGui::Text("Azimuth: %.2f rad", cam.azimuth);
         ImGui::Text("Elevation: %.2f rad", cam.elevation);
+        ImGui::Separator();
+        ImGui::Text("Rendering Pipeline:");
+        ImGui::TextWrapped(
+            "1. SVG file loaded and parsed\n"
+            "2. Skia renders SVG to raster surface\n"
+            "3. Pixels uploaded to WebGPU texture\n"
+            "4. WebGPU renders textured 3D cube\n"
+            "   to offscreen MSAA texture\n"
+            "5. Skia wraps WebGPU texture as SkImage\n"
+            "6. Skia composites onto final surface\n"
+            "7. Dawn/WebGPU presents to window"
+        );
         ImGui::End();
     });
 #endif

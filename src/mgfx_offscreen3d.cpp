@@ -19,14 +19,20 @@ std::unique_ptr<Offscreen3DTexture> Offscreen3DTexture::Create(
     int width,
     int height,
     WGPUTextureFormat format,
-    bool withDepth) {
+    bool withDepth,
+    int sampleCount) {
 
     if (!device || !queue || width <= 0 || height <= 0) {
         return nullptr;
     }
 
+    // Validate sample count (must be 1 or 4)
+    if (sampleCount != 1 && sampleCount != 4) {
+        sampleCount = 1;
+    }
+
     auto texture = std::unique_ptr<Offscreen3DTexture>(
-        new Offscreen3DTexture(device, queue, width, height, format, withDepth)
+        new Offscreen3DTexture(device, queue, width, height, format, withDepth, sampleCount)
     );
 
     if (!texture->createTextures()) {
@@ -42,13 +48,15 @@ Offscreen3DTexture::Offscreen3DTexture(
     int width,
     int height,
     WGPUTextureFormat format,
-    bool withDepth)
+    bool withDepth,
+    int sampleCount)
     : device_(device)
     , queue_(queue)
     , width_(width)
     , height_(height)
     , format_(format)
-    , withDepth_(withDepth) {
+    , withDepth_(withDepth)
+    , sampleCount_(sampleCount) {
 }
 
 Offscreen3DTexture::~Offscreen3DTexture() {
@@ -62,12 +70,17 @@ Offscreen3DTexture::Offscreen3DTexture(Offscreen3DTexture&& other) noexcept
     , height_(other.height_)
     , format_(other.format_)
     , withDepth_(other.withDepth_)
+    , sampleCount_(other.sampleCount_)
     , colorTexture_(other.colorTexture_)
     , colorTextureView_(other.colorTextureView_)
+    , msaaColorTexture_(other.msaaColorTexture_)
+    , msaaColorTextureView_(other.msaaColorTextureView_)
     , depthTexture_(other.depthTexture_)
     , depthTextureView_(other.depthTextureView_) {
     other.colorTexture_ = nullptr;
     other.colorTextureView_ = nullptr;
+    other.msaaColorTexture_ = nullptr;
+    other.msaaColorTextureView_ = nullptr;
     other.depthTexture_ = nullptr;
     other.depthTextureView_ = nullptr;
 }
@@ -81,12 +94,17 @@ Offscreen3DTexture& Offscreen3DTexture::operator=(Offscreen3DTexture&& other) no
         height_ = other.height_;
         format_ = other.format_;
         withDepth_ = other.withDepth_;
+        sampleCount_ = other.sampleCount_;
         colorTexture_ = other.colorTexture_;
         colorTextureView_ = other.colorTextureView_;
+        msaaColorTexture_ = other.msaaColorTexture_;
+        msaaColorTextureView_ = other.msaaColorTextureView_;
         depthTexture_ = other.depthTexture_;
         depthTextureView_ = other.depthTextureView_;
         other.colorTexture_ = nullptr;
         other.colorTextureView_ = nullptr;
+        other.msaaColorTexture_ = nullptr;
+        other.msaaColorTextureView_ = nullptr;
         other.depthTexture_ = nullptr;
         other.depthTextureView_ = nullptr;
     }
@@ -94,7 +112,7 @@ Offscreen3DTexture& Offscreen3DTexture::operator=(Offscreen3DTexture&& other) no
 }
 
 bool Offscreen3DTexture::createTextures() {
-    // Color texture - usable as both render target and texture binding for Skia
+    // Resolve target texture (always 1 sample) - this is what Skia reads from
     WGPUTextureDescriptor colorTexDesc = {};
     colorTexDesc.size = {static_cast<uint32_t>(width_),
                          static_cast<uint32_t>(height_), 1};
@@ -125,7 +143,39 @@ bool Offscreen3DTexture::createTextures() {
         return false;
     }
 
-    // Depth texture (optional)
+    // MSAA render target (if sampleCount > 1)
+    if (sampleCount_ > 1) {
+        WGPUTextureDescriptor msaaTexDesc = {};
+        msaaTexDesc.size = {static_cast<uint32_t>(width_),
+                            static_cast<uint32_t>(height_), 1};
+        msaaTexDesc.format = format_;
+        msaaTexDesc.usage = WGPUTextureUsage_RenderAttachment;
+        msaaTexDesc.dimension = WGPUTextureDimension_2D;
+        msaaTexDesc.mipLevelCount = 1;
+        msaaTexDesc.sampleCount = static_cast<uint32_t>(sampleCount_);
+
+        msaaColorTexture_ = wgpuDeviceCreateTexture(device_, &msaaTexDesc);
+        if (!msaaColorTexture_) {
+            fprintf(stderr, "Offscreen3DTexture: Failed to create MSAA color texture\n");
+            releaseTextures();
+            return false;
+        }
+
+        WGPUTextureViewDescriptor msaaViewDesc = {};
+        msaaViewDesc.format = format_;
+        msaaViewDesc.dimension = WGPUTextureViewDimension_2D;
+        msaaViewDesc.mipLevelCount = 1;
+        msaaViewDesc.arrayLayerCount = 1;
+        msaaColorTextureView_ = wgpuTextureCreateView(msaaColorTexture_, &msaaViewDesc);
+
+        if (!msaaColorTextureView_) {
+            fprintf(stderr, "Offscreen3DTexture: Failed to create MSAA color texture view\n");
+            releaseTextures();
+            return false;
+        }
+    }
+
+    // Depth texture (optional) - must match sample count
     if (withDepth_) {
         WGPUTextureDescriptor depthTexDesc = {};
         depthTexDesc.size = {static_cast<uint32_t>(width_),
@@ -134,7 +184,7 @@ bool Offscreen3DTexture::createTextures() {
         depthTexDesc.usage = WGPUTextureUsage_RenderAttachment;
         depthTexDesc.dimension = WGPUTextureDimension_2D;
         depthTexDesc.mipLevelCount = 1;
-        depthTexDesc.sampleCount = 1;
+        depthTexDesc.sampleCount = static_cast<uint32_t>(sampleCount_);
 
         depthTexture_ = wgpuDeviceCreateTexture(device_, &depthTexDesc);
         if (!depthTexture_) {
@@ -168,6 +218,14 @@ void Offscreen3DTexture::releaseTextures() {
     if (depthTexture_) {
         wgpuTextureRelease(depthTexture_);
         depthTexture_ = nullptr;
+    }
+    if (msaaColorTextureView_) {
+        wgpuTextureViewRelease(msaaColorTextureView_);
+        msaaColorTextureView_ = nullptr;
+    }
+    if (msaaColorTexture_) {
+        wgpuTextureRelease(msaaColorTexture_);
+        msaaColorTexture_ = nullptr;
     }
     if (colorTextureView_) {
         wgpuTextureViewRelease(colorTextureView_);
@@ -205,12 +263,20 @@ void Offscreen3DTexture::render(
     WGPUCommandEncoderDescriptor encoderDesc = {};
     WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device_, &encoderDesc);
 
-    // Color attachment
+    // Color attachment - use MSAA texture if available, with resolve to final texture
     WGPURenderPassColorAttachment colorAttachment = {};
-    colorAttachment.view = colorTextureView_;
+    if (sampleCount_ > 1 && msaaColorTextureView_) {
+        // MSAA: render to MSAA texture, resolve to color texture
+        colorAttachment.view = msaaColorTextureView_;
+        colorAttachment.resolveTarget = colorTextureView_;
+        colorAttachment.storeOp = WGPUStoreOp_Discard;  // MSAA texture doesn't need to be stored
+    } else {
+        // No MSAA: render directly to color texture
+        colorAttachment.view = colorTextureView_;
+        colorAttachment.storeOp = WGPUStoreOp_Store;
+    }
     colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
     colorAttachment.loadOp = WGPULoadOp_Clear;
-    colorAttachment.storeOp = WGPUStoreOp_Store;
     colorAttachment.clearValue = {clearR, clearG, clearB, clearA};
 
     // Depth attachment (optional)
@@ -218,7 +284,7 @@ void Offscreen3DTexture::render(
     if (withDepth_ && depthTextureView_) {
         depthAttachment.view = depthTextureView_;
         depthAttachment.depthLoadOp = WGPULoadOp_Clear;
-        depthAttachment.depthStoreOp = WGPUStoreOp_Store;
+        depthAttachment.depthStoreOp = WGPUStoreOp_Discard;  // Depth doesn't need to be preserved
         depthAttachment.depthClearValue = 1.0f;
         depthAttachment.stencilLoadOp = WGPULoadOp_Undefined;
         depthAttachment.stencilStoreOp = WGPUStoreOp_Undefined;

@@ -647,6 +647,14 @@ if(SKIA_USE_GRAPHITE)
   target_copy_webgpu_binaries(offscreen3d_demo)
   target_copy_sdl3_binaries(offscreen3d_demo)
   target_copy_mgfx_binaries(offscreen3d_demo)
+
+  # Copy resources to build directory
+  add_custom_command(TARGET offscreen3d_demo POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+      ${CMAKE_SOURCE_DIR}/examples/offscreen3d/resources
+      $<TARGET_FILE_DIR:offscreen3d_demo>/resources
+    COMMENT "Copying offscreen3d resources to build directory"
+  )
 endif()
 
 # JavaScript Canvas example (only when JS is enabled)

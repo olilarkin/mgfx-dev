@@ -36,13 +36,15 @@ class MGFX_API Offscreen3DTexture {
 public:
     // Create an offscreen texture with the specified dimensions
     // Returns nullptr on failure
+    // sampleCount: 1 for no MSAA, 4 for 4x MSAA (typical)
     static std::unique_ptr<Offscreen3DTexture> Create(
         WGPUDevice device,
         WGPUQueue queue,
         int width,
         int height,
         WGPUTextureFormat format = WGPUTextureFormat_BGRA8Unorm,
-        bool withDepth = true
+        bool withDepth = true,
+        int sampleCount = 1
     );
 
     ~Offscreen3DTexture();
@@ -55,10 +57,11 @@ public:
     Offscreen3DTexture(Offscreen3DTexture&&) noexcept;
     Offscreen3DTexture& operator=(Offscreen3DTexture&&) noexcept;
 
-    // Dimensions
+    // Dimensions and format
     int width() const { return width_; }
     int height() const { return height_; }
     WGPUTextureFormat format() const { return format_; }
+    int sampleCount() const { return sampleCount_; }
 
     // Get the underlying WebGPU texture (for advanced use)
     WGPUTexture texture() const { return colorTexture_; }
@@ -88,7 +91,7 @@ public:
 private:
     Offscreen3DTexture(WGPUDevice device, WGPUQueue queue,
                        int width, int height,
-                       WGPUTextureFormat format, bool withDepth);
+                       WGPUTextureFormat format, bool withDepth, int sampleCount);
 
     bool createTextures();
     void releaseTextures();
@@ -99,9 +102,16 @@ private:
     int height_ = 0;
     WGPUTextureFormat format_ = WGPUTextureFormat_BGRA8Unorm;
     bool withDepth_ = true;
+    int sampleCount_ = 1;
 
+    // Resolve target (always 1 sample) - this is what Skia uses
     WGPUTexture colorTexture_ = nullptr;
     WGPUTextureView colorTextureView_ = nullptr;
+
+    // MSAA render target (sampleCount_ samples) - only if sampleCount_ > 1
+    WGPUTexture msaaColorTexture_ = nullptr;
+    WGPUTextureView msaaColorTextureView_ = nullptr;
+
     WGPUTexture depthTexture_ = nullptr;
     WGPUTextureView depthTextureView_ = nullptr;
 };

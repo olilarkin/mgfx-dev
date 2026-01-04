@@ -1,5 +1,9 @@
 // Copyright 2019 Google LLC.
 // Use of this source code is governed by a BSD-style license that can be found in the LICENSE file.
+//
+// MGFX: This is a modified version of Skia's skplaintexteditor module.
+// Original source: https://skia.googlesource.com/skia/+/refs/heads/main/modules/skplaintexteditor/
+
 #ifndef stringslice_DEFINED
 #define stringslice_DEFINED
 
@@ -8,7 +12,7 @@
 #include <memory>
 #include <cstddef>
 
-namespace SkPlainTextEditor {
+namespace mgfx {
 // A lightweight modifiable string class.
 class StringSlice {
 public:
@@ -25,7 +29,7 @@ public:
     const char* begin() const { return fPtr.get(); }
     const char* end() const { return fPtr ? fPtr.get() + fLength : nullptr; }
     std::size_t size() const { return fLength; }
-    SkPlainTextEditor::StringView view() const { return {fPtr.get(), fLength}; }
+    mgfx::StringView view() const { return {fPtr.get(), fLength}; }
 
     // mutation:
     void insert(std::size_t offset, const char* text, std::size_t length);
@@ -42,5 +46,5 @@ private:
     std::size_t fCapacity = 0;
     void realloc(std::size_t);
 };
-}  // namespace SkPlainTextEditor
+}  // namespace mgfx
 #endif  // stringslice_DEFINED

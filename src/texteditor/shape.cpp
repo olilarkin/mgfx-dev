@@ -1,5 +1,8 @@
 // Copyright 2019 Google LLC.
 // Use of this source code is governed by a BSD-style license that can be found in the LICENSE file.
+//
+// MGFX: This is a modified version of Skia's skplaintexteditor module.
+// Original source: https://skia.googlesource.com/skia/+/refs/heads/main/modules/skplaintexteditor/
 
 #include "shape.h"
 
@@ -40,7 +43,7 @@ class SkUnicode;
 #include <climits>
 #include <cstring>
 
-using namespace SkPlainTextEditor;
+using namespace mgfx;
 
 namespace {
 class RunHandler final : public SkShaper::RunHandler {
@@ -298,7 +301,7 @@ static void set_character_bounds(void* context,
     }
 }
 
-ShapeResult SkPlainTextEditor::Shape(const char* utf8Text,
+ShapeResult mgfx::Shape(const char* utf8Text,
                                      size_t textByteLen,
                                      const SkFont& font,
                                      sk_sp<SkFontMgr> fontMgr,

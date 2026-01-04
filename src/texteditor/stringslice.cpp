@@ -1,5 +1,8 @@
 // Copyright 2019 Google LLC.
 // Use of this source code is governed by a BSD-style license that can be found in the LICENSE file.
+//
+// MGFX: This is a modified version of Skia's skplaintexteditor module.
+// Original source: https://skia.googlesource.com/skia/+/refs/heads/main/modules/skplaintexteditor/
 
 #include "stringslice.h"
 
@@ -8,7 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 
-using namespace SkPlainTextEditor;
+using namespace mgfx;
 
 void StringSlice::FreeWrapper::operator()(void* t) { std::free(t); }
 

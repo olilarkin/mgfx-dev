@@ -23,15 +23,15 @@
 namespace mgfx {
 
 // Helper functions since std::min/max can't use the free-standing operator<
-inline SkPlainTextEditor::Editor::TextPosition minPos(
-    const SkPlainTextEditor::Editor::TextPosition& a,
-    const SkPlainTextEditor::Editor::TextPosition& b) {
+inline Editor::TextPosition minPos(
+    const Editor::TextPosition& a,
+    const Editor::TextPosition& b) {
     return a < b ? a : b;
 }
 
-inline SkPlainTextEditor::Editor::TextPosition maxPos(
-    const SkPlainTextEditor::Editor::TextPosition& a,
-    const SkPlainTextEditor::Editor::TextPosition& b) {
+inline Editor::TextPosition maxPos(
+    const Editor::TextPosition& a,
+    const Editor::TextPosition& b) {
     return a < b ? b : a;
 }
 
@@ -65,9 +65,9 @@ SkColor4f argbToSkColor4f(uint32_t argb) {
 } // namespace
 
 struct TextInput::Impl {
-    SkPlainTextEditor::Editor editor;
-    SkPlainTextEditor::Editor::TextPosition cursor{0, 0};
-    SkPlainTextEditor::Editor::TextPosition selectionStart{0, 0};
+    Editor editor;
+    Editor::TextPosition cursor{0, 0};
+    Editor::TextPosition selectionStart{0, 0};
     bool hasSelection_ = false;
     bool focused = false;
     bool multiline = false;
@@ -118,21 +118,21 @@ struct TextInput::Impl {
     void setText(const std::string& text) {
         // Clear existing text
         if (editor.lineCount() > 0) {
-            SkPlainTextEditor::Editor::TextPosition start{0, 0};
+            Editor::TextPosition start{0, 0};
             auto lastLine = editor.line(editor.lineCount() - 1);
-            SkPlainTextEditor::Editor::TextPosition end{lastLine.size, editor.lineCount() - 1};
+            Editor::TextPosition end{lastLine.size, editor.lineCount() - 1};
             editor.remove(start, end);
         }
 
         // Insert new text
-        SkPlainTextEditor::Editor::TextPosition pos{0, 0};
+        Editor::TextPosition pos{0, 0};
         cursor = editor.insert(pos, text.c_str(), text.size());
         selectionStart = cursor;
         hasSelection_ = false;
     }
 
     bool handleKey(KeyCode key, KeyModifiers mods) {
-        using Movement = SkPlainTextEditor::Editor::Movement;
+        using Movement = Editor::Movement;
 
         bool shift = mods & KeyModifiers::Shift;
         bool ctrl = mods & KeyModifiers::Ctrl;
@@ -398,7 +398,7 @@ void TextInput::paint(SkCanvas* canvas) {
     }
 
     // Use editor's paint with our colors
-    SkPlainTextEditor::Editor::PaintOpts paintOpts;
+    Editor::PaintOpts paintOpts;
     paintOpts.fBackgroundColor = argbToSkColor4f(impl_->options.backgroundColor);
     paintOpts.fForegroundColor = argbToSkColor4f(impl_->options.textColor);
     paintOpts.fSelectionColor = argbToSkColor4f(impl_->options.selectionColor);

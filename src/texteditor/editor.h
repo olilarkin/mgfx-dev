@@ -1,5 +1,9 @@
 // Copyright 2019 Google LLC.
 // Use of this source code is governed by a BSD-style license that can be found in the LICENSE file.
+//
+// MGFX: This is a modified version of Skia's skplaintexteditor module.
+// Original source: https://skia.googlesource.com/skia/+/refs/heads/main/modules/skplaintexteditor/
+
 #ifndef editor_DEFINED
 #define editor_DEFINED
 
@@ -21,7 +25,7 @@
 class SkCanvas;
 class SkShaper;
 
-namespace SkPlainTextEditor {
+namespace mgfx {
 
 class Editor {
     struct TextLine;
@@ -128,17 +132,17 @@ private:
     void markDirty(TextLine*);
     void reshapeAll();
 };
-}  // namespace SkPlainTextEditor
+}  // namespace mgfx
 
-static inline bool operator==(const SkPlainTextEditor::Editor::TextPosition& u,
-                              const SkPlainTextEditor::Editor::TextPosition& v) {
+static inline bool operator==(const mgfx::Editor::TextPosition& u,
+                              const mgfx::Editor::TextPosition& v) {
     return u.fParagraphIndex == v.fParagraphIndex && u.fTextByteIndex == v.fTextByteIndex;
 }
-static inline bool operator!=(const SkPlainTextEditor::Editor::TextPosition& u,
-                              const SkPlainTextEditor::Editor::TextPosition& v) { return !(u == v); }
+static inline bool operator!=(const mgfx::Editor::TextPosition& u,
+                              const mgfx::Editor::TextPosition& v) { return !(u == v); }
 
-static inline bool operator<(const SkPlainTextEditor::Editor::TextPosition& u,
-                             const SkPlainTextEditor::Editor::TextPosition& v) {
+static inline bool operator<(const mgfx::Editor::TextPosition& u,
+                             const mgfx::Editor::TextPosition& v) {
     return u.fParagraphIndex < v.fParagraphIndex ||
            (u.fParagraphIndex == v.fParagraphIndex && u.fTextByteIndex < v.fTextByteIndex);
 }

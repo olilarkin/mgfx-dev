@@ -206,6 +206,30 @@ if(SKIA_USE_GRAPHITE)
     src/mgfx_shader.h
     src/mgfx_shader.cpp
   )
+
+  # Font enumeration support
+  list(APPEND MGFX_SOURCES
+    src/mgfx_fonts.h
+    src/mgfx_fonts.cpp
+  )
+
+  # Text editor support (skplaintexteditor from Skia)
+  list(APPEND MGFX_SOURCES
+    src/skplaintexteditor/editor.h
+    src/skplaintexteditor/editor.cpp
+    src/skplaintexteditor/stringslice.h
+    src/skplaintexteditor/stringslice.cpp
+    src/skplaintexteditor/stringview.h
+    src/skplaintexteditor/shape.h
+    src/skplaintexteditor/shape.cpp
+    src/skplaintexteditor/word_boundaries.h
+    src/skplaintexteditor/word_boundaries.cpp
+    src/mgfx_textinput.h
+    src/mgfx_textinput.cpp
+  )
+  # Enable ICU for word boundary detection (uses Skia's bundled ICU)
+  set_source_files_properties(src/skplaintexteditor/word_boundaries.cpp
+    PROPERTIES COMPILE_DEFINITIONS "SK_UNICODE_ICU_IMPLEMENTATION")
 endif()
 
 # JavaScript support (optional, uses QuickJS via CHOC)
@@ -244,6 +268,7 @@ else()
   target_compile_definitions(mgfx PRIVATE MGFX_EXPORTS)
 endif()
 target_include_directories(mgfx PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(mgfx PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/skplaintexteditor)
 if (MGFX_STATIC)
   target_link_libraries(mgfx PUBLIC SDL3::SDL3-static sdl3webgpu skia::skia webgpu)
 else()

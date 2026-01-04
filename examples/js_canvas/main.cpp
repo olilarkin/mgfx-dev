@@ -111,7 +111,7 @@ int main(int argc, char* argv[]) {
 
     std::cout << "Loaded: " << scriptPath << "\n";
     if (runOptions.screenshotPath.empty()) {
-        std::cout << "Press 'R' to reload the script.\n";
+        std::cout << "Press Ctrl+R (or Cmd+R on Mac) to reload the script.\n";
     } else {
         std::cout << "Screenshot mode: capturing frame " << runOptions.screenshotFrame
                   << " to " << runOptions.screenshotPath << "\n";
@@ -122,8 +122,9 @@ int main(int argc, char* argv[]) {
         // Pass events to JavaScript
         jsCtx->dispatchEvent(event);
 
-        // Hot reload on 'R' key
-        if (event.type == mgfx::Event::Type::KeyDown && event.key.keycode == 'r') {
+        // Hot reload on Ctrl+R or Cmd+R
+        bool hasCtrlOrCmd = !!(event.key.mod & mgfx::KeyMod::Ctrl) || !!(event.key.mod & mgfx::KeyMod::Gui);
+        if (event.type == mgfx::Event::Type::KeyDown && event.key.keycode == 'r' && hasCtrlOrCmd) {
             std::cout << "Reloading JavaScript...\n";
             jsCtx->reload();
             if (!jsCtx->loadModule(absoluteScriptPath.filename().string())) {

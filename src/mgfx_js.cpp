@@ -10,7 +10,9 @@
 #include "mgfx_canvas.h"
 #include "mgfx_dialogs.h"
 #include "mgfx_events.h"
+#include "mgfx_fonts.h"
 #include "mgfx_resources.h"
+#include "mgfx_textinput.h"
 #include "mgfx_shader.h"
 #include "mgfx_window.h"
 
@@ -191,6 +193,10 @@ struct JsContext::Impl {
     int nextParagraphId = 1;
 #endif
 
+    // TextInput storage (id -> textinput)
+    std::map<int, std::unique_ptr<TextInput>> textInputs;
+    int nextTextInputId = 1;
+
     Impl(Window* win) : window(win)
     {
         basePath_ = std::filesystem::current_path();
@@ -201,6 +207,8 @@ struct JsContext::Impl {
     {
         jsContext = choc::javascript::createQuickJSContext();
         registerBindings();
+        setupFontEnumerationBindings();
+        setupTextInputBindings();
         injectPreamble();
     }
 
@@ -2093,6 +2101,226 @@ struct JsContext::Impl {
     }
 #endif // MGFX_HAS_SKPARAGRAPH
 
+    void setupFontEnumerationBindings()
+    {
+        // Enumerate all font families on the system
+        jsContext.registerFunction("_font_enumerateFamilies", [](choc::javascript::ArgumentList) {
+            auto families = mgfx::enumerateFontFamilies();
+            auto result = choc::value::createEmptyArray();
+            for (const auto& family : families) {
+                result.addArrayElement(choc::value::createString(family));
+            }
+            return result;
+        });
+
+        // Get available styles for a font family
+        jsContext.registerFunction("_font_getStyles", [](choc::javascript::ArgumentList args) {
+            auto family = args.get<std::string>(0, "");
+            auto styles = mgfx::getFontStyles(family);
+            auto result = choc::value::createEmptyArray();
+            for (const auto& style : styles) {
+                auto styleObj = choc::value::createObject("FontStyle");
+                styleObj.setMember("name", style.name);
+                styleObj.setMember("weight", style.weight);
+                styleObj.setMember("width", style.width);
+                styleObj.setMember("italic", style.italic);
+                result.addArrayElement(styleObj);
+            }
+            return result;
+        });
+    }
+
+    void setupTextInputBindings()
+    {
+        // Create a TextInput
+        jsContext.registerFunction("_textInput_create", [this](choc::javascript::ArgumentList args) {
+            TextInput::Options opts;
+            if (args.size() > 0 && args[0]) {
+                auto& options = *args[0];
+                if (options.hasObjectMember("multiline"))
+                    opts.multiline = options["multiline"].getWithDefault(false);
+                if (options.hasObjectMember("fontFamily"))
+                    opts.fontFamily = options["fontFamily"].getWithDefault(std::string(""));
+                if (options.hasObjectMember("fontSize"))
+                    opts.fontSize = static_cast<float>(options["fontSize"].getWithDefault(16.0));
+                if (options.hasObjectMember("width"))
+                    opts.width = static_cast<float>(options["width"].getWithDefault(200.0));
+                if (options.hasObjectMember("placeholder"))
+                    opts.placeholder = options["placeholder"].getWithDefault(std::string(""));
+            }
+
+            int id = nextTextInputId++;
+            textInputs[id] = std::make_unique<TextInput>(opts);
+            return choc::value::createInt32(id);
+        });
+
+        // Destroy a TextInput
+        jsContext.registerFunction("_textInput_destroy", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            textInputs.erase(id);
+            return choc::value::Value();
+        });
+
+        // Get/set text
+        jsContext.registerFunction("_textInput_getText", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (textInputs.count(id))
+                return choc::value::createString(textInputs[id]->text());
+            return choc::value::createString("");
+        });
+
+        jsContext.registerFunction("_textInput_setText", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            auto text = args.get<std::string>(1, "");
+            if (textInputs.count(id))
+                textInputs[id]->setText(text);
+            return choc::value::Value();
+        });
+
+        // Focus
+        jsContext.registerFunction("_textInput_setFocused", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            auto focused = args.get<bool>(1, false);
+            if (textInputs.count(id))
+                textInputs[id]->setFocused(focused);
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_textInput_isFocused", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (textInputs.count(id))
+                return choc::value::createBool(textInputs[id]->isFocused());
+            return choc::value::createBool(false);
+        });
+
+        // Dimensions
+        jsContext.registerFunction("_textInput_getWidth", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (textInputs.count(id))
+                return choc::value::createFloat64(textInputs[id]->width());
+            return choc::value::createFloat64(0);
+        });
+
+        jsContext.registerFunction("_textInput_getHeight", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (textInputs.count(id))
+                return choc::value::createFloat64(textInputs[id]->height());
+            return choc::value::createFloat64(0);
+        });
+
+        // Selection
+        jsContext.registerFunction("_textInput_hasSelection", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (textInputs.count(id))
+                return choc::value::createBool(textInputs[id]->hasSelection());
+            return choc::value::createBool(false);
+        });
+
+        jsContext.registerFunction("_textInput_selectAll", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (textInputs.count(id))
+                textInputs[id]->selectAll();
+            return choc::value::Value();
+        });
+
+        // Mouse events
+        jsContext.registerFunction("_textInput_onMouseDown", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            auto x = static_cast<float>(args.get<double>(1, 0.0));
+            auto y = static_cast<float>(args.get<double>(2, 0.0));
+            if (textInputs.count(id))
+                return choc::value::createBool(textInputs[id]->onMouseDown(x, y));
+            return choc::value::createBool(false);
+        });
+
+        jsContext.registerFunction("_textInput_onMouseDrag", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            auto x = static_cast<float>(args.get<double>(1, 0.0));
+            auto y = static_cast<float>(args.get<double>(2, 0.0));
+            if (textInputs.count(id))
+                return choc::value::createBool(textInputs[id]->onMouseDrag(x, y));
+            return choc::value::createBool(false);
+        });
+
+        jsContext.registerFunction("_textInput_onMouseUp", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            auto x = static_cast<float>(args.get<double>(1, 0.0));
+            auto y = static_cast<float>(args.get<double>(2, 0.0));
+            if (textInputs.count(id))
+                return choc::value::createBool(textInputs[id]->onMouseUp(x, y));
+            return choc::value::createBool(false);
+        });
+
+        // Key events - map JS key names to KeyCode
+        jsContext.registerFunction("_textInput_onKeyDown", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            auto key = args.get<std::string>(1, "");
+            auto shift = args.get<bool>(2, false);
+            auto ctrl = args.get<bool>(3, false);
+            auto alt = args.get<bool>(4, false);
+            auto meta = args.get<bool>(5, false);
+
+            if (!textInputs.count(id))
+                return choc::value::createBool(false);
+
+            KeyCode keyCode = KeyCode::Unknown;
+            if (key == "Backspace") keyCode = KeyCode::Backspace;
+            else if (key == "Delete") keyCode = KeyCode::Delete;
+            else if (key == "Tab") keyCode = KeyCode::Tab;
+            else if (key == "Enter") keyCode = KeyCode::Return;
+            else if (key == "Escape") keyCode = KeyCode::Escape;
+            else if (key == "ArrowLeft") keyCode = KeyCode::Left;
+            else if (key == "ArrowRight") keyCode = KeyCode::Right;
+            else if (key == "ArrowUp") keyCode = KeyCode::Up;
+            else if (key == "ArrowDown") keyCode = KeyCode::Down;
+            else if (key == "Home") keyCode = KeyCode::Home;
+            else if (key == "End") keyCode = KeyCode::End;
+            else if (key == "PageUp") keyCode = KeyCode::PageUp;
+            else if (key == "PageDown") keyCode = KeyCode::PageDown;
+            else if (key == "a" || key == "A") keyCode = KeyCode::A;
+            else if (key == "c" || key == "C") keyCode = KeyCode::C;
+            else if (key == "v" || key == "V") keyCode = KeyCode::V;
+            else if (key == "x" || key == "X") keyCode = KeyCode::X;
+            else if (key == "z" || key == "Z") keyCode = KeyCode::Z;
+
+            KeyModifiers mods = KeyModifiers::None;
+            if (shift) mods = mods | KeyModifiers::Shift;
+            if (ctrl) mods = mods | KeyModifiers::Ctrl;
+            if (alt) mods = mods | KeyModifiers::Alt;
+            if (meta) mods = mods | KeyModifiers::Meta;
+
+            return choc::value::createBool(textInputs[id]->onKeyDown(keyCode, mods));
+        });
+
+        // Text input event
+        jsContext.registerFunction("_textInput_onTextInput", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            auto text = args.get<std::string>(1, "");
+            if (textInputs.count(id))
+                return choc::value::createBool(textInputs[id]->onTextInput(text));
+            return choc::value::createBool(false);
+        });
+
+        // Paint - uses current canvas context
+        jsContext.registerFunction("_textInput_paint", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            auto x = static_cast<float>(args.get<double>(1, 0.0));
+            auto y = static_cast<float>(args.get<double>(2, 0.0));
+
+            if (!currentCanvas || !textInputs.count(id))
+                return choc::value::Value();
+
+            SkCanvas* sk = currentCanvas->skCanvas();
+            if (sk) {
+                sk->save();
+                sk->translate(x, y);
+                textInputs[id]->paint(sk);
+                sk->restore();
+            }
+            return choc::value::Value();
+        });
+    }
+
     void injectPreamble()
     {
         // JavaScript preamble that creates user-facing API wrapping native functions
@@ -3039,6 +3267,143 @@ class ParagraphBuilder {
         return _font_register(path, familyName);
     }
 }
+
+// FontManager - enumerate system fonts
+const FontManager = {
+    /**
+     * Get all font family names available on the system
+     * @returns {string[]} Array of font family names sorted alphabetically
+     */
+    enumerateFamilies() {
+        return _font_enumerateFamilies();
+    },
+
+    /**
+     * Get available styles for a specific font family
+     * @param {string} family - The font family name
+     * @returns {Array<{name: string, weight: number, width: number, italic: boolean}>} Array of style info
+     */
+    getStyles(family) {
+        return _font_getStyles(family);
+    }
+};
+
+// TextInput - text editing widget
+class TextInput {
+    /**
+     * Create a new TextInput
+     * @param {Object} options - Configuration options
+     * @param {boolean} options.multiline - Allow multiple lines (default: false)
+     * @param {string} options.fontFamily - Font family name
+     * @param {number} options.fontSize - Font size in points (default: 16)
+     * @param {number} options.width - Width in pixels (default: 200)
+     * @param {string} options.placeholder - Placeholder text when empty
+     */
+    constructor(options = {}) {
+        this._id = _textInput_create(options);
+    }
+
+    /** Get the current text content */
+    get text() {
+        return _textInput_getText(this._id);
+    }
+
+    /** Set the text content */
+    set text(value) {
+        _textInput_setText(this._id, value);
+    }
+
+    /** Check if input is focused */
+    get focused() {
+        return _textInput_isFocused(this._id);
+    }
+
+    /** Set focus state */
+    set focused(value) {
+        _textInput_setFocused(this._id, value);
+    }
+
+    /** Get width in pixels */
+    get width() {
+        return _textInput_getWidth(this._id);
+    }
+
+    /** Get height in pixels */
+    get height() {
+        return _textInput_getHeight(this._id);
+    }
+
+    /** Check if there's a text selection */
+    hasSelection() {
+        return _textInput_hasSelection(this._id);
+    }
+
+    /** Select all text */
+    selectAll() {
+        _textInput_selectAll(this._id);
+    }
+
+    /**
+     * Handle mouse down event
+     * @param {number} x - X coordinate relative to input
+     * @param {number} y - Y coordinate relative to input
+     */
+    onMouseDown(x, y) {
+        return _textInput_onMouseDown(this._id, x, y);
+    }
+
+    /**
+     * Handle mouse drag event
+     * @param {number} x - X coordinate relative to input
+     * @param {number} y - Y coordinate relative to input
+     */
+    onMouseDrag(x, y) {
+        return _textInput_onMouseDrag(this._id, x, y);
+    }
+
+    /**
+     * Handle mouse up event
+     * @param {number} x - X coordinate relative to input
+     * @param {number} y - Y coordinate relative to input
+     */
+    onMouseUp(x, y) {
+        return _textInput_onMouseUp(this._id, x, y);
+    }
+
+    /**
+     * Handle key down event
+     * @param {string} key - Key name (e.g., 'Backspace', 'ArrowLeft')
+     * @param {boolean} shift - Shift key pressed
+     * @param {boolean} ctrl - Ctrl key pressed
+     * @param {boolean} alt - Alt key pressed
+     * @param {boolean} meta - Meta/Cmd key pressed
+     */
+    onKeyDown(key, shift = false, ctrl = false, alt = false, meta = false) {
+        return _textInput_onKeyDown(this._id, key, shift, ctrl, alt, meta);
+    }
+
+    /**
+     * Handle text input event (for printable characters)
+     * @param {string} text - Text to insert
+     */
+    onTextInput(text) {
+        return _textInput_onTextInput(this._id, text);
+    }
+
+    /**
+     * Paint the text input at a position
+     * @param {number} x - X position
+     * @param {number} y - Y position
+     */
+    paint(x, y) {
+        _textInput_paint(this._id, x, y);
+    }
+
+    /** Clean up native resources */
+    dispose() {
+        _textInput_destroy(this._id);
+    }
+}
 )JS";
 
         try {
@@ -3237,12 +3602,33 @@ void JsContext::dispatchEvent(const Event& event)
         case Event::Type::KeyDown:
             eventType = "keydown";
             eventInit = "{ key: '" + keycodeToKeyString(event.key.keycode) +
-                       "', keyCode: " + std::to_string(event.key.keycode) + " }";
+                       "', keyCode: " + std::to_string(event.key.keycode) +
+                       ", shiftKey: " + ((!!(event.key.mod & KeyMod::Shift)) ? "true" : "false") +
+                       ", ctrlKey: " + ((!!(event.key.mod & KeyMod::Ctrl)) ? "true" : "false") +
+                       ", altKey: " + ((!!(event.key.mod & KeyMod::Alt)) ? "true" : "false") +
+                       ", metaKey: " + ((!!(event.key.mod & KeyMod::Gui)) ? "true" : "false") +
+                       ", repeat: " + (event.key.repeat ? "true" : "false") + " }";
             break;
         case Event::Type::KeyUp:
             eventType = "keyup";
             eventInit = "{ key: '" + keycodeToKeyString(event.key.keycode) +
-                       "', keyCode: " + std::to_string(event.key.keycode) + " }";
+                       "', keyCode: " + std::to_string(event.key.keycode) +
+                       ", shiftKey: " + ((!!(event.key.mod & KeyMod::Shift)) ? "true" : "false") +
+                       ", ctrlKey: " + ((!!(event.key.mod & KeyMod::Ctrl)) ? "true" : "false") +
+                       ", altKey: " + ((!!(event.key.mod & KeyMod::Alt)) ? "true" : "false") +
+                       ", metaKey: " + ((!!(event.key.mod & KeyMod::Gui)) ? "true" : "false") + " }";
+            break;
+        case Event::Type::TextInput:
+            if (event.text.text) {
+                eventType = "textinput";
+                // Escape single quotes in the text
+                std::string escapedText;
+                for (const char* p = event.text.text; *p; ++p) {
+                    if (*p == '\'' || *p == '\\') escapedText += '\\';
+                    escapedText += *p;
+                }
+                eventInit = "{ data: '" + escapedText + "' }";
+            }
             break;
         case Event::Type::WindowResized:
             eventType = "resize";

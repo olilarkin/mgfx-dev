@@ -12,11 +12,22 @@ const demos = [
     { name: 'Font Families', render: renderCustomFonts },
     { name: 'Emoji', render: renderEmoji },
     { name: 'Multilingual', render: renderMultilingual },
+    { name: 'Font Explorer', render: renderFontExplorer },
 ];
 
 let currentDemo = 0;
 let paragraphCache = new Map();
 let lastWidth = 0;
+
+// Font Explorer state
+let fontExplorerState = {
+    fonts: [],           // All available font families
+    selectedIndex: 0,    // Currently selected font
+    scrollOffset: 0,     // Scroll position in font list
+    previewText: 'The quick brown fox jumps over the lazy dog. 0123456789',
+    fontSize: 32,        // Preview font size
+    initialized: false,
+};
 
 // Register custom fonts from the bundled fonts folder
 const customFonts = [
@@ -736,6 +747,155 @@ function renderMultilingual(x, y, width) {
 }
 
 // ============================================================================
+// Demo: Font Explorer
+// ============================================================================
+function renderFontExplorer(x, y, width) {
+    // Initialize font list on first render
+    if (!fontExplorerState.initialized) {
+        console.log('Enumerating system fonts...');
+        fontExplorerState.fonts = FontManager.enumerateFamilies();
+        console.log(`Found ${fontExplorerState.fonts.length} font families`);
+        fontExplorerState.initialized = true;
+    }
+
+    let currentY = y;
+    const fonts = fontExplorerState.fonts;
+    const selectedFont = fonts[fontExplorerState.selectedIndex] || 'sans-serif';
+
+    // Title
+    const titleBuilder = new ParagraphBuilder({ textAlign: 'left' });
+    titleBuilder.pushStyle({ fontSize: 28, color: COLORS.accent, bold: true });
+    titleBuilder.addText('Font Explorer');
+    const titlePara = titleBuilder.build();
+    titlePara.layout(width);
+    titlePara.paint(x, currentY);
+    currentY += titlePara.height + 5;
+    titlePara.dispose();
+    titleBuilder.dispose();
+
+    // Instructions
+    const instrBuilder = new ParagraphBuilder({ textAlign: 'left' });
+    instrBuilder.pushStyle({ fontSize: 12, color: COLORS.textDim });
+    instrBuilder.addText('Use UP/DOWN arrows or W/S to navigate fonts  |  +/- to change size  |  ' + fonts.length + ' fonts available');
+    const instrPara = instrBuilder.build();
+    instrPara.layout(width);
+    instrPara.paint(x, currentY);
+    currentY += instrPara.height + 15;
+    instrPara.dispose();
+    instrBuilder.dispose();
+
+    // Preview area
+    const previewHeight = 120;
+    ctx.fillStyle = COLORS.panel;
+    ctx.fillRect(x - 10, currentY - 5, width + 20, previewHeight);
+
+    // Selected font name
+    const fontNameBuilder = new ParagraphBuilder({ textAlign: 'left' });
+    fontNameBuilder.pushStyle({ fontSize: 14, color: COLORS.accent, bold: true });
+    fontNameBuilder.addText(selectedFont);
+    fontNameBuilder.pop();
+    fontNameBuilder.pushStyle({ fontSize: 14, color: COLORS.textDim });
+    fontNameBuilder.addText(` (${fontExplorerState.fontSize}pt)`);
+    const fontNamePara = fontNameBuilder.build();
+    fontNamePara.layout(width);
+    fontNamePara.paint(x, currentY);
+    currentY += fontNamePara.height + 8;
+    fontNamePara.dispose();
+    fontNameBuilder.dispose();
+
+    // Preview text in selected font
+    const previewBuilder = new ParagraphBuilder({ textAlign: 'left' });
+    previewBuilder.pushStyle({
+        fontFamily: selectedFont,
+        fontSize: fontExplorerState.fontSize,
+        color: COLORS.text
+    });
+    previewBuilder.addText(fontExplorerState.previewText);
+    const previewPara = previewBuilder.build();
+    previewPara.layout(width);
+    previewPara.paint(x, currentY);
+    currentY += Math.min(previewPara.height, 70) + 10;
+    previewPara.dispose();
+    previewBuilder.dispose();
+
+    currentY = y + 170; // Fixed position after preview
+
+    // Font list header
+    const listHeaderBuilder = new ParagraphBuilder({ textAlign: 'left' });
+    listHeaderBuilder.pushStyle({ fontSize: 12, color: COLORS.textDim, bold: true });
+    listHeaderBuilder.addText(`FONT LIST (${fontExplorerState.selectedIndex + 1}/${fonts.length})`);
+    const listHeaderPara = listHeaderBuilder.build();
+    listHeaderPara.layout(width);
+    listHeaderPara.paint(x, currentY);
+    currentY += listHeaderPara.height + 8;
+    listHeaderPara.dispose();
+    listHeaderBuilder.dispose();
+
+    // Font list (show ~15 fonts at a time)
+    const listItemHeight = 28;
+    const visibleCount = 12;
+    const listHeight = visibleCount * listItemHeight;
+
+    // Adjust scroll offset to keep selected item visible
+    if (fontExplorerState.selectedIndex < fontExplorerState.scrollOffset) {
+        fontExplorerState.scrollOffset = fontExplorerState.selectedIndex;
+    } else if (fontExplorerState.selectedIndex >= fontExplorerState.scrollOffset + visibleCount) {
+        fontExplorerState.scrollOffset = fontExplorerState.selectedIndex - visibleCount + 1;
+    }
+
+    // Draw font list background
+    ctx.fillStyle = '#0a0a15';
+    ctx.fillRect(x - 5, currentY - 2, width + 10, listHeight + 4);
+
+    // Draw visible fonts
+    for (let i = 0; i < visibleCount && fontExplorerState.scrollOffset + i < fonts.length; i++) {
+        const fontIndex = fontExplorerState.scrollOffset + i;
+        const fontName = fonts[fontIndex];
+        const isSelected = fontIndex === fontExplorerState.selectedIndex;
+        const itemY = currentY + i * listItemHeight;
+
+        // Selection highlight
+        if (isSelected) {
+            ctx.fillStyle = COLORS.accent + '40';
+            ctx.fillRect(x - 5, itemY - 2, width + 10, listItemHeight);
+        }
+
+        // Font name in its own font
+        const itemBuilder = new ParagraphBuilder({ textAlign: 'left' });
+        const itemColor = isSelected ? COLORS.accent : COLORS.text;
+        itemBuilder.pushStyle({
+            fontFamily: fontName,
+            fontSize: 16,
+            color: itemColor,
+            bold: isSelected
+        });
+        itemBuilder.addText(fontName);
+        const itemPara = itemBuilder.build();
+        itemPara.layout(width - 20);
+        itemPara.paint(x, itemY);
+        itemPara.dispose();
+        itemBuilder.dispose();
+    }
+
+    currentY += listHeight + 10;
+
+    // Scrollbar
+    if (fonts.length > visibleCount) {
+        const scrollbarX = x + width + 2;
+        const scrollbarHeight = listHeight;
+        const thumbHeight = Math.max(20, (visibleCount / fonts.length) * scrollbarHeight);
+        const thumbY = (fontExplorerState.scrollOffset / (fonts.length - visibleCount)) * (scrollbarHeight - thumbHeight);
+
+        ctx.fillStyle = '#333';
+        ctx.fillRect(scrollbarX, currentY - listHeight - 10, 4, scrollbarHeight);
+        ctx.fillStyle = COLORS.accent;
+        ctx.fillRect(scrollbarX, currentY - listHeight - 10 + thumbY, 4, thumbHeight);
+    }
+
+    return currentY - y;
+}
+
+// ============================================================================
 // Main rendering
 // ============================================================================
 function draw() {
@@ -785,6 +945,37 @@ canvas.addEventListener('click', () => {
 });
 
 canvas.addEventListener('keydown', (event) => {
+    // Font Explorer specific controls
+    if (demos[currentDemo].name === 'Font Explorer') {
+        const fonts = fontExplorerState.fonts;
+        if (event.key === 'ArrowUp' || event.key === 'w' || event.key === 'W') {
+            fontExplorerState.selectedIndex = Math.max(0, fontExplorerState.selectedIndex - 1);
+            return;
+        } else if (event.key === 'ArrowDown' || event.key === 's' || event.key === 'S') {
+            fontExplorerState.selectedIndex = Math.min(fonts.length - 1, fontExplorerState.selectedIndex + 1);
+            return;
+        } else if (event.key === 'PageUp') {
+            fontExplorerState.selectedIndex = Math.max(0, fontExplorerState.selectedIndex - 10);
+            return;
+        } else if (event.key === 'PageDown') {
+            fontExplorerState.selectedIndex = Math.min(fonts.length - 1, fontExplorerState.selectedIndex + 10);
+            return;
+        } else if (event.key === '+' || event.key === '=') {
+            fontExplorerState.fontSize = Math.min(72, fontExplorerState.fontSize + 4);
+            return;
+        } else if (event.key === '-' || event.key === '_') {
+            fontExplorerState.fontSize = Math.max(12, fontExplorerState.fontSize - 4);
+            return;
+        } else if (event.key === 'Home') {
+            fontExplorerState.selectedIndex = 0;
+            return;
+        } else if (event.key === 'End') {
+            fontExplorerState.selectedIndex = fonts.length - 1;
+            return;
+        }
+    }
+
+    // Global demo navigation
     if (event.key === ' ') {
         currentDemo = (currentDemo + 1) % demos.length;
     } else if (event.key === 'ArrowRight') {

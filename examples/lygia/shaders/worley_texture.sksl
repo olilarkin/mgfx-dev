@@ -1,0 +1,119 @@
+// Worley Texture - Lygia Library Showcase
+// Category: Generative
+// Description: Cellular Worley noise texture
+//
+// Lygia Functions Used:
+// - random3() from lygia/generative/random.sksl
+//
+// License:
+//   Copyright 2014 David Hoskins (random functions) - MIT License
+//   Copyright (c) 2021 Patricio Gonzalez Vivo under Prosperity License
+//   https://prosperitylicense.com/versions/3.0.0
+//   https://lygia.xyz/license
+//
+// Contributors: Patricio Gonzalez Vivo, David Hoskins, Inigo Quiles
+
+uniform float2 iResolution;
+uniform float iTime;
+
+// ============================================
+// Lygia Random Functions
+// ============================================
+
+const float4 RANDOM_SCALE = float4(443.897, 441.423, 0.0973, 0.1099);
+
+float3 random3(float3 p) {
+    p = fract(p * RANDOM_SCALE.xyz);
+    p += dot(p, p.yxz + 19.19);
+    return fract((p.xxy + p.yzz) * p.zyx);
+}
+
+// ============================================
+// Worley Noise
+// ============================================
+
+vec2 worley(vec3 p) {
+    vec3 n = floor(p);
+    vec3 f = fract(p);
+
+    float minDist1 = 10.0;
+    float minDist2 = 10.0;
+
+    for (int k = -1; k <= 1; k++) {
+        for (int j = -1; j <= 1; j++) {
+            for (int i = -1; i <= 1; i++) {
+                vec3 g = vec3(float(i), float(j), float(k));
+                vec3 o = random3(n + g);
+
+                // Animate point positions
+                o = 0.5 + 0.5 * sin(iTime * 0.5 + 6.2831 * o);
+
+                vec3 delta = g + o - f;
+                float dist = dot(delta, delta);
+
+                if (dist < minDist1) {
+                    minDist2 = minDist1;
+                    minDist1 = dist;
+                } else if (dist < minDist2) {
+                    minDist2 = dist;
+                }
+            }
+        }
+    }
+
+    return vec2(sqrt(minDist1), sqrt(minDist2));
+}
+
+// ============================================
+// Main Shader
+// ============================================
+
+vec4 main(vec2 fragCoord) {
+    vec2 uv = fragCoord / iResolution;
+
+    // Scale for cell size
+    vec3 p = vec3(uv * 5.0, iTime * 0.2);
+
+    // Get Worley distances
+    vec2 w = worley(p);
+    float f1 = w.x;  // Distance to closest point
+    float f2 = w.y;  // Distance to second closest
+
+    // Create different effects
+    // Cell pattern (F1)
+    float cells = f1;
+
+    // Edge pattern (F2 - F1)
+    float edges = f2 - f1;
+
+    // Combined pattern
+    float pattern = mix(cells, edges, 0.5);
+
+    // Color based on pattern
+    vec3 col1 = vec3(0.1, 0.2, 0.3);  // Deep blue
+    vec3 col2 = vec3(0.2, 0.5, 0.6);  // Teal
+    vec3 col3 = vec3(0.8, 0.9, 0.95); // Light
+
+    vec3 color;
+
+    // Cell interior coloring
+    color = mix(col1, col2, smoothstep(0.0, 0.5, f1));
+
+    // Add cell edges
+    float edge = smoothstep(0.0, 0.1, edges);
+    color = mix(col3, color, edge);
+
+    // Add depth variation
+    float depth = f1 * 0.5 + f2 * 0.5;
+    color *= 0.7 + 0.3 * depth;
+
+    // Highlight center of cells
+    float highlight = exp(-f1 * 10.0);
+    color += vec3(0.3, 0.4, 0.5) * highlight;
+
+    // Subtle animation pulse
+    float pulse = 0.9 + 0.1 * sin(iTime * 2.0 + f1 * 10.0);
+    color *= pulse;
+
+    return vec4(color, 1.0);
+}

@@ -1,0 +1,115 @@
+// Hue Rotation - Lygia Library Showcase
+// Category: Color
+// Description: Animated hue shifting effect
+//
+// Lygia Functions Used:
+// - hue2rgb(), rgb2hsl(), hsl2rgb() from lygia/color/
+//
+// License:
+//   Copyright (c) 2021 Patricio Gonzalez Vivo under Prosperity License
+//   https://prosperitylicense.com/versions/3.0.0
+//   https://lygia.xyz/license
+//
+// Contributors: Patricio Gonzalez Vivo
+
+uniform float2 iResolution;
+uniform float iTime;
+
+// ============================================
+// Lygia Color Space Functions
+// ============================================
+
+const float TAU = 6.2831853071795864769252867665590;
+
+// Convert hue to RGB
+vec3 hue2rgb(float hue) {
+    hue = fract(hue);
+    return clamp(vec3(
+        abs(hue * 6.0 - 3.0) - 1.0,
+        2.0 - abs(hue * 6.0 - 2.0),
+        2.0 - abs(hue * 6.0 - 4.0)
+    ), 0.0, 1.0);
+}
+
+// Convert HSL to RGB
+vec3 hsl2rgb(vec3 hsl) {
+    vec3 rgb = hue2rgb(hsl.x);
+    float c = (1.0 - abs(2.0 * hsl.z - 1.0)) * hsl.y;
+    return (rgb - 0.5) * c + hsl.z;
+}
+
+// Helper for RGB to HCV
+vec3 rgb2hcv(vec3 rgb) {
+    vec4 p = (rgb.g < rgb.b) ? vec4(rgb.bg, -1.0, 2.0/3.0) : vec4(rgb.gb, 0.0, -1.0/3.0);
+    vec4 q = (rgb.r < p.x) ? vec4(p.xyw, rgb.r) : vec4(rgb.r, p.yzx);
+    float c = q.x - min(q.w, q.y);
+    float h = abs((q.w - q.y) / (6.0 * c + 0.0001) + q.z);
+    return vec3(h, c, q.x);
+}
+
+// Convert RGB to HSL
+vec3 rgb2hsl(vec3 rgb) {
+    vec3 hcv = rgb2hcv(rgb);
+    float l = hcv.z - hcv.y * 0.5;
+    float s = hcv.y / (1.0 - abs(l * 2.0 - 1.0) + 0.0001);
+    return vec3(hcv.x, s, l);
+}
+
+// Shift hue of color
+vec3 hueShift(vec3 color, float shift) {
+    vec3 hsl = rgb2hsl(color);
+    hsl.x = fract(hsl.x + shift);
+    return hsl2rgb(hsl);
+}
+
+// ============================================
+// Main Shader
+// ============================================
+
+vec4 main(vec2 fragCoord) {
+    vec2 uv = fragCoord / iResolution;
+
+    // Create base pattern - concentric rings
+    vec2 center = uv - 0.5;
+    float dist = length(center);
+    float angle = atan(center.y, center.x);
+
+    // Base color pattern
+    vec3 baseColor;
+
+    // Create colorful rings
+    float ring = sin(dist * 20.0 - iTime * 2.0) * 0.5 + 0.5;
+    float spiral = sin(angle * 5.0 + dist * 10.0 - iTime) * 0.5 + 0.5;
+
+    // Rainbow gradient based on angle
+    float hue = angle / TAU + 0.5;
+    baseColor = hsl2rgb(vec3(hue, 0.8, 0.5));
+
+    // Mix with ring pattern
+    baseColor = mix(baseColor, vec3(1.0), ring * 0.3);
+    baseColor = mix(baseColor, vec3(0.0), spiral * 0.2);
+
+    // Animated hue shift
+    float hueOffset = iTime * 0.1 + dist * 0.5;
+    vec3 shiftedColor = hueShift(baseColor, hueOffset);
+
+    // Create split view to show before/after
+    vec3 color;
+    if (uv.x < 0.5) {
+        // Original colors
+        color = baseColor;
+    } else {
+        // Hue shifted
+        color = shiftedColor;
+    }
+
+    // Center divider line
+    float divider = smoothstep(0.002, 0.0, abs(uv.x - 0.5));
+    color = mix(color, vec3(1.0), divider);
+
+    // Vignette
+    float vignette = 1.0 - dist * 0.5;
+    color *= vignette;
+
+    return vec4(color, 1.0);
+}

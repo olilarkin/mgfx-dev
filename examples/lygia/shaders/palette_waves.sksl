@@ -1,0 +1,90 @@
+// Palette Waves - Lygia Library Showcase
+// Category: Color
+// Description: Animated color waves using IQ's cosine palette technique
+//
+// Lygia Functions Used:
+// - palette() from lygia/color/palette.sksl
+//
+// License:
+//   Copyright (c) 2021 Patricio Gonzalez Vivo under Prosperity License
+//   https://prosperitylicense.com/versions/3.0.0
+//   https://lygia.xyz/license
+//
+// Contributors: Inigo Quiles, Patricio Gonzalez Vivo
+
+uniform float2 iResolution;
+uniform float iTime;
+
+// ============================================
+// Constants
+// ============================================
+const float TAU = 6.2831853071795864769252867665590;
+
+// ============================================
+// Lygia Color Functions
+// ============================================
+
+// Inigo Quilez's cosine palette
+// http://www.iquilezles.org/www/articles/palettes/palettes.htm
+vec3 palette(in float t, in vec3 a, in vec3 b, in vec3 c, in vec3 d) {
+    return a + b * cos(TAU * (c * t + d));
+}
+
+// ============================================
+// Main Shader
+// ============================================
+
+vec4 main(vec2 fragCoord) {
+    vec2 uv = fragCoord / iResolution;
+    vec2 p = uv - 0.5;
+
+    // Create radial distance
+    float dist = length(p) * 2.0;
+
+    // Create angle
+    float angle = atan(p.y, p.x);
+
+    // Animate the palette input
+    float t = dist - iTime * 0.3 + sin(angle * 3.0 + iTime) * 0.2;
+
+    // Different palette presets
+    // Rainbow palette
+    vec3 col1 = palette(t,
+        vec3(0.5, 0.5, 0.5),
+        vec3(0.5, 0.5, 0.5),
+        vec3(1.0, 1.0, 1.0),
+        vec3(0.0, 0.33, 0.67)
+    );
+
+    // Sunset palette
+    vec3 col2 = palette(t + 0.5,
+        vec3(0.5, 0.5, 0.5),
+        vec3(0.5, 0.5, 0.5),
+        vec3(1.0, 1.0, 0.5),
+        vec3(0.8, 0.9, 0.3)
+    );
+
+    // Ocean palette
+    vec3 col3 = palette(t + 1.0,
+        vec3(0.5, 0.5, 0.5),
+        vec3(0.5, 0.5, 0.5),
+        vec3(1.0, 0.7, 0.4),
+        vec3(0.0, 0.15, 0.2)
+    );
+
+    // Blend palettes based on vertical position
+    vec3 color;
+    if (uv.y < 0.33) {
+        color = col1;
+    } else if (uv.y < 0.66) {
+        color = col2;
+    } else {
+        color = col3;
+    }
+
+    // Add subtle wave distortion
+    float wave = sin(uv.x * 20.0 + iTime * 2.0) * 0.02;
+    color += wave;
+
+    return vec4(color, 1.0);
+}

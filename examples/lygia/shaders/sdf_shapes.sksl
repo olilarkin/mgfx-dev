@@ -1,0 +1,129 @@
+// SDF Shapes Gallery - Lygia Library Showcase
+// Category: SDF
+// Description: Demonstrates basic 2D SDF shapes with animation
+//
+// Lygia Functions Used:
+// - circleSDF() from lygia/sdf/circleSDF.sksl
+// - heartSDF() from lygia/sdf/heartSDF.sksl
+// - starSDF() from lygia/sdf/starSDF.sksl
+// - polySDF() from lygia/sdf/polySDF.sksl
+// - fill() from lygia/draw/fill.sksl
+//
+// License:
+//   Copyright (c) 2021 Patricio Gonzalez Vivo under Prosperity License
+//   https://prosperitylicense.com/versions/3.0.0
+//   https://lygia.xyz/license
+//
+// Contributors: Patricio Gonzalez Vivo, Inigo Quiles
+
+uniform float2 iResolution;
+uniform float iTime;
+
+// ============================================
+// Lygia Math Constants
+// ============================================
+const float PI = 3.1415926535897932384626433832795;
+const float TAU = 6.2831853071795864769252867665590;
+
+// ============================================
+// Inlined Lygia Draw Functions
+// ============================================
+
+float fill(float x, float size, float edge) {
+    return 1.0 - smoothstep(size - edge, size + edge, x);
+}
+
+float fill(float x, float size) {
+    return 1.0 - step(size, x);
+}
+
+// ============================================
+// Inlined Lygia SDF Functions
+// ============================================
+
+// circleSDF - Returns a circle-shaped SDF
+float circleSDF(in float2 v) {
+    v -= 0.5;
+    return length(v) * 2.0;
+}
+
+// heartSDF - Returns a heart shaped SDF
+float heartSDF(float2 st) {
+    st -= 0.5;
+    st -= float2(0.0, 0.3);
+    float r = length(st) * 5.0;
+    st = normalize(st);
+    return r - ((st.y * pow(abs(st.x), 0.67)) / (st.y + 1.5) - (2.0) * st.y + 1.26);
+}
+
+// polySDF - Returns a sdf for a regular polygon with V sides
+float polySDF(in float2 st, in int V) {
+    st = st * 2.0 - 1.0;
+    float a = atan(st.x, st.y) + PI;
+    float r = length(st);
+    float v = TAU / float(V);
+    return cos(floor(0.5 + a / v) * v - a) * r;
+}
+
+// starSDF - Returns a star-shaped sdf with V branches
+float starSDF(in float2 st, in int V, in float s) {
+    st -= 0.5;
+    st *= 2.0;
+    float a = atan(st.y, st.x) / TAU;
+    float seg = a * float(V);
+    a = ((floor(seg) + 0.5) / float(V) +
+        mix(s, -s, step(0.5, fract(seg))))
+        * TAU;
+    return abs(dot(float2(cos(a), sin(a)), st));
+}
+
+// ============================================
+// Main Shader
+// ============================================
+
+vec4 main(vec2 fragCoord) {
+    vec2 uv = fragCoord / iResolution;
+
+    // Create 2x2 grid
+    vec2 gridUV = fract(uv * 2.0);
+    vec2 gridID = floor(uv * 2.0);
+
+    // Animate size with pulse
+    float pulse = 0.4 + 0.1 * sin(iTime * 2.0);
+
+    vec3 color = vec3(0.05, 0.05, 0.08);
+    float shape = 1.0;
+
+    // Select shape based on grid cell
+    int cell = int(gridID.x + gridID.y * 2.0);
+    vec3 shapeColor;
+
+    if (cell == 0) {
+        // Circle (top-left)
+        shape = circleSDF(gridUV);
+        shapeColor = vec3(0.2, 0.6, 1.0);
+        color = mix(shapeColor, color, fill(shape, pulse, 0.01));
+    } else if (cell == 1) {
+        // Heart (top-right)
+        shape = heartSDF(gridUV);
+        shapeColor = vec3(1.0, 0.3, 0.4);
+        color = mix(shapeColor, color, fill(shape, pulse * 2.0, 0.02));
+    } else if (cell == 2) {
+        // Star (bottom-left)
+        shape = starSDF(gridUV, 5, 0.1);
+        shapeColor = vec3(1.0, 0.9, 0.2);
+        color = mix(shapeColor, color, fill(shape, pulse * 0.5, 0.01));
+    } else {
+        // Hexagon (bottom-right)
+        shape = polySDF(gridUV, 6);
+        shapeColor = vec3(0.3, 1.0, 0.5);
+        color = mix(shapeColor, color, fill(shape, pulse * 0.6, 0.01));
+    }
+
+    // Add subtle grid lines
+    vec2 gridLines = abs(fract(uv * 2.0) - 0.5);
+    float grid = min(gridLines.x, gridLines.y);
+    color += vec3(0.1) * (1.0 - smoothstep(0.0, 0.02, grid));
+
+    return vec4(color, 1.0);
+}

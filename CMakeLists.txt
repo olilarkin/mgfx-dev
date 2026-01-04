@@ -508,6 +508,19 @@ target_copy_webgpu_binaries(shader_demo)
 target_copy_sdl3_binaries(shader_demo)
 target_copy_mgfx_binaries(shader_demo)
 configure_emscripten_target(shader_demo)
+# Lygia shader library demo
+add_executable(lygia_demo
+    examples/lygia/main.cpp
+    examples/lygia/lygia_demo.cpp
+    examples/lygia/lygia_demo.h
+)
+target_link_libraries(lygia_demo PRIVATE mgfx example_common)
+set_target_properties(lygia_demo PROPERTIES CXX_STANDARD 17)
+target_treat_all_warnings_as_errors(lygia_demo)
+target_copy_webgpu_binaries(lygia_demo)
+target_copy_sdl3_binaries(lygia_demo)
+target_copy_mgfx_binaries(lygia_demo)
+configure_emscripten_target(lygia_demo)
 # Offscreen 3D to Skia example (requires Graphite)
 if(SKIA_USE_GRAPHITE)
   add_executable(offscreen3d_demo

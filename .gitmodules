@@ -19,3 +19,6 @@
 [submodule "modules/clay"]
 	path = modules/clay
 	url = git@github.com:nicbarker/clay.git
+[submodule "modules/lygia"]
+	path = modules/lygia
+	url = git@github.com:olilarkin/lygia.git

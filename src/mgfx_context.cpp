@@ -165,11 +165,23 @@ struct Context::Impl {
             if (auto it = impl->windowMap.find(windowId); it != impl->windowMap.end()) {
                 Window* window = it->second;
                 window->handleResize();
+
+                // Dispatch resize event to callbacks during live resize
+                // Note: data1/data2 are the NEW logical window dimensions from SDL
+                Event resizeEvent;
+                resizeEvent.type = Event::Type::WindowResized;
+                resizeEvent.windowID = windowId;
+                resizeEvent.window.data1 = event->window.data1;
+                resizeEvent.window.data2 = event->window.data2;
+                window->dispatchEvent(resizeEvent);
+
                 window->renderFrame();
+                // Return true to also queue the event for normal processing
+                // This ensures the final state is correct after resize completes
             }
         }
 
-        return true; // Allow event to be queued normally
+        return true; // Allow other events to be queued normally
     }
 
     // WebGPU shared resources

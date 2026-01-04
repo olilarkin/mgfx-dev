@@ -16,3 +16,6 @@
 [submodule "modules/imgui"]
 	path = modules/imgui
 	url = git@github.com:ocornut/imgui.git
+[submodule "modules/clay"]
+	path = modules/clay
+	url = git@github.com:nicbarker/clay.git

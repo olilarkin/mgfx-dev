@@ -13,6 +13,7 @@ option(SKIA_USE_GRAPHITE "Use Skia Graphite GPU backend with Dawn" ON)
 option(MGFX_ENABLE_SVG "Enable SVG support (requires libsvg.a from Skia)" ON)
 option(MGFX_ENABLE_SKPARAGRAPH "Enable SkParagraph rich text layout (requires SKIA_USE_GRAPHITE)" ON)
 option(MGFX_ENABLE_JS "Enable JavaScript support for scripting (uses QuickJS via CHOC)" ON)
+option(MGFX_ENABLE_CLAY "Enable Clay UI layout library" OFF)
 
 set(FETCHCONTENT_QUIET OFF)
 
@@ -246,6 +247,16 @@ if(MGFX_ENABLE_JS)
   )
 endif()
 
+# Clay UI layout library (optional)
+if(MGFX_ENABLE_CLAY)
+  list(APPEND MGFX_SOURCES
+    src/mgfx_clay.h
+    src/mgfx_clay.cpp
+  )
+  # Clay requires C++20
+  set_source_files_properties(src/mgfx_clay.cpp PROPERTIES COMPILE_FLAGS "-std=c++20")
+endif()
+
 # Platform-specific dialog implementations
 if(EMSCRIPTEN)
   list(APPEND MGFX_SOURCES src/mgfx_dialogs_web.cpp)
@@ -296,6 +307,10 @@ endif()
 if(MGFX_ENABLE_JS)
   target_include_directories(mgfx PRIVATE ${CHOC_INCLUDE_DIR})
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_JS)
+endif()
+if(MGFX_ENABLE_CLAY)
+  target_include_directories(mgfx PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/modules/clay)
+  target_compile_definitions(mgfx PUBLIC MGFX_HAS_CLAY)
 endif()
 
 # Platform-specific dialog linking

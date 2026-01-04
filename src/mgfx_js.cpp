@@ -29,6 +29,10 @@
 #include "mgfx_svg.h"
 #endif
 
+#ifdef MGFX_HAS_CLAY
+#include "mgfx_clay.h"
+#endif
+
 #ifdef MGFX_HAS_SKPARAGRAPH
 #include "mgfx_paragraph.h"
 #endif
@@ -197,6 +201,12 @@ struct JsContext::Impl {
     std::map<int, std::unique_ptr<TextInput>> textInputs;
     int nextTextInputId = 1;
 
+#ifdef MGFX_HAS_CLAY
+    // Clay UI state
+    std::unique_ptr<ClayContext> clayContext;
+    std::unique_ptr<ClayRenderer> clayRenderer;
+#endif
+
     Impl(Window* win) : window(win)
     {
         basePath_ = std::filesystem::current_path();
@@ -362,6 +372,11 @@ struct JsContext::Impl {
 #ifdef MGFX_HAS_SKPARAGRAPH
         // Paragraph bindings
         registerParagraphBindings();
+#endif
+
+#ifdef MGFX_HAS_CLAY
+        // Clay UI bindings
+        registerClayBindings();
 #endif
     }
 
@@ -2480,6 +2495,181 @@ struct JsContext::Impl {
     }
 #endif // MGFX_HAS_SKPARAGRAPH
 
+#ifdef MGFX_HAS_CLAY
+    void registerClayBindings()
+    {
+        // Initialize Clay
+        jsContext.registerFunction("_clay_init", [this](choc::javascript::ArgumentList args) {
+            float width = args.get<float>(0, 800.0f);
+            float height = args.get<float>(1, 600.0f);
+
+            clayContext = std::make_unique<ClayContext>();
+            clayRenderer = std::make_unique<ClayRenderer>();
+
+            clayContext->setMeasureTextCallback([this](const char* text, int length, uint16_t /*fontId*/, uint16_t fontSize) {
+                // Use same default as render code for consistency
+                if (fontSize == 0) fontSize = 16;
+                if (!currentCanvas) {
+                    return std::make_pair(static_cast<float>(length) * fontSize * 0.6f, static_cast<float>(fontSize));
+                }
+                char fontBuf[64];
+                snprintf(fontBuf, sizeof(fontBuf), "%dpx sans-serif", fontSize);
+                currentCanvas->setFont(fontBuf);
+                std::string str(text, length);
+                auto metrics = currentCanvas->measureText(str.c_str());
+                return std::make_pair(metrics.width, static_cast<float>(fontSize));
+            });
+
+            clayContext->initialize(width, height);
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_clay_setDimensions", [this](choc::javascript::ArgumentList args) {
+            if (clayContext) clayContext->setDimensions(args.get<float>(0, 800.0f), args.get<float>(1, 600.0f));
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_clay_setPointerState", [this](choc::javascript::ArgumentList args) {
+            if (clayContext) clayContext->setPointerState(args.get<float>(0, 0.0f), args.get<float>(1, 0.0f), args.get<bool>(2, false));
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_clay_beginLayout", [this](choc::javascript::ArgumentList) {
+            if (clayContext) clayContext->beginLayout();
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_clay_endLayoutAndRender", [this](choc::javascript::ArgumentList) {
+            if (clayContext && clayRenderer && currentCanvas) {
+                clayContext->endLayout();
+                clayContext->render(*currentCanvas, *clayRenderer);
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_clay_openElement", [this](choc::javascript::ArgumentList args) {
+            if (!clayContext) return choc::value::createInt32(0);
+
+            auto id = args.get<std::string>(0, "element");
+            int index = args.get<int>(1, 0);
+
+            ClayLayout layout;
+            if (auto* layoutObj = args[2]) {
+                if (layoutObj->isObject()) {
+                    if (layoutObj->hasObjectMember("width")) {
+                        auto w = (*layoutObj)["width"];
+                        if (w.isString()) {
+                            std::string ws = w.toString();
+                            if (ws == "grow") layout.width.type = ClaySizingType::Grow;
+                            else if (ws == "fit") layout.width.type = ClaySizingType::Fit;
+                        } else if (w.isFloat() || w.isInt()) {
+                            layout.width.type = ClaySizingType::Fixed;
+                            layout.width.value = static_cast<float>(w.getFloat64());
+                        }
+                    }
+                    if (layoutObj->hasObjectMember("height")) {
+                        auto h = (*layoutObj)["height"];
+                        if (h.isString()) {
+                            std::string hs = h.toString();
+                            if (hs == "grow") layout.height.type = ClaySizingType::Grow;
+                            else if (hs == "fit") layout.height.type = ClaySizingType::Fit;
+                        } else if (h.isFloat() || h.isInt()) {
+                            layout.height.type = ClaySizingType::Fixed;
+                            layout.height.value = static_cast<float>(h.getFloat64());
+                        }
+                    }
+                    if (layoutObj->hasObjectMember("padding")) {
+                        auto p = static_cast<uint16_t>((*layoutObj)["padding"].getFloat64());
+                        layout.padding = ClayPadding(p);
+                    }
+                    if (layoutObj->hasObjectMember("childGap")) {
+                        layout.childGap = static_cast<uint16_t>((*layoutObj)["childGap"].getFloat64());
+                    }
+                    if (layoutObj->hasObjectMember("direction")) {
+                        std::string dir = (*layoutObj)["direction"].toString();
+                        if (dir == "column" || dir == "topToBottom") layout.direction = ClayLayoutDirection::TopToBottom;
+                    }
+                    if (layoutObj->hasObjectMember("alignX")) {
+                        std::string ax = (*layoutObj)["alignX"].toString();
+                        if (ax == "center") layout.alignX = ClayAlignX::Center;
+                        else if (ax == "right") layout.alignX = ClayAlignX::Right;
+                    }
+                    if (layoutObj->hasObjectMember("alignY")) {
+                        std::string ay = (*layoutObj)["alignY"].toString();
+                        if (ay == "center") layout.alignY = ClayAlignY::Center;
+                        else if (ay == "bottom") layout.alignY = ClayAlignY::Bottom;
+                    }
+                }
+            }
+
+            ClayRectConfig rect;
+            bool hasRect = false;
+            if (auto* rectObj = args[3]) {
+                if (rectObj->isObject()) {
+                    hasRect = true;
+                    if (rectObj->hasObjectMember("color")) {
+                        auto c = (*rectObj)["color"];
+                        if (c.isArray() && c.size() >= 3) {
+                            rect.color.r = static_cast<float>(c[0].getFloat64());
+                            rect.color.g = static_cast<float>(c[1].getFloat64());
+                            rect.color.b = static_cast<float>(c[2].getFloat64());
+                            rect.color.a = c.size() >= 4 ? static_cast<float>(c[3].getFloat64()) : 255.0f;
+                        }
+                    }
+                    if (rectObj->hasObjectMember("cornerRadius")) {
+                        float r = static_cast<float>((*rectObj)["cornerRadius"].getFloat64());
+                        rect.cornerRadius = ClayCornerRadius(r);
+                    }
+                }
+            }
+
+            uint32_t elemId = clayContext->openElement(id.c_str(), index, layout, hasRect ? &rect : nullptr);
+            return choc::value::createInt32(static_cast<int32_t>(elemId));
+        });
+
+        jsContext.registerFunction("_clay_closeElement", [this](choc::javascript::ArgumentList) {
+            if (clayContext) clayContext->closeElement();
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_clay_text", [this](choc::javascript::ArgumentList args) {
+            if (!clayContext) return choc::value::Value();
+
+            auto text = args.get<std::string>(0, "");
+            ClayTextConfig config;
+
+            if (auto* configObj = args[1]) {
+                if (configObj->isObject()) {
+                    if (configObj->hasObjectMember("color")) {
+                        auto c = (*configObj)["color"];
+                        if (c.isArray() && c.size() >= 3) {
+                            config.color.r = static_cast<float>(c[0].getFloat64());
+                            config.color.g = static_cast<float>(c[1].getFloat64());
+                            config.color.b = static_cast<float>(c[2].getFloat64());
+                            config.color.a = c.size() >= 4 ? static_cast<float>(c[3].getFloat64()) : 255.0f;
+                        }
+                    }
+                    if (configObj->hasObjectMember("fontSize")) {
+                        config.fontSize = static_cast<uint16_t>((*configObj)["fontSize"].getFloat64());
+                    }
+                }
+            }
+
+            clayContext->text(text.c_str(), config);
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_clay_isHovered", [this](choc::javascript::ArgumentList) {
+            return choc::value::createBool(clayContext ? clayContext->isHovered() : false);
+        });
+
+        jsContext.registerFunction("_clay_setDebugEnabled", [this](choc::javascript::ArgumentList args) {
+            if (clayContext) clayContext->setDebugEnabled(args.get<bool>(0, false));
+            return choc::value::Value();
+        });
+    }
+#endif // MGFX_HAS_CLAY
+
     void setupFontEnumerationBindings()
     {
         // Enumerate all font families on the system
@@ -3467,6 +3657,88 @@ class CanvasRenderingContext2D {
 
 // Global canvas context instance (set during requestAnimationFrame callbacks)
 let ctx = new CanvasRenderingContext2D();
+
+// Clay UI API (if available)
+const Clay = {
+    _initialized: false,
+    _mouseX: 0,
+    _mouseY: 0,
+    _mousePressed: false,
+
+    init: function(width, height) {
+        if (typeof _clay_init === 'function') {
+            _clay_init(width || canvas.width, height || canvas.height);
+            this._initialized = true;
+        }
+        return this;
+    },
+
+    setDimensions: function(width, height) {
+        if (this._initialized) _clay_setDimensions(width, height);
+        return this;
+    },
+
+    setPointerState: function(x, y, pressed) {
+        this._mouseX = x;
+        this._mouseY = y;
+        this._mousePressed = pressed;
+        if (this._initialized) _clay_setPointerState(x, y, pressed);
+        return this;
+    },
+
+    beginLayout: function() {
+        if (this._initialized) _clay_beginLayout();
+        return this;
+    },
+
+    endLayout: function() {
+        if (this._initialized) _clay_endLayoutAndRender();
+        return this;
+    },
+
+    element: function(id, layout, rect, callback) {
+        if (!this._initialized) return this;
+        const index = typeof layout === 'number' ? layout : 0;
+        const actualLayout = typeof layout === 'object' ? layout : {};
+        const actualRect = typeof rect === 'object' ? rect : null;
+        _clay_openElement(id, index, actualLayout, actualRect);
+        if (typeof callback === 'function') callback();
+        else if (typeof rect === 'function') rect();
+        else if (typeof layout === 'function') layout();
+        _clay_closeElement();
+        return this;
+    },
+
+    open: function(id, indexOrLayout, layoutOrRect, rect) {
+        if (!this._initialized) return this;
+        // Support both: open(id, layout, rect) and open(id, index, layout, rect)
+        if (typeof indexOrLayout === 'number') {
+            _clay_openElement(id, indexOrLayout, layoutOrRect || {}, rect || null);
+        } else {
+            _clay_openElement(id, 0, indexOrLayout || {}, layoutOrRect || null);
+        }
+        return this;
+    },
+
+    close: function() {
+        if (this._initialized) _clay_closeElement();
+        return this;
+    },
+
+    text: function(content, config) {
+        if (this._initialized) _clay_text(content, config || {});
+        return this;
+    },
+
+    isHovered: function() {
+        return this._initialized && typeof _clay_isHovered === 'function' ? _clay_isHovered() : false;
+    },
+
+    setDebugEnabled: function(enabled) {
+        if (this._initialized) _clay_setDebugEnabled(enabled);
+        return this;
+    }
+};
 
 // MenuItemFlags enum (matches C++ MenuItemFlags)
 const MenuItemFlags = {

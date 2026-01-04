@@ -9,6 +9,9 @@ const demos = [
     { name: 'Rich Text', render: renderRichText },
     { name: 'Truncation', render: renderTruncation },
     { name: 'Line Metrics', render: renderLineMetrics },
+    { name: 'Font Families', render: renderCustomFonts },
+    { name: 'Emoji', render: renderEmoji },
+    { name: 'Multilingual', render: renderMultilingual },
 ];
 
 let currentDemo = 0;
@@ -452,6 +455,215 @@ function renderLineMetrics(x, y, width) {
     builder.dispose();
     infoPara.dispose();
     infoBuilder.dispose();
+
+    return currentY - y;
+}
+
+// ============================================================================
+// Demo: Font Families (System Fonts)
+// ============================================================================
+function renderCustomFonts(x, y, width) {
+    let currentY = y;
+
+    // Title
+    const titleBuilder = new ParagraphBuilder({ textAlign: 'left' });
+    titleBuilder.pushStyle({ fontSize: 28, color: COLORS.accent, bold: true });
+    titleBuilder.addText('Font Families');
+    const titlePara = titleBuilder.build();
+    titlePara.layout(width);
+    titlePara.paint(x, currentY);
+    currentY += titlePara.height + 10;
+    titlePara.dispose();
+    titleBuilder.dispose();
+
+    // Subtitle
+    const subtitleBuilder = new ParagraphBuilder({ textAlign: 'left' });
+    subtitleBuilder.pushStyle({ fontSize: 14, color: COLORS.textDim, italic: true });
+    subtitleBuilder.addText('Showcasing various system fonts available on macOS');
+    const subtitlePara = subtitleBuilder.build();
+    subtitlePara.layout(width);
+    subtitlePara.paint(x, currentY);
+    currentY += subtitlePara.height + 20;
+    subtitlePara.dispose();
+    subtitleBuilder.dispose();
+
+    // System fonts on macOS
+    const systemFonts = [
+        { name: 'Helvetica Neue', style: 'Sans-serif (Swiss)' },
+        { name: 'San Francisco', style: 'Sans-serif (Apple UI)' },
+        { name: 'Avenir', style: 'Sans-serif (Geometric)' },
+        { name: 'Futura', style: 'Sans-serif (Geometric)' },
+        { name: 'Gill Sans', style: 'Sans-serif (Humanist)' },
+        { name: 'Times New Roman', style: 'Serif (Old Style)' },
+        { name: 'Georgia', style: 'Serif (Transitional)' },
+        { name: 'Baskerville', style: 'Serif (Transitional)' },
+        { name: 'Palatino', style: 'Serif (Old Style)' },
+        { name: 'Menlo', style: 'Monospace (Coding)' },
+        { name: 'Monaco', style: 'Monospace (Coding)' },
+        { name: 'Courier New', style: 'Monospace (Typewriter)' },
+        { name: 'American Typewriter', style: 'Slab Serif' },
+        { name: 'Didot', style: 'Serif (Didone)' },
+        { name: 'Copperplate', style: 'Display (Glyphic)' },
+    ];
+
+    const sampleText = 'The quick brown fox jumps over the lazy dog.';
+
+    for (const font of systemFonts) {
+        // Font name and style label
+        const labelBuilder = new ParagraphBuilder({ textAlign: 'left' });
+        labelBuilder.pushStyle({ fontSize: 11, color: COLORS.accent });
+        labelBuilder.addText(font.name);
+        labelBuilder.pop();
+        labelBuilder.pushStyle({ fontSize: 11, color: COLORS.textDim });
+        labelBuilder.addText(' — ' + font.style);
+        const labelPara = labelBuilder.build();
+        labelPara.layout(width);
+        labelPara.paint(x, currentY);
+        currentY += labelPara.height + 2;
+        labelPara.dispose();
+        labelBuilder.dispose();
+
+        // Sample text in font
+        const builder = new ParagraphBuilder({ textAlign: 'left' });
+        builder.pushStyle({ fontFamily: font.name, fontSize: 20, color: COLORS.text });
+        builder.addText(sampleText);
+        const para = builder.build();
+        para.layout(width);
+        para.paint(x, currentY);
+        currentY += para.height + 12;
+        para.dispose();
+        builder.dispose();
+    }
+
+    return currentY - y;
+}
+
+// ============================================================================
+// Demo: Emoji Rendering
+// ============================================================================
+function renderEmoji(x, y, width) {
+    let currentY = y;
+
+    // Title
+    const titleBuilder = new ParagraphBuilder({ textAlign: 'left' });
+    titleBuilder.pushStyle({ fontSize: 28, color: COLORS.accent, bold: true });
+    titleBuilder.addText('Emoji Rendering');
+    const titlePara = titleBuilder.build();
+    titlePara.layout(width);
+    titlePara.paint(x, currentY);
+    currentY += titlePara.height + 20;
+    titlePara.dispose();
+    titleBuilder.dispose();
+
+    // Common emoji
+    const emojiSections = [
+        { label: 'Faces', text: '😀 😃 😄 😁 😆 😅 🤣 😂 🙂 😊 😇 🥰 😍 🤩 😘 😗' },
+        { label: 'Gestures', text: '👋 🤚 🖐️ ✋ 🖖 👌 🤌 🤏 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆' },
+        { label: 'Animals', text: '🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🐔' },
+        { label: 'Food', text: '🍎 🍐 🍊 🍋 🍌 🍉 🍇 🍓 🫐 🍈 🍒 🍑 🥭 🍍 🥥 🥝' },
+        { label: 'Travel', text: '🚗 🚕 🚙 🚌 🚎 🏎️ 🚓 🚑 🚒 🚐 🛻 🚚 🚛 🚜 🏍️ 🛵' },
+        { label: 'Flags', text: '🏳️ 🏴 🏁 🚩 🏳️‍🌈 🏳️‍⚧️ 🇺🇸 🇬🇧 🇫🇷 🇩🇪 🇯🇵 🇨🇳 🇰🇷 🇧🇷 🇮🇳 🇷🇺' },
+        { label: 'Symbols', text: '❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 💔 ❣️ 💕 💞 💓 💗 💖' },
+        { label: 'Weather', text: '☀️ 🌤️ ⛅ 🌥️ ☁️ 🌦️ 🌧️ ⛈️ 🌩️ 🌨️ ❄️ 🌬️ 💨 🌪️ 🌈 ⚡' },
+    ];
+
+    for (const section of emojiSections) {
+        // Label
+        const labelBuilder = new ParagraphBuilder({ textAlign: 'left' });
+        labelBuilder.pushStyle({ fontSize: 12, color: COLORS.textDim });
+        labelBuilder.addText(section.label);
+        const labelPara = labelBuilder.build();
+        labelPara.layout(width);
+        labelPara.paint(x, currentY);
+        currentY += labelPara.height + 2;
+        labelPara.dispose();
+        labelBuilder.dispose();
+
+        // Emoji text (uses Apple Color Emoji on macOS)
+        const builder = new ParagraphBuilder({ textAlign: 'left' });
+        builder.pushStyle({ fontFamily: 'Apple Color Emoji', fontSize: 24, color: COLORS.text });
+        builder.addText(section.text);
+        const para = builder.build();
+        para.layout(width);
+        para.paint(x, currentY);
+        currentY += para.height + 10;
+        para.dispose();
+        builder.dispose();
+    }
+
+    // Mixed text with emoji
+    currentY += 10;
+    const mixedBuilder = new ParagraphBuilder({ textAlign: 'left' });
+    mixedBuilder.pushStyle({ fontSize: 14, color: COLORS.textDim, bold: true });
+    mixedBuilder.addText('Mixed Text with Emoji:\n');
+    mixedBuilder.pop();
+    mixedBuilder.pushStyle({ fontSize: 18, color: COLORS.text });
+    mixedBuilder.addText('Hello World! 👋 How are you today? 😊 Let\'s code! 💻');
+    const mixedPara = mixedBuilder.build();
+    mixedPara.layout(width);
+    mixedPara.paint(x, currentY);
+    currentY += mixedPara.height;
+    mixedPara.dispose();
+    mixedBuilder.dispose();
+
+    return currentY - y;
+}
+
+// ============================================================================
+// Demo: Multilingual Text
+// ============================================================================
+function renderMultilingual(x, y, width) {
+    let currentY = y;
+
+    // Title
+    const titleBuilder = new ParagraphBuilder({ textAlign: 'left' });
+    titleBuilder.pushStyle({ fontSize: 28, color: COLORS.accent, bold: true });
+    titleBuilder.addText('Multilingual Text');
+    const titlePara = titleBuilder.build();
+    titlePara.layout(width);
+    titlePara.paint(x, currentY);
+    currentY += titlePara.height + 20;
+    titlePara.dispose();
+    titleBuilder.dispose();
+
+    // Multilingual samples using system fonts
+    const languages = [
+        { label: 'English', text: 'The quick brown fox jumps over the lazy dog.', font: 'Helvetica' },
+        { label: 'Arabic (العربية)', text: 'الحروف العربية جميلة جدا. مرحبا بكم في عالم الخطوط.', font: 'Geeza Pro', rtl: true },
+        { label: 'Hebrew (עברית)', text: 'שלום עולם! זוהי דוגמה לטקסט בעברית.', font: 'Arial Hebrew', rtl: true },
+        { label: 'Chinese (中文)', text: '中文是世界上最古老的书写系统之一。你好世界！', font: 'PingFang SC' },
+        { label: 'Japanese (日本語)', text: 'こんにちは世界！日本語のテキストです。美しい文字。', font: 'Hiragino Sans' },
+        { label: 'Korean (한국어)', text: '안녕하세요 세계! 한글은 아름다운 문자입니다.', font: 'Apple SD Gothic Neo' },
+        { label: 'Thai (ไทย)', text: 'สวัสดีโลก! นี่คือข้อความภาษาไทย ภาษาไทยสวยงามมาก', font: 'Thonburi' },
+        { label: 'Hindi (हिन्दी)', text: 'नमस्ते दुनिया! यह हिंदी में एक उदाहरण पाठ है।', font: 'Kohinoor Devanagari' },
+        { label: 'Greek (Ελληνικά)', text: 'Γειά σου κόσμε! Αυτό είναι ελληνικό κείμενο.', font: 'Helvetica' },
+        { label: 'Russian (Русский)', text: 'Привет мир! Это пример текста на русском языке.', font: 'Helvetica' },
+    ];
+
+    for (const lang of languages) {
+        // Language label
+        const labelBuilder = new ParagraphBuilder({ textAlign: 'left' });
+        labelBuilder.pushStyle({ fontSize: 12, color: COLORS.accent });
+        labelBuilder.addText(lang.label);
+        const labelPara = labelBuilder.build();
+        labelPara.layout(width);
+        labelPara.paint(x, currentY);
+        currentY += labelPara.height + 2;
+        labelPara.dispose();
+        labelBuilder.dispose();
+
+        // Text in native script
+        const align = lang.rtl ? 'right' : 'left';
+        const builder = new ParagraphBuilder({ textAlign: align });
+        builder.pushStyle({ fontFamily: lang.font, fontSize: 20, color: COLORS.text });
+        builder.addText(lang.text);
+        const para = builder.build();
+        para.layout(width);
+        para.paint(x, currentY);
+        currentY += para.height + 12;
+        para.dispose();
+        builder.dispose();
+    }
 
     return currentY - y;
 }

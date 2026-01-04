@@ -44,7 +44,7 @@ enum class KeyCode {
     A, C, V, X, Z,  // For Ctrl+A/C/V/X/Z shortcuts
 };
 
-/// Text input widget using Skia's skplaintexteditor
+/// Text input widget using texteditor module (based on Skia's skplaintexteditor)
 class TextInput {
 public:
     struct Options {

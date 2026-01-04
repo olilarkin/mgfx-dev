@@ -1,5 +1,5 @@
 #include "mgfx_textinput.h"
-#include "skplaintexteditor/editor.h"
+#include "texteditor/editor.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkFont.h"

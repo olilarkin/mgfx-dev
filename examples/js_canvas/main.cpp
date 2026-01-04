@@ -8,15 +8,35 @@
 #include <mgfx_canvas.h>
 #include <mgfx_resources.h>
 #include <include/core/SkCanvas.h>
+#include <include/core/SkPaint.h>
+#include <include/core/SkFont.h>
+#include <include/core/SkFontMgr.h>
+#include <include/core/SkPathEffect.h>
+#include <include/effects/SkDashPathEffect.h>
+#ifdef __APPLE__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wimport-preprocessor-directive-pedantic"
+#include <include/ports/SkFontMgr_mac_ct.h>
+#pragma clang diagnostic pop
+#elif defined(_WIN32)
+#include <include/ports/SkFontMgr_directwrite.h>
+#elif defined(__linux__)
+#include <include/ports/SkFontMgr_fontconfig.h>
+#else
+#include <include/ports/SkFontMgr_empty.h>
+#endif
 #endif
 
 #include <iostream>
 #include <filesystem>
 #include <chrono>
 #include <cstring>
+#include <functional>
 
 void printUsage(const char* progName) {
     std::cerr << "Usage: " << progName << " [options] [script.js]\n";
+    std::cerr << "\nIf no script is provided, launches in drop mode where you can\n";
+    std::cerr << "drag and drop .js files onto the window to load them.\n";
     std::cerr << "\nOptions:\n";
     std::cerr << "  -s, --screenshot <path>  Save screenshot to file (PNG or JPG)\n";
     std::cerr << "  -f, --frame <N>          Capture frame N (default: 1)\n";
@@ -25,10 +45,68 @@ void printUsage(const char* progName) {
     std::cerr << "  -h, --height <N>         Window height (default: 600)\n";
     std::cerr << "  --help                   Show this help message\n";
     std::cerr << "\nExamples:\n";
-    std::cerr << "  " << progName << " scripts/main.js\n";
+    std::cerr << "  " << progName << "                          # Launch in drop mode\n";
+    std::cerr << "  " << progName << " scripts/breakout.js\n";
     std::cerr << "  " << progName << " -s output.png scripts/demo.js\n";
     std::cerr << "  " << progName << " -s output.jpg -f 60 -q 95 scripts/animation.js\n";
 }
+
+#ifdef MGFX_HAS_GRAPHITE
+void drawLauncherUI(SkCanvas* canvas, float width, float height, bool isDragOver) {
+    // Dark background
+    SkPaint bgPaint;
+    bgPaint.setColor(SkColorSetRGB(0x1a, 0x1a, 0x2e));
+    canvas->drawRect(SkRect::MakeWH(width, height), bgPaint);
+
+    // Calculate drop zone rectangle (centered, with padding)
+    float padding = 60.0f;
+    float boxWidth = std::min(400.0f, width - padding * 2);
+    float boxHeight = std::min(200.0f, height - padding * 2);
+    float boxX = (width - boxWidth) / 2.0f;
+    float boxY = (height - boxHeight) / 2.0f;
+    SkRect dropZone = SkRect::MakeXYWH(boxX, boxY, boxWidth, boxHeight);
+
+    // Dashed border
+    SkPaint borderPaint;
+    borderPaint.setStyle(SkPaint::kStroke_Style);
+    borderPaint.setColor(isDragOver ? SkColorSetRGB(0x4E, 0xCD, 0xC4) : SkColorSetRGB(0x66, 0x66, 0x88));
+    borderPaint.setStrokeWidth(isDragOver ? 3.0f : 2.0f);
+    const SkScalar dashIntervals[] = {10.0f, 6.0f};
+    borderPaint.setPathEffect(SkDashPathEffect::Make(SkSpan(dashIntervals), 0.0f));
+    canvas->drawRoundRect(dropZone, 12, 12, borderPaint);
+
+    // Get platform-specific font manager
+#ifdef __APPLE__
+    auto fontMgr = SkFontMgr_New_CoreText(nullptr);
+#elif defined(_WIN32)
+    auto fontMgr = SkFontMgr_New_DirectWrite();
+#elif defined(__linux__)
+    auto fontMgr = SkFontMgr_New_FontConfig(nullptr, nullptr);
+#else
+    auto fontMgr = SkFontMgr_New_Custom_Empty();
+#endif
+    SkFont titleFont(fontMgr->matchFamilyStyle(nullptr, SkFontStyle::Normal()), 24);
+    SkFont subtitleFont(fontMgr->matchFamilyStyle(nullptr, SkFontStyle::Normal()), 14);
+
+    // Main text: "Drop .js file here"
+    SkPaint textPaint;
+    textPaint.setColor(isDragOver ? SkColorSetRGB(0x4E, 0xCD, 0xC4) : SkColorSetRGB(0xcc, 0xcc, 0xdd));
+    const char* mainText = "Drop .js file here";
+    SkRect textBounds;
+    titleFont.measureText(mainText, strlen(mainText), SkTextEncoding::kUTF8, &textBounds);
+    float textX = (width - textBounds.width()) / 2;
+    float textY = boxY + boxHeight / 2 - 10;
+    canvas->drawString(mainText, textX, textY, titleFont, textPaint);
+
+    // Subtitle text
+    textPaint.setColor(SkColorSetRGB(0x88, 0x88, 0x99));
+    const char* subText = "or run with: js_canvas_demo script.js";
+    subtitleFont.measureText(subText, strlen(subText), SkTextEncoding::kUTF8, &textBounds);
+    textX = (width - textBounds.width()) / 2;
+    textY = boxY + boxHeight / 2 + 25;
+    canvas->drawString(subText, textX, textY, subtitleFont, textPaint);
+}
+#endif
 
 int main(int argc, char* argv[]) {
 #ifndef MGFX_HAS_JS
@@ -37,7 +115,7 @@ int main(int argc, char* argv[]) {
     return 1;
 #else
     // Parse command line arguments
-    std::filesystem::path scriptPath = "scripts/main.js";
+    std::filesystem::path scriptPath;  // Empty = launcher mode
     mgfx::RunOptions runOptions;
     int windowWidth = 800;
     int windowHeight = 600;
@@ -72,6 +150,11 @@ int main(int argc, char* argv[]) {
         runOptions.maxFrames = runOptions.screenshotFrame + 1;
     }
 
+    // State variables
+    bool launcherMode = scriptPath.empty();
+    bool isDragOver = false;
+    std::filesystem::path currentScriptPath;
+
     // Create MGFX context and window
     mgfx::Config config;
     config.title = "MGFX JS Canvas Demo";
@@ -82,55 +165,98 @@ int main(int argc, char* argv[]) {
     mgfx::Context ctx(config);
     auto* window = ctx.windows()[0];
 
-    // Create JavaScript context for this window
-    auto jsCtx = std::make_unique<mgfx::JsContext>(window);
+    // Create JavaScript context and resource manager
+    std::unique_ptr<mgfx::JsContext> jsCtx;
+    std::unique_ptr<mgfx::ResourceManager> resources;
 
-    // Resolve the script path and set base path for module resolution
-    auto absoluteScriptPath = std::filesystem::absolute(scriptPath);
-    auto basePath = absoluteScriptPath.parent_path();
-    jsCtx->setBasePath(basePath);
+    // Helper to load a script
+    std::function<bool(const std::filesystem::path&)> loadScript =
+        [&](const std::filesystem::path& path) -> bool {
+        auto absolutePath = std::filesystem::absolute(path);
+        auto basePath = absolutePath.parent_path();
 
-    // Create resource manager for loading images from JavaScript
-    // Uses the script's directory as the base path for "res://" paths
-    mgfx::ResourceManager resources(basePath.string());
-    jsCtx->setResourceManager(&resources);
+        // Create or reset JavaScript context
+        jsCtx = std::make_unique<mgfx::JsContext>(window);
+        jsCtx->setBasePath(basePath);
 
-    // Set error callback for JavaScript errors
-    jsCtx->setErrorCallback([](const std::string& message, const std::string& stack) {
-        std::cerr << "\n[JS Error] " << message << "\n";
-        if (!stack.empty()) {
-            std::cerr << stack << "\n";
+        // Create resource manager
+        resources = std::make_unique<mgfx::ResourceManager>(basePath.string());
+        jsCtx->setResourceManager(resources.get());
+
+        // Set error callback
+        jsCtx->setErrorCallback([](const std::string& message, const std::string& stack) {
+            std::cerr << "\n[JS Error] " << message << "\n";
+            if (!stack.empty()) {
+                std::cerr << stack << "\n";
+            }
+        });
+
+        // Load the module
+        if (!jsCtx->loadModule(absolutePath.filename().string())) {
+            std::cerr << "Failed to load: " << path << "\n";
+            jsCtx.reset();
+            resources.reset();
+            return false;
         }
-    });
 
-    // Load the main module (use just the filename since basePath is already set)
-    if (!jsCtx->loadModule(absoluteScriptPath.filename().string())) {
-        std::cerr << "Failed to load JavaScript module: " << scriptPath << "\n";
-        return 1;
-    }
-
-    std::cout << "Loaded: " << scriptPath << "\n";
-    if (runOptions.screenshotPath.empty()) {
+        currentScriptPath = absolutePath;
+        launcherMode = false;
+        std::cout << "Loaded: " << path << "\n";
         std::cout << "Press Ctrl+R (or Cmd+R on Mac) to reload the script.\n";
+        return true;
+    };
+
+    // Load initial script if provided
+    if (!scriptPath.empty()) {
+        if (!loadScript(scriptPath)) {
+            return 1;
+        }
+        if (!runOptions.screenshotPath.empty()) {
+            std::cout << "Screenshot mode: capturing frame " << runOptions.screenshotFrame
+                      << " to " << runOptions.screenshotPath << "\n";
+        }
     } else {
-        std::cout << "Screenshot mode: capturing frame " << runOptions.screenshotFrame
-                  << " to " << runOptions.screenshotPath << "\n";
+        std::cout << "Launcher mode: drag and drop a .js file to run it.\n";
     }
 
     // Set up event handling
     window->setEventCallback([&](const mgfx::Event& event) {
-        // Pass events to JavaScript
-        jsCtx->dispatchEvent(event);
+        // Handle drop events
+        if (event.type == mgfx::Event::Type::DropFile) {
+            std::string droppedPath = event.drop.data ? event.drop.data : "";
+            if (droppedPath.size() >= 3 &&
+                droppedPath.substr(droppedPath.size() - 3) == ".js") {
+                loadScript(droppedPath);
+            } else {
+                std::cerr << "Only .js files are supported.\n";
+            }
+            isDragOver = false;
+            return;
+        }
+
+        // Track drag state for UI highlight
+        if (event.type == mgfx::Event::Type::DropBegin) {
+            isDragOver = true;
+            return;
+        }
+        if (event.type == mgfx::Event::Type::DropComplete) {
+            isDragOver = false;
+            return;
+        }
+
+        // Pass events to JavaScript (only if script is loaded)
+        if (jsCtx) {
+            jsCtx->dispatchEvent(event);
+        }
 
         // Hot reload on Ctrl+R or Cmd+R
         bool hasCtrlOrCmd = !!(event.key.mod & mgfx::KeyMod::Ctrl) || !!(event.key.mod & mgfx::KeyMod::Gui);
         if (event.type == mgfx::Event::Type::KeyDown && event.key.keycode == 'r' && hasCtrlOrCmd) {
-            std::cout << "Reloading JavaScript...\n";
-            jsCtx->reload();
-            if (!jsCtx->loadModule(absoluteScriptPath.filename().string())) {
-                std::cerr << "Reload failed!\n";
-            } else {
-                std::cout << "Reload successful.\n";
+            if (!currentScriptPath.empty()) {
+                std::cout << "Reloading JavaScript...\n";
+                if (loadScript(currentScriptPath)) {
+                    std::cout << "Reload successful.\n";
+                }
             }
         }
     });
@@ -141,7 +267,17 @@ int main(int argc, char* argv[]) {
 #ifdef MGFX_HAS_GRAPHITE
     // Set up Skia Canvas rendering callback
     window->setSkiaRenderCallback([&](SkCanvas* skCanvas) {
-        // Apply HiDPI scaling so JS works in logical pixels
+        // Launcher mode: show drop UI
+        if (launcherMode) {
+            float scale = window->displayScale();
+            skCanvas->save();
+            skCanvas->scale(scale, scale);
+            drawLauncherUI(skCanvas, window->width(), window->height(), isDragOver);
+            skCanvas->restore();
+            return;
+        }
+
+        // Script mode: render JavaScript canvas
         float scale = window->displayScale();
         skCanvas->save();
         skCanvas->scale(scale, scale);

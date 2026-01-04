@@ -2,14 +2,108 @@
 
 A multi-window WebGPU graphics framework using SDL3 for window management, designed for VST/AU plugins and standalone apps.
 
-## Features
+## Feature Overview
 
-- Multi-window support with per-window rendering and event handling
-- WebGPU-based rendering (Dawn backend via Skia, or wgpu-native)
-- Skia 2D graphics integration with Graphite GPU backend
-- Optional Dear ImGui integration
-- Cross-platform native dialogs (file picker, message box, color picker)
-- VST/AU plugin embedding support
+### Core Framework
+- **Multi-window support** - Create and manage multiple windows with independent rendering and event handling
+- **WebGPU rendering** - Modern GPU API with Dawn (via Skia Graphite) or wgpu-native backends
+- **Dual run modes** - Blocking `run()` for standalone apps; non-blocking `start()`/`stop()` for plugins
+- **Thread-safe updates** - `postUpdate()` queue for safe cross-thread communication (e.g., audio→UI)
+- **HiDPI/Retina support** - Automatic display scale detection and pixel-perfect rendering
+
+### 2D Graphics (Skia Graphite)
+- **Canvas2D API** - HTML5 Canvas-compatible 2D rendering context
+  - Path drawing (lines, curves, arcs, beziers, rounded rects)
+  - Fill and stroke with colors, gradients, and patterns
+  - Text rendering with CSS font syntax
+  - Image drawing with source/destination rectangles
+  - Compositing operations (source-over, multiply, screen, etc.)
+  - Clipping and transformations
+  - Shadow effects
+- **Path2D** - Reusable path objects with SVG path data string support
+- **Gradients & Patterns** - Linear/radial gradients and image patterns with transforms
+- **Pixel manipulation** - ImageData for direct pixel access (getImageData/putImageData)
+
+### Runtime Shaders (SkSL)
+- **GPU shaders** - Custom effects via SkSL (Skia Shading Language)
+- **Three shader types**:
+  - Shader: `vec4 main(vec2 fragCoord)` - Full-screen procedural effects
+  - ColorFilter: `vec4 main(vec4 inColor)` - Color adjustments and post-processing
+  - Blender: `vec4 main(vec4 src, vec4 dst)` - Custom blend modes
+- **Uniform support** - Float, int, vectors (2/3/4), matrices, and arrays
+- **File loading** - Load `.sksl` files at runtime
+
+### SVG Support
+- **SVGDocument** - Load and render vector graphics
+- **Responsive sizing** - Container size for relative dimensions
+- **Canvas2D integration** - Draw SVGs directly via `drawSVG()`
+
+### Rich Text (Skia skparagraph)
+- **ParagraphBuilder** - Styled multi-line text layout
+- **Text styles** - Font family, size, color, bold, italic, decorations
+- **Paragraph styles** - Alignment (left/right/center/justify), line height, max lines, ellipsis
+- **BiDi support** - Left-to-right and right-to-left text
+- **Hit testing** - Character position from coordinates
+- **Custom fonts** - Register fonts from files or resources
+
+### Text Input Widget
+- **TextInput** - Native-feel text editing
+- **Selection** - Click, drag, double-click word selection
+- **Keyboard shortcuts** - Ctrl+A/C/V/X/Z, arrow keys, Home/End
+- **Multi-line option** - Single-line or multi-line modes
+- **Styling** - Configurable colors for text, selection, cursor, placeholder
+
+### Event System
+- **Unified Event type** - Consistent handling across all input types
+- **Input devices**:
+  - Mouse (motion, buttons, wheel)
+  - Keyboard (key up/down, text input, modifiers)
+  - Touch (multi-touch with finger tracking)
+  - Pen/tablet (pressure, tilt, rotation, eraser)
+  - Joystick and Gamepad (axes, buttons, touchpad, sensors)
+- **Window events** - Resize, move, focus, close, display scale changes
+- **Application events** - Quit, background/foreground transitions, theme changes
+- **Drag & drop** - File and text drop events with position
+
+### Native Dialogs
+- **File dialogs** - Open/save single file, open multiple files, select directory
+- **Message boxes** - OK, OK/Cancel, Yes/No, Yes/No/Cancel, Retry/Cancel
+- **Color picker** - System color chooser with live updates
+- **Popup menus** - Native context menus with submenus, checkmarks, separators
+- **Clipboard** - Get/set text, copy file paths
+- **URL opening** - Launch URLs in system browser
+- **File dragging** - Initiate drag operations from your app
+
+### Resource Management
+- **Virtual paths** - Uniform `res://` scheme across platforms
+- **Image loading** - PNG, JPEG, GIF, BMP, ICO with automatic caching
+- **HiDPI variants** - Auto-selection of @2x images based on display scale
+- **Font loading** - TTF, OTF, TTC typeface loading
+- **SVG loading** - Vector graphics from resources
+- **Embedded resources** - CMake integration for bundling assets
+
+### ImGui Integration
+- **Optional Dear ImGui** - Enable with `MGFX_ENABLE_IMGUI=ON`
+- **Per-window contexts** - Independent ImGui state per window
+- **Event routing** - Automatic input capture detection
+- **HiDPI fonts** - Automatic font rebuilding on scale changes
+
+### JavaScript Scripting (Optional)
+- **QuickJS integration** - Enable with `MGFX_ENABLE_JS=ON`
+- **ES modules** - Modern JavaScript module loading
+- **Canvas2D bindings** - Full Canvas API accessible from JavaScript
+- **Timer support** - setTimeout, setInterval, requestAnimationFrame
+- **Hot reload** - Reload scripts without restarting
+- **Event dispatch** - Handle input events in JavaScript
+
+### System Fonts
+- **Font enumeration** - List all available font families
+- **Style querying** - Get available weights, widths, italic variants
+
+### Plugin Embedding (VST/AU)
+- **Native view attachment** - Embed in NSView (macOS) or HWND (Windows)
+- **Non-blocking mode** - Vsync-driven render thread via `start()`/`stop()`
+- **Static linking** - `MGFX_STATIC` option for self-contained plugins
 
 ## Requirements
 

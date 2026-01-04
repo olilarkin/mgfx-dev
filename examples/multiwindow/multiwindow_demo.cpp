@@ -1,5 +1,7 @@
 #include "multiwindow_demo.h"
+#ifdef MGFX_HAS_IMGUI
 #include <imgui.h>
+#endif
 #include <cstring>
 #include <cmath>
 
@@ -235,6 +237,7 @@ void MultiWindowDemo::onCubeRender(WGPURenderPassEncoder encoder) {
 }
 
 void MultiWindowDemo::onImGui() {
+#ifdef MGFX_HAS_IMGUI
     ImGui::Begin("Multi-Window Demo");
     ImGui::Text("FPS: %.1f", ImGui::GetIO().Framerate);
     ImGui::Separator();
@@ -251,6 +254,7 @@ void MultiWindowDemo::onImGui() {
     }
 
     ImGui::End();
+#endif
 }
 
 void MultiWindowDemo::update() {

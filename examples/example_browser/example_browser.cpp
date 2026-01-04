@@ -1,5 +1,7 @@
 #include "example_browser.h"
+#ifdef MGFX_HAS_IMGUI
 #include <imgui.h>
+#endif
 #include <SDL3/SDL_keycode.h>
 #include <algorithm>
 #include <cctype>
@@ -150,6 +152,7 @@ void ExampleBrowser::onRender(WGPURenderPassEncoder encoder) {
 }
 
 void ExampleBrowser::onImGui() {
+#ifdef MGFX_HAS_IMGUI
     const auto& categories = ExampleRegistry::instance().categories();
 
     // Main menu bar
@@ -240,6 +243,7 @@ void ExampleBrowser::onImGui() {
         }
         ImGui::End();
     }
+#endif
 }
 
 void ExampleBrowser::onEvent(const mgfx::Event& event) {

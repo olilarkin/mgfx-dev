@@ -25,10 +25,10 @@ int main(int argc, char* argv[]) {
     mgfx::applyArgsToConfig(args, config);
 
     mgfx::Context ctx(config);
-    auto* window = ctx.windows()[0];
     SkiaDemo demo(ctx);
 
 #ifdef MGFX_HAS_IMGUI
+    auto* window = ctx.windows()[0];
     bool showDemo = false;
     window->setImGuiCallback([&]() {
         ImGui::Begin("Skia Graphite Demo");

@@ -7,7 +7,9 @@ int main() {
     config.title = "MGFX Dialogs Test";
     config.width = 500;
     config.height = 600;
+#ifdef MGFX_HAS_IMGUI
     config.enableImGui = true;
+#endif
 
     mgfx::Context ctx(config);
     auto* window = ctx.windows()[0];

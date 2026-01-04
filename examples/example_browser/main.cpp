@@ -23,7 +23,9 @@ int main(int argc, char* argv[]) {
     config.title = "WebGPU Demo";
     config.width = 1024;
     config.height = 768;
+#ifdef MGFX_HAS_IMGUI
     config.enableImGui = true;
+#endif
 
     // Apply CLI overrides
     mgfx::applyArgsToConfig(args, config);
@@ -47,9 +49,11 @@ int main(int argc, char* argv[]) {
         browser.onEvent(event);
     });
 
+#ifdef MGFX_HAS_IMGUI
     window->setImGuiCallback([&]() {
         browser.onImGui();
     });
+#endif
 
     ctx.run(mgfx::toRunOptions(args));
 

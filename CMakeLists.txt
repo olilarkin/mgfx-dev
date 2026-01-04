@@ -230,6 +230,12 @@ if(SKIA_USE_GRAPHITE)
   # Enable ICU for word boundary detection (uses Skia's bundled ICU)
   set_source_files_properties(src/texteditor/word_boundaries.cpp
     PROPERTIES COMPILE_DEFINITIONS "SK_UNICODE_ICU_IMPLEMENTATION")
+
+  # Offscreen 3D to Skia integration
+  list(APPEND MGFX_SOURCES
+    src/mgfx_offscreen3d.h
+    src/mgfx_offscreen3d.cpp
+  )
 endif()
 
 # JavaScript support (optional, uses QuickJS via CHOC)
@@ -487,6 +493,19 @@ target_copy_webgpu_binaries(shader_demo)
 target_copy_sdl3_binaries(shader_demo)
 target_copy_mgfx_binaries(shader_demo)
 configure_emscripten_target(shader_demo)
+# Offscreen 3D to Skia example (requires Graphite)
+if(SKIA_USE_GRAPHITE)
+  add_executable(offscreen3d_demo
+      examples/offscreen3d/main.cpp
+  )
+  target_link_libraries(offscreen3d_demo PRIVATE mgfx)
+  set_target_properties(offscreen3d_demo PROPERTIES CXX_STANDARD 17)
+  target_treat_all_warnings_as_errors(offscreen3d_demo)
+  target_copy_webgpu_binaries(offscreen3d_demo)
+  target_copy_sdl3_binaries(offscreen3d_demo)
+  target_copy_mgfx_binaries(offscreen3d_demo)
+endif()
+
 # JavaScript Canvas example (only when JS is enabled)
 if(MGFX_ENABLE_JS)
   add_executable(js_canvas_demo

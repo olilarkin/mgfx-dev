@@ -589,6 +589,10 @@ void Window::setSkiaRenderCallback(SkiaRenderCallback callback) {
 bool Window::skiaEnabled() const {
     return impl_->graphiteRecorder != nullptr && impl_->skiaRenderCallback != nullptr;
 }
+
+GraphiteRecorder* Window::graphiteRecorder() const {
+    return impl_->graphiteRecorder.get();
+}
 #endif
 
 // Internal methods for Context

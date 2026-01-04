@@ -9,6 +9,8 @@ union SDL_Event;
 
 namespace mgfx {
 
+class GraphiteRecorder;
+
 class MGFX_API Window {
 public:
     ~Window();
@@ -80,6 +82,7 @@ public:
     // Skia Graphite integration
     void setSkiaRenderCallback(SkiaRenderCallback callback);
     bool skiaEnabled() const;
+    GraphiteRecorder* graphiteRecorder() const;
 #endif
 
 private:

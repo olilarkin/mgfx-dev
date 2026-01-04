@@ -71,6 +71,9 @@ public:
     ImGuiContext* imguiContext() const;
     bool imguiWantCaptureMouse() const;
     bool imguiWantCaptureKeyboard() const;
+
+    // Rebuild ImGui fonts for current display scale (call on display scale change)
+    void rebuildImGuiFonts();
 #endif
 
 #ifdef MGFX_HAS_GRAPHITE

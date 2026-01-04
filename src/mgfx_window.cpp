@@ -18,6 +18,7 @@
 #endif
 
 #include <atomic>
+#include <cmath>
 #include <cstring>
 
 namespace mgfx {
@@ -58,6 +59,7 @@ struct Window::Impl {
     bool imguiEnabled = false;
     ImGuiContext* imguiContext = nullptr;
     ImGuiCallback imguiCallback;
+    float imguiFontScale = 1.0f;  // Current font scale (for HiDPI rebuild detection)
 #endif
 
     Impl(Context& ctx, const Config& cfg) : context(ctx), config(cfg) {
@@ -199,7 +201,49 @@ struct Window::Impl {
         init_info.RenderTargetFormat = static_cast<WGPUTextureFormat>(surfaceFormat);
         ImGui_ImplWGPU_Init(&init_info);
 
+        // Load fonts at HiDPI scale for crisp rendering on Retina displays
+        rebuildImGuiFonts();
+
         imguiEnabled = true;
+    }
+
+    void rebuildImGuiFonts() {
+        float scale = SDL_GetWindowDisplayScale(window);
+        if (scale <= 0.0f) scale = 1.0f;
+
+        // Skip rebuild if scale hasn't changed significantly
+        if (imguiEnabled && std::abs(scale - imguiFontScale) < 0.01f) {
+            return;
+        }
+        imguiFontScale = scale;
+
+        ImGuiIO& io = ImGui::GetIO();
+        io.Fonts->Clear();
+
+        // Load default font at scaled size for crisp HiDPI rendering
+        // The SDL3 backend sets DisplayFramebufferScale, so we just need
+        // crisp font textures at native resolution
+        ImFontConfig fontConfig;
+        fontConfig.SizePixels = 13.0f * scale;
+        fontConfig.OversampleH = 1;  // No oversampling needed at native DPI
+        fontConfig.OversampleV = 1;
+        fontConfig.PixelSnapH = true;
+        io.Fonts->AddFontDefault(&fontConfig);
+
+        // Rebuild font atlas
+        io.Fonts->Build();
+
+        // Invalidate WebGPU font texture so it gets recreated
+        ImGui_ImplWGPU_InvalidateDeviceObjects();
+
+        // Tell ImGui the fonts are pre-scaled, so render them at 1/scale
+        // in logical coordinates. This compensates for the scaled font atlas.
+        // Note: FontGlobalScale moved to style.FontScaleMain in ImGui 1.92
+        ImGuiStyle& style = ImGui::GetStyle();
+        style.FontScaleMain = 1.0f / scale;
+
+        // DON'T call ScaleAllSizes() - the SDL3 backend sets
+        // DisplayFramebufferScale which handles layout scaling automatically
     }
 
     void shutdownImGui() {
@@ -520,6 +564,12 @@ bool Window::isMouseEvent(Event::Type type) const {
 
 bool Window::isKeyboardEvent(Event::Type type) const {
     return impl_->isKeyboardEvent(type);
+}
+
+void Window::rebuildImGuiFonts() {
+    if (!impl_->imguiEnabled) return;
+    ImGui::SetCurrentContext(impl_->imguiContext);
+    impl_->rebuildImGuiFonts();
 }
 #endif
 

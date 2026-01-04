@@ -980,6 +980,13 @@ struct Context::Impl {
             }
 
 #ifdef MGFX_HAS_IMGUI
+            // Rebuild ImGui fonts when display scale changes (for HiDPI support)
+            if (event.type == Event::Type::WindowDisplayScaleChanged && targetWindow && targetWindow->imguiEnabled()) {
+                targetWindow->rebuildImGuiFonts();
+            }
+#endif
+
+#ifdef MGFX_HAS_IMGUI
             // Send to ImGui for the target window
             if (targetWindow && targetWindow->imguiEnabled()) {
                 targetWindow->processSDLEvent(sdlEvent);

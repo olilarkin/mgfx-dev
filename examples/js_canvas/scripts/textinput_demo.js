@@ -510,13 +510,14 @@ canvas.addEventListener('keydown', (event) => {
         if (specialKeys.includes(event.key) || ctrl || meta) {
             focusedInput.onKeyDown(event.key, shift, ctrl, alt, meta);
         }
+        // Note: Printable characters are handled by 'textinput' event below
+    }
+});
 
-        // Printable characters - apply shift for uppercase
-        // (textinput event is preferred but may not always be available)
-        if (event.key.length === 1 && !ctrl && !meta) {
-            const char = shift ? event.key.toUpperCase() : event.key;
-            focusedInput.onTextInput(char);
-        }
+// Handle text input event (SDL_StartTextInput provides proper character handling)
+canvas.addEventListener('textinput', (event) => {
+    if (focusedInput && event.data) {
+        focusedInput.onTextInput(event.data);
     }
 });
 

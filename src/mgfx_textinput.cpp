@@ -193,13 +193,16 @@ struct TextInput::Impl {
 
             case KeyCode::Return:
                 if (!multiline) return false;
-                cursor = editor.insert(cursor, "\n", 1);
+                // Delete selection first if any
                 if (hasSelection_) {
                     cursor = editor.remove(minPos(cursor, selectionStart),
                                           maxPos(cursor, selectionStart));
+                    hasSelection_ = false;
                 }
+                editor.insert(cursor, "\n", 1);
+                // Move cursor to start of new line (insert doesn't adjust for line split)
+                cursor = {0, cursor.fParagraphIndex + 1};
                 selectionStart = cursor;
-                hasSelection_ = false;
                 notifyChange();
                 return true;
 
@@ -378,26 +381,64 @@ bool TextInput::onTextInput(const std::string& utf8) {
 }
 
 void TextInput::paint(SkCanvas* canvas) {
+    float w = impl_->options.width;
+    float lineHeight = impl_->options.fontSize * 1.2f;
+
+    // Check if we need to show placeholder
+    std::string txt = text();
+    bool showPlaceholder = txt.empty() && !impl_->focused && !impl_->options.placeholder.empty();
+
+    // Calculate height - use placeholder line count if showing placeholder
+    float h;
+    if (showPlaceholder && impl_->options.multiline) {
+        // Count lines in placeholder
+        size_t lineCount = 1;
+        for (char c : impl_->options.placeholder) {
+            if (c == '\n') lineCount++;
+        }
+        h = lineCount * lineHeight + impl_->options.fontSize * 0.5f;
+    } else {
+        h = static_cast<float>(impl_->editor.getHeight());
+        if (h < impl_->options.fontSize * 1.5f) {
+            h = impl_->options.fontSize * 1.5f;
+        }
+    }
+    SkRect bounds = SkRect::MakeWH(w, h);
+
+    // Save canvas state and clip to our bounds
+    canvas->save();
+    canvas->clipRect(bounds);
+
     // Draw background
     SkPaint bgPaint;
     bgPaint.setColor(argbToSkColor(impl_->options.backgroundColor));
-    float h = static_cast<float>(impl_->editor.getHeight());
-    if (h < impl_->options.fontSize * 1.5f) {
-        h = impl_->options.fontSize * 1.5f;
-    }
-    canvas->drawRect(SkRect::MakeWH(impl_->options.width, h), bgPaint);
+    canvas->drawRect(bounds, bgPaint);
 
-    // Draw placeholder if empty and not focused
-    std::string txt = text();
-    if (txt.empty() && !impl_->focused && !impl_->options.placeholder.empty()) {
+    // Draw placeholder if needed
+    if (showPlaceholder) {
         SkPaint placeholderPaint;
         placeholderPaint.setColor(argbToSkColor(impl_->options.placeholderColor));
         SkFont font = impl_->editor.font();
-        canvas->drawString(impl_->options.placeholder.c_str(), 2, impl_->options.fontSize, font, placeholderPaint);
+
+        // Handle multiline placeholders
+        float yPos = impl_->options.fontSize;
+        std::string::size_type start = 0;
+        std::string::size_type end;
+        const std::string& ph = impl_->options.placeholder;
+
+        while ((end = ph.find('\n', start)) != std::string::npos) {
+            canvas->drawString(ph.substr(start, end - start).c_str(), 2, yPos, font, placeholderPaint);
+            yPos += lineHeight;
+            start = end + 1;
+        }
+        // Draw last line (or only line if no newlines)
+        canvas->drawString(ph.substr(start).c_str(), 2, yPos, font, placeholderPaint);
+
+        canvas->restore();
         return;
     }
 
-    // Use editor's paint with our colors
+    // Use editor's paint with our colors (clipped to our bounds)
     Editor::PaintOpts paintOpts;
     paintOpts.fBackgroundColor = argbToSkColor4f(impl_->options.backgroundColor);
     paintOpts.fForegroundColor = argbToSkColor4f(impl_->options.textColor);
@@ -413,6 +454,7 @@ void TextInput::paint(SkCanvas* canvas) {
     }
 
     impl_->editor.paint(canvas, paintOpts);
+    canvas->restore();
 }
 
 bool TextInput::isFocused() const {
@@ -420,7 +462,17 @@ bool TextInput::isFocused() const {
 }
 
 void TextInput::setFocused(bool focused) {
+    bool wasFocused = impl_->focused;
     impl_->focused = focused;
+
+    // When gaining focus with empty text, insert placeholder as editable text
+    if (focused && !wasFocused && !impl_->options.placeholder.empty()) {
+        if (text().empty()) {
+            setText(impl_->options.placeholder);
+            // Select all so user can easily replace
+            selectAll();
+        }
+    }
 }
 
 void TextInput::setFont(const std::string& family, float size) {

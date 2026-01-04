@@ -2177,12 +2177,19 @@ struct JsContext::Impl {
             return choc::value::Value();
         });
 
-        // Focus
+        // Focus - also controls SDL text input mode
         jsContext.registerFunction("_textInput_setFocused", [this](choc::javascript::ArgumentList args) {
             auto id = args.get<int>(0, -1);
             auto focused = args.get<bool>(1, false);
-            if (textInputs.count(id))
+            if (textInputs.count(id)) {
                 textInputs[id]->setFocused(focused);
+                // Enable/disable SDL text input for proper character handling
+                if (focused) {
+                    SDL_StartTextInput(window->sdlWindow());
+                } else {
+                    SDL_StopTextInput(window->sdlWindow());
+                }
+            }
             return choc::value::Value();
         });
 

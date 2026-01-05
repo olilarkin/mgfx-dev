@@ -14,6 +14,7 @@ option(MGFX_ENABLE_SVG "Enable SVG support (requires libsvg.a from Skia)" ON)
 option(MGFX_ENABLE_SKPARAGRAPH "Enable SkParagraph rich text layout (requires SKIA_USE_GRAPHITE)" ON)
 option(MGFX_ENABLE_JS "Enable JavaScript support for scripting (uses QuickJS via CHOC)" ON)
 option(MGFX_ENABLE_CLAY "Enable Clay UI layout library" OFF)
+option(MGFX_ENABLE_ACCESSIBILITY "Enable AccessKit accessibility support" OFF)
 
 # Skia backend selection: auto, graphite, ganesh
 set(MGFX_SKIA_BACKEND "auto" CACHE STRING "Skia GPU backend: auto, graphite, ganesh")
@@ -212,6 +213,21 @@ set(MGFX_SOURCES
   src/mgfx_dialogs.h
   src/mgfx_dialogs_types.h
   src/mgfx_popup_menu.h
+  # Widget system
+  src/mgfx_rect.h
+  src/mgfx_widget.h
+  src/mgfx_widget.cpp
+  src/mgfx_widget_context.h
+  src/mgfx_widget_context.cpp
+  src/mgfx_param.h
+  src/mgfx_controls.h
+  src/mgfx_controls.cpp
+  src/mgfx_controls_vector.h
+  src/mgfx_controls_vector.cpp
+  src/mgfx_controls_bitmap.h
+  src/mgfx_controls_bitmap.cpp
+  src/mgfx_anim.h
+  src/mgfx_sender.h
 )
 
 # Unified Skia backend abstraction (always included when using GPU rendering)
@@ -317,6 +333,8 @@ if(MGFX_ENABLE_JS)
   list(APPEND MGFX_SOURCES
     src/mgfx_js.h
     src/mgfx_js.cpp
+    src/mgfx_audio.h
+    src/mgfx_audio.cpp
   )
 endif()
 
@@ -326,6 +344,30 @@ if(MGFX_ENABLE_CLAY)
     src/mgfx_clay.h
     src/mgfx_clay.cpp
   )
+endif()
+
+# AccessKit accessibility support (optional)
+if(MGFX_ENABLE_ACCESSIBILITY)
+  include(cmake/FetchAccessKit.cmake)
+  list(APPEND MGFX_SOURCES
+    src/mgfx_accessibility.h
+    src/mgfx_accessibility.cpp
+  )
+  # Platform-specific accessibility adapters
+  if(APPLE)
+    list(APPEND MGFX_SOURCES src/mgfx_accessibility_mac.mm)
+  elseif(WIN32)
+    list(APPEND MGFX_SOURCES src/mgfx_accessibility_win.cpp)
+  elseif(UNIX AND NOT EMSCRIPTEN)
+    list(APPEND MGFX_SOURCES src/mgfx_accessibility_linux.cpp)
+  endif()
+  # JS bindings for accessibility
+  if(MGFX_ENABLE_JS)
+    list(APPEND MGFX_SOURCES
+      src/mgfx_accessibility_js.h
+      src/mgfx_accessibility_js.cpp
+    )
+  endif()
 endif()
 
 # Platform-specific dialog implementations
@@ -429,6 +471,10 @@ endif()
 if(MGFX_ENABLE_CLAY)
   target_include_directories(mgfx PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/modules/clay)
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_CLAY)
+endif()
+if(MGFX_ENABLE_ACCESSIBILITY)
+  target_compile_definitions(mgfx PUBLIC MGFX_HAS_ACCESSIBILITY)
+  target_link_libraries(mgfx PRIVATE accesskit)
 endif()
 
 # Platform-specific dialog linking
@@ -601,6 +647,20 @@ mgfx_embed_resources(TARGET canvas_demo
         svg/slider-track.svg
         svg/slider-handle.svg
 )
+
+# Widget demo example (retained-mode widget system)
+add_executable(widget_demo
+    examples/widgets/main.cpp
+    examples/widgets/widget_demo.cpp
+    examples/widgets/widget_demo.h
+)
+target_link_libraries(widget_demo PRIVATE mgfx example_common)
+set_target_properties(widget_demo PROPERTIES CXX_STANDARD 20)
+target_treat_all_warnings_as_errors(widget_demo)
+target_copy_webgpu_binaries(widget_demo)
+target_copy_sdl3_binaries(widget_demo)
+target_copy_mgfx_binaries(widget_demo)
+configure_emscripten_target(widget_demo)
 
 # Paragraph demo example (only when SkParagraph is enabled)
 if(MGFX_ENABLE_SKPARAGRAPH)

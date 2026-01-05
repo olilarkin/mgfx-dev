@@ -101,7 +101,16 @@ public:
     void setResourceManager(ResourceManager* resources);
     ResourceManager* resourceManager() const;
 
+    // Execute JavaScript code directly (returns true on success)
+    bool run(const std::string& code);
+
 private:
+    // Allow audio bridge bindings to access internal jsContext
+    friend void registerAudioBridgeBindings(JsContext& js, class AudioDataBridge& bridge, const char* name);
+
+    // Allow widget bindings to access internal jsContext
+    friend void registerWidgetBindings(JsContext& js, class WidgetContext& ctx);
+
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

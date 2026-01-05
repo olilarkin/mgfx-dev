@@ -1,0 +1,325 @@
+#pragma once
+
+// MGFX Control Base Classes
+//
+// Base classes for parameter-bound UI controls, modeled after iPlug2's control system
+// but with a cleaner C++17 API.
+//
+// Class hierarchy:
+//   Widget
+//     ParameterWidget      - Base for parameter-bound controls
+//       KnobBase           - Rotary/linear knob input
+//       SliderBase         - Linear slider input
+//       SwitchBase         - Toggle/multi-state switch
+//     ButtonBase           - Momentary button (not parameter-bound)
+
+#include "mgfx_param.h"
+#include "mgfx_widget.h"
+
+#include <vector>
+
+namespace mgfx {
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ParameterWidget - Base for Parameter-Bound Controls
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Base class for widgets bound to audio plugin parameters.
+///
+/// Supports single or multi-parameter bindings, value synchronization with host,
+/// fine control modifier, and value display.
+class MGFX_API ParameterWidget : public Widget {
+public:
+    static constexpr int kNoParameter = -1;
+
+    explicit ParameterWidget(const Rect& bounds, int paramIdx = kNoParameter);
+    ~ParameterWidget() override;
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Parameter Binding
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// Get the primary parameter index.
+    int paramIndex() const { return mValues.empty() ? kNoParameter : mValues[0].paramIdx; }
+
+    /// Set the primary parameter index.
+    void setParamIndex(int idx);
+
+    /// Check if this widget has a parameter binding.
+    bool hasParameter() const { return paramIndex() != kNoParameter; }
+
+    /// Get the bound parameter (may be nullptr if not bound or no context).
+    IParameter* parameter() const;
+
+    /// Get parameter for a specific value index.
+    IParameter* parameter(int valIdx) const;
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Multi-Parameter Support
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// Number of parameter values this widget controls.
+    int numValues() const { return static_cast<int>(mValues.size()); }
+
+    /// Add an additional parameter binding.
+    void addParamIndex(int idx);
+
+    /// Get parameter index for value at valIdx.
+    int paramIndex(int valIdx) const;
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Value Access (Normalized 0-1)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// Get the normalized value (0.0 to 1.0).
+    double value(int valIdx = 0) const;
+
+    /// Set the normalized value and notify host.
+    void setValue(double v, int valIdx = 0);
+
+    /// Set value without triggering host notification (for UI updates from host).
+    void setValueFromHost(double v, int valIdx = 0);
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Fine Control
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// Default gearing multiplier for fine control.
+    static constexpr double kDefaultGearing = 4.0;
+
+    /// Get the gearing multiplier (higher = finer control).
+    double gearing() const { return mGearing; }
+
+    /// Set the gearing multiplier.
+    void setGearing(double g) { mGearing = g; }
+
+    /// Check if fine control modifier is active (Shift or Cmd/Ctrl).
+    bool isFineControl(Modifiers mods) const;
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Gesture Tracking (for Automation)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// Begin a parameter editing gesture.
+    /// Call at start of interaction (e.g., mouse down).
+    void beginEdit(int valIdx = 0);
+
+    /// End a parameter editing gesture.
+    /// Call at end of interaction (e.g., mouse up).
+    void endEdit(int valIdx = 0);
+
+    /// Check if currently editing a parameter.
+    bool isEditing() const { return mIsEditing; }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Display
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// Get formatted display string for current value.
+    std::string displayString(int valIdx = 0) const;
+
+    /// Whether to show value on hover.
+    bool showsValueOnHover() const { return mShowValueOnHover; }
+    void setShowValueOnHover(bool show) { mShowValueOnHover = show; }
+
+protected:
+    /// Called when value changes (for subclass notification).
+    virtual void onValueChanged(int valIdx) { (void)valIdx; }
+
+    /// Send current value to host.
+    void sendValueToHost(int valIdx = 0);
+
+    struct ValueBinding {
+        int paramIdx = kNoParameter;
+        double value = 0.0;
+    };
+    std::vector<ValueBinding> mValues;
+
+    double mGearing = kDefaultGearing;
+    bool mIsEditing = false;
+    bool mShowValueOnHover = true;
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// KnobBase - Rotary/Linear Knob Input
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Base class for rotary and linear knob controls.
+///
+/// Supports vertical, horizontal, or rotary drag directions.
+/// Subclasses implement draw() to render the knob.
+class MGFX_API KnobBase : public ParameterWidget {
+public:
+    enum class Direction { Vertical, Horizontal, Rotary };
+
+    explicit KnobBase(const Rect& bounds, int paramIdx = kNoParameter);
+    ~KnobBase() override;
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Configuration
+    // ─────────────────────────────────────────────────────────────────────────
+
+    Direction direction() const { return mDirection; }
+    void setDirection(Direction dir) { mDirection = dir; }
+
+    /// Whether to hide cursor during drag (true by default on desktop).
+    bool hideCursorOnDrag() const { return mHideCursor; }
+    void setHideCursorOnDrag(bool hide) { mHideCursor = hide; }
+
+    /// Sensitivity for drag (pixels per full range).
+    float sensitivity() const { return mSensitivity; }
+    void setSensitivity(float sens) { mSensitivity = sens; }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Events
+    // ─────────────────────────────────────────────────────────────────────────
+
+    bool onMouseDown(float x, float y, MouseButton btn, Modifiers mods) override;
+    bool onMouseUp(float x, float y, MouseButton btn, Modifiers mods) override;
+    void onMouseDrag(float x, float y, float dx, float dy, Modifiers mods) override;
+    bool onMouseWheel(float x, float y, float dx, float dy, Modifiers mods) override;
+    bool onKeyDown(WidgetKey key, Modifiers mods) override;
+
+protected:
+    Direction mDirection = Direction::Vertical;
+    bool mHideCursor = true;
+    float mSensitivity = 200.f;  // pixels for full value range
+    double mDragStartValue = 0.0;
+    float mDragStartX = 0.f;
+    float mDragStartY = 0.f;
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SliderBase - Linear Slider Input
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Base class for linear slider controls.
+///
+/// Provides track and handle positioning with configurable handle size.
+/// Subclasses implement draw() to render the slider.
+class MGFX_API SliderBase : public ParameterWidget {
+public:
+    enum class Direction { Vertical, Horizontal };
+
+    explicit SliderBase(const Rect& bounds, int paramIdx = kNoParameter);
+    ~SliderBase() override;
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Configuration
+    // ─────────────────────────────────────────────────────────────────────────
+
+    Direction direction() const { return mDirection; }
+    void setDirection(Direction dir) { mDirection = dir; }
+
+    float handleSize() const { return mHandleSize; }
+    void setHandleSize(float size) { mHandleSize = size; }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Geometry Helpers
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// Get the track area (where handle slides).
+    Rect trackBounds() const;
+
+    /// Get the current handle position.
+    Rect handleBounds() const;
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Events
+    // ─────────────────────────────────────────────────────────────────────────
+
+    bool onMouseDown(float x, float y, MouseButton btn, Modifiers mods) override;
+    bool onMouseUp(float x, float y, MouseButton btn, Modifiers mods) override;
+    void onMouseDrag(float x, float y, float dx, float dy, Modifiers mods) override;
+    bool onMouseWheel(float x, float y, float dx, float dy, Modifiers mods) override;
+
+protected:
+    /// Convert point to normalized value.
+    double pointToValue(float x, float y) const;
+
+    Direction mDirection = Direction::Vertical;
+    float mHandleSize = 20.f;
+    bool mDraggingHandle = false;
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ButtonBase - Momentary Button
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Base class for momentary (non-latching) buttons.
+///
+/// Fires action on release while still over the button.
+/// Not bound to a parameter by default.
+class MGFX_API ButtonBase : public Widget {
+public:
+    explicit ButtonBase(const Rect& bounds);
+    ~ButtonBase() override;
+
+    /// Whether the button is currently pressed.
+    bool isPressed() const { return mPressed; }
+
+    /// Buttons are focusable for keyboard activation.
+    bool isFocusable() const override { return !isDisabled() && !isHidden(); }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Events
+    // ─────────────────────────────────────────────────────────────────────────
+
+    bool onMouseDown(float x, float y, MouseButton btn, Modifiers mods) override;
+    bool onMouseUp(float x, float y, MouseButton btn, Modifiers mods) override;
+    void onMouseLeave() override;
+    bool onKeyDown(WidgetKey key, Modifiers mods) override;
+    bool onKeyUp(WidgetKey key, Modifiers mods) override;
+
+protected:
+    bool mPressed = false;
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SwitchBase - Toggle/Multi-State Switch
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Base class for toggle and multi-state switches.
+///
+/// Supports 2-state (on/off) or n-state (enumerated) operation.
+/// Bound to parameter for state persistence.
+class MGFX_API SwitchBase : public ParameterWidget {
+public:
+    explicit SwitchBase(const Rect& bounds, int paramIdx = kNoParameter, int numStates = 2);
+    ~SwitchBase() override;
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // State
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// Number of states (2 for toggle, more for enum).
+    int numStates() const { return mNumStates; }
+    void setNumStates(int n) { mNumStates = std::max(2, n); }
+
+    /// Current state index (0 to numStates-1).
+    int selectedState() const;
+
+    /// Set state index.
+    void setSelectedState(int state);
+
+    /// Whether this is a simple on/off toggle.
+    bool isToggle() const { return mNumStates == 2; }
+
+    /// Whether currently in "on" state (for toggles).
+    bool isOn() const { return selectedState() != 0; }
+
+    /// Switches are focusable for keyboard activation.
+    bool isFocusable() const override { return !isDisabled() && !isHidden(); }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Events
+    // ─────────────────────────────────────────────────────────────────────────
+
+    bool onMouseDown(float x, float y, MouseButton btn, Modifiers mods) override;
+    bool onKeyDown(WidgetKey key, Modifiers mods) override;
+
+protected:
+    int mNumStates = 2;
+};
+
+} // namespace mgfx

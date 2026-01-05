@@ -8,6 +8,7 @@
 
 #ifdef MGFX_HAS_JS
 
+#include "mgfx_audio.h"
 #include "mgfx_canvas.h"
 #include "mgfx_dialogs.h"
 #include "mgfx_events.h"
@@ -16,6 +17,10 @@
 #include "mgfx_textinput.h"
 #include "mgfx_shader.h"
 #include "mgfx_window.h"
+#include "mgfx_widget.h"
+#include "mgfx_widget_context.h"
+#include "mgfx_controls.h"
+#include "mgfx_controls_vector.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkImage.h"
@@ -4601,6 +4606,518 @@ void JsContext::setResourceManager(ResourceManager* resources)
 ResourceManager* JsContext::resourceManager() const
 {
     return impl_->resourceManager;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Execute JavaScript Code
+// ─────────────────────────────────────────────────────────────────────────────
+
+bool JsContext::run(const std::string& code)
+{
+    try {
+        impl_->jsContext.run(code);
+        return true;
+    } catch (const std::exception& e) {
+        if (impl_->errorCallback) {
+            impl_->errorCallback(e.what(), "");
+        }
+        return false;
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Audio Data Bridge JS Bindings
+// ─────────────────────────────────────────────────────────────────────────────
+
+void registerAudioBridgeBindings(JsContext& js, AudioDataBridge& bridge, const char* name)
+{
+    // Store pointer to bridge for use in native functions
+    // We use a static map since QuickJS native functions can't capture context
+    static std::map<std::string, AudioDataBridge*> bridges;
+    bridges[name] = &bridge;
+
+    // Access the internal choc context directly (friend function)
+    auto& jsCtx = js.impl_->jsContext;
+    std::string prefix = std::string("_audio_") + name + "_";
+
+    // Register getter for FFT size
+    jsCtx.registerFunction(prefix + "getFftSize", [name](choc::javascript::ArgumentList /*args*/) -> choc::value::Value {
+        auto it = bridges.find(name);
+        if (it == bridges.end()) return choc::value::Value(0);
+        return choc::value::Value(static_cast<int32_t>(it->second->fftSize()));
+    });
+
+    // Register getter for waveform size
+    jsCtx.registerFunction(prefix + "getWaveformSize", [name](choc::javascript::ArgumentList /*args*/) -> choc::value::Value {
+        auto it = bridges.find(name);
+        if (it == bridges.end()) return choc::value::Value(0);
+        return choc::value::Value(static_cast<int32_t>(it->second->waveformSize()));
+    });
+
+    // Register getter for number of channels
+    jsCtx.registerFunction(prefix + "getNumChannels", [name](choc::javascript::ArgumentList /*args*/) -> choc::value::Value {
+        auto it = bridges.find(name);
+        if (it == bridges.end()) return choc::value::Value(0);
+        return choc::value::Value(static_cast<int32_t>(it->second->numChannels()));
+    });
+
+    // Register getter for custom data size
+    jsCtx.registerFunction(prefix + "getCustomDataSize", [name](choc::javascript::ArgumentList /*args*/) -> choc::value::Value {
+        auto it = bridges.find(name);
+        if (it == bridges.end()) return choc::value::Value(0);
+        return choc::value::Value(static_cast<int32_t>(it->second->customDataSize()));
+    });
+
+    // Register getter for frame counter (for change detection)
+    jsCtx.registerFunction(prefix + "getFrameCounter", [name](choc::javascript::ArgumentList /*args*/) -> choc::value::Value {
+        auto it = bridges.find(name);
+        if (it == bridges.end()) return choc::value::Value(0);
+        return choc::value::Value(static_cast<int32_t>(it->second->frameCounter()));
+    });
+
+    // Register getter for FFT data (returns array of floats)
+    jsCtx.registerFunction(prefix + "getFFT", [name](choc::javascript::ArgumentList args) -> choc::value::Value {
+        auto it = bridges.find(name);
+        if (it == bridges.end()) return choc::value::Value();
+
+        int channel = 0;
+        if (args.size() > 0 && args[0]->isInt())
+            channel = args[0]->getInt32();
+
+        auto* bridgePtr = it->second;
+        if (channel < 0 || static_cast<size_t>(channel) >= bridgePtr->numChannels())
+            return choc::value::Value();
+
+        // Get read buffer and extract FFT data
+        const auto* buffer = bridgePtr->readBuffer();
+        const auto* header = static_cast<const AudioDataHeader*>(buffer);
+        const auto* base = static_cast<const uint8_t*>(buffer);
+        const float* fftData = reinterpret_cast<const float*>(base + header->fftOffset) +
+                               (channel * header->fftSize);
+
+        // Create array of floats
+        auto result = choc::value::createEmptyArray();
+        for (uint32_t i = 0; i < header->fftSize; ++i)
+            result.addArrayElement(choc::value::Value(fftData[i]));
+        return result;
+    });
+
+    // Register getter for waveform data (returns array of floats)
+    jsCtx.registerFunction(prefix + "getWaveform", [name](choc::javascript::ArgumentList args) -> choc::value::Value {
+        auto it = bridges.find(name);
+        if (it == bridges.end()) return choc::value::Value();
+
+        int channel = 0;
+        if (args.size() > 0 && args[0]->isInt())
+            channel = args[0]->getInt32();
+
+        auto* bridgePtr = it->second;
+        if (channel < 0 || static_cast<size_t>(channel) >= bridgePtr->numChannels())
+            return choc::value::Value();
+
+        // Get read buffer and extract waveform data
+        const auto* buffer = bridgePtr->readBuffer();
+        const auto* header = static_cast<const AudioDataHeader*>(buffer);
+        const auto* base = static_cast<const uint8_t*>(buffer);
+        const float* waveData = reinterpret_cast<const float*>(base + header->waveformOffset) +
+                                (channel * header->waveformSize);
+
+        // Create array of floats
+        auto result = choc::value::createEmptyArray();
+        for (uint32_t i = 0; i < header->waveformSize; ++i)
+            result.addArrayElement(choc::value::Value(waveData[i]));
+        return result;
+    });
+
+    // Register getter for custom data (returns array of floats)
+    jsCtx.registerFunction(prefix + "getCustomData", [name](choc::javascript::ArgumentList /*args*/) -> choc::value::Value {
+        auto it = bridges.find(name);
+        if (it == bridges.end()) return choc::value::Value();
+
+        auto* bridgePtr = it->second;
+        if (bridgePtr->customDataSize() == 0)
+            return choc::value::Value();
+
+        // Get read buffer and extract custom data
+        const auto* buffer = bridgePtr->readBuffer();
+        const auto* header = static_cast<const AudioDataHeader*>(buffer);
+        const auto* base = static_cast<const uint8_t*>(buffer);
+        const float* customData = reinterpret_cast<const float*>(base + header->customOffset);
+
+        // Create array of floats
+        auto result = choc::value::createEmptyArray();
+        for (uint32_t i = 0; i < header->customDataSize; ++i)
+            result.addArrayElement(choc::value::Value(customData[i]));
+        return result;
+    });
+
+    // Create JavaScript wrapper object
+    std::string jsCode = R"(
+        globalThis.)" + std::string(name) + R"( = {
+            _lastFrameCounter: 0,
+
+            get fftSize() { return )" + prefix + R"(getFftSize(); },
+            get waveformSize() { return )" + prefix + R"(getWaveformSize(); },
+            get numChannels() { return )" + prefix + R"(getNumChannels(); },
+            get customDataSize() { return )" + prefix + R"(getCustomDataSize(); },
+            get frameCounter() { return )" + prefix + R"(getFrameCounter(); },
+
+            hasNewData() {
+                const current = this.frameCounter;
+                if (current !== this._lastFrameCounter) {
+                    this._lastFrameCounter = current;
+                    return true;
+                }
+                return false;
+            },
+
+            getFFT(channel = 0) {
+                return )" + prefix + R"(getFFT(channel);
+            },
+
+            getWaveform(channel = 0) {
+                return )" + prefix + R"(getWaveform(channel);
+            },
+
+            getCustomData() {
+                return )" + prefix + R"(getCustomData();
+            }
+        };
+    )";
+
+    js.run(jsCode);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Widget System JS Bindings
+// ─────────────────────────────────────────────────────────────────────────────
+
+namespace {
+    // Map of widget IDs to widget pointers (for JS access)
+    std::map<int, Widget*> gWidgetRegistry;
+    int gNextWidgetId = 1;
+    WidgetContext* gCurrentWidgetContext = nullptr;
+
+    int registerWidget(Widget* widget) {
+        int id = gNextWidgetId++;
+        gWidgetRegistry[id] = widget;
+        return id;
+    }
+
+    Widget* getWidgetById(int id) {
+        auto it = gWidgetRegistry.find(id);
+        return (it != gWidgetRegistry.end()) ? it->second : nullptr;
+    }
+}
+
+void registerWidgetBindings(JsContext& js, WidgetContext& ctx)
+{
+    gCurrentWidgetContext = &ctx;
+    auto& jsCtx = js.impl_->jsContext;
+
+    // Rect creation helper
+    jsCtx.registerFunction("_mgfx_rect", [](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 4) return {};
+        float x = static_cast<float>(args[0]->getFloat64());
+        float y = static_cast<float>(args[1]->getFloat64());
+        float w = static_cast<float>(args[2]->getFloat64());
+        float h = static_cast<float>(args[3]->getFloat64());
+
+        auto result = choc::value::createObject("Rect");
+        result.setMember("left", x);
+        result.setMember("top", y);
+        result.setMember("right", x + w);
+        result.setMember("bottom", y + h);
+        return result;
+    });
+
+    // Widget property accessors
+    jsCtx.registerFunction("_widget_getBounds", [](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 1 || !args[0]->isInt()) return {};
+        Widget* widget = getWidgetById(args[0]->getInt32());
+        if (!widget) return {};
+
+        const Rect& r = widget->bounds();
+        auto result = choc::value::createObject("Rect");
+        result.setMember("left", r.left);
+        result.setMember("top", r.top);
+        result.setMember("right", r.right);
+        result.setMember("bottom", r.bottom);
+        result.setMember("width", r.width());
+        result.setMember("height", r.height());
+        return result;
+    });
+
+    jsCtx.registerFunction("_widget_setBounds", [](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 5 || !args[0]->isInt()) return {};
+        Widget* widget = getWidgetById(args[0]->getInt32());
+        if (!widget) return {};
+
+        float x = static_cast<float>(args[1]->getFloat64());
+        float y = static_cast<float>(args[2]->getFloat64());
+        float w = static_cast<float>(args[3]->getFloat64());
+        float h = static_cast<float>(args[4]->getFloat64());
+        widget->setBounds(Rect(x, y, x + w, y + h));
+        return {};
+    });
+
+    jsCtx.registerFunction("_widget_getTag", [](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 1 || !args[0]->isInt()) return choc::value::Value(-1);
+        Widget* widget = getWidgetById(args[0]->getInt32());
+        if (!widget) return choc::value::Value(-1);
+        return choc::value::Value(static_cast<int>(widget->tag()));
+    });
+
+    jsCtx.registerFunction("_widget_setTag", [](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 2 || !args[0]->isInt() || !args[1]->isInt()) return {};
+        Widget* widget = getWidgetById(args[0]->getInt32());
+        if (widget) widget->setTag(args[1]->getInt32());
+        return {};
+    });
+
+    jsCtx.registerFunction("_widget_isHidden", [](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 1 || !args[0]->isInt()) return choc::value::Value(false);
+        Widget* widget = getWidgetById(args[0]->getInt32());
+        return choc::value::Value(widget ? widget->isHidden() : false);
+    });
+
+    jsCtx.registerFunction("_widget_setHidden", [](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 2 || !args[0]->isInt()) return {};
+        Widget* widget = getWidgetById(args[0]->getInt32());
+        if (widget) widget->setHidden(args[1]->getBool());
+        return {};
+    });
+
+    jsCtx.registerFunction("_widget_isDisabled", [](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 1 || !args[0]->isInt()) return choc::value::Value(false);
+        Widget* widget = getWidgetById(args[0]->getInt32());
+        return choc::value::Value(widget ? widget->isDisabled() : false);
+    });
+
+    jsCtx.registerFunction("_widget_setDisabled", [](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 2 || !args[0]->isInt()) return {};
+        Widget* widget = getWidgetById(args[0]->getInt32());
+        if (widget) widget->setDisabled(args[1]->getBool());
+        return {};
+    });
+
+    jsCtx.registerFunction("_widget_setDirty", [](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 1 || !args[0]->isInt()) return {};
+        Widget* widget = getWidgetById(args[0]->getInt32());
+        if (widget) widget->setDirty();
+        return {};
+    });
+
+    // Parameter widget value access
+    jsCtx.registerFunction("_widget_getValue", [](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 1 || !args[0]->isInt()) return choc::value::Value(0.0);
+        Widget* widget = getWidgetById(args[0]->getInt32());
+        auto* paramWidget = dynamic_cast<ParameterWidget*>(widget);
+        if (!paramWidget) return choc::value::Value(0.0);
+        return choc::value::Value(paramWidget->value());
+    });
+
+    jsCtx.registerFunction("_widget_setValue", [](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 2 || !args[0]->isInt()) return {};
+        Widget* widget = getWidgetById(args[0]->getInt32());
+        auto* paramWidget = dynamic_cast<ParameterWidget*>(widget);
+        if (paramWidget) paramWidget->setValue(args[1]->getFloat64());
+        return {};
+    });
+
+    jsCtx.registerFunction("_widget_getParamIndex", [](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 1 || !args[0]->isInt()) return choc::value::Value(-1);
+        Widget* widget = getWidgetById(args[0]->getInt32());
+        auto* paramWidget = dynamic_cast<ParameterWidget*>(widget);
+        if (!paramWidget) return choc::value::Value(-1);
+        return choc::value::Value(paramWidget->paramIndex());
+    });
+
+    // Widget creation
+    jsCtx.registerFunction("_widget_createVectorKnob", [](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (!gCurrentWidgetContext || args.size() < 4) return choc::value::Value(-1);
+
+        float x = static_cast<float>(args[0]->getFloat64());
+        float y = static_cast<float>(args[1]->getFloat64());
+        float w = static_cast<float>(args[2]->getFloat64());
+        float h = static_cast<float>(args[3]->getFloat64());
+        int paramIdx = args.size() > 4 && args[4]->isInt() ? args[4]->getInt32() : ParameterWidget::kNoParameter;
+
+        Container* root = gCurrentWidgetContext->root();
+        auto* knob = root->createChild<VectorKnob>(Rect(x, y, x + w, y + h), paramIdx);
+        return choc::value::Value(registerWidget(knob));
+    });
+
+    jsCtx.registerFunction("_widget_createVectorSlider", [](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (!gCurrentWidgetContext || args.size() < 4) return choc::value::Value(-1);
+
+        float x = static_cast<float>(args[0]->getFloat64());
+        float y = static_cast<float>(args[1]->getFloat64());
+        float w = static_cast<float>(args[2]->getFloat64());
+        float h = static_cast<float>(args[3]->getFloat64());
+        int paramIdx = args.size() > 4 && args[4]->isInt() ? args[4]->getInt32() : ParameterWidget::kNoParameter;
+
+        Container* root = gCurrentWidgetContext->root();
+        auto* slider = root->createChild<VectorSlider>(Rect(x, y, x + w, y + h), paramIdx);
+        return choc::value::Value(registerWidget(slider));
+    });
+
+    jsCtx.registerFunction("_widget_createVectorButton", [](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (!gCurrentWidgetContext || args.size() < 4) return choc::value::Value(-1);
+
+        float x = static_cast<float>(args[0]->getFloat64());
+        float y = static_cast<float>(args[1]->getFloat64());
+        float w = static_cast<float>(args[2]->getFloat64());
+        float h = static_cast<float>(args[3]->getFloat64());
+        std::string label;
+        if (args.size() > 4 && args[4]->isString())
+            label = args[4]->getString();
+
+        Container* root = gCurrentWidgetContext->root();
+        auto* button = root->createChild<VectorButton>(Rect(x, y, x + w, y + h), label);
+        return choc::value::Value(registerWidget(button));
+    });
+
+    jsCtx.registerFunction("_widget_createVectorSwitch", [](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (!gCurrentWidgetContext || args.size() < 4) return choc::value::Value(-1);
+
+        float x = static_cast<float>(args[0]->getFloat64());
+        float y = static_cast<float>(args[1]->getFloat64());
+        float w = static_cast<float>(args[2]->getFloat64());
+        float h = static_cast<float>(args[3]->getFloat64());
+        int paramIdx = args.size() > 4 && args[4]->isInt() ? args[4]->getInt32() : ParameterWidget::kNoParameter;
+        int numStates = args.size() > 5 && args[5]->isInt() ? args[5]->getInt32() : 2;
+
+        Container* root = gCurrentWidgetContext->root();
+        auto* sw = root->createChild<VectorSwitch>(Rect(x, y, x + w, y + h), paramIdx, numStates);
+        return choc::value::Value(registerWidget(sw));
+    });
+
+    // Context access
+    jsCtx.registerFunction("_widget_getRootId", []([[maybe_unused]] choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (!gCurrentWidgetContext) return choc::value::Value(-1);
+        Container* root = gCurrentWidgetContext->root();
+
+        // Check if root is already registered
+        for (const auto& [id, widget] : gWidgetRegistry) {
+            if (widget == root) return choc::value::Value(id);
+        }
+
+        return choc::value::Value(registerWidget(root));
+    });
+
+    jsCtx.registerFunction("_widget_getByTag", [](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (!gCurrentWidgetContext || args.size() < 1 || !args[0]->isInt())
+            return choc::value::Value(-1);
+
+        Widget* widget = gCurrentWidgetContext->widgetWithTag(args[0]->getInt32());
+        if (!widget) return choc::value::Value(-1);
+
+        // Check if widget is already registered
+        for (const auto& [id, w] : gWidgetRegistry) {
+            if (w == widget) return choc::value::Value(id);
+        }
+
+        return choc::value::Value(registerWidget(widget));
+    });
+
+    // JavaScript wrapper API
+    std::string jsCode = R"(
+// MGFX Widget System JavaScript API
+globalThis.mgfx = globalThis.mgfx || {};
+
+mgfx.rect = function(x, y, w, h) {
+    return _mgfx_rect(x, y, w, h);
+};
+
+// Widget wrapper class
+class MgfxWidget {
+    constructor(id) {
+        this._id = id;
+        this._onValueChange = null;
+    }
+
+    get bounds() { return _widget_getBounds(this._id); }
+    set bounds(b) { _widget_setBounds(this._id, b.left || b.x || 0, b.top || b.y || 0,
+                                      b.width || b.w || 0, b.height || b.h || 0); }
+
+    get tag() { return _widget_getTag(this._id); }
+    set tag(t) { _widget_setTag(this._id, t); }
+
+    get hidden() { return _widget_isHidden(this._id); }
+    set hidden(h) { _widget_setHidden(this._id, h); }
+
+    get disabled() { return _widget_isDisabled(this._id); }
+    set disabled(d) { _widget_setDisabled(this._id, d); }
+
+    get value() { return _widget_getValue(this._id); }
+    set value(v) { _widget_setValue(this._id, v); }
+
+    get paramIndex() { return _widget_getParamIndex(this._id); }
+
+    setDirty() { _widget_setDirty(this._id); }
+
+    set onValueChange(fn) { this._onValueChange = fn; }
+    get onValueChange() { return this._onValueChange; }
+}
+
+// Container wrapper with widget creation methods
+class MgfxContainer extends MgfxWidget {
+    createKnob(opts = {}) {
+        const id = _widget_createVectorKnob(
+            opts.x || 0, opts.y || 0,
+            opts.w || opts.width || 60, opts.h || opts.height || 60,
+            opts.paramIndex !== undefined ? opts.paramIndex : -1
+        );
+        return new MgfxWidget(id);
+    }
+
+    createSlider(opts = {}) {
+        const id = _widget_createVectorSlider(
+            opts.x || 0, opts.y || 0,
+            opts.w || opts.width || 30, opts.h || opts.height || 120,
+            opts.paramIndex !== undefined ? opts.paramIndex : -1
+        );
+        return new MgfxWidget(id);
+    }
+
+    createButton(opts = {}) {
+        const id = _widget_createVectorButton(
+            opts.x || 0, opts.y || 0,
+            opts.w || opts.width || 80, opts.h || opts.height || 30,
+            opts.label || ''
+        );
+        return new MgfxWidget(id);
+    }
+
+    createSwitch(opts = {}) {
+        const id = _widget_createVectorSwitch(
+            opts.x || 0, opts.y || 0,
+            opts.w || opts.width || 50, opts.h || opts.height || 25,
+            opts.paramIndex !== undefined ? opts.paramIndex : -1,
+            opts.numStates || 2
+        );
+        return new MgfxWidget(id);
+    }
+}
+
+// Root container accessor
+Object.defineProperty(mgfx, 'root', {
+    get: function() {
+        const id = _widget_getRootId();
+        return new MgfxContainer(id);
+    }
+});
+
+// Get widget by tag
+mgfx.getWidgetByTag = function(tag) {
+    const id = _widget_getByTag(tag);
+    if (id < 0) return null;
+    return new MgfxWidget(id);
+};
+)";
+
+    js.run(jsCode);
 }
 
 } // namespace mgfx

@@ -24,6 +24,7 @@
 #include "mgfx_textinput.h"
 #include "mgfx_offscreen3d.h"
 #include "mgfx_framecapture.h"
+#include "mgfx_waveform.h"
 #ifdef MGFX_HAS_SVG
 #include "mgfx_svg.h"
 #endif

@@ -334,6 +334,18 @@ if(SKIA_USE_GRAPHITE)
     src/mgfx_offscreen3d.h
     src/mgfx_offscreen3d.cpp
   )
+
+  # Waveform editor
+  list(APPEND MGFX_SOURCES
+    src/mgfx_waveform.h
+    src/mgfx_waveform.cpp
+    src/mgfx_waveform_data.h
+    src/mgfx_waveform_cache.h
+    src/mgfx_waveform_cache.cpp
+    src/mgfx_waveform_render.h
+    src/mgfx_waveform_render.cpp
+    src/mgfx_waveform_shaders.h
+  )
 endif()
 
 # JavaScript support (optional, uses QuickJS via CHOC)
@@ -1356,4 +1368,21 @@ if(EMSCRIPTEN AND MGFX_ENABLE_JS)
     SUFFIX ".js"
     OUTPUT_NAME "mgfx"
   )
+endif()
+
+# Waveform demo example
+if(MGFX_USE_GRAPHITE OR MGFX_USE_GANESH)
+  add_executable(waveform_demo
+      examples/waveform/main.cpp
+      examples/waveform/waveform_demo.cpp
+      examples/waveform/waveform_demo.h
+  )
+  target_link_libraries(waveform_demo PRIVATE mgfx example_common)
+  target_include_directories(waveform_demo PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/modules/choc)
+  set_target_properties(waveform_demo PROPERTIES CXX_STANDARD 17)
+  target_treat_all_warnings_as_errors(waveform_demo)
+  target_copy_webgpu_binaries(waveform_demo)
+  target_copy_sdl3_binaries(waveform_demo)
+  target_copy_mgfx_binaries(waveform_demo)
+  configure_emscripten_target(waveform_demo)
 endif()

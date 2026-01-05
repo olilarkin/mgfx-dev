@@ -1,4 +1,4 @@
-#include "example_browser.h"
+#include "wgpu_demo.h"
 #ifdef MGFX_HAS_IMGUI
 #include <imgui.h>
 #endif
@@ -27,7 +27,7 @@
 #include "examples/stencil_mask.h"
 #include "examples/bloom.h"
 
-ExampleBrowser::ExampleBrowser(mgfx::Context& ctx) : ctx_(ctx) {
+WgpuDemo::WgpuDemo(mgfx::Context& ctx) : ctx_(ctx) {
     lastFrameTime_ = std::chrono::high_resolution_clock::now();
     initializeExamples();
 
@@ -38,9 +38,9 @@ ExampleBrowser::ExampleBrowser(mgfx::Context& ctx) : ctx_(ctx) {
     }
 }
 
-ExampleBrowser::~ExampleBrowser() = default;
+WgpuDemo::~WgpuDemo() = default;
 
-void ExampleBrowser::initializeExamples() {
+void WgpuDemo::initializeExamples() {
     auto& registry = ExampleRegistry::instance();
 
     // Register all examples in categories
@@ -95,7 +95,7 @@ void ExampleBrowser::initializeExamples() {
         [](mgfx::Context& ctx) { return std::make_unique<LinesExample>(ctx); });
 }
 
-void ExampleBrowser::selectExample(int category, int example) {
+void WgpuDemo::selectExample(int category, int example) {
     const auto& categories = ExampleRegistry::instance().categories();
 
     if (category < 0 || category >= static_cast<int>(categories.size())) return;
@@ -110,7 +110,7 @@ void ExampleBrowser::selectExample(int category, int example) {
     currentExample_ = factory(ctx_);
 }
 
-bool ExampleBrowser::selectExampleByName(const std::string& name) {
+bool WgpuDemo::selectExampleByName(const std::string& name) {
     const auto& categories = ExampleRegistry::instance().categories();
 
     // Case-insensitive search
@@ -132,7 +132,7 @@ bool ExampleBrowser::selectExampleByName(const std::string& name) {
     return false;
 }
 
-void ExampleBrowser::onRender(WGPURenderPassEncoder encoder) {
+void WgpuDemo::onRender(WGPURenderPassEncoder encoder) {
     // Update timing
     auto now = std::chrono::high_resolution_clock::now();
     deltaTime_ = std::chrono::duration<float>(now - lastFrameTime_).count();
@@ -154,7 +154,7 @@ void ExampleBrowser::onRender(WGPURenderPassEncoder encoder) {
     }
 }
 
-void ExampleBrowser::onImGui() {
+void WgpuDemo::onImGui() {
 #ifdef MGFX_HAS_IMGUI
     const auto& categories = ExampleRegistry::instance().categories();
 
@@ -200,7 +200,7 @@ void ExampleBrowser::onImGui() {
     ImGui::SetNextWindowPos(ImVec2(10, 30), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(250, 400), ImGuiCond_FirstUseEver);
 
-    if (ImGui::Begin("Example Browser")) {
+    if (ImGui::Begin("Examples")) {
         // Category tree
         for (size_t catIdx = 0; catIdx < categories.size(); catIdx++) {
             const auto& cat = categories[catIdx];
@@ -249,7 +249,7 @@ void ExampleBrowser::onImGui() {
 #endif
 }
 
-void ExampleBrowser::onEvent(const mgfx::Event& event) {
+void WgpuDemo::onEvent(const mgfx::Event& event) {
     switch (event.type) {
         case mgfx::Event::Type::Quit:
         case mgfx::Event::Type::WindowCloseRequested:

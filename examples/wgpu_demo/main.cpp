@@ -1,4 +1,4 @@
-#include "example_browser.h"
+#include "wgpu_demo.h"
 #include "example_app.h"
 #include <cstdio>
 #include <cstring>
@@ -15,7 +15,7 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    if (!mgfx::parseArgs(argc, argv, args, "example_browser")) {
+    if (!mgfx::parseArgs(argc, argv, args, "wgpu_demo")) {
         return args.help ? 0 : 1;
     }
 
@@ -32,26 +32,26 @@ int main(int argc, char* argv[]) {
 
     mgfx::Context ctx(config);
     auto* window = ctx.windows()[0];
-    ExampleBrowser browser(ctx);
+    WgpuDemo demo(ctx);
 
     // Select example by name if specified
     if (!exampleName.empty()) {
-        if (!browser.selectExampleByName(exampleName)) {
+        if (!demo.selectExampleByName(exampleName)) {
             fprintf(stderr, "Warning: Example '%s' not found\n", exampleName.c_str());
         }
     }
 
     window->setRenderCallback([&](WGPURenderPassEncoder encoder) {
-        browser.onRender(encoder);
+        demo.onRender(encoder);
     });
 
     window->setEventCallback([&](const mgfx::Event& event) {
-        browser.onEvent(event);
+        demo.onEvent(event);
     });
 
 #ifdef MGFX_HAS_IMGUI
     window->setImGuiCallback([&]() {
-        browser.onImGui();
+        demo.onImGui();
     });
 #endif
 

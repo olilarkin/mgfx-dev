@@ -528,29 +528,29 @@ configure_emscripten_target(multiwindow_demo)
 
 # WebGPU Demo
 add_executable(wgpu_demo
-    examples/example_browser/main.cpp
-    examples/example_browser/example_browser.cpp
-    examples/example_browser/example_browser.h
-    examples/example_browser/example.h
-    examples/example_browser/examples/clear_screen.h
-    examples/example_browser/examples/triangle.h
-    examples/example_browser/examples/spinning_cube.h
-    examples/example_browser/examples/textured_quad.h
-    examples/example_browser/examples/instancing.h
-    examples/example_browser/examples/gradient.h
-    examples/example_browser/examples/points.h
-    examples/example_browser/examples/lines.h
-    examples/example_browser/examples/blending.h
-    examples/example_browser/examples/depth_test.h
-    examples/example_browser/examples/game_of_life.h
-    examples/example_browser/examples/two_cubes.h
-    examples/example_browser/examples/wireframe.h
-    examples/example_browser/examples/compute_boids.h
-    examples/example_browser/examples/cubemap.h
-    examples/example_browser/examples/fractal_cube.h
-    examples/example_browser/examples/shadow_mapping.h
-    examples/example_browser/examples/stencil_mask.h
-    examples/example_browser/examples/bloom.h
+    examples/wgpu_demo/main.cpp
+    examples/wgpu_demo/wgpu_demo.cpp
+    examples/wgpu_demo/wgpu_demo.h
+    examples/wgpu_demo/example.h
+    examples/wgpu_demo/examples/clear_screen.h
+    examples/wgpu_demo/examples/triangle.h
+    examples/wgpu_demo/examples/spinning_cube.h
+    examples/wgpu_demo/examples/textured_quad.h
+    examples/wgpu_demo/examples/instancing.h
+    examples/wgpu_demo/examples/gradient.h
+    examples/wgpu_demo/examples/points.h
+    examples/wgpu_demo/examples/lines.h
+    examples/wgpu_demo/examples/blending.h
+    examples/wgpu_demo/examples/depth_test.h
+    examples/wgpu_demo/examples/game_of_life.h
+    examples/wgpu_demo/examples/two_cubes.h
+    examples/wgpu_demo/examples/wireframe.h
+    examples/wgpu_demo/examples/compute_boids.h
+    examples/wgpu_demo/examples/cubemap.h
+    examples/wgpu_demo/examples/fractal_cube.h
+    examples/wgpu_demo/examples/shadow_mapping.h
+    examples/wgpu_demo/examples/stencil_mask.h
+    examples/wgpu_demo/examples/bloom.h
 )
 target_link_libraries(wgpu_demo PRIVATE mgfx example_common glm::glm)
 set_target_properties(wgpu_demo PROPERTIES CXX_STANDARD 17)

@@ -6,14 +6,14 @@
 #include <string>
 #include <chrono>
 
-class ExampleBrowser {
+class WgpuDemo {
 public:
-    explicit ExampleBrowser(mgfx::Context& ctx);
-    ~ExampleBrowser();
+    explicit WgpuDemo(mgfx::Context& ctx);
+    ~WgpuDemo();
 
     // Non-copyable
-    ExampleBrowser(const ExampleBrowser&) = delete;
-    ExampleBrowser& operator=(const ExampleBrowser&) = delete;
+    WgpuDemo(const WgpuDemo&) = delete;
+    WgpuDemo& operator=(const WgpuDemo&) = delete;
 
     void onRender(WGPURenderPassEncoder encoder);
     void onImGui();

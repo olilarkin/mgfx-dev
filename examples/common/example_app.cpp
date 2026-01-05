@@ -91,7 +91,7 @@ bool parseArgs(int argc, char* argv[], ExampleArgs& args, const char* appName) {
             }
         }
         else if (strcmp(arg, "--example") == 0 || strcmp(arg, "-e") == 0) {
-            // Skip --example and its value (handled by example_browser)
+            // Skip --example and its value (handled by wgpu_demo)
             if (i + 1 < argc) ++i;
         }
         else if (arg[0] == '-') {

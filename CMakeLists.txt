@@ -550,6 +550,7 @@ add_executable(wgpu_demo
     examples/example_browser/examples/fractal_cube.h
     examples/example_browser/examples/shadow_mapping.h
     examples/example_browser/examples/stencil_mask.h
+    examples/example_browser/examples/bloom.h
 )
 target_link_libraries(wgpu_demo PRIVATE mgfx example_common glm::glm)
 set_target_properties(wgpu_demo PROPERTIES CXX_STANDARD 17)

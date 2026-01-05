@@ -25,6 +25,7 @@
 #include "examples/fractal_cube.h"
 #include "examples/shadow_mapping.h"
 #include "examples/stencil_mask.h"
+#include "examples/bloom.h"
 
 ExampleBrowser::ExampleBrowser(mgfx::Context& ctx) : ctx_(ctx) {
     lastFrameTime_ = std::chrono::high_resolution_clock::now();
@@ -78,6 +79,8 @@ void ExampleBrowser::initializeExamples() {
         [](mgfx::Context& ctx) { return std::make_unique<GradientExample>(ctx); });
     registry.addExample("Effects", "Blending",
         [](mgfx::Context& ctx) { return std::make_unique<BlendingExample>(ctx); });
+    registry.addExample("Effects", "Bloom",
+        [](mgfx::Context& ctx) { return std::make_unique<BloomExample>(ctx); });
 
     registry.addCategory("Compute");
     registry.addExample("Compute", "Game of Life",

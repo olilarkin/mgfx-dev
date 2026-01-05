@@ -5,7 +5,7 @@
 #include <cmath>
 #include <cstring>
 
-// Demonstrates depth testing with overlapping 3D cubes
+// Demonstrates depth testing with overlapping 3D cubes and MSAA
 class DepthTestExample : public Example {
 public:
     explicit DepthTestExample(mgfx::Context& ctx) : ctx_(ctx), window_(ctx.windows()[0]) {
@@ -16,19 +16,12 @@ public:
     }
 
     ~DepthTestExample() override {
-        if (blitBindGroup_) wgpuBindGroupRelease(blitBindGroup_);
-        if (blitBindGroupLayout_) wgpuBindGroupLayoutRelease(blitBindGroupLayout_);
-        if (blitPipeline_) wgpuRenderPipelineRelease(blitPipeline_);
-        if (blitShader_) wgpuShaderModuleRelease(blitShader_);
+        releaseBlitResources();
+        releaseOffscreenResources();
         if (bindGroup_) wgpuBindGroupRelease(bindGroup_);
         if (bindGroupLayout_) wgpuBindGroupLayoutRelease(bindGroupLayout_);
         if (uniformBuffer_) wgpuBufferRelease(uniformBuffer_);
         if (vertexBuffer_) wgpuBufferRelease(vertexBuffer_);
-        if (sampler_) wgpuSamplerRelease(sampler_);
-        if (colorTextureView_) wgpuTextureViewRelease(colorTextureView_);
-        if (colorTexture_) wgpuTextureRelease(colorTexture_);
-        if (depthTextureView_) wgpuTextureViewRelease(depthTextureView_);
-        if (depthTexture_) wgpuTextureRelease(depthTexture_);
         if (pipeline_) wgpuRenderPipelineRelease(pipeline_);
         if (pipelineNoDepth_) wgpuRenderPipelineRelease(pipelineNoDepth_);
         if (shaderModule_) wgpuShaderModuleRelease(shaderModule_);
@@ -41,10 +34,19 @@ public:
                "- Multiple overlapping cubes\n"
                "- Depth comparison (less)\n"
                "- Proper occlusion handling\n"
-               "- Toggle depth testing on/off";
+               "- Toggle depth testing on/off\n"
+               "- MSAA (Multi-Sample Anti-Aliasing)";
     }
 
     void onUpdate(float deltaTime) override {
+        // Check if MSAA setting or window size changed
+        uint32_t w = static_cast<uint32_t>(window_->pixelWidth());
+        uint32_t h = static_cast<uint32_t>(window_->pixelHeight());
+        if (pendingSampleCount_ != sampleCount_ || w != textureWidth_ || h != textureHeight_) {
+            sampleCount_ = pendingSampleCount_;
+            recreateForMSAA();
+        }
+
         time_ += deltaTime * rotationSpeed_;
         renderOffscreen();
     }
@@ -57,6 +59,13 @@ public:
     }
 
     void onImGui() override {
+#ifdef MGFX_HAS_IMGUI
+        const char* msaaOptions[] = { "1x (Off)", "4x" };
+        int msaaIndex = (pendingSampleCount_ == 4) ? 1 : 0;
+        if (ImGui::Combo("MSAA", &msaaIndex, msaaOptions, 2)) {
+            pendingSampleCount_ = (msaaIndex == 1) ? 4 : 1;
+        }
+
         ImGui::Checkbox("Depth Testing", &depthEnabled_);
         ImGui::SliderFloat("Rotation Speed", &rotationSpeed_, 0.0f, 3.0f);
         ImGui::SliderInt("Cube Count", &cubeCount_, 2, 6);
@@ -70,6 +79,7 @@ public:
             ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), "Depth: DISABLED");
             ImGui::Text("Later cubes always draw on top");
         }
+#endif
     }
 
 private:
@@ -82,6 +92,10 @@ private:
     WGPUBuffer uniformBuffer_ = nullptr;
     WGPUBindGroupLayout bindGroupLayout_ = nullptr;
     WGPUBindGroup bindGroup_ = nullptr;
+
+    // Offscreen resources
+    WGPUTexture msaaTexture_ = nullptr;
+    WGPUTextureView msaaTextureView_ = nullptr;
     WGPUTexture colorTexture_ = nullptr;
     WGPUTextureView colorTextureView_ = nullptr;
     WGPUTexture depthTexture_ = nullptr;
@@ -100,7 +114,10 @@ private:
     int cubeCount_ = 4;
     bool depthEnabled_ = true;
 
-    static constexpr int kTextureSize = 512;
+    uint32_t sampleCount_ = 4;
+    uint32_t pendingSampleCount_ = 4;
+    uint32_t textureWidth_ = 0;
+    uint32_t textureHeight_ = 0;
     static constexpr int kMaxCubes = 6;
     static constexpr size_t kUniformAlignment = 256;  // WebGPU min uniform buffer offset alignment
 
@@ -108,6 +125,34 @@ private:
         float position[3];
         float color[3];
     };
+
+    void releaseOffscreenResources() {
+        if (depthTextureView_) { wgpuTextureViewRelease(depthTextureView_); depthTextureView_ = nullptr; }
+        if (depthTexture_) { wgpuTextureRelease(depthTexture_); depthTexture_ = nullptr; }
+        if (colorTextureView_) { wgpuTextureViewRelease(colorTextureView_); colorTextureView_ = nullptr; }
+        if (colorTexture_) { wgpuTextureRelease(colorTexture_); colorTexture_ = nullptr; }
+        if (msaaTextureView_) { wgpuTextureViewRelease(msaaTextureView_); msaaTextureView_ = nullptr; }
+        if (msaaTexture_) { wgpuTextureRelease(msaaTexture_); msaaTexture_ = nullptr; }
+        if (sampler_) { wgpuSamplerRelease(sampler_); sampler_ = nullptr; }
+    }
+
+    void releaseBlitResources() {
+        if (blitBindGroup_) { wgpuBindGroupRelease(blitBindGroup_); blitBindGroup_ = nullptr; }
+        if (blitBindGroupLayout_) { wgpuBindGroupLayoutRelease(blitBindGroupLayout_); blitBindGroupLayout_ = nullptr; }
+        if (blitPipeline_) { wgpuRenderPipelineRelease(blitPipeline_); blitPipeline_ = nullptr; }
+        if (blitShader_) { wgpuShaderModuleRelease(blitShader_); blitShader_ = nullptr; }
+    }
+
+    void recreateForMSAA() {
+        releaseBlitResources();
+        releaseOffscreenResources();
+        if (pipeline_) { wgpuRenderPipelineRelease(pipeline_); pipeline_ = nullptr; }
+        if (pipelineNoDepth_) { wgpuRenderPipelineRelease(pipelineNoDepth_); pipelineNoDepth_ = nullptr; }
+
+        createOffscreenResources();
+        createCubePipeline();
+        createBlitPipeline();
+    }
 
     void matIdentity(float* m) {
         memset(m, 0, 16 * sizeof(float));
@@ -161,16 +206,23 @@ private:
         }
 
         WGPURenderPassColorAttachment colorAttachment = {};
-        colorAttachment.view = colorTextureView_;
         colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
         colorAttachment.loadOp = WGPULoadOp_Clear;
-        colorAttachment.storeOp = WGPUStoreOp_Store;
         colorAttachment.clearValue = {0.1f, 0.1f, 0.15f, 1.0f};
+
+        if (sampleCount_ > 1) {
+            colorAttachment.view = msaaTextureView_;
+            colorAttachment.resolveTarget = colorTextureView_;
+            colorAttachment.storeOp = WGPUStoreOp_Discard;
+        } else {
+            colorAttachment.view = colorTextureView_;
+            colorAttachment.storeOp = WGPUStoreOp_Store;
+        }
 
         WGPURenderPassDepthStencilAttachment depthAttachment = {};
         depthAttachment.view = depthTextureView_;
         depthAttachment.depthLoadOp = WGPULoadOp_Clear;
-        depthAttachment.depthStoreOp = WGPUStoreOp_Store;
+        depthAttachment.depthStoreOp = WGPUStoreOp_Discard;
         depthAttachment.depthClearValue = 1.0f;
 
         WGPURenderPassDescriptor renderPassDesc = {};
@@ -232,9 +284,33 @@ private:
     void createOffscreenResources() {
         WGPUDevice device = ctx_.device();
 
+        textureWidth_ = static_cast<uint32_t>(window_->pixelWidth());
+        textureHeight_ = static_cast<uint32_t>(window_->pixelHeight());
+        if (textureWidth_ == 0) textureWidth_ = 1;
+        if (textureHeight_ == 0) textureHeight_ = 1;
+
+        // MSAA texture (only if sampleCount > 1)
+        if (sampleCount_ > 1) {
+            WGPUTextureDescriptor msaaDesc = {};
+            msaaDesc.size = {textureWidth_, textureHeight_, 1};
+            msaaDesc.mipLevelCount = 1;
+            msaaDesc.sampleCount = sampleCount_;
+            msaaDesc.dimension = WGPUTextureDimension_2D;
+            msaaDesc.format = WGPUTextureFormat_BGRA8Unorm;
+            msaaDesc.usage = WGPUTextureUsage_RenderAttachment;
+            msaaTexture_ = wgpuDeviceCreateTexture(device, &msaaDesc);
+
+            WGPUTextureViewDescriptor msaaViewDesc = {};
+            msaaViewDesc.format = WGPUTextureFormat_BGRA8Unorm;
+            msaaViewDesc.dimension = WGPUTextureViewDimension_2D;
+            msaaViewDesc.mipLevelCount = 1;
+            msaaViewDesc.arrayLayerCount = 1;
+            msaaTextureView_ = wgpuTextureCreateView(msaaTexture_, &msaaViewDesc);
+        }
+
         // Color texture
         WGPUTextureDescriptor texDesc = {};
-        texDesc.size = {kTextureSize, kTextureSize, 1};
+        texDesc.size = {textureWidth_, textureHeight_, 1};
         texDesc.mipLevelCount = 1;
         texDesc.sampleCount = 1;
         texDesc.dimension = WGPUTextureDimension_2D;
@@ -249,11 +325,11 @@ private:
         viewDesc.arrayLayerCount = 1;
         colorTextureView_ = wgpuTextureCreateView(colorTexture_, &viewDesc);
 
-        // Depth texture
+        // Depth texture (with MSAA if enabled)
         WGPUTextureDescriptor depthDesc = {};
-        depthDesc.size = {kTextureSize, kTextureSize, 1};
+        depthDesc.size = {textureWidth_, textureHeight_, 1};
         depthDesc.mipLevelCount = 1;
-        depthDesc.sampleCount = 1;
+        depthDesc.sampleCount = sampleCount_;
         depthDesc.dimension = WGPUTextureDimension_2D;
         depthDesc.format = WGPUTextureFormat_Depth24Plus;
         depthDesc.usage = WGPUTextureUsage_RenderAttachment;
@@ -317,20 +393,25 @@ fn fs_main(@location(0) color: vec3f) -> @location(0) vec4f {
         WGPUShaderModuleDescriptor shaderDesc = {};
         shaderDesc.nextInChain = &wgslSource.chain;
         shaderDesc.label = toStringView("Depth Test Shader");
-        shaderModule_ = wgpuDeviceCreateShaderModule(device, &shaderDesc);
+
+        if (!shaderModule_) {
+            shaderModule_ = wgpuDeviceCreateShaderModule(device, &shaderDesc);
+        }
 
         // Bind group layout with dynamic uniform buffer
-        WGPUBindGroupLayoutEntry bglEntry = {};
-        bglEntry.binding = 0;
-        bglEntry.visibility = WGPUShaderStage_Vertex;
-        bglEntry.buffer.type = WGPUBufferBindingType_Uniform;
-        bglEntry.buffer.hasDynamicOffset = true;
-        bglEntry.buffer.minBindingSize = 64;
+        if (!bindGroupLayout_) {
+            WGPUBindGroupLayoutEntry bglEntry = {};
+            bglEntry.binding = 0;
+            bglEntry.visibility = WGPUShaderStage_Vertex;
+            bglEntry.buffer.type = WGPUBufferBindingType_Uniform;
+            bglEntry.buffer.hasDynamicOffset = true;
+            bglEntry.buffer.minBindingSize = 64;
 
-        WGPUBindGroupLayoutDescriptor bglDesc = {};
-        bglDesc.entryCount = 1;
-        bglDesc.entries = &bglEntry;
-        bindGroupLayout_ = wgpuDeviceCreateBindGroupLayout(device, &bglDesc);
+            WGPUBindGroupLayoutDescriptor bglDesc = {};
+            bglDesc.entryCount = 1;
+            bglDesc.entries = &bglEntry;
+            bindGroupLayout_ = wgpuDeviceCreateBindGroupLayout(device, &bglDesc);
+        }
 
         // Pipeline layout
         WGPUPipelineLayoutDescriptor plDesc = {};
@@ -380,7 +461,7 @@ fn fs_main(@location(0) color: vec3f) -> @location(0) vec4f {
         pipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
         pipelineDesc.primitive.frontFace = WGPUFrontFace_CCW;
         pipelineDesc.primitive.cullMode = WGPUCullMode_Back;
-        pipelineDesc.multisample.count = 1;
+        pipelineDesc.multisample.count = sampleCount_;
         pipelineDesc.multisample.mask = ~0u;
         pipelineDesc.fragment = &fragmentState;
         pipelineDesc.depthStencil = &depthStencil;

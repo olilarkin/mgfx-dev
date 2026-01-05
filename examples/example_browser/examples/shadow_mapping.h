@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../example.h"
+#include <imgui.h>
 #include <webgpu/webgpu.h>
 #include <cstring>
 
@@ -13,6 +14,7 @@
 // - Multi-pass rendering (shadow pass + scene pass)
 // - Depth texture sampling with comparison sampler
 // - Rendering from light's perspective
+// - MSAA support
 
 class ShadowMappingExample : public Example {
 public:
@@ -24,20 +26,11 @@ public:
     }
 
     ~ShadowMappingExample() override {
-        if (blitBindGroup_) wgpuBindGroupRelease(blitBindGroup_);
-        if (blitPipeline_) wgpuRenderPipelineRelease(blitPipeline_);
-        if (sceneBindGroup_) wgpuBindGroupRelease(sceneBindGroup_);
-        if (scenePipeline_) wgpuRenderPipelineRelease(scenePipeline_);
-        if (shadowBindGroup_) wgpuBindGroupRelease(shadowBindGroup_);
-        if (shadowPipeline_) wgpuRenderPipelineRelease(shadowPipeline_);
-        if (sampler_) wgpuSamplerRelease(sampler_);
-        if (shadowSampler_) wgpuSamplerRelease(shadowSampler_);
-        if (depthTextureView_) wgpuTextureViewRelease(depthTextureView_);
-        if (depthTexture_) wgpuTextureRelease(depthTexture_);
-        if (shadowMapView_) wgpuTextureViewRelease(shadowMapView_);
-        if (shadowMapTexture_) wgpuTextureRelease(shadowMapTexture_);
-        if (colorTextureView_) wgpuTextureViewRelease(colorTextureView_);
-        if (colorTexture_) wgpuTextureRelease(colorTexture_);
+        releaseBlitResources();
+        releaseSceneResources();
+        releaseShadowResources();
+        releaseOffscreenResources();
+        releaseShadowMapResources();
         if (sceneUniformBuffer_) wgpuBufferRelease(sceneUniformBuffer_);
         if (shadowUniformBuffer_) wgpuBufferRelease(shadowUniformBuffer_);
         if (vertexBuffer_) wgpuBufferRelease(vertexBuffer_);
@@ -51,6 +44,14 @@ public:
 
     void onUpdate(float dt) override {
         time_ += dt;
+
+        // Check if MSAA setting or window size changed
+        uint32_t w = static_cast<uint32_t>(window_->pixelWidth());
+        uint32_t h = static_cast<uint32_t>(window_->pixelHeight());
+        if (pendingSampleCount_ != sampleCount_ || w != textureWidth_ || h != textureHeight_) {
+            sampleCount_ = pendingSampleCount_;
+            recreateForMSAA();
+        }
     }
 
     void onRender(WGPURenderPassEncoder encoder) override {
@@ -71,7 +72,8 @@ public:
         glm::mat4 camView = glm::lookAt(glm::vec3(3.0f, 3.0f, 5.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
 
         // Camera projection
-        glm::mat4 camProj = glm::perspective(glm::radians(45.0f), 1.0f, 0.1f, 100.0f);
+        float aspect = static_cast<float>(textureWidth_) / static_cast<float>(textureHeight_);
+        glm::mat4 camProj = glm::perspective(glm::radians(45.0f), aspect, 0.1f, 100.0f);
 
         // Camera MVP
         glm::mat4 camMVP = camProj * camView;
@@ -106,7 +108,13 @@ public:
     }
 
     void onImGui() override {
-        // No controls for now
+#ifdef MGFX_HAS_IMGUI
+        const char* msaaOptions[] = { "1x (Off)", "4x" };
+        int msaaIndex = (pendingSampleCount_ == 4) ? 1 : 0;
+        if (ImGui::Combo("MSAA", &msaaIndex, msaaOptions, 2)) {
+            pendingSampleCount_ = (msaaIndex == 1) ? 4 : 1;
+        }
+#endif
     }
 
 private:
@@ -114,14 +122,24 @@ private:
     mgfx::Window* window_;
 
     static constexpr uint32_t kShadowMapSize = 1024;
-    static constexpr uint32_t kRenderSize = 512;
 
     float time_ = 0.0f;
+    uint32_t sampleCount_ = 4;
+    uint32_t pendingSampleCount_ = 4;
+    uint32_t textureWidth_ = 0;
+    uint32_t textureHeight_ = 0;
 
     WGPUBuffer vertexBuffer_ = nullptr;
     WGPUBuffer shadowUniformBuffer_ = nullptr;
     WGPUBuffer sceneUniformBuffer_ = nullptr;
 
+    // MSAA textures (only when sampleCount > 1)
+    WGPUTexture msaaTexture_ = nullptr;
+    WGPUTextureView msaaTextureView_ = nullptr;
+    WGPUTexture msaaDepthTexture_ = nullptr;
+    WGPUTextureView msaaDepthTextureView_ = nullptr;
+
+    // Resolve target / non-MSAA textures
     WGPUTexture colorTexture_ = nullptr;
     WGPUTextureView colorTextureView_ = nullptr;
     WGPUTexture shadowMapTexture_ = nullptr;
@@ -134,10 +152,58 @@ private:
 
     WGPURenderPipeline shadowPipeline_ = nullptr;
     WGPUBindGroup shadowBindGroup_ = nullptr;
+    WGPUBindGroupLayout sceneBindGroupLayout_ = nullptr;
     WGPURenderPipeline scenePipeline_ = nullptr;
     WGPUBindGroup sceneBindGroup_ = nullptr;
+    WGPUBindGroupLayout blitBindGroupLayout_ = nullptr;
     WGPURenderPipeline blitPipeline_ = nullptr;
     WGPUBindGroup blitBindGroup_ = nullptr;
+
+    void releaseOffscreenResources() {
+        // Note: Shadow map resources (shadowMapTexture_, shadowMapView_, shadowSampler_)
+        // are NOT released here as they don't depend on MSAA or window size
+        if (msaaTextureView_) { wgpuTextureViewRelease(msaaTextureView_); msaaTextureView_ = nullptr; }
+        if (msaaTexture_) { wgpuTextureRelease(msaaTexture_); msaaTexture_ = nullptr; }
+        if (msaaDepthTextureView_) { wgpuTextureViewRelease(msaaDepthTextureView_); msaaDepthTextureView_ = nullptr; }
+        if (msaaDepthTexture_) { wgpuTextureRelease(msaaDepthTexture_); msaaDepthTexture_ = nullptr; }
+        if (colorTextureView_) { wgpuTextureViewRelease(colorTextureView_); colorTextureView_ = nullptr; }
+        if (colorTexture_) { wgpuTextureRelease(colorTexture_); colorTexture_ = nullptr; }
+        if (depthTextureView_) { wgpuTextureViewRelease(depthTextureView_); depthTextureView_ = nullptr; }
+        if (depthTexture_) { wgpuTextureRelease(depthTexture_); depthTexture_ = nullptr; }
+        if (sampler_) { wgpuSamplerRelease(sampler_); sampler_ = nullptr; }
+    }
+
+    void releaseShadowMapResources() {
+        if (shadowMapView_) { wgpuTextureViewRelease(shadowMapView_); shadowMapView_ = nullptr; }
+        if (shadowMapTexture_) { wgpuTextureRelease(shadowMapTexture_); shadowMapTexture_ = nullptr; }
+        if (shadowSampler_) { wgpuSamplerRelease(shadowSampler_); shadowSampler_ = nullptr; }
+    }
+
+    void releaseShadowResources() {
+        if (shadowBindGroup_) { wgpuBindGroupRelease(shadowBindGroup_); shadowBindGroup_ = nullptr; }
+        if (shadowPipeline_) { wgpuRenderPipelineRelease(shadowPipeline_); shadowPipeline_ = nullptr; }
+    }
+
+    void releaseSceneResources() {
+        if (sceneBindGroup_) { wgpuBindGroupRelease(sceneBindGroup_); sceneBindGroup_ = nullptr; }
+        if (scenePipeline_) { wgpuRenderPipelineRelease(scenePipeline_); scenePipeline_ = nullptr; }
+        if (sceneBindGroupLayout_) { wgpuBindGroupLayoutRelease(sceneBindGroupLayout_); sceneBindGroupLayout_ = nullptr; }
+    }
+
+    void releaseBlitResources() {
+        if (blitBindGroup_) { wgpuBindGroupRelease(blitBindGroup_); blitBindGroup_ = nullptr; }
+        if (blitPipeline_) { wgpuRenderPipelineRelease(blitPipeline_); blitPipeline_ = nullptr; }
+        if (blitBindGroupLayout_) { wgpuBindGroupLayoutRelease(blitBindGroupLayout_); blitBindGroupLayout_ = nullptr; }
+    }
+
+    void recreateForMSAA() {
+        releaseBlitResources();
+        releaseSceneResources();
+        releaseOffscreenResources();
+        createResources();
+        createScenePipeline();
+        createBlitPipeline();
+    }
 
     void renderShadowPass() {
         WGPUDevice device = ctx_.device();
@@ -174,17 +240,25 @@ private:
         WGPUCommandEncoder commandEncoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
 
         WGPURenderPassColorAttachment colorAttachment = {};
-        colorAttachment.view = colorTextureView_;
         colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
         colorAttachment.loadOp = WGPULoadOp_Clear;
-        colorAttachment.storeOp = WGPUStoreOp_Store;
         colorAttachment.clearValue = {0.1f, 0.1f, 0.15f, 1.0f};
 
         WGPURenderPassDepthStencilAttachment depthAttachment = {};
-        depthAttachment.view = depthTextureView_;
         depthAttachment.depthLoadOp = WGPULoadOp_Clear;
         depthAttachment.depthStoreOp = WGPUStoreOp_Store;
         depthAttachment.depthClearValue = 1.0f;
+
+        if (sampleCount_ > 1) {
+            colorAttachment.view = msaaTextureView_;
+            colorAttachment.resolveTarget = colorTextureView_;
+            colorAttachment.storeOp = WGPUStoreOp_Discard;
+            depthAttachment.view = msaaDepthTextureView_;
+        } else {
+            colorAttachment.view = colorTextureView_;
+            colorAttachment.storeOp = WGPUStoreOp_Store;
+            depthAttachment.view = depthTextureView_;
+        }
 
         WGPURenderPassDescriptor passDesc = {};
         passDesc.colorAttachmentCount = 1;
@@ -212,8 +286,10 @@ private:
     void createResources() {
         WGPUDevice device = ctx_.device();
 
-        // Cube vertices with normals (centered at origin, size 1)
-        float cubeVertices[] = {
+        // Only create buffers on first call
+        if (!vertexBuffer_) {
+            // Cube vertices with normals (centered at origin, size 1)
+            float cubeVertices[] = {
             // Front face
             -0.5f, -0.5f,  0.5f,  0, 0, 1,
              0.5f, -0.5f,  0.5f,  0, 0, 1,
@@ -276,38 +352,91 @@ private:
         wgpuQueueWriteBuffer(ctx_.queue(), vertexBuffer_, 0, cubeVertices, sizeof(cubeVertices));
         wgpuQueueWriteBuffer(ctx_.queue(), vertexBuffer_, sizeof(cubeVertices), planeVertices, sizeof(planeVertices));
 
-        // Shadow uniform buffer (just light MVP)
-        WGPUBufferDescriptor shadowUniformDesc = {};
-        shadowUniformDesc.size = 64;
-        shadowUniformDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
-        shadowUniformBuffer_ = wgpuDeviceCreateBuffer(device, &shadowUniformDesc);
+            // Shadow uniform buffer (just light MVP)
+            WGPUBufferDescriptor shadowUniformDesc = {};
+            shadowUniformDesc.size = 64;
+            shadowUniformDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+            shadowUniformBuffer_ = wgpuDeviceCreateBuffer(device, &shadowUniformDesc);
 
-        // Scene uniform buffer (camera MVP + light MVP + light pos)
-        WGPUBufferDescriptor sceneUniformDesc = {};
-        sceneUniformDesc.size = 256; // Aligned
-        sceneUniformDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
-        sceneUniformBuffer_ = wgpuDeviceCreateBuffer(device, &sceneUniformDesc);
+            // Scene uniform buffer (camera MVP + light MVP + light pos)
+            WGPUBufferDescriptor sceneUniformDesc = {};
+            sceneUniformDesc.size = 256; // Aligned
+            sceneUniformDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+            sceneUniformBuffer_ = wgpuDeviceCreateBuffer(device, &sceneUniformDesc);
 
-        // Shadow map texture
-        WGPUTextureDescriptor shadowMapDesc = {};
-        shadowMapDesc.size = {kShadowMapSize, kShadowMapSize, 1};
-        shadowMapDesc.format = WGPUTextureFormat_Depth32Float;
-        shadowMapDesc.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
-        shadowMapDesc.dimension = WGPUTextureDimension_2D;
-        shadowMapDesc.mipLevelCount = 1;
-        shadowMapDesc.sampleCount = 1;
-        shadowMapTexture_ = wgpuDeviceCreateTexture(device, &shadowMapDesc);
+            // Shadow map texture
+            WGPUTextureDescriptor shadowMapDesc = {};
+            shadowMapDesc.size = {kShadowMapSize, kShadowMapSize, 1};
+            shadowMapDesc.format = WGPUTextureFormat_Depth32Float;
+            shadowMapDesc.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
+            shadowMapDesc.dimension = WGPUTextureDimension_2D;
+            shadowMapDesc.mipLevelCount = 1;
+            shadowMapDesc.sampleCount = 1;
+            shadowMapTexture_ = wgpuDeviceCreateTexture(device, &shadowMapDesc);
 
-        WGPUTextureViewDescriptor shadowViewDesc = {};
-        shadowViewDesc.format = WGPUTextureFormat_Depth32Float;
-        shadowViewDesc.dimension = WGPUTextureViewDimension_2D;
-        shadowViewDesc.mipLevelCount = 1;
-        shadowViewDesc.arrayLayerCount = 1;
-        shadowMapView_ = wgpuTextureCreateView(shadowMapTexture_, &shadowViewDesc);
+            WGPUTextureViewDescriptor shadowViewDesc = {};
+            shadowViewDesc.format = WGPUTextureFormat_Depth32Float;
+            shadowViewDesc.dimension = WGPUTextureViewDimension_2D;
+            shadowViewDesc.mipLevelCount = 1;
+            shadowViewDesc.arrayLayerCount = 1;
+            shadowMapView_ = wgpuTextureCreateView(shadowMapTexture_, &shadowViewDesc);
 
-        // Color texture for scene rendering
+            // Comparison sampler for shadow mapping
+            WGPUSamplerDescriptor shadowSamplerDesc = {};
+            shadowSamplerDesc.addressModeU = WGPUAddressMode_ClampToEdge;
+            shadowSamplerDesc.addressModeV = WGPUAddressMode_ClampToEdge;
+            shadowSamplerDesc.magFilter = WGPUFilterMode_Linear;
+            shadowSamplerDesc.minFilter = WGPUFilterMode_Linear;
+            shadowSamplerDesc.compare = WGPUCompareFunction_Less;
+            shadowSamplerDesc.maxAnisotropy = 1;
+            shadowSampler_ = wgpuDeviceCreateSampler(device, &shadowSamplerDesc);
+        }
+
+        // Update texture dimensions from window
+        textureWidth_ = static_cast<uint32_t>(window_->pixelWidth());
+        textureHeight_ = static_cast<uint32_t>(window_->pixelHeight());
+        if (textureWidth_ == 0) textureWidth_ = 1;
+        if (textureHeight_ == 0) textureHeight_ = 1;
+
+        // MSAA textures (only if sampleCount > 1)
+        if (sampleCount_ > 1) {
+            WGPUTextureDescriptor msaaDesc = {};
+            msaaDesc.size = {textureWidth_, textureHeight_, 1};
+            msaaDesc.format = WGPUTextureFormat_BGRA8Unorm;
+            msaaDesc.usage = WGPUTextureUsage_RenderAttachment;
+            msaaDesc.dimension = WGPUTextureDimension_2D;
+            msaaDesc.mipLevelCount = 1;
+            msaaDesc.sampleCount = sampleCount_;
+            msaaTexture_ = wgpuDeviceCreateTexture(device, &msaaDesc);
+
+            WGPUTextureViewDescriptor msaaViewDesc = {};
+            msaaViewDesc.format = WGPUTextureFormat_BGRA8Unorm;
+            msaaViewDesc.dimension = WGPUTextureViewDimension_2D;
+            msaaViewDesc.mipLevelCount = 1;
+            msaaViewDesc.arrayLayerCount = 1;
+            msaaTextureView_ = wgpuTextureCreateView(msaaTexture_, &msaaViewDesc);
+
+            // MSAA depth texture
+            WGPUTextureDescriptor msaaDepthDesc = {};
+            msaaDepthDesc.size = {textureWidth_, textureHeight_, 1};
+            msaaDepthDesc.format = WGPUTextureFormat_Depth24Plus;
+            msaaDepthDesc.usage = WGPUTextureUsage_RenderAttachment;
+            msaaDepthDesc.dimension = WGPUTextureDimension_2D;
+            msaaDepthDesc.mipLevelCount = 1;
+            msaaDepthDesc.sampleCount = sampleCount_;
+            msaaDepthTexture_ = wgpuDeviceCreateTexture(device, &msaaDepthDesc);
+
+            WGPUTextureViewDescriptor msaaDepthViewDesc = {};
+            msaaDepthViewDesc.format = WGPUTextureFormat_Depth24Plus;
+            msaaDepthViewDesc.dimension = WGPUTextureViewDimension_2D;
+            msaaDepthViewDesc.mipLevelCount = 1;
+            msaaDepthViewDesc.arrayLayerCount = 1;
+            msaaDepthTextureView_ = wgpuTextureCreateView(msaaDepthTexture_, &msaaDepthViewDesc);
+        }
+
+        // Color texture for scene rendering (resolve target)
         WGPUTextureDescriptor colorTexDesc = {};
-        colorTexDesc.size = {kRenderSize, kRenderSize, 1};
+        colorTexDesc.size = {textureWidth_, textureHeight_, 1};
         colorTexDesc.format = WGPUTextureFormat_BGRA8Unorm;
         colorTexDesc.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
         colorTexDesc.dimension = WGPUTextureDimension_2D;
@@ -322,22 +451,24 @@ private:
         colorViewDesc.arrayLayerCount = 1;
         colorTextureView_ = wgpuTextureCreateView(colorTexture_, &colorViewDesc);
 
-        // Depth texture for scene rendering
-        WGPUTextureDescriptor depthTexDesc = {};
-        depthTexDesc.size = {kRenderSize, kRenderSize, 1};
-        depthTexDesc.format = WGPUTextureFormat_Depth24Plus;
-        depthTexDesc.usage = WGPUTextureUsage_RenderAttachment;
-        depthTexDesc.dimension = WGPUTextureDimension_2D;
-        depthTexDesc.mipLevelCount = 1;
-        depthTexDesc.sampleCount = 1;
-        depthTexture_ = wgpuDeviceCreateTexture(device, &depthTexDesc);
+        // Depth texture for scene rendering (for non-MSAA mode)
+        if (sampleCount_ == 1) {
+            WGPUTextureDescriptor depthTexDesc = {};
+            depthTexDesc.size = {textureWidth_, textureHeight_, 1};
+            depthTexDesc.format = WGPUTextureFormat_Depth24Plus;
+            depthTexDesc.usage = WGPUTextureUsage_RenderAttachment;
+            depthTexDesc.dimension = WGPUTextureDimension_2D;
+            depthTexDesc.mipLevelCount = 1;
+            depthTexDesc.sampleCount = 1;
+            depthTexture_ = wgpuDeviceCreateTexture(device, &depthTexDesc);
 
-        WGPUTextureViewDescriptor depthViewDesc = {};
-        depthViewDesc.format = WGPUTextureFormat_Depth24Plus;
-        depthViewDesc.dimension = WGPUTextureViewDimension_2D;
-        depthViewDesc.mipLevelCount = 1;
-        depthViewDesc.arrayLayerCount = 1;
-        depthTextureView_ = wgpuTextureCreateView(depthTexture_, &depthViewDesc);
+            WGPUTextureViewDescriptor depthViewDesc = {};
+            depthViewDesc.format = WGPUTextureFormat_Depth24Plus;
+            depthViewDesc.dimension = WGPUTextureViewDimension_2D;
+            depthViewDesc.mipLevelCount = 1;
+            depthViewDesc.arrayLayerCount = 1;
+            depthTextureView_ = wgpuTextureCreateView(depthTexture_, &depthViewDesc);
+        }
 
         // Regular sampler for blit
         WGPUSamplerDescriptor samplerDesc = {};
@@ -347,16 +478,6 @@ private:
         samplerDesc.minFilter = WGPUFilterMode_Linear;
         samplerDesc.maxAnisotropy = 1;
         sampler_ = wgpuDeviceCreateSampler(device, &samplerDesc);
-
-        // Comparison sampler for shadow mapping
-        WGPUSamplerDescriptor shadowSamplerDesc = {};
-        shadowSamplerDesc.addressModeU = WGPUAddressMode_ClampToEdge;
-        shadowSamplerDesc.addressModeV = WGPUAddressMode_ClampToEdge;
-        shadowSamplerDesc.magFilter = WGPUFilterMode_Linear;
-        shadowSamplerDesc.minFilter = WGPUFilterMode_Linear;
-        shadowSamplerDesc.compare = WGPUCompareFunction_Less;
-        shadowSamplerDesc.maxAnisotropy = 1;
-        shadowSampler_ = wgpuDeviceCreateSampler(device, &shadowSamplerDesc);
     }
 
     void createShadowPipeline() {
@@ -613,7 +734,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
         pipelineDesc.primitive.cullMode = WGPUCullMode_Back;
         pipelineDesc.fragment = &fragment;
         pipelineDesc.depthStencil = &depthStencil;
-        pipelineDesc.multisample.count = 1;
+        pipelineDesc.multisample.count = sampleCount_;
         pipelineDesc.multisample.mask = ~0u;
 
         scenePipeline_ = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);

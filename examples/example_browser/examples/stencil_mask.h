@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../example.h"
+#include <imgui.h>
 #include <webgpu/webgpu.h>
 #include <cmath>
 #include <cstring>
@@ -11,6 +12,7 @@
 // - Writing to stencil in one pass
 // - Using stencil test in subsequent pass
 // - Creating masked regions
+// - MSAA support
 
 class StencilMaskExample : public Example {
 public:
@@ -20,16 +22,9 @@ public:
     }
 
     ~StencilMaskExample() override {
-        if (blitBindGroup_) wgpuBindGroupRelease(blitBindGroup_);
-        if (sceneBindGroup_) wgpuBindGroupRelease(sceneBindGroup_);
-        if (blitPipeline_) wgpuRenderPipelineRelease(blitPipeline_);
-        if (scenePipeline_) wgpuRenderPipelineRelease(scenePipeline_);
-        if (maskPipeline_) wgpuRenderPipelineRelease(maskPipeline_);
-        if (sampler_) wgpuSamplerRelease(sampler_);
-        if (depthStencilView_) wgpuTextureViewRelease(depthStencilView_);
-        if (depthStencilTexture_) wgpuTextureRelease(depthStencilTexture_);
-        if (colorTextureView_) wgpuTextureViewRelease(colorTextureView_);
-        if (colorTexture_) wgpuTextureRelease(colorTexture_);
+        releaseBlitResources();
+        releasePipelines();
+        releaseOffscreenResources();
         if (uniformBuffer_) wgpuBufferRelease(uniformBuffer_);
         if (vertexBuffer_) wgpuBufferRelease(vertexBuffer_);
     }
@@ -41,6 +36,14 @@ public:
 
     void onUpdate(float dt) override {
         time_ += dt;
+
+        // Check if MSAA setting or window size changed
+        uint32_t w = static_cast<uint32_t>(window_->pixelWidth());
+        uint32_t h = static_cast<uint32_t>(window_->pixelHeight());
+        if (pendingSampleCount_ != sampleCount_ || w != textureWidth_ || h != textureHeight_) {
+            sampleCount_ = pendingSampleCount_;
+            recreateForMSAA();
+        }
     }
 
     void onRender(WGPURenderPassEncoder encoder) override {
@@ -53,20 +56,35 @@ public:
     }
 
     void onImGui() override {
-        // No controls
+#ifdef MGFX_HAS_IMGUI
+        const char* msaaOptions[] = { "1x (Off)", "4x" };
+        int msaaIndex = (pendingSampleCount_ == 4) ? 1 : 0;
+        if (ImGui::Combo("MSAA", &msaaIndex, msaaOptions, 2)) {
+            pendingSampleCount_ = (msaaIndex == 1) ? 4 : 1;
+        }
+#endif
     }
 
 private:
     mgfx::Context& ctx_;
     mgfx::Window* window_;
 
-    static constexpr uint32_t kRenderSize = 512;
-
     float time_ = 0.0f;
+    uint32_t sampleCount_ = 4;
+    uint32_t pendingSampleCount_ = 4;
+    uint32_t textureWidth_ = 0;
+    uint32_t textureHeight_ = 0;
 
     WGPUBuffer vertexBuffer_ = nullptr;
     WGPUBuffer uniformBuffer_ = nullptr;
 
+    // MSAA textures (only when sampleCount > 1)
+    WGPUTexture msaaTexture_ = nullptr;
+    WGPUTextureView msaaTextureView_ = nullptr;
+    WGPUTexture msaaDepthStencilTexture_ = nullptr;
+    WGPUTextureView msaaDepthStencilView_ = nullptr;
+
+    // Resolve target / non-MSAA textures
     WGPUTexture colorTexture_ = nullptr;
     WGPUTextureView colorTextureView_ = nullptr;
     WGPUTexture depthStencilTexture_ = nullptr;
@@ -77,8 +95,41 @@ private:
     WGPURenderPipeline maskPipeline_ = nullptr;  // Writes stencil
     WGPURenderPipeline scenePipeline_ = nullptr; // Uses stencil test
     WGPURenderPipeline blitPipeline_ = nullptr;
+    WGPUBindGroupLayout blitBindGroupLayout_ = nullptr;
     WGPUBindGroup sceneBindGroup_ = nullptr;
     WGPUBindGroup blitBindGroup_ = nullptr;
+
+    void releaseOffscreenResources() {
+        if (msaaTextureView_) { wgpuTextureViewRelease(msaaTextureView_); msaaTextureView_ = nullptr; }
+        if (msaaTexture_) { wgpuTextureRelease(msaaTexture_); msaaTexture_ = nullptr; }
+        if (msaaDepthStencilView_) { wgpuTextureViewRelease(msaaDepthStencilView_); msaaDepthStencilView_ = nullptr; }
+        if (msaaDepthStencilTexture_) { wgpuTextureRelease(msaaDepthStencilTexture_); msaaDepthStencilTexture_ = nullptr; }
+        if (colorTextureView_) { wgpuTextureViewRelease(colorTextureView_); colorTextureView_ = nullptr; }
+        if (colorTexture_) { wgpuTextureRelease(colorTexture_); colorTexture_ = nullptr; }
+        if (depthStencilView_) { wgpuTextureViewRelease(depthStencilView_); depthStencilView_ = nullptr; }
+        if (depthStencilTexture_) { wgpuTextureRelease(depthStencilTexture_); depthStencilTexture_ = nullptr; }
+        if (sampler_) { wgpuSamplerRelease(sampler_); sampler_ = nullptr; }
+    }
+
+    void releasePipelines() {
+        if (maskPipeline_) { wgpuRenderPipelineRelease(maskPipeline_); maskPipeline_ = nullptr; }
+        if (scenePipeline_) { wgpuRenderPipelineRelease(scenePipeline_); scenePipeline_ = nullptr; }
+        if (sceneBindGroup_) { wgpuBindGroupRelease(sceneBindGroup_); sceneBindGroup_ = nullptr; }
+    }
+
+    void releaseBlitResources() {
+        if (blitBindGroup_) { wgpuBindGroupRelease(blitBindGroup_); blitBindGroup_ = nullptr; }
+        if (blitBindGroupLayout_) { wgpuBindGroupLayoutRelease(blitBindGroupLayout_); blitBindGroupLayout_ = nullptr; }
+        if (blitPipeline_) { wgpuRenderPipelineRelease(blitPipeline_); blitPipeline_ = nullptr; }
+    }
+
+    void recreateForMSAA() {
+        releaseBlitResources();
+        releasePipelines();
+        releaseOffscreenResources();
+        createResources();
+        createPipelines();
+    }
 
     void renderOffscreen() {
         WGPUDevice device = ctx_.device();
@@ -86,27 +137,37 @@ private:
         // Update uniforms
         struct Uniforms {
             float time;
-            float padding[3];
-        } uniforms = {time_, {0, 0, 0}};
+            float width;
+            float height;
+            float padding;
+        } uniforms = {time_, static_cast<float>(textureWidth_), static_cast<float>(textureHeight_), 0};
         wgpuQueueWriteBuffer(ctx_.queue(), uniformBuffer_, 0, &uniforms, sizeof(uniforms));
 
         WGPUCommandEncoder commandEncoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
 
         WGPURenderPassColorAttachment colorAttachment = {};
-        colorAttachment.view = colorTextureView_;
         colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
         colorAttachment.loadOp = WGPULoadOp_Clear;
-        colorAttachment.storeOp = WGPUStoreOp_Store;
         colorAttachment.clearValue = {0.1f, 0.1f, 0.15f, 1.0f};
 
         WGPURenderPassDepthStencilAttachment depthStencilAttachment = {};
-        depthStencilAttachment.view = depthStencilView_;
         depthStencilAttachment.depthLoadOp = WGPULoadOp_Clear;
         depthStencilAttachment.depthStoreOp = WGPUStoreOp_Store;
         depthStencilAttachment.depthClearValue = 1.0f;
         depthStencilAttachment.stencilLoadOp = WGPULoadOp_Clear;
         depthStencilAttachment.stencilStoreOp = WGPUStoreOp_Store;
         depthStencilAttachment.stencilClearValue = 0;
+
+        if (sampleCount_ > 1) {
+            colorAttachment.view = msaaTextureView_;
+            colorAttachment.resolveTarget = colorTextureView_;
+            colorAttachment.storeOp = WGPUStoreOp_Discard;
+            depthStencilAttachment.view = msaaDepthStencilView_;
+        } else {
+            colorAttachment.view = colorTextureView_;
+            colorAttachment.storeOp = WGPUStoreOp_Store;
+            depthStencilAttachment.view = depthStencilView_;
+        }
 
         WGPURenderPassDescriptor passDesc = {};
         passDesc.colorAttachmentCount = 1;
@@ -146,37 +207,81 @@ private:
     void createResources() {
         WGPUDevice device = ctx_.device();
 
-        // Create star mask vertices
-        float maskVertices[kMaskVertexCount * 2];
-        createStarVertices(maskVertices, 0.0f, 0.0f, 0.7f, 0.3f, 5);
+        // Create star mask vertices (only on first call)
+        if (!vertexBuffer_) {
+            float maskVertices[kMaskVertexCount * 2];
+            createStarVertices(maskVertices, 0.0f, 0.0f, 0.7f, 0.3f, 5);
 
-        // Scene quad (full screen)
-        float sceneVertices[] = {
-            -1.0f, -1.0f,
-             1.0f, -1.0f,
-             1.0f,  1.0f,
-            -1.0f, -1.0f,
-             1.0f,  1.0f,
-            -1.0f,  1.0f,
-        };
+            // Scene quad (full screen)
+            float sceneVertices[] = {
+                -1.0f, -1.0f,
+                 1.0f, -1.0f,
+                 1.0f,  1.0f,
+                -1.0f, -1.0f,
+                 1.0f,  1.0f,
+                -1.0f,  1.0f,
+            };
 
-        // Create vertex buffer
-        WGPUBufferDescriptor bufferDesc = {};
-        bufferDesc.size = kMaskVertexSize + kSceneVertexSize;
-        bufferDesc.usage = WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst;
-        vertexBuffer_ = wgpuDeviceCreateBuffer(device, &bufferDesc);
-        wgpuQueueWriteBuffer(ctx_.queue(), vertexBuffer_, 0, maskVertices, kMaskVertexSize);
-        wgpuQueueWriteBuffer(ctx_.queue(), vertexBuffer_, kMaskVertexSize, sceneVertices, sizeof(sceneVertices));
+            // Create vertex buffer
+            WGPUBufferDescriptor bufferDesc = {};
+            bufferDesc.size = kMaskVertexSize + kSceneVertexSize;
+            bufferDesc.usage = WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst;
+            vertexBuffer_ = wgpuDeviceCreateBuffer(device, &bufferDesc);
+            wgpuQueueWriteBuffer(ctx_.queue(), vertexBuffer_, 0, maskVertices, kMaskVertexSize);
+            wgpuQueueWriteBuffer(ctx_.queue(), vertexBuffer_, kMaskVertexSize, sceneVertices, sizeof(sceneVertices));
 
-        // Uniform buffer
-        WGPUBufferDescriptor uniformDesc = {};
-        uniformDesc.size = 16;
-        uniformDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
-        uniformBuffer_ = wgpuDeviceCreateBuffer(device, &uniformDesc);
+            // Uniform buffer
+            WGPUBufferDescriptor uniformDesc = {};
+            uniformDesc.size = 16;
+            uniformDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+            uniformBuffer_ = wgpuDeviceCreateBuffer(device, &uniformDesc);
+        }
 
-        // Color texture
+        // Update texture dimensions from window
+        textureWidth_ = static_cast<uint32_t>(window_->pixelWidth());
+        textureHeight_ = static_cast<uint32_t>(window_->pixelHeight());
+        if (textureWidth_ == 0) textureWidth_ = 1;
+        if (textureHeight_ == 0) textureHeight_ = 1;
+
+        // MSAA texture (only if sampleCount > 1)
+        if (sampleCount_ > 1) {
+            WGPUTextureDescriptor msaaDesc = {};
+            msaaDesc.size = {textureWidth_, textureHeight_, 1};
+            msaaDesc.format = WGPUTextureFormat_BGRA8Unorm;
+            msaaDesc.usage = WGPUTextureUsage_RenderAttachment;
+            msaaDesc.dimension = WGPUTextureDimension_2D;
+            msaaDesc.mipLevelCount = 1;
+            msaaDesc.sampleCount = sampleCount_;
+            msaaTexture_ = wgpuDeviceCreateTexture(device, &msaaDesc);
+
+            WGPUTextureViewDescriptor msaaViewDesc = {};
+            msaaViewDesc.format = WGPUTextureFormat_BGRA8Unorm;
+            msaaViewDesc.dimension = WGPUTextureViewDimension_2D;
+            msaaViewDesc.mipLevelCount = 1;
+            msaaViewDesc.arrayLayerCount = 1;
+            msaaTextureView_ = wgpuTextureCreateView(msaaTexture_, &msaaViewDesc);
+
+            // MSAA depth-stencil texture
+            WGPUTextureDescriptor msaaDepthDesc = {};
+            msaaDepthDesc.size = {textureWidth_, textureHeight_, 1};
+            msaaDepthDesc.format = WGPUTextureFormat_Depth24PlusStencil8;
+            msaaDepthDesc.usage = WGPUTextureUsage_RenderAttachment;
+            msaaDepthDesc.dimension = WGPUTextureDimension_2D;
+            msaaDepthDesc.mipLevelCount = 1;
+            msaaDepthDesc.sampleCount = sampleCount_;
+            msaaDepthStencilTexture_ = wgpuDeviceCreateTexture(device, &msaaDepthDesc);
+
+            WGPUTextureViewDescriptor msaaDepthViewDesc = {};
+            msaaDepthViewDesc.format = WGPUTextureFormat_Depth24PlusStencil8;
+            msaaDepthViewDesc.dimension = WGPUTextureViewDimension_2D;
+            msaaDepthViewDesc.mipLevelCount = 1;
+            msaaDepthViewDesc.arrayLayerCount = 1;
+            msaaDepthStencilView_ = wgpuTextureCreateView(msaaDepthStencilTexture_, &msaaDepthViewDesc);
+        }
+
+        // Color texture (resolve target)
         WGPUTextureDescriptor colorTexDesc = {};
-        colorTexDesc.size = {kRenderSize, kRenderSize, 1};
+        colorTexDesc.size = {textureWidth_, textureHeight_, 1};
         colorTexDesc.format = WGPUTextureFormat_BGRA8Unorm;
         colorTexDesc.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
         colorTexDesc.dimension = WGPUTextureDimension_2D;
@@ -191,22 +296,24 @@ private:
         colorViewDesc.arrayLayerCount = 1;
         colorTextureView_ = wgpuTextureCreateView(colorTexture_, &colorViewDesc);
 
-        // Depth-stencil texture
-        WGPUTextureDescriptor depthStencilDesc = {};
-        depthStencilDesc.size = {kRenderSize, kRenderSize, 1};
-        depthStencilDesc.format = WGPUTextureFormat_Depth24PlusStencil8;
-        depthStencilDesc.usage = WGPUTextureUsage_RenderAttachment;
-        depthStencilDesc.dimension = WGPUTextureDimension_2D;
-        depthStencilDesc.mipLevelCount = 1;
-        depthStencilDesc.sampleCount = 1;
-        depthStencilTexture_ = wgpuDeviceCreateTexture(device, &depthStencilDesc);
+        // Depth-stencil texture (for non-MSAA mode)
+        if (sampleCount_ == 1) {
+            WGPUTextureDescriptor depthStencilDesc = {};
+            depthStencilDesc.size = {textureWidth_, textureHeight_, 1};
+            depthStencilDesc.format = WGPUTextureFormat_Depth24PlusStencil8;
+            depthStencilDesc.usage = WGPUTextureUsage_RenderAttachment;
+            depthStencilDesc.dimension = WGPUTextureDimension_2D;
+            depthStencilDesc.mipLevelCount = 1;
+            depthStencilDesc.sampleCount = 1;
+            depthStencilTexture_ = wgpuDeviceCreateTexture(device, &depthStencilDesc);
 
-        WGPUTextureViewDescriptor depthStencilViewDesc = {};
-        depthStencilViewDesc.format = WGPUTextureFormat_Depth24PlusStencil8;
-        depthStencilViewDesc.dimension = WGPUTextureViewDimension_2D;
-        depthStencilViewDesc.mipLevelCount = 1;
-        depthStencilViewDesc.arrayLayerCount = 1;
-        depthStencilView_ = wgpuTextureCreateView(depthStencilTexture_, &depthStencilViewDesc);
+            WGPUTextureViewDescriptor depthStencilViewDesc = {};
+            depthStencilViewDesc.format = WGPUTextureFormat_Depth24PlusStencil8;
+            depthStencilViewDesc.dimension = WGPUTextureViewDimension_2D;
+            depthStencilViewDesc.mipLevelCount = 1;
+            depthStencilViewDesc.arrayLayerCount = 1;
+            depthStencilView_ = wgpuTextureCreateView(depthStencilTexture_, &depthStencilViewDesc);
+        }
 
         // Sampler
         WGPUSamplerDescriptor samplerDesc = {};
@@ -269,6 +376,9 @@ fn fs_main() -> @location(0) vec4f {
         const char* sceneShaderSource = R"(
 struct Uniforms {
     time: f32,
+    width: f32,
+    height: f32,
+    padding: f32,
 }
 
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
@@ -280,7 +390,7 @@ fn vs_main(@location(0) position: vec2f) -> @builtin(position) vec4f {
 
 @fragment
 fn fs_main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
-    let uv = fragCoord.xy / 512.0;
+    let uv = fragCoord.xy / vec2f(uniforms.width, uniforms.height);
     let t = uniforms.time;
 
     // Create animated pattern
@@ -351,7 +461,7 @@ fn fs_main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
             pipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
             pipelineDesc.fragment = &fragment;
             pipelineDesc.depthStencil = &depthStencil;
-            pipelineDesc.multisample.count = 1;
+            pipelineDesc.multisample.count = sampleCount_;
             pipelineDesc.multisample.mask = ~0u;
 
             maskPipeline_ = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
@@ -410,7 +520,7 @@ fn fs_main(@builtin(position) fragCoord: vec4f) -> @location(0) vec4f {
             pipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
             pipelineDesc.fragment = &fragment;
             pipelineDesc.depthStencil = &depthStencil;
-            pipelineDesc.multisample.count = 1;
+            pipelineDesc.multisample.count = sampleCount_;
             pipelineDesc.multisample.mask = ~0u;
 
             scenePipeline_ = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
@@ -485,11 +595,11 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
         WGPUBindGroupLayoutDescriptor blitLayoutDesc = {};
         blitLayoutDesc.entryCount = 2;
         blitLayoutDesc.entries = blitLayoutEntries;
-        WGPUBindGroupLayout blitBindGroupLayout = wgpuDeviceCreateBindGroupLayout(device, &blitLayoutDesc);
+        blitBindGroupLayout_ = wgpuDeviceCreateBindGroupLayout(device, &blitLayoutDesc);
 
         WGPUPipelineLayoutDescriptor blitPipelineLayoutDesc = {};
         blitPipelineLayoutDesc.bindGroupLayoutCount = 1;
-        blitPipelineLayoutDesc.bindGroupLayouts = &blitBindGroupLayout;
+        blitPipelineLayoutDesc.bindGroupLayouts = &blitBindGroupLayout_;
         WGPUPipelineLayout blitPipelineLayout = wgpuDeviceCreatePipelineLayout(device, &blitPipelineLayoutDesc);
 
         WGPUColorTargetState blitColorTarget = {};
@@ -522,12 +632,11 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
         blitBindEntries[1].sampler = sampler_;
 
         WGPUBindGroupDescriptor blitBindGroupDesc = {};
-        blitBindGroupDesc.layout = blitBindGroupLayout;
+        blitBindGroupDesc.layout = blitBindGroupLayout_;
         blitBindGroupDesc.entryCount = 2;
         blitBindGroupDesc.entries = blitBindEntries;
         blitBindGroup_ = wgpuDeviceCreateBindGroup(device, &blitBindGroupDesc);
 
-        wgpuBindGroupLayoutRelease(blitBindGroupLayout);
         wgpuPipelineLayoutRelease(blitPipelineLayout);
         wgpuShaderModuleRelease(blitShaderModule);
         wgpuShaderModuleRelease(sceneShaderModule);

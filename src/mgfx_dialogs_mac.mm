@@ -1,11 +1,16 @@
 #include "mgfx_dialogs.h"
 
+// Objective-C namespace swizzling for audio plugins
+// Must be included BEFORE any Objective-C class definitions
+#include "mgfx_objc_prefix.h"
+
 #import <Cocoa/Cocoa.h>
 #import <AppKit/AppKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 //------------------------------------------------------------------------------
 // Objective-C Delegate Classes (must be in global scope)
+// Class names are prefixed via mgfx_objc_prefix.h for audio plugin builds
 //------------------------------------------------------------------------------
 
 @interface MGFXColorPanelDelegate : NSObject

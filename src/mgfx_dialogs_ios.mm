@@ -1,5 +1,9 @@
 #include "mgfx_dialogs.h"
 
+// Objective-C namespace swizzling for audio plugins
+// Must be included BEFORE any Objective-C class definitions
+#include "mgfx_objc_prefix.h"
+
 #import <UIKit/UIKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 

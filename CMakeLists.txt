@@ -15,6 +15,10 @@ option(MGFX_ENABLE_SKPARAGRAPH "Enable SkParagraph rich text layout (requires SK
 option(MGFX_ENABLE_JS "Enable JavaScript support for scripting (uses QuickJS via CHOC)" ON)
 option(MGFX_ENABLE_CLAY "Enable Clay UI layout library" OFF)
 
+# Objective-C namespace prefix for audio plugins (avoids class name collisions)
+# Example: -DMGFX_OBJC_PREFIX=MyPlugin renames MGFXColorPanelDelegate -> MyPluginMGFXColorPanelDelegate
+set(MGFX_OBJC_PREFIX "" CACHE STRING "Prefix for Objective-C class names (for audio plugins)")
+
 # Skia backend selection: auto, graphite, ganesh
 set(MGFX_SKIA_BACKEND "auto" CACHE STRING "Skia GPU backend: auto, graphite, ganesh")
 
@@ -53,6 +57,12 @@ if (MGFX_STATIC)
   set(SDL_SHARED OFF CACHE BOOL "" FORCE)
   set(SDL_STATIC ON CACHE BOOL "" FORCE)
   set(WEBGPU_LINK_TYPE "STATIC" CACHE STRING "" FORCE)
+
+  # Log ObjC prefix when set
+  if(MGFX_OBJC_PREFIX)
+    message(STATUS "MGFX: ObjC namespace prefix set to '${MGFX_OBJC_PREFIX}'")
+    message(STATUS "MGFX: Note - SDL3 class names are NOT prefixed. See mgfx_objc_prefix.h for options.")
+  endif()
 else()
   set(SDL_SHARED ON CACHE BOOL "" FORCE)
   set(SDL_STATIC OFF CACHE BOOL "" FORCE)
@@ -207,6 +217,7 @@ set(MGFX_SOURCES
   src/mgfx_dialogs.h
   src/mgfx_dialogs_types.h
   src/mgfx_popup_menu.h
+  src/mgfx_objc_prefix.h
 )
 
 # Unified Skia backend abstraction (always included when using GPU rendering)
@@ -426,6 +437,11 @@ endif()
 if(MGFX_ENABLE_CLAY)
   target_include_directories(mgfx PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/modules/clay)
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_CLAY)
+endif()
+
+# Objective-C namespace prefix for audio plugins (Apple platforms only)
+if(APPLE AND MGFX_OBJC_PREFIX)
+  target_compile_definitions(mgfx PRIVATE "MGFX_OBJC_PREFIX=${MGFX_OBJC_PREFIX}")
 endif()
 
 # Platform-specific dialog linking

@@ -1,14 +1,20 @@
 #pragma once
 
 #include "../example.h"
+#include "../orbit_controls.h"
 #include <imgui.h>
 #include <cmath>
 #include <cstring>
+
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/type_ptr.hpp>
 
 // Demonstrates depth testing with overlapping 3D cubes and MSAA
 class DepthTestExample : public Example {
 public:
     explicit DepthTestExample(mgfx::Context& ctx) : ctx_(ctx), window_(ctx.windows()[0]) {
+        orbitControls_.setDistance(8.0f);
         createOffscreenResources();
         createCubePipeline();
         createBlitPipeline();
@@ -82,7 +88,12 @@ public:
 #endif
     }
 
+    bool onEvent(const mgfx::Event& event) override {
+        return orbitControls_.onEvent(event);
+    }
+
 private:
+    OrbitControls orbitControls_;
     mgfx::Context& ctx_;
     mgfx::Window* window_;
     WGPUShaderModule shaderModule_ = nullptr;
@@ -256,29 +267,23 @@ private:
     void updateUniformsForCube(int index) {
         float angle = time_ + static_cast<float>(index) * 1.0f;
         float zOffset = static_cast<float>(index - cubeCount_ / 2) * depthSpread_;
+        float xOffset = std::sin(static_cast<float>(index) * 1.5f) * 1.5f;
 
-        float rotY[16], rotX[16], model[16], trans[16];
-        matRotateY(rotY, angle);
-        matRotateX(rotX, angle * 0.7f);
-        matMultiply(model, rotX, rotY);
+        glm::mat4 model = glm::rotate(glm::mat4(1.0f), angle * 0.7f, glm::vec3(1.0f, 0.0f, 0.0f));
+        model = glm::rotate(model, angle, glm::vec3(0.0f, 1.0f, 0.0f));
+        model = glm::translate(glm::mat4(1.0f), glm::vec3(xOffset, 0.0f, zOffset)) * model;
 
-        float xOffset = sinf(static_cast<float>(index) * 1.5f) * 1.5f;
-        matTranslate(trans, xOffset, 0.0f, zOffset);
-        matMultiply(model, trans, model);
+        glm::mat4 view = orbitControls_.getViewMatrix();
 
-        float view[16];
-        matTranslate(view, 0.0f, 0.0f, -8.0f);
+        float aspect = static_cast<float>(textureWidth_) / static_cast<float>(textureHeight_);
+        if (aspect == 0.0f) aspect = 1.0f;
+        glm::mat4 proj = glm::perspective(glm::radians(45.0f), aspect, 0.1f, 100.0f);
 
-        float proj[16];
-        matPerspective(proj, 3.14159f / 4.0f, 1.0f, 0.1f, 100.0f);
-
-        float mv[16], mvp[16];
-        matMultiply(mv, view, model);
-        matMultiply(mvp, proj, mv);
+        glm::mat4 mvp = proj * view * model;
 
         // Write to the correct offset in the uniform buffer
         size_t offset = index * kUniformAlignment;
-        wgpuQueueWriteBuffer(ctx_.queue(), uniformBuffer_, offset, mvp, 64);
+        wgpuQueueWriteBuffer(ctx_.queue(), uniformBuffer_, offset, glm::value_ptr(mvp), 64);
     }
 
     void createOffscreenResources() {

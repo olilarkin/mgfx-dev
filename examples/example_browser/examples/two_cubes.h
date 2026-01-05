@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../example.h"
+#include "../orbit_controls.h"
 #include <imgui.h>
 #include <cmath>
 #include <cstring>
@@ -13,6 +14,7 @@
 class TwoCubesExample : public Example {
 public:
     explicit TwoCubesExample(mgfx::Context& ctx) : ctx_(ctx), window_(ctx.windows()[0]) {
+        orbitControls_.setDistance(10.0f);
         createOffscreenResources();
         createCubePipeline();
         createBlitPipeline();
@@ -84,7 +86,12 @@ public:
 #endif
     }
 
+    bool onEvent(const mgfx::Event& event) override {
+        return orbitControls_.onEvent(event);
+    }
+
 private:
+    OrbitControls orbitControls_;
     mgfx::Context& ctx_;
     mgfx::Window* window_;
     WGPUShaderModule shaderModule_ = nullptr;
@@ -154,8 +161,10 @@ private:
     }
 
     void updateUniforms() {
-        glm::mat4 proj = glm::perspective(glm::radians(45.0f), 1.0f, 0.1f, 100.0f);
-        glm::mat4 view = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -10.0f));
+        float aspect = static_cast<float>(textureWidth_) / static_cast<float>(textureHeight_);
+        if (aspect == 0.0f) aspect = 1.0f;
+        glm::mat4 proj = glm::perspective(glm::radians(45.0f), aspect, 0.1f, 100.0f);
+        glm::mat4 view = orbitControls_.getViewMatrix();
 
         // Cube 1
         {

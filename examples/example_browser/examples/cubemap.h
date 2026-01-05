@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../example.h"
+#include "../orbit_controls.h"
 #include <imgui.h>
 #include <cmath>
 #include <cstring>
@@ -99,7 +100,12 @@ public:
 #endif
     }
 
+    bool onEvent(const mgfx::Event& event) override {
+        return orbitControls_.onEvent(event);
+    }
+
 private:
+    OrbitControls orbitControls_;
     mgfx::Context& ctx_;
     mgfx::Window* window_;
     WGPUShaderModule shaderModule_ = nullptr;
@@ -137,12 +143,24 @@ private:
     static constexpr int kFaceSize = 64;
 
     void updateUniforms() {
-        // View matrix: rotation around X and Y axes
-        glm::mat4 view = glm::rotate(glm::mat4(1.0f), rotationX_, glm::vec3(1.0f, 0.0f, 0.0f));
-        view = glm::rotate(view, rotationY_, glm::vec3(0.0f, 1.0f, 0.0f));
+        // For skybox, use orbit controls rotation but ignore position (we're at origin looking outward)
+        glm::mat4 view;
+        if (autoRotate_) {
+            // Use the auto-rotation angles
+            view = glm::rotate(glm::mat4(1.0f), rotationX_, glm::vec3(1.0f, 0.0f, 0.0f));
+            view = glm::rotate(view, rotationY_, glm::vec3(0.0f, 1.0f, 0.0f));
+        } else {
+            // Use orbit controls - extract just the rotation (no translation for skybox)
+            glm::vec3 dir = orbitControls_.getDirection();
+            glm::vec3 up(0.0f, 1.0f, 0.0f);
+            glm::vec3 right = glm::normalize(glm::cross(dir, up));
+            up = glm::normalize(glm::cross(right, dir));
+            view = glm::lookAt(glm::vec3(0.0f), dir, up);
+        }
 
         // Projection matrix
-        float aspect = static_cast<float>(window_->width()) / static_cast<float>(window_->height());
+        float aspect = static_cast<float>(textureWidth_) / static_cast<float>(textureHeight_);
+        if (aspect == 0.0f) aspect = 1.0f;
         glm::mat4 proj = glm::perspective(glm::radians(90.0f), aspect, 0.1f, 100.0f);
 
         // View-projection matrix

@@ -46,6 +46,13 @@ public:
         (void)height;
     }
 
+    // Handle input events (mouse, keyboard, etc.)
+    // Return true if the event was consumed
+    virtual bool onEvent(const mgfx::Event& event) {
+        (void)event;
+        return false;
+    }
+
 protected:
     Example() = default;
 };

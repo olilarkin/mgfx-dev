@@ -298,6 +298,16 @@ void ExampleBrowser::onEvent(const mgfx::Event& event) {
             }
             break;
 
+        // Forward mouse events to current example if ImGui doesn't want them
+        case mgfx::Event::Type::MouseMotion:
+        case mgfx::Event::Type::MouseButtonDown:
+        case mgfx::Event::Type::MouseButtonUp:
+        case mgfx::Event::Type::MouseWheel:
+            if (currentExample_ && !ImGui::GetIO().WantCaptureMouse) {
+                currentExample_->onEvent(event);
+            }
+            break;
+
         default:
             break;
     }

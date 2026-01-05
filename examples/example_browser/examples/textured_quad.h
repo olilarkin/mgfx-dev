@@ -1,6 +1,8 @@
 #pragma once
 
 #include "../example.h"
+#include "../view_controls_2d.h"
+#include <glm/glm.hpp>
 #include <imgui.h>
 #include <cmath>
 
@@ -56,6 +58,15 @@ public:
     }
 
     void onRender(WGPURenderPassEncoder encoder) override {
+        // Update view uniforms
+        struct { float offsetX, offsetY, scale, padding; } viewData;
+        glm::vec2 offset = viewControls_.getOffset();
+        viewData.offsetX = offset.x;
+        viewData.offsetY = offset.y;
+        viewData.scale = viewControls_.getScale();
+        viewData.padding = 0.0f;
+        wgpuQueueWriteBuffer(ctx_.queue(), viewUniformBuffer_, 0, &viewData, sizeof(viewData));
+
         // Blit offscreen texture to screen
         wgpuRenderPassEncoderSetPipeline(encoder, blitPipeline_);
         wgpuRenderPassEncoderSetBindGroup(encoder, 0, blitBindGroup_, 0, nullptr);
@@ -82,7 +93,21 @@ public:
         if (ImGui::Combo("Filter Mode", &filterMode_, filterModes, 2)) {
             recreateQuadSampler();
         }
+
+        ImGui::Separator();
+        ImGui::ColorEdit3("Background", clearColor_);
+
+        ImGui::Separator();
+        ImGui::Text("View: Drag=Pan, Scroll=Zoom");
+        if (ImGui::Button("Reset View")) viewControls_.reset();
+        ImGui::Text("Zoom: %.2fx", viewControls_.zoom());
 #endif
+    }
+
+    bool onEvent(const mgfx::Event& event) override {
+        return viewControls_.onEvent(event,
+            static_cast<float>(window_->width()),
+            static_cast<float>(window_->height()));
     }
 
 private:
@@ -110,7 +135,12 @@ private:
     WGPURenderPipeline blitPipeline_ = nullptr;
     WGPUBindGroupLayout blitBindGroupLayout_ = nullptr;
     WGPUBindGroup blitBindGroup_ = nullptr;
+    WGPUBuffer viewUniformBuffer_ = nullptr;
 
+    // View controls
+    ViewControls2D viewControls_;
+
+    float clearColor_[3] = {0.1f, 0.1f, 0.15f};
     int textureSize_ = 256;
     int checkerSize_ = 8;
     int filterMode_ = 1; // 0 = nearest, 1 = linear
@@ -137,6 +167,7 @@ private:
         if (blitBindGroupLayout_) { wgpuBindGroupLayoutRelease(blitBindGroupLayout_); blitBindGroupLayout_ = nullptr; }
         if (blitPipeline_) { wgpuRenderPipelineRelease(blitPipeline_); blitPipeline_ = nullptr; }
         if (blitShader_) { wgpuShaderModuleRelease(blitShader_); blitShader_ = nullptr; }
+        if (viewUniformBuffer_) { wgpuBufferRelease(viewUniformBuffer_); viewUniformBuffer_ = nullptr; }
     }
 
     void recreateForMSAA() {
@@ -207,7 +238,7 @@ private:
         WGPURenderPassColorAttachment colorAttachment = {};
         colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
         colorAttachment.loadOp = WGPULoadOp_Clear;
-        colorAttachment.clearValue = {0.1f, 0.1f, 0.15f, 1.0f};
+        colorAttachment.clearValue = {clearColor_[0], clearColor_[1], clearColor_[2], 1.0f};
 
         if (sampleCount_ > 1) {
             colorAttachment.view = msaaTextureView_;
@@ -442,9 +473,18 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
     void createBlitPipeline() {
         WGPUDevice device = ctx_.device();
 
+        // Create view uniform buffer
+        WGPUBufferDescriptor bufDesc = {};
+        bufDesc.size = 16;
+        bufDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+        viewUniformBuffer_ = wgpuDeviceCreateBuffer(device, &bufDesc);
+
         const char* blitShaderSource = R"(
 @group(0) @binding(0) var blitTexture: texture_2d<f32>;
 @group(0) @binding(1) var blitSampler: sampler;
+
+struct ViewUniforms { offset: vec2f, scale: f32, }
+@group(0) @binding(2) var<uniform> view: ViewUniforms;
 
 struct VertexOutput {
     @builtin(position) position: vec4f,
@@ -464,7 +504,8 @@ fn vs_main(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
 
     var output: VertexOutput;
     output.position = vec4f(positions[vertexIndex], 0.0, 1.0);
-    output.uv = uvs[vertexIndex];
+    let centeredUV = uvs[vertexIndex] - 0.5;
+    output.uv = centeredUV / view.scale - view.offset * 0.5 + 0.5;
     return output;
 }
 
@@ -483,7 +524,7 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
         shaderDesc.label = toStringView("Blit Shader");
         blitShader_ = wgpuDeviceCreateShaderModule(device, &shaderDesc);
 
-        WGPUBindGroupLayoutEntry entries[2] = {};
+        WGPUBindGroupLayoutEntry entries[3] = {};
         entries[0].binding = 0;
         entries[0].visibility = WGPUShaderStage_Fragment;
         entries[0].texture.sampleType = WGPUTextureSampleType_Float;
@@ -493,8 +534,12 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
         entries[1].visibility = WGPUShaderStage_Fragment;
         entries[1].sampler.type = WGPUSamplerBindingType_Filtering;
 
+        entries[2].binding = 2;
+        entries[2].visibility = WGPUShaderStage_Vertex;
+        entries[2].buffer.type = WGPUBufferBindingType_Uniform;
+
         WGPUBindGroupLayoutDescriptor bglDesc = {};
-        bglDesc.entryCount = 2;
+        bglDesc.entryCount = 3;
         bglDesc.entries = entries;
         blitBindGroupLayout_ = wgpuDeviceCreateBindGroupLayout(device, &bglDesc);
 
@@ -526,16 +571,20 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
         blitPipeline_ = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
         wgpuPipelineLayoutRelease(pipelineLayout);
 
-        WGPUBindGroupEntry bgEntries[2] = {};
+        WGPUBindGroupEntry bgEntries[3] = {};
         bgEntries[0].binding = 0;
         bgEntries[0].textureView = colorTextureView_;
 
         bgEntries[1].binding = 1;
         bgEntries[1].sampler = blitSampler_;
 
+        bgEntries[2].binding = 2;
+        bgEntries[2].buffer = viewUniformBuffer_;
+        bgEntries[2].size = 16;
+
         WGPUBindGroupDescriptor bgDesc = {};
         bgDesc.layout = blitBindGroupLayout_;
-        bgDesc.entryCount = 2;
+        bgDesc.entryCount = 3;
         bgDesc.entries = bgEntries;
         blitBindGroup_ = wgpuDeviceCreateBindGroup(device, &bgDesc);
     }

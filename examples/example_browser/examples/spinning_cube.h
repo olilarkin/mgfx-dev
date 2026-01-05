@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../example.h"
+#include "../orbit_controls.h"
 #include <imgui.h>
 #include <cmath>
 
@@ -83,7 +84,12 @@ public:
         updateUniforms();
     }
 
+    bool onEvent(const mgfx::Event& event) override {
+        return orbitControls_.onEvent(event);
+    }
+
 private:
+    OrbitControls orbitControls_;
     mgfx::Context& ctx_;
     mgfx::Window* window_;
     WGPUShaderModule shaderModule_ = nullptr;
@@ -271,11 +277,12 @@ private:
         glm::mat4 model = glm::rotate(glm::mat4(1.0f), angle_ * 0.7f, glm::vec3(1.0f, 0.0f, 0.0f));
         model = glm::rotate(model, angle_, glm::vec3(0.0f, 1.0f, 0.0f));
 
-        // View: translate back
-        glm::mat4 view = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -5.0f));
+        // View from orbit controls
+        glm::mat4 view = orbitControls_.getViewMatrix();
 
         // Projection
-        float aspect = 1.0f;  // Square offscreen texture
+        float aspect = static_cast<float>(textureWidth_) / static_cast<float>(textureHeight_);
+        if (aspect == 0.0f) aspect = 1.0f;
         glm::mat4 proj = glm::perspective(glm::radians(45.0f), aspect, 0.1f, 100.0f);
 
         // MVP

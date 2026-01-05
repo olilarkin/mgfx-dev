@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../example.h"
+#include "../orbit_controls.h"
 #include <imgui.h>
 #include <webgpu/webgpu.h>
 #include <cstring>
@@ -19,6 +20,9 @@
 class ShadowMappingExample : public Example {
 public:
     explicit ShadowMappingExample(mgfx::Context& ctx) : ctx_(ctx), window_(ctx.windows()[0]) {
+        orbitControls_.setDistance(8.0f);
+        orbitControls_.setPitch(0.6f);  // Look down at the scene
+        orbitControls_.setTarget(glm::vec3(0.0f, -0.25f, 0.0f));  // Center between cube and ground
         createResources();
         createShadowPipeline();
         createScenePipeline();
@@ -63,17 +67,18 @@ public:
         glm::mat4 lightView = glm::lookAt(lightPos, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
 
         // Light projection (orthographic for directional light)
-        glm::mat4 lightProj = glm::ortho(-5.0f, 5.0f, -5.0f, 5.0f, 0.1f, 20.0f);
+        // Use ZO (Zero to One) depth range for WebGPU
+        glm::mat4 lightProj = glm::orthoZO(-5.0f, 5.0f, -5.0f, 5.0f, 0.1f, 20.0f);
 
         // Light MVP
         glm::mat4 lightMVP = lightProj * lightView;
 
-        // Camera view matrix
-        glm::mat4 camView = glm::lookAt(glm::vec3(3.0f, 3.0f, 5.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+        // Camera view matrix from orbit controls
+        glm::mat4 camView = orbitControls_.getViewMatrix();
 
-        // Camera projection
+        // Camera projection - use ZO depth range for WebGPU
         float aspect = static_cast<float>(textureWidth_) / static_cast<float>(textureHeight_);
-        glm::mat4 camProj = glm::perspective(glm::radians(45.0f), aspect, 0.1f, 100.0f);
+        glm::mat4 camProj = glm::perspectiveZO(glm::radians(45.0f), aspect, 0.1f, 100.0f);
 
         // Camera MVP
         glm::mat4 camMVP = camProj * camView;
@@ -117,7 +122,12 @@ public:
 #endif
     }
 
+    bool onEvent(const mgfx::Event& event) override {
+        return orbitControls_.onEvent(event);
+    }
+
 private:
+    OrbitControls orbitControls_;
     mgfx::Context& ctx_;
     mgfx::Window* window_;
 
@@ -224,8 +234,8 @@ private:
         wgpuRenderPassEncoderSetPipeline(pass, shadowPipeline_);
         wgpuRenderPassEncoderSetBindGroup(pass, 0, shadowBindGroup_, 0, nullptr);
         wgpuRenderPassEncoderSetVertexBuffer(pass, 0, vertexBuffer_, 0, kVertexDataSize);
-        // Draw cube (36 vertices) and plane (6 vertices)
-        wgpuRenderPassEncoderDraw(pass, 36 + 6, 1, 0, 0);
+        // Only draw cube (36 vertices) to shadow map - plane is shadow receiver, not caster
+        wgpuRenderPassEncoderDraw(pass, 36, 1, 0, 0);
         wgpuRenderPassEncoderEnd(pass);
         wgpuRenderPassEncoderRelease(pass);
 
@@ -335,13 +345,14 @@ private:
         };
 
         // Ground plane at y = -0.5 (floor under the cube)
+        // Winding order reversed so front face is visible from above
         float planeVertices[] = {
             -3.0f, -0.5f, -3.0f,  0, 1, 0,
+             3.0f, -0.5f,  3.0f,  0, 1, 0,
              3.0f, -0.5f, -3.0f,  0, 1, 0,
-             3.0f, -0.5f,  3.0f,  0, 1, 0,
             -3.0f, -0.5f, -3.0f,  0, 1, 0,
-             3.0f, -0.5f,  3.0f,  0, 1, 0,
             -3.0f, -0.5f,  3.0f,  0, 1, 0,
+             3.0f, -0.5f,  3.0f,  0, 1, 0,
         };
 
         // Create vertex buffer
@@ -606,7 +617,7 @@ struct VertexOutput {
     @builtin(position) position: vec4f,
     @location(0) worldPos: vec3f,
     @location(1) normal: vec3f,
-    @location(2) shadowCoord: vec4f,
+    @location(2) shadowPos: vec3f,
 }
 
 @vertex
@@ -615,28 +626,34 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     out.position = uniforms.cameraMVP * vec4f(in.position, 1.0);
     out.worldPos = in.position;
     out.normal = in.normal;
+
     // Transform position to light space
-    out.shadowCoord = uniforms.lightMVP * vec4f(in.position, 1.0);
+    let posFromLight = uniforms.lightMVP * vec4f(in.position, 1.0);
+    // Convert XY from clip space (-1,1) to texture space (0,1), flip Y for WebGPU
+    // Z is already in (0,1) range with ZO projection
+    out.shadowPos = vec3f(
+        posFromLight.xy * vec2f(0.5, -0.5) + vec2f(0.5),
+        posFromLight.z
+    );
     return out;
 }
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4f {
-    // Transform shadow coord from clip space to texture space
-    let shadowNDC = in.shadowCoord.xyz / in.shadowCoord.w;
-    let shadowUV = shadowNDC.xy * 0.5 + 0.5;
-    let shadowDepth = shadowNDC.z;
-
     // PCF shadow sampling (3x3 kernel)
     let texelSize = 1.0 / 1024.0;
-    var shadow = 0.0;
-    for (var x = -1; x <= 1; x++) {
-        for (var y = -1; y <= 1; y++) {
+    var visibility = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
             let offset = vec2f(f32(x), f32(y)) * texelSize;
-            shadow += textureSampleCompare(shadowMap, shadowSampler, shadowUV + offset, shadowDepth - 0.005);
+            visibility += textureSampleCompare(
+                shadowMap, shadowSampler,
+                in.shadowPos.xy + offset,
+                in.shadowPos.z - 0.007  // Bias to reduce shadow acne
+            );
         }
     }
-    shadow /= 9.0;
+    visibility /= 9.0;
 
     // Simple diffuse lighting
     let lightDir = normalize(uniforms.lightPos.xyz - in.worldPos);
@@ -651,7 +668,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
     }
 
     let ambient = 0.2;
-    let diffuse = ndotl * shadow;
+    let diffuse = ndotl * visibility;
     let finalColor = baseColor * (ambient + diffuse * 0.8);
 
     return vec4f(finalColor, 1.0);

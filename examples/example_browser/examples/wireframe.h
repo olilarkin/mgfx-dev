@@ -1,9 +1,14 @@
 #pragma once
 
 #include "../example.h"
+#include "../orbit_controls.h"
 #include <imgui.h>
 #include <cmath>
 #include <cstring>
+
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/type_ptr.hpp>
 
 // Demonstrates wireframe rendering using line primitives with MSAA
 class WireframeExample : public Example {
@@ -78,7 +83,12 @@ public:
 #endif
     }
 
+    bool onEvent(const mgfx::Event& event) override {
+        return orbitControls_.onEvent(event);
+    }
+
 private:
+    OrbitControls orbitControls_;
     mgfx::Context& ctx_;
     mgfx::Window* window_;
     WGPUShaderModule shaderModule_ = nullptr;
@@ -289,25 +299,20 @@ private:
     }
 
     void updateUniforms() {
-        float rotY[16], rotX[16], scaleM[16], model[16], tmp[16];
-        matRotateY(rotY, time_);
-        matRotateX(rotX, time_ * 0.7f);
-        matScale(scaleM, scale_, scale_, scale_);
-        matMultiply(tmp, rotX, rotY);
-        matMultiply(model, tmp, scaleM);
+        glm::mat4 model = glm::rotate(glm::mat4(1.0f), time_ * 0.7f, glm::vec3(1.0f, 0.0f, 0.0f));
+        model = glm::rotate(model, time_, glm::vec3(0.0f, 1.0f, 0.0f));
+        model = glm::scale(model, glm::vec3(scale_));
 
-        float view[16];
-        matTranslate(view, 0.0f, 0.0f, -5.0f);
+        glm::mat4 view = orbitControls_.getViewMatrix();
 
-        float proj[16];
-        matPerspective(proj, 3.14159f / 4.0f, 1.0f, 0.1f, 100.0f);
+        float aspect = static_cast<float>(textureWidth_) / static_cast<float>(textureHeight_);
+        if (aspect == 0.0f) aspect = 1.0f;
+        glm::mat4 proj = glm::perspective(glm::radians(45.0f), aspect, 0.1f, 100.0f);
 
-        float mv[16], mvp[16];
-        matMultiply(mv, view, model);
-        matMultiply(mvp, proj, mv);
+        glm::mat4 mvp = proj * view * model;
 
         Uniforms uniforms;
-        memcpy(uniforms.mvp, mvp, 64);
+        std::memcpy(uniforms.mvp, glm::value_ptr(mvp), 64);
         uniforms.color[0] = lineColor_[0];
         uniforms.color[1] = lineColor_[1];
         uniforms.color[2] = lineColor_[2];

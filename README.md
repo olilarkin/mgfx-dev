@@ -186,4 +186,4 @@ ctx->start();  // Vsync-driven thread (non-blocking)
 
 ## License
 
-MIT
+TBC - GPLv3 for now

@@ -9,6 +9,9 @@
 #include <shlobj.h>
 #include <shellapi.h>
 #include <wininet.h>
+#include <ole2.h>
+#include <oleidl.h>
+#include <objidl.h>
 
 #pragma comment(lib, "comdlg32.lib")
 #pragma comment(lib, "ole32.lib")
@@ -448,19 +451,240 @@ void DialogContext::closeColorPicker() {
 }
 
 //------------------------------------------------------------------------------
-// Drag & Drop
+// Drag & Drop - OLE Implementation
 //------------------------------------------------------------------------------
+
+// IDropSource implementation for initiating drag operations
+class MGFXDropSource : public IDropSource {
+public:
+    MGFXDropSource() : refCount_(1) {}
+
+    // IUnknown
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        if (riid == IID_IUnknown || riid == IID_IDropSource) {
+            *ppv = static_cast<IDropSource*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+
+    ULONG STDMETHODCALLTYPE AddRef() override {
+        return InterlockedIncrement(&refCount_);
+    }
+
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG count = InterlockedDecrement(&refCount_);
+        if (count == 0) {
+            delete this;
+        }
+        return count;
+    }
+
+    // IDropSource
+    HRESULT STDMETHODCALLTYPE QueryContinueDrag(BOOL escapePressed, DWORD keyState) override {
+        if (escapePressed) {
+            return DRAGDROP_S_CANCEL;
+        }
+        if (!(keyState & MK_LBUTTON)) {
+            return DRAGDROP_S_DROP;
+        }
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE GiveFeedback(DWORD dwEffect) override {
+        (void)dwEffect;
+        return DRAGDROP_S_USEDEFAULTCURSORS;
+    }
+
+private:
+    LONG refCount_;
+};
+
+// IDataObject implementation for file drag data
+class MGFXDataObject : public IDataObject {
+public:
+    MGFXDataObject(const std::wstring& filePath) : refCount_(1), filePath_(filePath) {
+        // Build DROPFILES structure
+        size_t pathBytes = (filePath_.size() + 2) * sizeof(wchar_t);
+        dataSize_ = sizeof(DROPFILES) + pathBytes;
+        data_ = static_cast<BYTE*>(GlobalAlloc(GPTR, dataSize_));
+
+        if (data_) {
+            DROPFILES* df = reinterpret_cast<DROPFILES*>(data_);
+            df->pFiles = sizeof(DROPFILES);
+            df->fWide = TRUE;
+            df->pt = {0, 0};
+            df->fNC = FALSE;
+
+            wchar_t* pathDest = reinterpret_cast<wchar_t*>(data_ + sizeof(DROPFILES));
+            wcscpy(pathDest, filePath_.c_str());
+            pathDest[filePath_.size() + 1] = L'\0';  // Double null terminator
+        }
+    }
+
+    ~MGFXDataObject() {
+        if (data_) {
+            GlobalFree(data_);
+        }
+    }
+
+    // IUnknown
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        if (riid == IID_IUnknown || riid == IID_IDataObject) {
+            *ppv = static_cast<IDataObject*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+
+    ULONG STDMETHODCALLTYPE AddRef() override {
+        return InterlockedIncrement(&refCount_);
+    }
+
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG count = InterlockedDecrement(&refCount_);
+        if (count == 0) {
+            delete this;
+        }
+        return count;
+    }
+
+    // IDataObject
+    HRESULT STDMETHODCALLTYPE GetData(FORMATETC* pformatetc, STGMEDIUM* pmedium) override {
+        if (!pformatetc || !pmedium || !data_) {
+            return E_INVALIDARG;
+        }
+
+        if (pformatetc->cfFormat == CF_HDROP &&
+            (pformatetc->tymed & TYMED_HGLOBAL)) {
+
+            HGLOBAL hGlobal = GlobalAlloc(GMEM_MOVEABLE, dataSize_);
+            if (!hGlobal) {
+                return E_OUTOFMEMORY;
+            }
+
+            void* dest = GlobalLock(hGlobal);
+            if (!dest) {
+                GlobalFree(hGlobal);
+                return E_OUTOFMEMORY;
+            }
+
+            memcpy(dest, data_, dataSize_);
+            GlobalUnlock(hGlobal);
+
+            pmedium->tymed = TYMED_HGLOBAL;
+            pmedium->hGlobal = hGlobal;
+            pmedium->pUnkForRelease = nullptr;
+
+            return S_OK;
+        }
+
+        return DV_E_FORMATETC;
+    }
+
+    HRESULT STDMETHODCALLTYPE GetDataHere(FORMATETC* pformatetc, STGMEDIUM* pmedium) override {
+        (void)pformatetc;
+        (void)pmedium;
+        return E_NOTIMPL;
+    }
+
+    HRESULT STDMETHODCALLTYPE QueryGetData(FORMATETC* pformatetc) override {
+        if (!pformatetc) {
+            return E_INVALIDARG;
+        }
+
+        if (pformatetc->cfFormat == CF_HDROP &&
+            (pformatetc->tymed & TYMED_HGLOBAL)) {
+            return S_OK;
+        }
+
+        return DV_E_FORMATETC;
+    }
+
+    HRESULT STDMETHODCALLTYPE GetCanonicalFormatEtc(FORMATETC* pformatectIn, FORMATETC* pformatetcOut) override {
+        (void)pformatectIn;
+        if (pformatetcOut) {
+            pformatetcOut->ptd = nullptr;
+        }
+        return E_NOTIMPL;
+    }
+
+    HRESULT STDMETHODCALLTYPE SetData(FORMATETC* pformatetc, STGMEDIUM* pmedium, BOOL fRelease) override {
+        (void)pformatetc;
+        (void)pmedium;
+        (void)fRelease;
+        return E_NOTIMPL;
+    }
+
+    HRESULT STDMETHODCALLTYPE EnumFormatEtc(DWORD dwDirection, IEnumFORMATETC** ppenumFormatEtc) override {
+        if (dwDirection != DATADIR_GET) {
+            return E_NOTIMPL;
+        }
+
+        // Create a simple format enumerator for CF_HDROP
+        FORMATETC fmt = {CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+        return SHCreateStdEnumFmtEtc(1, &fmt, ppenumFormatEtc);
+    }
+
+    HRESULT STDMETHODCALLTYPE DAdvise(FORMATETC* pformatetc, DWORD advf, IAdviseSink* pAdvSink, DWORD* pdwConnection) override {
+        (void)pformatetc;
+        (void)advf;
+        (void)pAdvSink;
+        (void)pdwConnection;
+        return OLE_E_ADVISENOTSUPPORTED;
+    }
+
+    HRESULT STDMETHODCALLTYPE DUnadvise(DWORD dwConnection) override {
+        (void)dwConnection;
+        return OLE_E_ADVISENOTSUPPORTED;
+    }
+
+    HRESULT STDMETHODCALLTYPE EnumDAdvise(IEnumSTATDATA** ppenumAdvise) override {
+        (void)ppenumAdvise;
+        return OLE_E_ADVISENOTSUPPORTED;
+    }
+
+private:
+    LONG refCount_;
+    std::wstring filePath_;
+    BYTE* data_ = nullptr;
+    size_t dataSize_ = 0;
+};
 
 bool DialogContext::beginFileDrag(
     const std::filesystem::path& path,
     const Rect& iconBounds)
 {
-    // TODO: Implement OLE drag & drop
-    // This requires implementing IDropSource and IDataObject
-    // For now, return false to indicate unsupported
-    (void)path;
-    (void)iconBounds;
-    return false;
+    (void)iconBounds;  // Windows OLE drag uses system cursors
+
+    // Initialize OLE if not already done
+    HRESULT hr = OleInitialize(nullptr);
+    if (FAILED(hr) && hr != S_FALSE) {
+        return false;
+    }
+
+    // Convert path to wide string
+    std::wstring widePath = utf8_to_wide(path.string());
+
+    // Create data object and drop source
+    MGFXDataObject* dataObject = new MGFXDataObject(widePath);
+    MGFXDropSource* dropSource = new MGFXDropSource();
+
+    // Perform the drag operation
+    DWORD dwEffect = 0;
+    hr = DoDragDrop(dataObject, dropSource, DROPEFFECT_COPY | DROPEFFECT_MOVE, &dwEffect);
+
+    // Release COM objects
+    dataObject->Release();
+    dropSource->Release();
+
+    // Don't uninitialize OLE here - it may be used by other parts of the app
+
+    return SUCCEEDED(hr);
 }
 
 //------------------------------------------------------------------------------

@@ -445,6 +445,8 @@ elseif(UNIX)
   if(Fontconfig_FOUND)
     target_link_libraries(mgfx PRIVATE Fontconfig::Fontconfig)
   endif()
+  # Linux: dl for dynamic loading (GTK for dialogs)
+  target_link_libraries(mgfx PRIVATE ${CMAKE_DL_LIBS})
 endif()
 
 # C++20 enables std::format, concepts, std::span, and other modern features

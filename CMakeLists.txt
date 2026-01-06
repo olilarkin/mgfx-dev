@@ -562,6 +562,7 @@ set_target_properties(wgpu_demo PROPERTIES CXX_STANDARD 17)
 target_treat_all_warnings_as_errors(wgpu_demo)
 target_copy_webgpu_binaries(wgpu_demo)
 target_copy_sdl3_binaries(wgpu_demo)
+target_copy_mgfx_binaries(wgpu_demo)
 configure_emscripten_target(wgpu_demo)
 
 # Canvas 2D demo example

@@ -20,10 +20,16 @@ cmake --build build
 # Run examples
 ./build/triangle_demo      # WebGPU triangle with drag-to-move, scroll-to-zoom
 ./build/skia_demo          # Skia 2D graphics demo
+./build/canvas_demo        # Canvas 2D API demo
 ./build/event_viewer       # Event testing/debugging
 ./build/dialogs_test       # Native dialog testing
 ./build/multiwindow_demo   # Multi-window support demo
 ./build/shader_demo        # SkSL runtime shader gallery
+./build/lygia_demo         # LYGIA shader library demos
+./build/paragraph_demo     # Rich text paragraph layout
+./build/offscreen3d_demo   # 3D rendering to texture
+./build/js_canvas_demo     # JavaScript canvas scripting
+./build/wgpu_demo          # WebGPU example browser
 ```
 
 ## Architecture
@@ -31,19 +37,39 @@ cmake --build build
 MGFX is a multi-window WebGPU graphics framework using SDL3 for window management, designed for VST/AU plugins and standalone apps.
 
 **Core Library (`src/`):**
-- `mgfx.h` - Convenience header that includes all public headers
+- `mgfx.h` - Convenience header (conditionally includes Graphite-dependent headers)
 - `mgfx_types.h` - Core types: `Config`, `WindowID`, callback types
 - `mgfx_events.h` - Unified `Event` type for mouse, keyboard, scroll, resize, close
 - `mgfx_context.h/.cpp` - `Context` class: WebGPU setup, window management, run loop
 - `mgfx_window.h/.cpp` - `Window` class: per-window rendering and event handling
-- `mgfx_dialogs.h` - Cross-platform native dialogs (file picker, message box, color picker)
+- `mgfx_dialogs.h` - Cross-platform native dialogs (platform implementations in `mgfx_dialogs_*.cpp/.mm`)
 - `mgfx_shader.h/.cpp` - Runtime shader support (SkSL) for custom GPU effects
+
+**Graphite-dependent modules (require `SKIA_USE_GRAPHITE=ON`):**
+- `mgfx_graphite.h/.cpp` - Skia Graphite context management
+- `mgfx_canvas.h/.cpp` - HTML5-like Canvas 2D API
+- `mgfx_fonts.h/.cpp` - Font enumeration and management
+- `mgfx_paragraph.h/.cpp` - Rich text paragraph layout (SkParagraph)
+- `mgfx_svg.h/.cpp` - SVG document rendering
+- `mgfx_textinput.h/.cpp` - Text input handling with IME support
+- `mgfx_offscreen3d.h/.cpp` - 3D rendering to texture for hybrid 2D/3D
+- `mgfx_resources.h/.cpp` - Resource loading (images, fonts)
+- `mgfx_skia.h/.cpp` - Skia backend abstraction
+- `mgfx_skia_graphite.h/.cpp` - Graphite-specific Skia backend
+- `mgfx_skia_ganesh.h/.cpp` - Ganesh-specific Skia backend (WebGL for WASM)
+
+**Optional modules:**
+- `mgfx_js.h/.cpp` - JavaScript scripting via QuickJS (requires `MGFX_ENABLE_JS=ON`)
+- `mgfx_clay.h/.cpp` - Clay UI layout library (requires `MGFX_ENABLE_CLAY=ON`)
+- `mgfx_popup_menu.h/.cpp` - Native popup menu support
 
 **Key Classes:**
 - `mgfx::Context` - Owns WebGPU instance/adapter/device, manages multiple windows
 - `mgfx::Window` - Individual window with its own surface, callbacks, optional ImGui
 - `mgfx::dialogs::DialogContext` - Native dialogs attached to a parent window
 - `mgfx::RuntimeShader` - Compiles and manages SkSL runtime shaders
+- `mgfx::Canvas` - HTML5-like 2D drawing API
+- `mgfx::Paragraph` - Rich text layout and rendering
 
 **Run Modes:**
 - `run()` - Blocking event loop for standalone apps (main thread, required on macOS)
@@ -53,16 +79,28 @@ MGFX is a multi-window WebGPU graphics framework using SDL3 for window managemen
 **Examples (`examples/`):**
 - `triangle/` - Basic WebGPU rendering with interaction
 - `skia/` - 2D graphics using Skia
+- `canvas/` - HTML5-like Canvas 2D API demo
 - `shader/` - SkSL runtime shader gallery with file loading
+- `lygia/` - LYGIA shader library integration
 - `event_viewer/` - Debug/test all event types
 - `dialogs/` - Native dialog integration
 - `multiwindow/` - Multiple window management
+- `paragraph/` - Rich text paragraph layout
+- `offscreen3d/` - 3D rendering to texture with hybrid 2D/3D
+- `js_canvas/` - JavaScript canvas scripting
+- `example_browser/` - WebGPU example browser (wgpu_demo)
+- `common/` - Shared example utilities
 
 **Dependencies (git submodules in `modules/`):**
-- SDL3 - Window/event handling
+- SDL (`modules/SDL`) - SDL3 window/event handling
 - sdl3webgpu - Bridge between SDL3 windows and WebGPU surfaces
-- WebGPU-distribution - WebGPU backends (emdawnwebgpu for Emscripten, wgpu-native when SKIA_USE_GRAPHITE=OFF)
+- webgpu (WebGPU-distribution) - WebGPU backends (emdawnwebgpu for Emscripten, wgpu-native when SKIA_USE_GRAPHITE=OFF)
 - imgui - Optional Dear ImGui integration
+- glm - OpenGL Mathematics library for 3D examples
+- lygia - LYGIA shader library
+- choc - CHOC library (provides QuickJS integration)
+- quickjs - QuickJS JavaScript engine
+- clay - Clay UI layout library (optional)
 - Skia - 2D graphics with Graphite GPU backend and bundled Dawn (fetched via CMake)
 
 ## Multi-Window API
@@ -149,13 +187,19 @@ auto result = mgfx::RuntimeShader::MakeShaderFromFile("shaders/plasma.sksl");
 
 ## Build Options
 
-- `MGFX_STATIC` - Static linking for VST distribution
+- `MGFX_STATIC` - Static linking for VST distribution (default: OFF)
 - `MGFX_ENABLE_IMGUI` - Enable Dear ImGui integration (default: ON)
 - `SKIA_USE_GRAPHITE` - Use Skia Graphite GPU backend with Dawn (default: ON)
+- `MGFX_ENABLE_SVG` - Enable SVG support (default: ON)
+- `MGFX_ENABLE_SKPARAGRAPH` - Enable SkParagraph rich text layout (default: ON)
+- `MGFX_ENABLE_JS` - Enable JavaScript support via QuickJS (default: ON)
+- `MGFX_ENABLE_CLAY` - Enable Clay UI layout library (default: OFF)
+- `MGFX_SKIA_BACKEND` - Skia GPU backend selection: `auto`, `graphite`, `ganesh` (default: `auto`)
 
 ## Build Notes
 
 - Treats all warnings as errors (`-Wall -Wextra -pedantic` or `/W4`)
-- C++17 required
+- C++17 required (C++20 for Clay module)
 - Skia and Dawn are fetched via CMake on first build (when SKIA_USE_GRAPHITE=ON)
 - For Emscripten builds, emdawnwebgpu is used from WebGPU-distribution
+- Ganesh backend uses Metal on macOS/iOS, OpenGL on Windows/Linux/Emscripten

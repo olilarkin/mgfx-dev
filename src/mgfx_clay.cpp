@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <format>
 #include <iostream>
 #include <vector>
 
@@ -142,9 +143,8 @@ void ClayContext::render(Canvas2D& canvas, ClayRenderer& renderer) {
                 canvas.setFillStyle(clayColorToARGB(text.textColor));
 
                 // Use the text element's fontSize, with the registered font family
-                char fontBuf[128];
-                snprintf(fontBuf, sizeof(fontBuf), "%dpx sans-serif", text.fontSize > 0 ? text.fontSize : 16);
-                canvas.setFont(fontBuf);
+                auto fontSpec = std::format("{}px sans-serif", text.fontSize > 0 ? text.fontSize : 16);
+                canvas.setFont(fontSpec.c_str());
 
                 std::string textStr(text.stringContents.chars, text.stringContents.length);
                 float baseline = box.y + box.height * 0.8f;

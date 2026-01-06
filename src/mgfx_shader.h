@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -57,7 +58,23 @@ struct MGFX_API UniformInfo {
     bool isColor;  // true if declared with layout(color)
 
     // Get size in bytes for this uniform
-    size_t sizeInBytes() const;
+    constexpr size_t sizeInBytes() const {
+        size_t baseSize = 0;
+        switch (type) {
+            case UniformType::Float:    baseSize = sizeof(float); break;
+            case UniformType::Float2:   baseSize = sizeof(float) * 2; break;
+            case UniformType::Float3:   baseSize = sizeof(float) * 3; break;
+            case UniformType::Float4:   baseSize = sizeof(float) * 4; break;
+            case UniformType::Float2x2: baseSize = sizeof(float) * 4; break;
+            case UniformType::Float3x3: baseSize = sizeof(float) * 9; break;
+            case UniformType::Float4x4: baseSize = sizeof(float) * 16; break;
+            case UniformType::Int:      baseSize = sizeof(int32_t); break;
+            case UniformType::Int2:     baseSize = sizeof(int32_t) * 2; break;
+            case UniformType::Int3:     baseSize = sizeof(int32_t) * 3; break;
+            case UniformType::Int4:     baseSize = sizeof(int32_t) * 4; break;
+        }
+        return baseSize * (count > 0 ? static_cast<size_t>(count) : 1);
+    }
 };
 
 // Child effect metadata
@@ -190,12 +207,12 @@ public:
     UniformData& setColor(std::string_view name, float r, float g, float b, float a = 1.0f);
 
     // Set matrix uniforms
-    UniformData& setMatrix(std::string_view name, const float* values, int rows, int cols);
+    UniformData& setMatrix(std::string_view name, std::span<const float> values, int rows, int cols);
     UniformData& setMatrix3x3(std::string_view name, const SkMatrix& matrix);
 
     // Set array uniforms
-    UniformData& setFloatArray(std::string_view name, const float* values, int count);
-    UniformData& setIntArray(std::string_view name, const int* values, int count);
+    UniformData& setFloatArray(std::string_view name, std::span<const float> values);
+    UniformData& setIntArray(std::string_view name, std::span<const int> values);
 
     // Build the uniform data for a specific shader
     // Returns nullptr if uniforms don't match the shader

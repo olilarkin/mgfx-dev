@@ -47,6 +47,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <span>
 #include <stack>
 #include <unordered_map>
 
@@ -718,11 +719,13 @@ void Path2D::addArc(float x, float y, float width, float height, float startAngl
     impl_->markDirty();
 }
 
-void Path2D::addPolygon(const float* points, int count, bool close) {
-    if (count < 2) return;
+void Path2D::addPolygon(std::span<const float> points, bool close) {
+    // points contains x,y pairs, so point count is size/2
+    size_t pointCount = points.size() / 2;
+    if (pointCount < 2) return;
     std::vector<SkPoint> skPoints;
-    skPoints.reserve(count);
-    for (int i = 0; i < count; ++i) {
+    skPoints.reserve(pointCount);
+    for (size_t i = 0; i < pointCount; ++i) {
         skPoints.push_back(SkPoint::Make(points[i * 2], points[i * 2 + 1]));
     }
     impl_->builder.addPolygon(SkSpan<const SkPoint>(skPoints), close);

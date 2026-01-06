@@ -1,6 +1,8 @@
 #include "mgfx_resources.h"
 #include "mgfx_resources_bundle.h"
 
+#include <format>
+
 #ifdef MGFX_HAS_SVG
 #include "mgfx_svg.h"
 #include "modules/svg/include/SkSVGDOM.h"
@@ -28,10 +30,12 @@
 #endif
 #include "include/ports/SkFontMgr_empty.h"
 
+#include <cstddef>
+#include <filesystem>
 #include <mutex>
 #include <shared_mutex>
+#include <span>
 #include <unordered_map>
-#include <filesystem>
 
 namespace mgfx {
 
@@ -50,9 +54,9 @@ public:
         return registry;
     }
 
-    void registerResource(const char* path, const void* data, size_t size) {
+    void registerResource(const char* path, std::span<const std::byte> data) {
         std::lock_guard<std::mutex> lock(mutex_);
-        resources_[path] = {data, size};
+        resources_[path] = {data.data(), data.size()};
     }
 
     sk_sp<SkData> load(const std::string& path) const {
@@ -307,7 +311,7 @@ ScaledImage ResourceManager::loadScaledImage(std::string_view path, float displa
         auto dotPos = pathStr.rfind('.');
         if (dotPos != std::string::npos) {
             // Construct @2x path: "res://img/knob.png" -> "res://img/knob@2x.png"
-            std::string path2x = pathStr.substr(0, dotPos) + "@2x" + pathStr.substr(dotPos);
+            auto path2x = std::format("{}@2x{}", pathStr.substr(0, dotPos), pathStr.substr(dotPos));
 
             // Try loading @2x variant
             auto image2x = impl_->loadImage(path2x);
@@ -363,8 +367,8 @@ std::string ResourceManager::resolvePath(std::string_view virtualPath) const {
     return impl_->resolvePath(virtualPath);
 }
 
-void ResourceManager::registerEmbedded(const char* virtualPath, const void* data, size_t size) {
-    EmbeddedRegistry::instance().registerResource(virtualPath, data, size);
+void ResourceManager::registerEmbedded(const char* virtualPath, std::span<const std::byte> data) {
+    EmbeddedRegistry::instance().registerResource(virtualPath, data);
 }
 
 } // namespace mgfx

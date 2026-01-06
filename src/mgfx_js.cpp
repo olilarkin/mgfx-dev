@@ -4,6 +4,7 @@
 // the QuickJS implementation from CHOC.
 
 #include "mgfx_js.h"
+#include "mgfx_log.h"
 
 #ifdef MGFX_HAS_JS
 
@@ -1223,7 +1224,7 @@ struct JsContext::Impl {
                 }
                 bool close = args.get<bool>(2, true);
                 if (points.size() >= 4) {
-                    paths[id].addPolygon(points.data(), static_cast<int>(points.size() / 2), close);
+                    paths[id].addPolygon(points, close);
                 }
             }
             return choc::value::Value();
@@ -4414,17 +4415,16 @@ void JsContext::dispatchEvent(const Event& event)
     switch (event.type) {
         case Event::Type::MouseMotion:
             eventType = "mousemove";
-            eventInit = "{ clientX: " + std::to_string(event.motion.x) +
-                       ", clientY: " + std::to_string(event.motion.y) + " }";
+            eventInit = std::format("{{ clientX: {}, clientY: {} }}",
+                                    event.motion.x, event.motion.y);
             break;
         case Event::Type::MouseButtonDown:
             {
                 // Convert SDL button (1=left, 2=middle, 3=right) to JS button (0=left, 1=middle, 2=right)
                 int jsButton = event.button.button > 0 ? event.button.button - 1 : 0;
                 eventType = "mousedown";
-                eventInit = "{ clientX: " + std::to_string(event.button.x) +
-                           ", clientY: " + std::to_string(event.button.y) +
-                           ", button: " + std::to_string(jsButton) + " }";
+                eventInit = std::format("{{ clientX: {}, clientY: {}, button: {} }}",
+                                        event.button.x, event.button.y, jsButton);
             }
             break;
         case Event::Type::MouseButtonUp:
@@ -4432,17 +4432,15 @@ void JsContext::dispatchEvent(const Event& event)
                 // Convert SDL button (1=left, 2=middle, 3=right) to JS button (0=left, 1=middle, 2=right)
                 int jsButton = event.button.button > 0 ? event.button.button - 1 : 0;
                 eventType = "mouseup";
-                eventInit = "{ clientX: " + std::to_string(event.button.x) +
-                           ", clientY: " + std::to_string(event.button.y) +
-                           ", button: " + std::to_string(jsButton) + " }";
+                eventInit = std::format("{{ clientX: {}, clientY: {}, button: {} }}",
+                                        event.button.x, event.button.y, jsButton);
                 // Also dispatch click event on button up
                 if (impl_->eventListeners.count("click")) {
-                    std::string clickInit = "{ clientX: " + std::to_string(event.button.x) +
-                                           ", clientY: " + std::to_string(event.button.y) +
-                                           ", button: " + std::to_string(jsButton) + " }";
+                    auto clickInit = std::format("{{ clientX: {}, clientY: {}, button: {} }}",
+                                                 event.button.x, event.button.y, jsButton);
                     for (const auto& listener : impl_->eventListeners["click"]) {
                         try {
-                            std::string code = listener + "(" + clickInit + ")";
+                            auto code = std::format("{}({})", listener, clickInit);
                             impl_->jsContext.evaluateExpression(code);
                         } catch (const choc::javascript::Error& e) {
                             impl_->reportError(e.what());
@@ -4453,27 +4451,29 @@ void JsContext::dispatchEvent(const Event& event)
             break;
         case Event::Type::MouseWheel:
             eventType = "wheel";
-            eventInit = "{ deltaX: " + std::to_string(event.wheel.x) +
-                       ", deltaY: " + std::to_string(event.wheel.y) + " }";
+            eventInit = std::format("{{ deltaX: {}, deltaY: {} }}",
+                                    event.wheel.x, event.wheel.y);
             break;
         case Event::Type::KeyDown:
             eventType = "keydown";
-            eventInit = "{ key: '" + keycodeToKeyString(event.key.keycode) +
-                       "', keyCode: " + std::to_string(event.key.keycode) +
-                       ", shiftKey: " + ((!!(event.key.mod & KeyMod::Shift)) ? "true" : "false") +
-                       ", ctrlKey: " + ((!!(event.key.mod & KeyMod::Ctrl)) ? "true" : "false") +
-                       ", altKey: " + ((!!(event.key.mod & KeyMod::Alt)) ? "true" : "false") +
-                       ", metaKey: " + ((!!(event.key.mod & KeyMod::Gui)) ? "true" : "false") +
-                       ", repeat: " + (event.key.repeat ? "true" : "false") + " }";
+            eventInit = std::format("{{ key: '{}', keyCode: {}, shiftKey: {}, ctrlKey: {}, altKey: {}, metaKey: {}, repeat: {} }}",
+                                    keycodeToKeyString(event.key.keycode),
+                                    event.key.keycode,
+                                    !!(event.key.mod & KeyMod::Shift),
+                                    !!(event.key.mod & KeyMod::Ctrl),
+                                    !!(event.key.mod & KeyMod::Alt),
+                                    !!(event.key.mod & KeyMod::Gui),
+                                    event.key.repeat);
             break;
         case Event::Type::KeyUp:
             eventType = "keyup";
-            eventInit = "{ key: '" + keycodeToKeyString(event.key.keycode) +
-                       "', keyCode: " + std::to_string(event.key.keycode) +
-                       ", shiftKey: " + ((!!(event.key.mod & KeyMod::Shift)) ? "true" : "false") +
-                       ", ctrlKey: " + ((!!(event.key.mod & KeyMod::Ctrl)) ? "true" : "false") +
-                       ", altKey: " + ((!!(event.key.mod & KeyMod::Alt)) ? "true" : "false") +
-                       ", metaKey: " + ((!!(event.key.mod & KeyMod::Gui)) ? "true" : "false") + " }";
+            eventInit = std::format("{{ key: '{}', keyCode: {}, shiftKey: {}, ctrlKey: {}, altKey: {}, metaKey: {} }}",
+                                    keycodeToKeyString(event.key.keycode),
+                                    event.key.keycode,
+                                    !!(event.key.mod & KeyMod::Shift),
+                                    !!(event.key.mod & KeyMod::Ctrl),
+                                    !!(event.key.mod & KeyMod::Alt),
+                                    !!(event.key.mod & KeyMod::Gui));
             break;
         case Event::Type::TextInput:
             if (event.text.text) {
@@ -4484,13 +4484,13 @@ void JsContext::dispatchEvent(const Event& event)
                     if (*p == '\'' || *p == '\\') escapedText += '\\';
                     escapedText += *p;
                 }
-                eventInit = "{ data: '" + escapedText + "' }";
+                eventInit = std::format("{{ data: '{}' }}", escapedText);
             }
             break;
         case Event::Type::WindowResized:
             eventType = "resize";
-            eventInit = "{ width: " + std::to_string(event.window.data1) +
-                       ", height: " + std::to_string(event.window.data2) + " }";
+            eventInit = std::format("{{ width: {}, height: {} }}",
+                                    event.window.data1, event.window.data2);
             break;
         default:
             return;
@@ -4498,17 +4498,17 @@ void JsContext::dispatchEvent(const Event& event)
 
     // Dispatch to listeners
     if (impl_->eventListeners.count(eventType)) {
-        fprintf(stderr, "Found %zu listeners for '%s'\n", impl_->eventListeners[eventType].size(), eventType.c_str());
+        log::debug("Found {} listeners for '{}'", impl_->eventListeners[eventType].size(), eventType);
         for (const auto& listener : impl_->eventListeners[eventType]) {
             try {
-                std::string code = listener + "(" + eventInit + ")";
+                auto code = std::format("{}({})", listener, eventInit);
                 impl_->jsContext.evaluateExpression(code);
             } catch (const choc::javascript::Error& e) {
                 impl_->reportError(e.what());
             }
         }
     } else {
-        fprintf(stderr, "No listeners for '%s'\n", eventType.c_str());
+        log::debug("No listeners for '{}'", eventType);
     }
 }
 

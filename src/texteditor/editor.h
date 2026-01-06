@@ -18,6 +18,7 @@
 #include "include/core/SkTextBlob.h"
 
 #include <climits>
+#include <compare>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -66,6 +67,13 @@ public:
     struct TextPosition {
         size_t fTextByteIndex = SIZE_MAX;   // index into UTF-8 representation of line.
         size_t fParagraphIndex = SIZE_MAX;  // logical line, based on hard newline characters.
+
+        // Three-way comparison: orders by paragraph first, then by byte index
+        auto operator<=>(const TextPosition& other) const {
+            if (auto cmp = fParagraphIndex <=> other.fParagraphIndex; cmp != 0) return cmp;
+            return fTextByteIndex <=> other.fTextByteIndex;
+        }
+        bool operator==(const TextPosition&) const = default;
     };
     enum class Movement {
         kNowhere,
@@ -133,19 +141,5 @@ private:
     void reshapeAll();
 };
 }  // namespace mgfx
-
-static inline bool operator==(const mgfx::Editor::TextPosition& u,
-                              const mgfx::Editor::TextPosition& v) {
-    return u.fParagraphIndex == v.fParagraphIndex && u.fTextByteIndex == v.fTextByteIndex;
-}
-static inline bool operator!=(const mgfx::Editor::TextPosition& u,
-                              const mgfx::Editor::TextPosition& v) { return !(u == v); }
-
-static inline bool operator<(const mgfx::Editor::TextPosition& u,
-                             const mgfx::Editor::TextPosition& v) {
-    return u.fParagraphIndex < v.fParagraphIndex ||
-           (u.fParagraphIndex == v.fParagraphIndex && u.fTextByteIndex < v.fTextByteIndex);
-}
-
 
 #endif  // editor_DEFINED

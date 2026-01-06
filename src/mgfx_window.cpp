@@ -24,6 +24,8 @@
 #include <emscripten/html5.h>
 #endif
 
+#include "mgfx_log.h"
+
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -151,7 +153,7 @@ struct Window::Impl {
         }
 
         if (!window) {
-            fprintf(stderr, "MGFX: Failed to create window: %s\n", SDL_GetError());
+            log::error("MGFX: Failed to create window: {}", SDL_GetError());
             return;
         }
 
@@ -171,7 +173,7 @@ struct Window::Impl {
         // Get surface from SDL window using shared instance
         surface = SDL_GetWGPUSurface(context.instance(), window);
         if (!surface) {
-            fprintf(stderr, "MGFX: Failed to create WebGPU surface\n");
+            log::error("MGFX: Failed to create WebGPU surface");
             return;
         }
 

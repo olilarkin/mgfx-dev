@@ -4,6 +4,7 @@
 // where Graphite/Dawn isn't available (notably WebAssembly).
 
 #include "mgfx_skia_ganesh.h"
+#include "mgfx_log.h"
 
 #ifdef SK_GANESH
 
@@ -57,7 +58,7 @@ std::unique_ptr<GaneshBackend> GaneshBackend::Create(Context& context, Window* w
 bool GaneshBackend::initialize() {
     SDL_Window* sdlWindow = window_->sdlWindow();
     if (!sdlWindow) {
-        fprintf(stderr, "MGFX Ganesh: No SDL window available\n");
+        log::error("MGFX Ganesh: No SDL window available");
         return false;
     }
 
@@ -83,7 +84,7 @@ bool GaneshBackend::initialize() {
     // Create GL context
     glContext_ = SDL_GL_CreateContext(sdlWindow);
     if (!glContext_) {
-        fprintf(stderr, "MGFX Ganesh: Failed to create GL context: %s\n", SDL_GetError());
+        log::error("MGFX Ganesh: Failed to create GL context: {}", SDL_GetError());
         return false;
     }
 
@@ -93,9 +94,9 @@ bool GaneshBackend::initialize() {
 #ifdef __EMSCRIPTEN__
         // In Emscripten, MakeCurrent can fail but the context may still work
         // Clear the error and continue
-        fprintf(stderr, "MGFX Ganesh: SDL_GL_MakeCurrent returned error (may be harmless in WebGL): %s\n", SDL_GetError());
+        log::warn("MGFX Ganesh: SDL_GL_MakeCurrent returned error (may be harmless in WebGL): {}", SDL_GetError());
 #else
-        fprintf(stderr, "MGFX Ganesh: Failed to make GL context current: %s\n", SDL_GetError());
+        log::error("MGFX Ganesh: Failed to make GL context current: {}", SDL_GetError());
         return false;
 #endif
     }
@@ -106,20 +107,20 @@ bool GaneshBackend::initialize() {
     // Create Skia GL interface
     sk_sp<const GrGLInterface> glInterface = GrGLMakeNativeInterface();
     if (!glInterface) {
-        fprintf(stderr, "MGFX Ganesh: Failed to create GL interface\n");
+        log::error("MGFX Ganesh: Failed to create GL interface");
         return false;
     }
 
     // Validate the interface
     if (!glInterface->validate()) {
-        fprintf(stderr, "MGFX Ganesh: GL interface validation failed\n");
+        log::error("MGFX Ganesh: GL interface validation failed");
         return false;
     }
 
     // Create Skia Ganesh context
     grContext_ = GrDirectContexts::MakeGL(glInterface);
     if (!grContext_) {
-        fprintf(stderr, "MGFX Ganesh: Failed to create Skia Ganesh context\n");
+        log::error("MGFX Ganesh: Failed to create Skia Ganesh context");
         return false;
     }
 
@@ -127,7 +128,7 @@ bool GaneshBackend::initialize() {
     SDL_GetWindowSizeInPixels(sdlWindow, &surfaceWidth_, &surfaceHeight_);
     surfaceDirty_ = true;
 
-    fprintf(stderr, "MGFX Ganesh: Initialized with %dx%d surface\n", surfaceWidth_, surfaceHeight_);
+    log::info("MGFX Ganesh: Initialized with {}x{} surface", surfaceWidth_, surfaceHeight_);
     return true;
 }
 
@@ -172,7 +173,7 @@ sk_sp<SkSurface> GaneshBackend::createSurface() {
     );
 
     if (!surface) {
-        fprintf(stderr, "MGFX Ganesh: Failed to create SkSurface wrapping GL framebuffer\n");
+        log::error("MGFX Ganesh: Failed to create SkSurface wrapping GL framebuffer");
     }
 
     return surface;

@@ -1,6 +1,6 @@
 #include "mgfx_offscreen3d.h"
 #include "mgfx_graphite.h"
-#include <cstdio>
+#include "mgfx_log.h"
 
 #ifdef MGFX_HAS_GRAPHITE
 #include "include/core/SkImage.h"
@@ -126,7 +126,7 @@ bool Offscreen3DTexture::createTextures() {
 
     colorTexture_ = wgpuDeviceCreateTexture(device_, &colorTexDesc);
     if (!colorTexture_) {
-        fprintf(stderr, "Offscreen3DTexture: Failed to create color texture\n");
+        log::error("Offscreen3DTexture: Failed to create color texture");
         return false;
     }
 
@@ -138,7 +138,7 @@ bool Offscreen3DTexture::createTextures() {
     colorTextureView_ = wgpuTextureCreateView(colorTexture_, &colorViewDesc);
 
     if (!colorTextureView_) {
-        fprintf(stderr, "Offscreen3DTexture: Failed to create color texture view\n");
+        log::error("Offscreen3DTexture: Failed to create color texture view");
         releaseTextures();
         return false;
     }
@@ -156,7 +156,7 @@ bool Offscreen3DTexture::createTextures() {
 
         msaaColorTexture_ = wgpuDeviceCreateTexture(device_, &msaaTexDesc);
         if (!msaaColorTexture_) {
-            fprintf(stderr, "Offscreen3DTexture: Failed to create MSAA color texture\n");
+            log::error("Offscreen3DTexture: Failed to create MSAA color texture");
             releaseTextures();
             return false;
         }
@@ -169,7 +169,7 @@ bool Offscreen3DTexture::createTextures() {
         msaaColorTextureView_ = wgpuTextureCreateView(msaaColorTexture_, &msaaViewDesc);
 
         if (!msaaColorTextureView_) {
-            fprintf(stderr, "Offscreen3DTexture: Failed to create MSAA color texture view\n");
+            log::error("Offscreen3DTexture: Failed to create MSAA color texture view");
             releaseTextures();
             return false;
         }
@@ -188,7 +188,7 @@ bool Offscreen3DTexture::createTextures() {
 
         depthTexture_ = wgpuDeviceCreateTexture(device_, &depthTexDesc);
         if (!depthTexture_) {
-            fprintf(stderr, "Offscreen3DTexture: Failed to create depth texture\n");
+            log::error("Offscreen3DTexture: Failed to create depth texture");
             releaseTextures();
             return false;
         }
@@ -201,7 +201,7 @@ bool Offscreen3DTexture::createTextures() {
         depthTextureView_ = wgpuTextureCreateView(depthTexture_, &depthViewDesc);
 
         if (!depthTextureView_) {
-            fprintf(stderr, "Offscreen3DTexture: Failed to create depth texture view\n");
+            log::error("Offscreen3DTexture: Failed to create depth texture view");
             releaseTextures();
             return false;
         }
@@ -339,7 +339,7 @@ sk_sp<SkImage> Offscreen3DTexture::makeImage(skgpu::graphite::Recorder* recorder
         skgpu::graphite::BackendTextures::MakeDawn(colorTexture_);
 
     if (!backendTexture.isValid()) {
-        fprintf(stderr, "Offscreen3DTexture: Failed to create BackendTexture\n");
+        log::error("Offscreen3DTexture: Failed to create BackendTexture");
         return nullptr;
     }
 
@@ -368,7 +368,7 @@ sk_sp<SkImage> Offscreen3DTexture::makeImage(skgpu::graphite::Recorder* recorder
     );
 
     if (!image) {
-        fprintf(stderr, "Offscreen3DTexture: Failed to wrap texture as SkImage\n");
+        log::error("Offscreen3DTexture: Failed to wrap texture as SkImage");
         return nullptr;
     }
 

@@ -23,6 +23,8 @@
 #include "include/encode/SkPngEncoder.h"
 #endif
 
+#include "mgfx_log.h"
+
 #include <thread>
 #include <algorithm>
 #include <mutex>
@@ -54,8 +56,8 @@ static void onAdapterRequestEnded(WGPURequestAdapterStatus status, WGPUAdapter a
     if (status == WGPURequestAdapterStatus_Success) {
         g_requestedAdapter = adapter;
     } else {
-        fprintf(stderr, "MGFX: Could not get WebGPU adapter: %.*s\n",
-                (int)message.length, message.data);
+        log::error("MGFX: Could not get WebGPU adapter: {}",
+                   std::string_view(message.data, message.length));
     }
 }
 
@@ -64,15 +66,15 @@ static void onDeviceRequestEnded(WGPURequestDeviceStatus status, WGPUDevice devi
     if (status == WGPURequestDeviceStatus_Success) {
         g_requestedDevice = device;
     } else {
-        fprintf(stderr, "MGFX: Could not get WebGPU device: %.*s\n",
-                (int)message.length, message.data);
+        log::error("MGFX: Could not get WebGPU device: {}",
+                   std::string_view(message.data, message.length));
     }
 }
 
 static void onDeviceError(WGPUDevice const*, WGPUErrorType type,
                           WGPUStringView message, void*, void*) {
-    fprintf(stderr, "MGFX: WebGPU device error (%d): %.*s\n",
-            type, (int)message.length, message.data);
+    log::error("MGFX: WebGPU device error ({}): {}",
+               static_cast<int>(type), std::string_view(message.data, message.length));
 }
 
 #ifdef MGFX_HAS_GRAPHITE
@@ -107,7 +109,7 @@ bool savePixelsToFile(const uint8_t* pixels, int width, int height,
             colorType = kBGRA_8888_SkColorType;
             break;
         default:
-            fprintf(stderr, "Screenshot: Unsupported texture format %d\n", static_cast<int>(format));
+            log::error("Screenshot: Unsupported texture format {}", static_cast<int>(format));
             return false;
     }
 
@@ -116,7 +118,7 @@ bool savePixelsToFile(const uint8_t* pixels, int width, int height,
 
     SkBitmap bitmap;
     if (!bitmap.tryAllocPixels(info)) {
-        fprintf(stderr, "Screenshot: Failed to allocate bitmap\n");
+        log::error("Screenshot: Failed to allocate bitmap");
         return false;
     }
 
@@ -126,7 +128,7 @@ bool savePixelsToFile(const uint8_t* pixels, int width, int height,
 
     SkFILEWStream stream(path.c_str());
     if (!stream.isValid()) {
-        fprintf(stderr, "Screenshot: Failed to open file '%s' for writing\n", path.c_str());
+        log::error("Screenshot: Failed to open file '{}' for writing", path);
         return false;
     }
 
@@ -139,14 +141,14 @@ bool savePixelsToFile(const uint8_t* pixels, int width, int height,
         options.fQuality = quality;
         success = SkJpegEncoder::Encode(&stream, bitmap.pixmap(), options);
     } else {
-        fprintf(stderr, "Screenshot: Unsupported file format. Use .png or .jpg\n");
+        log::error("Screenshot: Unsupported file format. Use .png or .jpg");
         return false;
     }
 
     if (success) {
-        fprintf(stderr, "Screenshot saved to: %s\n", path.c_str());
+        log::info("Screenshot saved to: {}", path);
     } else {
-        fprintf(stderr, "Screenshot: Failed to encode image\n");
+        log::error("Screenshot: Failed to encode image");
     }
     return success;
 }
@@ -282,7 +284,7 @@ struct Context::Impl {
         instance = wgpuCreateInstance(nullptr);
 #endif
         if (!instance) {
-            fprintf(stderr, "MGFX: Could not create WebGPU instance\n");
+            log::error("MGFX: Could not create WebGPU instance");
             return;
         }
 
@@ -330,13 +332,13 @@ struct Context::Impl {
 #ifdef MGFX_HAS_GRAPHITE
     void initGraphite() {
         if (!instance || !device || !queue) {
-            fprintf(stderr, "MGFX: Cannot initialize Graphite - WebGPU not ready\n");
+            log::error("MGFX: Cannot initialize Graphite - WebGPU not ready");
             return;
         }
 
         graphiteContext = GraphiteContext::Create(instance, device, queue);
         if (!graphiteContext) {
-            fprintf(stderr, "MGFX: Failed to create Skia Graphite context\n");
+            log::error("MGFX: Failed to create Skia Graphite context");
         }
     }
 #endif
@@ -1198,7 +1200,7 @@ void Context::run(const RunOptions& options) {
             }
 
             if (!stagingBuffer) {
-                fprintf(stderr, "Screenshot: Failed to create staging buffer\n");
+                log::error("Screenshot: Failed to create staging buffer");
                 return;
             }
 
@@ -1250,7 +1252,7 @@ void Context::run(const RunOptions& options) {
                 }
                 wgpuBufferUnmap(stagingBuffer);
             } else {
-                fprintf(stderr, "Screenshot: Buffer map failed or timed out\n");
+                log::error("Screenshot: Buffer map failed or timed out");
             }
 
             screenshotTaken = true;
@@ -1329,7 +1331,7 @@ void Context::quit() {
 void Context::start() {
 #ifdef __EMSCRIPTEN__
     // Threaded mode not supported on web - use run() instead
-    fprintf(stderr, "MGFX: start()/stop() not supported on web, use run()\n");
+    log::warn("MGFX: start()/stop() not supported on web, use run()");
     return;
 #else
     if (impl_->running) return;

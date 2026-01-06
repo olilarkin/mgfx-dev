@@ -7,32 +7,15 @@
 #include "include/core/SkBlender.h"
 #include "include/effects/SkRuntimeEffect.h"
 
+#include <array>
 #include <cstring>
 #include <fstream>
+#include <span>
 #include <sstream>
 #include <unordered_map>
 #include <variant>
 
 namespace mgfx {
-
-// UniformInfo implementation
-size_t UniformInfo::sizeInBytes() const {
-    size_t baseSize = 0;
-    switch (type) {
-        case UniformType::Float:    baseSize = sizeof(float); break;
-        case UniformType::Float2:   baseSize = sizeof(float) * 2; break;
-        case UniformType::Float3:   baseSize = sizeof(float) * 3; break;
-        case UniformType::Float4:   baseSize = sizeof(float) * 4; break;
-        case UniformType::Float2x2: baseSize = sizeof(float) * 4; break;
-        case UniformType::Float3x3: baseSize = sizeof(float) * 9; break;
-        case UniformType::Float4x4: baseSize = sizeof(float) * 16; break;
-        case UniformType::Int:      baseSize = sizeof(int32_t); break;
-        case UniformType::Int2:     baseSize = sizeof(int32_t) * 2; break;
-        case UniformType::Int3:     baseSize = sizeof(int32_t) * 3; break;
-        case UniformType::Int4:     baseSize = sizeof(int32_t) * 4; break;
-    }
-    return baseSize * (count > 0 ? count : 1);
-}
 
 // RuntimeShader implementation
 struct RuntimeShader::Impl {
@@ -362,11 +345,12 @@ UniformData& UniformData::setColor(std::string_view name, float r, float g, floa
     return set(name, r, g, b, a);
 }
 
-UniformData& UniformData::setMatrix(std::string_view name, const float* values, int rows, int cols) {
+UniformData& UniformData::setMatrix(std::string_view name, std::span<const float> values, int rows, int cols) {
     Impl::Value v;
-    size_t size = sizeof(float) * rows * cols;
-    v.data.resize(size);
-    std::memcpy(v.data.data(), values, size);
+    size_t expectedSize = static_cast<size_t>(rows) * static_cast<size_t>(cols);
+    size_t copySize = std::min(values.size(), expectedSize) * sizeof(float);
+    v.data.resize(copySize);
+    std::memcpy(v.data.data(), values.data(), copySize);
 
     if (rows == 2 && cols == 2) v.type = UniformType::Float2x2;
     else if (rows == 3 && cols == 3) v.type = UniformType::Float3x3;
@@ -380,36 +364,37 @@ UniformData& UniformData::setMatrix(std::string_view name, const float* values, 
 UniformData& UniformData::setMatrix3x3(std::string_view name, const SkMatrix& matrix) {
     // SkMatrix stores in row-major order, but SkSL expects column-major
     // SkMatrix layout: [scaleX, skewX, transX, skewY, scaleY, transY, persp0, persp1, persp2]
-    float values[9];
-    values[0] = matrix.get(SkMatrix::kMScaleX);
-    values[1] = matrix.get(SkMatrix::kMSkewY);
-    values[2] = matrix.get(SkMatrix::kMPersp0);
-    values[3] = matrix.get(SkMatrix::kMSkewX);
-    values[4] = matrix.get(SkMatrix::kMScaleY);
-    values[5] = matrix.get(SkMatrix::kMPersp1);
-    values[6] = matrix.get(SkMatrix::kMTransX);
-    values[7] = matrix.get(SkMatrix::kMTransY);
-    values[8] = matrix.get(SkMatrix::kMPersp2);
+    std::array<float, 9> values = {
+        matrix.get(SkMatrix::kMScaleX),
+        matrix.get(SkMatrix::kMSkewY),
+        matrix.get(SkMatrix::kMPersp0),
+        matrix.get(SkMatrix::kMSkewX),
+        matrix.get(SkMatrix::kMScaleY),
+        matrix.get(SkMatrix::kMPersp1),
+        matrix.get(SkMatrix::kMTransX),
+        matrix.get(SkMatrix::kMTransY),
+        matrix.get(SkMatrix::kMPersp2)
+    };
 
     return setMatrix(name, values, 3, 3);
 }
 
-UniformData& UniformData::setFloatArray(std::string_view name, const float* values, int count) {
+UniformData& UniformData::setFloatArray(std::string_view name, std::span<const float> values) {
     Impl::Value v;
-    v.data.resize(sizeof(float) * count);
-    std::memcpy(v.data.data(), values, sizeof(float) * count);
+    v.data.resize(values.size_bytes());
+    std::memcpy(v.data.data(), values.data(), values.size_bytes());
     v.type = UniformType::Float;
-    v.count = count;
+    v.count = static_cast<int>(values.size());
     impl_->values[std::string(name)] = std::move(v);
     return *this;
 }
 
-UniformData& UniformData::setIntArray(std::string_view name, const int* values, int count) {
+UniformData& UniformData::setIntArray(std::string_view name, std::span<const int> values) {
     Impl::Value v;
-    v.data.resize(sizeof(int32_t) * count);
-    std::memcpy(v.data.data(), values, sizeof(int32_t) * count);
+    v.data.resize(values.size_bytes());
+    std::memcpy(v.data.data(), values.data(), values.size_bytes());
     v.type = UniformType::Int;
-    v.count = count;
+    v.count = static_cast<int>(values.size());
     impl_->values[std::string(name)] = std::move(v);
     return *this;
 }

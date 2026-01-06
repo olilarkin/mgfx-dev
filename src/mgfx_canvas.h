@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -53,8 +54,8 @@ struct TransformMatrix {
     float e = 0.0f;  // m41 - horizontal translation (dx)
     float f = 0.0f;  // m42 - vertical translation (dy)
 
-    TransformMatrix() = default;
-    TransformMatrix(float a, float b, float c, float d, float e, float f)
+    constexpr TransformMatrix() = default;
+    constexpr TransformMatrix(float a, float b, float c, float d, float e, float f)
         : a(a), b(b), c(c), d(d), e(e), f(f) {}
 };
 
@@ -290,7 +291,7 @@ public:
     void addCircle(float cx, float cy, float radius);
     void addOval(float x, float y, float width, float height);
     void addArc(float x, float y, float width, float height, float startAngle, float sweepAngle);
-    void addPolygon(const float* points, int count, bool close);
+    void addPolygon(std::span<const float> points, bool close);
 
     // === Add another path ===
     void addPath(const Path2D& path);

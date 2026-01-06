@@ -3,7 +3,9 @@
 #include "mgfx_types.h"
 #include "include/core/SkRefCnt.h"
 
+#include <cstddef>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -164,10 +166,9 @@ public:
      * Called by auto-generated code from mgfx_embed_resources() CMake function.
      *
      * @param virtualPath Virtual path (e.g., "res://images/logo.png")
-     * @param data Pointer to embedded data (must remain valid for program lifetime)
-     * @param size Size of embedded data in bytes
+     * @param data Span of embedded data (must remain valid for program lifetime)
      */
-    static void registerEmbedded(const char* virtualPath, const void* data, size_t size);
+    static void registerEmbedded(const char* virtualPath, std::span<const std::byte> data);
 
 private:
     struct Impl;

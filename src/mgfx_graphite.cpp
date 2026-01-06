@@ -1,4 +1,5 @@
 #include "mgfx_graphite.h"
+#include "mgfx_log.h"
 
 #ifdef SK_GRAPHITE
 
@@ -58,7 +59,7 @@ std::unique_ptr<SkSurface> GraphiteRecorder::makeSwapchainSurface(
         skgpu::graphite::BackendTextures::MakeDawn(swapchainTexture);
 
     if (!backendTexture.isValid()) {
-        fprintf(stderr, "MGFX Graphite: BackendTexture creation failed\n");
+        log::error("MGFX Graphite: BackendTexture creation failed");
         return nullptr;
     }
 
@@ -86,7 +87,7 @@ std::unique_ptr<SkSurface> GraphiteRecorder::makeSwapchainSurface(
     );
 
     if (!surface) {
-        fprintf(stderr, "MGFX Graphite: SkSurfaces::WrapBackendTexture failed\n");
+        log::error("MGFX Graphite: SkSurfaces::WrapBackendTexture failed");
         return nullptr;
     }
 

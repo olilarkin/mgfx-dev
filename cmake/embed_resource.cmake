@@ -92,21 +92,25 @@ set(CPP_CONTENT "// Auto-generated embedded resource
 // Virtual path: ${VIRTUAL_PATH}
 
 #include \"mgfx_resources.h\"
+#include <cstddef>
+#include <span>
 
 namespace {
 
 static const unsigned char ${RESOURCE_ID}_data[] = {${HEX_ARRAY}
 };
 
-static const size_t ${RESOURCE_ID}_size = ${FILE_SIZE};
+static constexpr size_t ${RESOURCE_ID}_size = ${FILE_SIZE};
 
 // Auto-registration at static init time
 struct ${RESOURCE_ID}_registrar {
     ${RESOURCE_ID}_registrar() {
         mgfx::ResourceManager::registerEmbedded(
             \"${VIRTUAL_PATH}\",
-            ${RESOURCE_ID}_data,
-            ${RESOURCE_ID}_size
+            std::span<const std::byte>(
+                reinterpret_cast<const std::byte*>(${RESOURCE_ID}_data),
+                ${RESOURCE_ID}_size
+            )
         );
     }
 } ${RESOURCE_ID}_registrar_instance;

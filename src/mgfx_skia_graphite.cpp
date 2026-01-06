@@ -4,6 +4,7 @@
 // WebAssembly uses the Ganesh backend instead.
 
 #include "mgfx_skia_graphite.h"
+#include "mgfx_log.h"
 
 #ifdef MGFX_HAS_GRAPHITE
 
@@ -39,14 +40,14 @@ bool GraphiteBackend::initialize() {
     // Get the shared Graphite context from MGFX Context
     GraphiteContext* graphiteCtx = context_.graphiteContext();
     if (!graphiteCtx) {
-        fprintf(stderr, "MGFX Graphite: No GraphiteContext available\n");
+        log::error("MGFX Graphite: No GraphiteContext available");
         return false;
     }
 
     // Create a recorder for this window
     recorder_ = graphiteCtx->makeRecorder();
     if (!recorder_) {
-        fprintf(stderr, "MGFX Graphite: Failed to create GraphiteRecorder\n");
+        log::error("MGFX Graphite: Failed to create GraphiteRecorder");
         return false;
     }
 
@@ -56,7 +57,7 @@ bool GraphiteBackend::initialize() {
         SDL_GetWindowSizeInPixels(sdlWindow, &surfaceWidth_, &surfaceHeight_);
     }
 
-    fprintf(stderr, "MGFX Graphite: Initialized with %dx%d surface\n", surfaceWidth_, surfaceHeight_);
+    log::info("MGFX Graphite: Initialized with {}x{} surface", surfaceWidth_, surfaceHeight_);
     return true;
 }
 

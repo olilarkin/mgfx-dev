@@ -326,8 +326,6 @@ if(MGFX_ENABLE_CLAY)
     src/mgfx_clay.h
     src/mgfx_clay.cpp
   )
-  # Clay requires C++20 for this specific source file
-  set_source_files_properties(src/mgfx_clay.cpp PROPERTIES COMPILE_OPTIONS "-std=c++20")
 endif()
 
 # Platform-specific dialog implementations
@@ -449,8 +447,8 @@ elseif(UNIX)
   endif()
 endif()
 
-# C++17 is sufficient for all configurations (QuickJS via CHOC works with C++17)
-set_target_properties(mgfx PROPERTIES CXX_STANDARD 17)
+# C++20 enables std::format, concepts, std::span, and other modern features
+set_target_properties(mgfx PROPERTIES CXX_STANDARD 20)
 
 # Example common library (CLI args, screenshots, utilities)
 add_library(example_common STATIC
@@ -460,7 +458,7 @@ add_library(example_common STATIC
 )
 target_include_directories(example_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/examples/common)
 target_link_libraries(example_common PUBLIC mgfx)
-set_target_properties(example_common PROPERTIES CXX_STANDARD 17)
+set_target_properties(example_common PROPERTIES CXX_STANDARD 20)
 
 # Triangle demo example
 add_executable(triangle_demo
@@ -469,7 +467,7 @@ add_executable(triangle_demo
     examples/triangle/triangle_demo.h
 )
 target_link_libraries(triangle_demo PRIVATE mgfx example_common)
-set_target_properties(triangle_demo PROPERTIES CXX_STANDARD 17)
+set_target_properties(triangle_demo PROPERTIES CXX_STANDARD 20)
 target_treat_all_warnings_as_errors(triangle_demo)
 target_copy_webgpu_binaries(triangle_demo)
 target_copy_sdl3_binaries(triangle_demo)
@@ -483,7 +481,7 @@ add_executable(skia_demo
     examples/skia/skia_demo.h
 )
 target_link_libraries(skia_demo PRIVATE mgfx example_common)
-set_target_properties(skia_demo PROPERTIES CXX_STANDARD 17)
+set_target_properties(skia_demo PROPERTIES CXX_STANDARD 20)
 target_treat_all_warnings_as_errors(skia_demo)
 target_copy_webgpu_binaries(skia_demo)
 target_copy_sdl3_binaries(skia_demo)
@@ -497,7 +495,7 @@ add_executable(event_viewer
     examples/event_viewer/event_viewer.h
 )
 target_link_libraries(event_viewer PRIVATE mgfx)
-set_target_properties(event_viewer PROPERTIES CXX_STANDARD 17)
+set_target_properties(event_viewer PROPERTIES CXX_STANDARD 20)
 target_treat_all_warnings_as_errors(event_viewer)
 target_copy_webgpu_binaries(event_viewer)
 target_copy_sdl3_binaries(event_viewer)
@@ -511,7 +509,7 @@ add_executable(dialogs_test
     examples/dialogs/dialogs_test.h
 )
 target_link_libraries(dialogs_test PRIVATE mgfx)
-set_target_properties(dialogs_test PROPERTIES CXX_STANDARD 17)
+set_target_properties(dialogs_test PROPERTIES CXX_STANDARD 20)
 target_treat_all_warnings_as_errors(dialogs_test)
 target_copy_webgpu_binaries(dialogs_test)
 target_copy_sdl3_binaries(dialogs_test)
@@ -525,7 +523,7 @@ add_executable(multiwindow_demo
     examples/multiwindow/multiwindow_demo.h
 )
 target_link_libraries(multiwindow_demo PRIVATE mgfx)
-set_target_properties(multiwindow_demo PROPERTIES CXX_STANDARD 17)
+set_target_properties(multiwindow_demo PROPERTIES CXX_STANDARD 20)
 target_treat_all_warnings_as_errors(multiwindow_demo)
 target_copy_webgpu_binaries(multiwindow_demo)
 target_copy_sdl3_binaries(multiwindow_demo)
@@ -559,7 +557,7 @@ add_executable(wgpu_demo
     examples/wgpu_demo/examples/bloom.h
 )
 target_link_libraries(wgpu_demo PRIVATE mgfx example_common glm::glm)
-set_target_properties(wgpu_demo PROPERTIES CXX_STANDARD 17)
+set_target_properties(wgpu_demo PROPERTIES CXX_STANDARD 20)
 target_treat_all_warnings_as_errors(wgpu_demo)
 target_copy_webgpu_binaries(wgpu_demo)
 target_copy_sdl3_binaries(wgpu_demo)
@@ -573,7 +571,7 @@ add_executable(canvas_demo
     examples/canvas/canvas_demo.h
 )
 target_link_libraries(canvas_demo PRIVATE mgfx example_common)
-set_target_properties(canvas_demo PROPERTIES CXX_STANDARD 17)
+set_target_properties(canvas_demo PROPERTIES CXX_STANDARD 20)
 target_treat_all_warnings_as_errors(canvas_demo)
 target_copy_webgpu_binaries(canvas_demo)
 target_copy_sdl3_binaries(canvas_demo)
@@ -610,7 +608,7 @@ if(MGFX_ENABLE_SKPARAGRAPH)
       examples/paragraph/paragraph_demo.h
   )
   target_link_libraries(paragraph_demo PRIVATE mgfx)
-  set_target_properties(paragraph_demo PROPERTIES CXX_STANDARD 17)
+  set_target_properties(paragraph_demo PROPERTIES CXX_STANDARD 20)
   target_treat_all_warnings_as_errors(paragraph_demo)
   target_copy_webgpu_binaries(paragraph_demo)
   target_copy_sdl3_binaries(paragraph_demo)
@@ -625,7 +623,7 @@ add_executable(shader_demo
     examples/shader/shader_demo.h
 )
 target_link_libraries(shader_demo PRIVATE mgfx example_common)
-set_target_properties(shader_demo PROPERTIES CXX_STANDARD 17)
+set_target_properties(shader_demo PROPERTIES CXX_STANDARD 20)
 target_treat_all_warnings_as_errors(shader_demo)
 target_copy_webgpu_binaries(shader_demo)
 target_copy_sdl3_binaries(shader_demo)
@@ -638,7 +636,7 @@ add_executable(lygia_demo
     examples/lygia/lygia_demo.h
 )
 target_link_libraries(lygia_demo PRIVATE mgfx example_common)
-set_target_properties(lygia_demo PROPERTIES CXX_STANDARD 17)
+set_target_properties(lygia_demo PROPERTIES CXX_STANDARD 20)
 target_treat_all_warnings_as_errors(lygia_demo)
 target_copy_webgpu_binaries(lygia_demo)
 target_copy_sdl3_binaries(lygia_demo)
@@ -650,7 +648,7 @@ if(SKIA_USE_GRAPHITE)
       examples/offscreen3d/main.cpp
   )
   target_link_libraries(offscreen3d_demo PRIVATE mgfx glm::glm)
-  set_target_properties(offscreen3d_demo PROPERTIES CXX_STANDARD 17)
+  set_target_properties(offscreen3d_demo PROPERTIES CXX_STANDARD 20)
   target_treat_all_warnings_as_errors(offscreen3d_demo)
   target_copy_webgpu_binaries(offscreen3d_demo)
   target_copy_sdl3_binaries(offscreen3d_demo)
@@ -671,7 +669,7 @@ if(MGFX_ENABLE_JS)
       examples/js_canvas/main.cpp
   )
   target_link_libraries(js_canvas_demo PRIVATE mgfx)
-  set_target_properties(js_canvas_demo PROPERTIES CXX_STANDARD 17)
+  set_target_properties(js_canvas_demo PROPERTIES CXX_STANDARD 20)
   target_treat_all_warnings_as_errors(js_canvas_demo)
   target_copy_webgpu_binaries(js_canvas_demo)
   target_copy_sdl3_binaries(js_canvas_demo)
@@ -692,7 +690,7 @@ if(EMSCRIPTEN AND MGFX_ENABLE_JS)
       wasm/mgfx_web.cpp
   )
   target_link_libraries(mgfx_web PRIVATE mgfx)
-  set_target_properties(mgfx_web PROPERTIES CXX_STANDARD 17)
+  set_target_properties(mgfx_web PROPERTIES CXX_STANDARD 20)
 
   # Emscripten-specific link options for the web module
   # Note: NOT using -sEXPORT_ES6 so the module can be loaded via script tag

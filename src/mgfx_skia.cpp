@@ -3,6 +3,7 @@
 // Selects the appropriate Skia backend based on build configuration.
 
 #include "mgfx_skia.h"
+#include "mgfx_log.h"
 
 #ifdef MGFX_HAS_GRAPHITE
 #include "mgfx_skia_graphite.h"
@@ -25,7 +26,7 @@ std::unique_ptr<SkiaBackend> SkiaBackend::Create(Context& context, Window* windo
     if (backend) {
         return backend;
     }
-    fprintf(stderr, "MGFX: Graphite backend creation failed, trying Ganesh fallback\n");
+    log::warn("MGFX: Graphite backend creation failed, trying Ganesh fallback");
 #endif
 
 #ifdef SK_GANESH
@@ -34,10 +35,10 @@ std::unique_ptr<SkiaBackend> SkiaBackend::Create(Context& context, Window* windo
     if (backend) {
         return backend;
     }
-    fprintf(stderr, "MGFX: Ganesh backend creation failed\n");
+    log::error("MGFX: Ganesh backend creation failed");
 #endif
 
-    fprintf(stderr, "MGFX: No Skia backend available\n");
+    log::error("MGFX: No Skia backend available");
     return nullptr;
 }
 

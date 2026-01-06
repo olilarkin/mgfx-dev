@@ -1,5 +1,6 @@
 #pragma once
 
+#include "mgfx_types.h"  // for MGFX_API
 #include <string>
 #include <vector>
 
@@ -15,11 +16,11 @@ struct FontStyle {
 
 /// Get all font family names available on the system
 /// @return Vector of font family names sorted alphabetically
-std::vector<std::string> enumerateFontFamilies();
+MGFX_API std::vector<std::string> enumerateFontFamilies();
 
 /// Get available styles for a specific font family
 /// @param family The font family name
 /// @return Vector of FontStyle describing available variants
-std::vector<FontStyle> getFontStyles(const std::string& family);
+MGFX_API std::vector<FontStyle> getFontStyles(const std::string& family);
 
 } // namespace mgfx

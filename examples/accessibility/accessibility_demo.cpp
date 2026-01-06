@@ -325,6 +325,11 @@ void AccessibilityDemo::handleEvent(const mgfx::Event& event) {
 }
 
 void AccessibilityDemo::render(SkCanvas* canvas) {
+    // Apply HiDPI scale transform for Retina displays
+    float displayScale = window_->displayScale();
+    canvas->save();
+    canvas->scale(displayScale, displayScale);
+
     // Clear background
     canvas->clear(SK_ColorWHITE);
 
@@ -360,6 +365,9 @@ void AccessibilityDemo::render(SkCanvas* canvas) {
     char countStr[64];
     snprintf(countStr, sizeof(countStr), "Clicks: %d", clickCount_);
     canvas->drawString(countStr, 300, 280, font, textPaint);
+
+    // Restore HiDPI scale
+    canvas->restore();
 }
 
 void AccessibilityDemo::renderButton(SkCanvas* canvas, const AccessibleButton& button) {

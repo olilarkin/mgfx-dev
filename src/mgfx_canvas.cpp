@@ -2053,8 +2053,15 @@ void Canvas2D::drawSVG(SVGDocument& svg, float dx, float dy, float dWidth, float
     // we need to set the container size to the target size before rendering
     svg.setContainerSize(dWidth, dHeight);
 
+    // Calculate scale to fit SVG into destination rect
+    float intrinsicW = svg.intrinsicWidth();
+    float intrinsicH = svg.intrinsicHeight();
+    float scaleX = (intrinsicW > 0) ? dWidth / intrinsicW : 1.0f;
+    float scaleY = (intrinsicH > 0) ? dHeight / intrinsicH : 1.0f;
+
     impl_->canvas->save();
     impl_->canvas->translate(dx, dy);
+    impl_->canvas->scale(scaleX, scaleY);
     svg.render(impl_->canvas);
     impl_->canvas->restore();
 }

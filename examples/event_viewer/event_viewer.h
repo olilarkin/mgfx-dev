@@ -20,9 +20,6 @@ public:
 
 private:
     bool shouldClose_ = false;
-#ifdef MGFX_HAS_IMGUI
-    bool showDemoWindow_ = false;
-#endif
     std::vector<std::string> eventLog_;
     static constexpr size_t kMaxLogEntries = 100;
 

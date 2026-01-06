@@ -29,14 +29,11 @@ int main(int argc, char* argv[]) {
 
 #ifdef MGFX_HAS_IMGUI
     auto* window = ctx.windows()[0];
-    bool showDemo = false;
     window->setImGuiCallback([&]() {
         ImGui::Begin("Skia Graphite Demo");
         ImGui::Text("FPS: %.1f", ImGui::GetIO().Framerate);
         ImGui::Text("Rendering with Skia Graphite + Dawn");
-        ImGui::Checkbox("Show ImGui Demo", &showDemo);
         ImGui::End();
-        if (showDemo) ImGui::ShowDemoWindow(&showDemo);
     });
 #endif
 

@@ -14,8 +14,8 @@ int main(int argc, char* argv[]) {
 
     mgfx::Config config;
     config.title = "MGFX Widget Demo";
-    config.width = 800;
-    config.height = 450;
+    config.width = 700;
+    config.height = 400;
     config.resizable = true;
 #ifdef MGFX_HAS_IMGUI
     config.enableImGui = true;
@@ -29,7 +29,6 @@ int main(int argc, char* argv[]) {
 
 #ifdef MGFX_HAS_IMGUI
     auto* window = ctx.windows()[0];
-    bool showDemo = false;
     window->setImGuiCallback([&]() {
         ImGui::Begin("Widget Demo");
         ImGui::Text("FPS: %.1f", ImGui::GetIO().Framerate);
@@ -40,9 +39,7 @@ int main(int argc, char* argv[]) {
         ImGui::BulletText("Click buttons/switches");
         ImGui::BulletText("Tab to change focus");
         ImGui::BulletText("Arrow keys to adjust");
-        ImGui::Checkbox("Show ImGui Demo", &showDemo);
         ImGui::End();
-        if (showDemo) ImGui::ShowDemoWindow(&showDemo);
     });
 #endif
 

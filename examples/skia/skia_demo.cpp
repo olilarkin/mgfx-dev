@@ -132,10 +132,15 @@ SkiaDemo::SkiaDemo(mgfx::Context& ctx) : window_(ctx.windows()[0]) {
 SkiaDemo::~SkiaDemo() = default;
 
 void SkiaDemo::onRender(SkCanvas* canvas) {
+    // Apply HiDPI scale transform for Retina displays
+    float displayScale = window_->displayScale();
+    canvas->save();
+    canvas->scale(displayScale, displayScale);
+
     // Clear with a dark background
     canvas->clear(SkColorSetRGB(13, 13, 13));
 
-    // Get canvas dimensions
+    // Get canvas dimensions (logical, not pixel)
     SkRect bounds = SkRect::MakeWH(
         static_cast<float>(window_->width()),
         static_cast<float>(window_->height())
@@ -172,6 +177,9 @@ void SkiaDemo::onRender(SkCanvas* canvas) {
     SkRRect labelBg;
     labelBg.setRectXY(SkRect::MakeXYWH(10, bounds.height() - 40, 120, 30), 5, 5);
     canvas->drawRRect(labelBg, textBgPaint);
+
+    // Restore HiDPI scale
+    canvas->restore();
 }
 
 void SkiaDemo::onEvent(const mgfx::Event& event) {

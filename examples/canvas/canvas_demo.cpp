@@ -1,6 +1,7 @@
 #include "canvas_demo.h"
 #include "mgfx_canvas.h"
 
+#include "include/core/SkCanvas.h"
 #include "include/core/SkImage.h"
 
 #include <cmath>
@@ -81,10 +82,16 @@ void CanvasDemo::onRender(SkCanvas* skCanvas) {
     // Load resources on first render
     loadResources();
 
+    // Apply HiDPI scale transform for Retina displays
+    float scale = window_->displayScale();
+    skCanvas->save();
+    skCanvas->scale(scale, scale);
+
     mgfx::Canvas2D ctx(skCanvas);
 
-    float w = static_cast<float>(ctx.width());
-    float h = static_cast<float>(ctx.height());
+    // Use logical dimensions (not pixel dimensions)
+    float w = static_cast<float>(window_->width());
+    float h = static_cast<float>(window_->height());
 
     // Clear with dark background
     auto bgGradient = ctx.createLinearGradient(0, 0, 0, h);
@@ -101,20 +108,20 @@ void CanvasDemo::onRender(SkCanvas* skCanvas) {
     sliderValue_ = 0.5f + 0.5f * std::sin(animationTime_ * 0.7f);
     switchState_ = std::fmod(animationTime_, 2.0f) > 1.0f;
 
-    float margin = 40.0f;
+    float margin = 30.0f;
 
     // Title
-    ctx.setFont("24px sans-serif");
+    ctx.setFont("20px sans-serif");
     ctx.setFillStyle("#ffffff");
     ctx.setTextAlign(mgfx::TextAlign::Left);
-    ctx.fillText("MGFX Resource Manager Demo", margin, margin + 24);
+    ctx.fillText("MGFX Resource Manager Demo", margin, margin + 20);
 
-    ctx.setFont("14px sans-serif");
+    ctx.setFont("12px sans-serif");
     ctx.setFillStyle("#888888");
     std::string scaleInfo = "HiDPI support - Display scale: " + std::to_string(displayScale_) + "x";
-    ctx.fillText(scaleInfo.c_str(), margin, margin + 50);
+    ctx.fillText(scaleInfo.c_str(), margin, margin + 38);
 
-    float rowY = margin + 90;
+    float rowY = margin + 55;
 
     // === Row 1: Knob filmstrip ===
     if (knobFilmstrip_) {
@@ -133,8 +140,8 @@ void CanvasDemo::onRender(SkCanvas* skCanvas) {
         float srcH = frameH * knobFilmstrip_.scale;
         float srcW = frameW * knobFilmstrip_.scale;
 
-        // Draw at 2x logical size for visibility
-        float drawSize = knobSize * 2;
+        // Draw at logical size (HiDPI scaling handled by canvas transform)
+        float drawSize = knobSize;
         ctx.drawImage(knobFilmstrip_.get(),
                       0, srcY, srcW, srcH,           // source rect (pixel coords)
                       margin, rowY + 20, drawSize, drawSize);  // dest rect (logical coords)
@@ -151,16 +158,17 @@ void CanvasDemo::onRender(SkCanvas* skCanvas) {
         ctx.setFillStyle("#ffffff");
         ctx.fillText("Knob (rotation)", knobX, rowY);
 
-        float knobSize = static_cast<float>(knobRotate_.width());  // Logical size
-        float centerX = knobX + knobSize / 2;
-        float centerY = rowY + 20 + knobSize / 2;
+        // Draw at same size as filmstrip knob for consistency
+        float drawSize = 48.0f;  // Match filmstrip logical size
+        float centerX = knobX + drawSize / 2;
+        float centerY = rowY + 20 + drawSize / 2;
 
         ctx.save();
         ctx.translate(centerX, centerY);
         float angle = (knobValue_ - 0.5f) * 2.0f * 2.356f;
         ctx.rotate(angle);
         ctx.drawImage(knobRotate_.get(),
-                      -knobSize / 2, -knobSize / 2, knobSize, knobSize);
+                      -drawSize / 2, -drawSize / 2, drawSize, drawSize);
         ctx.restore();
     }
 
@@ -188,7 +196,7 @@ void CanvasDemo::onRender(SkCanvas* skCanvas) {
         }
     }
 
-    rowY += 160;
+    rowY += 90;
 
     // === Row 2: Slider ===
     if (sliderTrack_ && sliderHandle_) {
@@ -229,60 +237,60 @@ void CanvasDemo::onRender(SkCanvas* skCanvas) {
 
         ctx.drawImage(switchImg_.get(),
                       srcX, 0, frameW * switchImg_.scale, frameH * switchImg_.scale,
-                      switchX, rowY + 20, frameW * 2, frameH * 2);  // Draw at 2x
+                      switchX, rowY + 20, frameW, frameH);  // Draw at logical size
 
         ctx.setFillStyle(switchState_ ? "#00ff88" : "#ff4444");
         ctx.fillText(switchState_ ? "ON" : "OFF", switchX + 80, rowY + 50);
     }
 
-    rowY += 140;
+    rowY += 100;
 
     // === Row 3: Info panel ===
     ctx.setFillStyle("rgba(255, 255, 255, 0.1)");
-    ctx.fillRect(margin, rowY, w - 2 * margin, 100);
+    ctx.fillRect(margin, rowY, w - 2 * margin, 70);
 
-    ctx.setFont("16px sans-serif");
+    ctx.setFont("14px sans-serif");
     ctx.setFillStyle("#ffffff");
-    ctx.fillText("Resource Loading Info", margin + 20, rowY + 30);
+    ctx.fillText("Resource Loading Info", margin + 15, rowY + 20);
 
-    ctx.setFont("13px sans-serif");
+    ctx.setFont("11px sans-serif");
     ctx.setFillStyle("#aaaaaa");
 
-    std::string cacheInfo = "Cached images: " + std::to_string(resources_.cacheCount());
-    ctx.fillText(cacheInfo.c_str(), margin + 20, rowY + 55);
+    std::string cacheInfo = "Cached: " + std::to_string(resources_.cacheCount()) + " images";
+    ctx.fillText(cacheInfo.c_str(), margin + 15, rowY + 40);
 
-    ctx.fillText("Base path: examples/canvas/resources", margin + 20, rowY + 75);
+    ctx.fillText("Path: examples/canvas/resources", margin + 15, rowY + 55);
 
 #ifdef MGFX_EMBEDDED_RESOURCES
     ctx.setFillStyle("#00ff88");
-    ctx.fillText("Mode: Embedded resources", margin + 300, rowY + 55);
+    ctx.fillText("Embedded", margin + 280, rowY + 40);
 #else
     ctx.setFillStyle("#ffaa00");
-    ctx.fillText("Mode: File system loading", margin + 300, rowY + 55);
+    ctx.fillText("File system", margin + 280, rowY + 40);
 #endif
 
 #ifdef MGFX_HAS_SVG
-    rowY += 120;
+    rowY += 85;
 
     // === Row 4: SVG Controls ===
-    ctx.setFont("16px sans-serif");
+    ctx.setFont("14px sans-serif");
     ctx.setFillStyle("#ffffff");
     ctx.fillText("SVG Controls (Resolution Independent)", margin, rowY);
 
-    rowY += 30;
+    rowY += 25;
 
     // SVG Knob with rotation
     if (svgKnob_) {
-        ctx.setFont("14px sans-serif");
+        ctx.setFont("12px sans-serif");
         ctx.setFillStyle("#aaaaaa");
         ctx.fillText("SVG Knob", margin, rowY);
 
         // Draw at multiple sizes to show scalability
-        float sizes[] = {32, 48, 64, 96};
+        float sizes[] = {24, 36, 48, 64};
         float xOffset = margin;
         for (float size : sizes) {
             float centerX = xOffset + size / 2;
-            float centerY = rowY + 20 + size / 2;
+            float centerY = rowY + 18 + size / 2;
 
             ctx.save();
             ctx.translate(centerX, centerY);
@@ -291,41 +299,44 @@ void CanvasDemo::onRender(SkCanvas* skCanvas) {
             ctx.drawSVG(svgKnob_, -size / 2, -size / 2, size, size);
             ctx.restore();
 
-            xOffset += size + 20;
+            xOffset += size + 15;
         }
     }
 
     // SVG Slider
     if (svgSliderTrack_ && svgSliderHandle_) {
-        float sliderX = margin + 350;
-        ctx.setFont("14px sans-serif");
+        float sliderX = margin + 280;
+        ctx.setFont("12px sans-serif");
         ctx.setFillStyle("#aaaaaa");
         ctx.fillText("SVG Slider", sliderX, rowY);
 
         // Draw track
-        float trackW = 30;
-        float trackH = 100;
-        ctx.drawSVG(svgSliderTrack_, sliderX, rowY + 20, trackW, trackH);
+        float trackW = 24;
+        float trackH = 70;
+        ctx.drawSVG(svgSliderTrack_, sliderX, rowY + 18, trackW, trackH);
 
         // Draw handle at current value
-        float handleW = 40;
-        float handleH = 20;
+        float handleW = 32;
+        float handleH = 16;
         float handleRange = trackH - handleH;
-        float handleY = rowY + 20 + (1.0f - sliderValue_) * handleRange;
+        float handleY = rowY + 18 + (1.0f - sliderValue_) * handleRange;
         float handleX = sliderX + (trackW - handleW) / 2;
         ctx.drawSVG(svgSliderHandle_, handleX, handleY, handleW, handleH);
 
         // Value text
         ctx.setFillStyle("#00ff88");
         ctx.fillText(("Value: " + std::to_string(static_cast<int>(sliderValue_ * 100)) + "%").c_str(),
-                     sliderX + trackW + 60, rowY + 70);
+                     sliderX + trackW + 50, rowY + 55);
     }
 
     // Info about SVG benefits
-    ctx.setFont("12px sans-serif");
+    ctx.setFont("11px sans-serif");
     ctx.setFillStyle("#666666");
-    ctx.fillText("SVGs render crisp at any size - no @2x variants needed!", margin, rowY + 140);
+    ctx.fillText("SVGs render crisp at any size - no @2x variants needed!", margin, rowY + 100);
 #endif
+
+    // Restore canvas state (undo HiDPI scale)
+    skCanvas->restore();
 }
 
 void CanvasDemo::onEvent(const mgfx::Event& event) {

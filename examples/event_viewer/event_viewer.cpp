@@ -197,9 +197,6 @@ void EventViewer::onImGui() {
     ImGui::Text("FPS: %.1f", ImGui::GetIO().Framerate);
     ImGui::Separator();
 
-    ImGui::Checkbox("Show Demo Window", &showDemoWindow_);
-    ImGui::Separator();
-
     ImGui::Text("Recent Events (%zu):", eventLog_.size());
     if (ImGui::Button("Clear")) {
         eventLog_.clear();
@@ -212,10 +209,6 @@ void EventViewer::onImGui() {
     ImGui::EndChild();
 
     ImGui::End();
-
-    if (showDemoWindow_) {
-        ImGui::ShowDemoWindow(&showDemoWindow_);
-    }
 #endif
 }
 

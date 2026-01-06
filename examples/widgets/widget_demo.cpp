@@ -1,6 +1,8 @@
 #include "widget_demo.h"
 #include "mgfx_canvas.h"
 
+#include "include/core/SkCanvas.h"
+#include <SDL3/SDL_keycode.h>
 #include <iostream>
 
 WidgetDemo::WidgetDemo(mgfx::Context& ctx)
@@ -30,36 +32,47 @@ WidgetDemo::~WidgetDemo() = default;
 void WidgetDemo::createWidgets() {
     auto* root = widgetContext_->root();
 
-    // Get window bounds and create layout
+    // Get window bounds
     float w = static_cast<float>(window_->width());
     float h = static_cast<float>(window_->height());
-    mgfx::Rect windowRect(0, 0, w, h);
 
-    // Main content area with padding
-    mgfx::Rect content = windowRect.padded(40);
+    // Layout constants
+    const float margin = 30.0f;
+    const float titleHeight = 60.0f;
+    const float knobSize = 70.0f;
+    const float sliderWidth = 24.0f;
+    const float sliderHeight = 140.0f;
+    const float buttonWidth = 80.0f;
+    const float buttonHeight = 32.0f;
+    const float spacing = 40.0f;
 
-    // Create header area (80px from top) - header space reserved for title
-    mgfx::Rect controls = content.padded(0, 80, 0, 0);  // Remove header space
+    // Calculate positions for a clean grid layout
+    // Row 1: Knobs (centered in top portion)
+    float knobRowY = titleHeight + 30.0f;
+    float knobRowCenterX = w * 0.3f;  // Left third for knobs
 
-    // Divide into left/right sections
-    mgfx::Rect leftSection = controls.fracHorizontal(0.5f);
-    mgfx::Rect rightSection = controls.fracHorizontal(0.5f, true);
+    mgfx::Rect knob1Bounds(knobRowCenterX - knobSize - spacing/2, knobRowY,
+                           knobRowCenterX - spacing/2, knobRowY + knobSize);
+    mgfx::Rect knob2Bounds(knobRowCenterX + spacing/2, knobRowY,
+                           knobRowCenterX + spacing/2 + knobSize, knobRowY + knobSize);
 
-    // Create knob row (2 knobs in left section)
-    mgfx::Rect knobRow = leftSection.fromTop(120);
-    mgfx::Rect knob1Bounds = knobRow.subHorizontal(2, 0).padded(20);
-    mgfx::Rect knob2Bounds = knobRow.subHorizontal(2, 1).padded(20);
+    // Row 1: Sliders (right side, same row as knobs)
+    float sliderRowCenterX = w * 0.75f;
+    mgfx::Rect slider1Bounds(sliderRowCenterX - sliderWidth - spacing, knobRowY - 20,
+                             sliderRowCenterX - spacing, knobRowY + sliderHeight - 20);
+    mgfx::Rect slider2Bounds(sliderRowCenterX + spacing, knobRowY - 20,
+                             sliderRowCenterX + spacing + sliderWidth, knobRowY + sliderHeight - 20);
 
-    // Create sliders (2 vertical sliders in right section)
-    mgfx::Rect sliderRow = rightSection.fromTop(180);
-    mgfx::Rect slider1Bounds = sliderRow.subHorizontal(2, 0).padded(30, 10, 30, 10);
-    mgfx::Rect slider2Bounds = sliderRow.subHorizontal(2, 1).padded(30, 10, 30, 10);
+    // Row 2: Buttons (bottom row, evenly spaced)
+    float buttonRowY = h - margin - buttonHeight - 50.0f;
+    float buttonSpacing = (w - 2*margin) / 3.0f;
 
-    // Create button row (at bottom)
-    mgfx::Rect buttonRow = controls.padded(0, 200, 0, 0).fromTop(50);
-    mgfx::Rect btn1Bounds = buttonRow.subHorizontal(3, 0).padded(20, 5, 20, 5);
-    mgfx::Rect btn2Bounds = buttonRow.subHorizontal(3, 1).padded(20, 5, 20, 5);
-    mgfx::Rect switchBounds = buttonRow.subHorizontal(3, 2).padded(20, 5, 20, 5);
+    mgfx::Rect btn1Bounds(margin + buttonSpacing*0.5f - buttonWidth/2, buttonRowY,
+                          margin + buttonSpacing*0.5f + buttonWidth/2, buttonRowY + buttonHeight);
+    mgfx::Rect btn2Bounds(margin + buttonSpacing*1.5f - buttonWidth/2, buttonRowY,
+                          margin + buttonSpacing*1.5f + buttonWidth/2, buttonRowY + buttonHeight);
+    mgfx::Rect switchBounds(margin + buttonSpacing*2.5f - buttonWidth/2, buttonRowY,
+                            margin + buttonSpacing*2.5f + buttonWidth/2, buttonRowY + buttonHeight);
 
     // Create VectorKnobs with custom styles
     mgfx::VectorStyle knobStyle;
@@ -148,13 +161,28 @@ void WidgetDemo::createWidgets() {
     std::cout << "  - Click switch to cycle modes\n";
     std::cout << "  - Tab to change focus\n";
     std::cout << "  - Arrow keys to adjust focused control\n";
+
+    // Debug: Print widget bounds
+    auto printBounds = [](const char* name, mgfx::Widget* w) {
+        auto b = w->bounds();
+        std::cout << name << " bounds: " << b.left << "," << b.top << " - " << b.right << "," << b.bottom << "\n";
+    };
+    printBounds("Gain knob", gainKnob_);
+    printBounds("Pan knob", panKnob_);
+    printBounds("Mute button", muteButton_);
 }
 
 void WidgetDemo::onRender(SkCanvas* skCanvas) {
+    // Apply display scale for HiDPI support
+    float scale = window_->displayScale();
+    skCanvas->save();
+    skCanvas->scale(scale, scale);
+
     mgfx::Canvas2D ctx(skCanvas);
 
-    float w = static_cast<float>(ctx.width());
-    float h = static_cast<float>(ctx.height());
+    // Use logical dimensions (matching widget layout)
+    float w = static_cast<float>(window_->width());
+    float h = static_cast<float>(window_->height());
 
     // Clear with dark background
     ctx.setFillStyle(0xFF1A1A2E);
@@ -162,55 +190,107 @@ void WidgetDemo::onRender(SkCanvas* skCanvas) {
 
     // Draw title
     ctx.setFillStyle(0xFFFFFFFF);
-    ctx.setFont("bold 24px sans-serif");
-    ctx.fillText("MGFX Widget Demo", 40, 50);
+    ctx.setFont("bold 20px sans-serif");
+    ctx.setTextAlign(mgfx::TextAlign::Left);
+    ctx.fillText("MGFX Widget Demo", 30, 38);
 
-    // Draw section labels
-    ctx.setFont("16px sans-serif");
-    ctx.setFillStyle(0xFFAAAAAA);
-    ctx.fillText("Gain", 100, 200);
-    ctx.fillText("Pan", 250, 200);
-    ctx.fillText("Reverb", 450, 260);
-    ctx.fillText("Delay", 600, 260);
+    // Helper to get center X of widget bounds
+    auto centerX = [](mgfx::Widget* widget) {
+        auto b = widget->bounds();
+        return (b.left + b.right) / 2.0f;
+    };
 
-    // Draw button labels
-    ctx.fillText("Mute", 100, 330);
-    ctx.fillText("Solo", 270, 330);
-    ctx.fillText("Mode", 440, 330);
+    ctx.setTextAlign(mgfx::TextAlign::Center);
 
-    // Draw current values
-    ctx.setFont("12px monospace");
-    ctx.setFillStyle(0xFF888888);
+    // Knob labels (above) and values (below)
+    ctx.setFont("12px sans-serif");
+    ctx.setFillStyle(0xFF666666);
+    float knobLabelY = gainKnob_->bounds().top - 8;
+    ctx.fillText("GAIN", centerX(gainKnob_), knobLabelY);
+    ctx.fillText("PAN", centerX(panKnob_), knobLabelY);
 
+    ctx.setFont("13px monospace");
+    ctx.setFillStyle(0xFFCCCCCC);
     char buf[64];
+    float knobValueY = gainKnob_->bounds().bottom + 16;
     snprintf(buf, sizeof(buf), "%.0f%%", gainValue_ * 100);
-    ctx.fillText(buf, 100, 215);
+    ctx.fillText(buf, centerX(gainKnob_), knobValueY);
     snprintf(buf, sizeof(buf), "%.0f%%", panValue_ * 100);
-    ctx.fillText(buf, 250, 215);
+    ctx.fillText(buf, centerX(panKnob_), knobValueY);
+
+    // Slider labels and values
+    ctx.setFont("12px sans-serif");
+    ctx.setFillStyle(0xFF666666);
+    float sliderLabelY = reverbSlider_->bounds().top - 8;
+    ctx.fillText("REVERB", centerX(reverbSlider_), sliderLabelY);
+    ctx.fillText("DELAY", centerX(delaySlider_), sliderLabelY);
+
+    ctx.setFont("13px monospace");
+    ctx.setFillStyle(0xFFCCCCCC);
+    float sliderValueY = reverbSlider_->bounds().bottom + 16;
     snprintf(buf, sizeof(buf), "%.0f%%", reverbValue_ * 100);
-    ctx.fillText(buf, 450, 275);
+    ctx.fillText(buf, centerX(reverbSlider_), sliderValueY);
     snprintf(buf, sizeof(buf), "%.0f%%", delayValue_ * 100);
-    ctx.fillText(buf, 600, 275);
+    ctx.fillText(buf, centerX(delaySlider_), sliderValueY);
 
-    // Draw mode name
-    const char* modes[] = {"Stereo", "Mono", "M/S"};
-    ctx.fillText(modes[channelMode_], 440, 345);
+    // Button/switch labels and state
+    ctx.setFont("12px sans-serif");
+    ctx.setFillStyle(0xFF666666);
+    float buttonLabelY = muteButton_->bounds().top - 8;
+    ctx.fillText("MUTE", centerX(muteButton_), buttonLabelY);
+    ctx.fillText("SOLO", centerX(soloButton_), buttonLabelY);
+    ctx.fillText("MODE", centerX(channelSwitch_), buttonLabelY);
 
-    // Draw state indicators
+    // State indicators below buttons
+    ctx.setFont("11px monospace");
+    float stateY = muteButton_->bounds().bottom + 14;
     if (muteEnabled_) {
         ctx.setFillStyle(0xFFE74C3C);
-        ctx.fillText("MUTED", 100, 345);
+        ctx.fillText("ON", centerX(muteButton_), stateY);
+    } else {
+        ctx.setFillStyle(0xFF444444);
+        ctx.fillText("OFF", centerX(muteButton_), stateY);
     }
     if (soloEnabled_) {
         ctx.setFillStyle(0xFFF1C40F);
-        ctx.fillText("SOLO", 270, 345);
+        ctx.fillText("ON", centerX(soloButton_), stateY);
+    } else {
+        ctx.setFillStyle(0xFF444444);
+        ctx.fillText("OFF", centerX(soloButton_), stateY);
     }
+    const char* modes[] = {"Stereo", "Mono", "M/S"};
+    ctx.setFillStyle(0xFFCCCCCC);
+    ctx.fillText(modes[channelMode_], centerX(channelSwitch_), stateY);
 
     // Draw all widgets
     if (widgetContext_) {
         widgetContext_->drawAll(ctx);
     }
+
+    // Restore canvas state (undo scale)
+    skCanvas->restore();
 }
+
+// Helper to convert SDL keycodes to WidgetKey
+namespace {
+mgfx::WidgetKey sdlToWidgetKey(int32_t keycode) {
+    switch (keycode) {
+        case SDLK_TAB: return mgfx::WidgetKey::Tab;
+        case SDLK_RETURN: return mgfx::WidgetKey::Enter;
+        case SDLK_SPACE: return mgfx::WidgetKey::Space;
+        case SDLK_ESCAPE: return mgfx::WidgetKey::Escape;
+        case SDLK_UP: return mgfx::WidgetKey::Up;
+        case SDLK_DOWN: return mgfx::WidgetKey::Down;
+        case SDLK_LEFT: return mgfx::WidgetKey::Left;
+        case SDLK_RIGHT: return mgfx::WidgetKey::Right;
+        case SDLK_HOME: return mgfx::WidgetKey::Home;
+        case SDLK_END: return mgfx::WidgetKey::End;
+        case SDLK_PAGEUP: return mgfx::WidgetKey::PageUp;
+        case SDLK_PAGEDOWN: return mgfx::WidgetKey::PageDown;
+        default: return mgfx::WidgetKey::Unknown;
+    }
+}
+} // namespace
 
 void WidgetDemo::onEvent(const mgfx::Event& event) {
     if (!widgetContext_) return;
@@ -218,8 +298,8 @@ void WidgetDemo::onEvent(const mgfx::Event& event) {
     // Convert MGFX events to widget events
     switch (event.type) {
         case mgfx::Event::Type::MouseMotion: {
-            // Widget context handles mouse tracking internally via dispatchMouseMove
-            // For now just track for highlighting
+            mgfx::Modifiers mods;  // Empty - motion event lacks mod field
+            widgetContext_->dispatchMouseMove(event.motion.x, event.motion.y, mods);
             break;
         }
         case mgfx::Event::Type::MouseButtonDown: {
@@ -252,8 +332,16 @@ void WidgetDemo::onEvent(const mgfx::Event& event) {
             mods.ctrl = (event.key.mod & mgfx::KeyMod::Ctrl) != mgfx::KeyMod::None;
             mods.alt = (event.key.mod & mgfx::KeyMod::Alt) != mgfx::KeyMod::None;
             mods.gui = (event.key.mod & mgfx::KeyMod::Gui) != mgfx::KeyMod::None;
-            // TODO: Convert SDL keycode to WidgetKey properly
-            widgetContext_->dispatchKeyDown(mgfx::WidgetKey::Unknown, mods);
+            widgetContext_->dispatchKeyDown(sdlToWidgetKey(event.key.keycode), mods);
+            break;
+        }
+        case mgfx::Event::Type::KeyUp: {
+            mgfx::Modifiers mods;
+            mods.shift = (event.key.mod & mgfx::KeyMod::Shift) != mgfx::KeyMod::None;
+            mods.ctrl = (event.key.mod & mgfx::KeyMod::Ctrl) != mgfx::KeyMod::None;
+            mods.alt = (event.key.mod & mgfx::KeyMod::Alt) != mgfx::KeyMod::None;
+            mods.gui = (event.key.mod & mgfx::KeyMod::Gui) != mgfx::KeyMod::None;
+            widgetContext_->dispatchKeyUp(sdlToWidgetKey(event.key.keycode), mods);
             break;
         }
         case mgfx::Event::Type::MouseWheel: {

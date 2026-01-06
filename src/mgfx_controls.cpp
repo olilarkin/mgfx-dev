@@ -15,9 +15,9 @@ namespace mgfx {
 ParameterWidget::ParameterWidget(const Rect& bounds, int paramIdx)
     : Widget(bounds)
 {
-    if (paramIdx != kNoParameter) {
-        mValues.push_back({paramIdx, 0.0});
-    }
+    // Always create at least one value slot for the widget's value
+    // Even without a parameter binding, the widget needs storage for its value
+    mValues.push_back({paramIdx, 0.0});
 }
 
 ParameterWidget::~ParameterWidget() = default;

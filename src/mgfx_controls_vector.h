@@ -52,8 +52,8 @@ struct VectorStyle {
     bool showValueOnDrag = true;
 
     // Knob-specific
-    float knobAngleStart = 135.f;  // Degrees from top, clockwise
-    float knobAngleEnd = 405.f;    // Full sweep
+    float knobAngleStart = 225.f;  // Degrees from top, clockwise (7 o'clock)
+    float knobAngleEnd = 495.f;    // Full sweep to 5 o'clock (270° range)
     float knobIndicatorLength = 0.3f; // As fraction of radius
     float knobTrackWidth = 4.f;
 

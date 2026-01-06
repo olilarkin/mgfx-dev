@@ -104,6 +104,12 @@ else()
 
 endif()
 
+# Fallback no-op if target_copy_webgpu_binaries not defined by webgpu module or FetchSkia
+if(NOT COMMAND target_copy_webgpu_binaries)
+  function(target_copy_webgpu_binaries Target)
+  endfunction()
+endif()
+
 # Helper to copy mgfx shared library
 if(MGFX_STATIC OR EMSCRIPTEN)
   function(target_copy_mgfx_binaries Target)

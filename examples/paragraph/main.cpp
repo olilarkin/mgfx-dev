@@ -1,4 +1,5 @@
 #include "paragraph_demo.h"
+#include "mgfx_resources.h"
 
 int main(int argc, char* argv[]) {
     (void)argc;
@@ -11,7 +12,10 @@ int main(int argc, char* argv[]) {
     config.resizable = true;
 
     mgfx::Context ctx(config);
-    ParagraphDemo demo(ctx);
+
+    // ResourceManager loads embedded fonts, with filesystem fallback
+    mgfx::ResourceManager resources("examples/paragraph/fonts");
+    ParagraphDemo demo(ctx, resources);
 
     ctx.run();
 

@@ -6,11 +6,30 @@
 
 #ifdef MGFX_HAS_SKPARAGRAPH
 #include "mgfx_paragraph.h"
+#include "mgfx_fonts.h"
 #endif
 
 #include "include/core/SkCanvas.h"
 
-ParagraphDemo::ParagraphDemo(mgfx::Context& ctx) : window_(ctx.windows()[0]) {
+#include <SDL3/SDL_keycode.h>
+#include <cstdio>
+
+// Color palette (same as JS demo)
+namespace Colors {
+    constexpr uint32_t background = 0xFF1a1a2e;
+    constexpr uint32_t accent     = 0xFF4ECDC4;
+    constexpr uint32_t text       = 0xFFFFFFFF;
+    constexpr uint32_t textDim    = 0xFF888888;
+    constexpr uint32_t red        = 0xFFFF6B6B;
+    constexpr uint32_t orange     = 0xFFFF9F43;
+    constexpr uint32_t yellow     = 0xFFFECA57;
+    constexpr uint32_t green      = 0xFF26de81;
+    constexpr uint32_t blue       = 0xFF4ECDC4;
+    constexpr uint32_t purple     = 0xFFa55eea;
+}
+
+ParagraphDemo::ParagraphDemo(mgfx::Context& ctx, mgfx::ResourceManager& resources)
+    : window_(ctx.windows()[0]), resources_(resources) {
 #ifdef MGFX_HAS_GRAPHITE
     window_->setSkiaRenderCallback([this](SkCanvas* canvas) {
         onRender(canvas);
@@ -20,9 +39,54 @@ ParagraphDemo::ParagraphDemo(mgfx::Context& ctx) : window_(ctx.windows()[0]) {
     window_->setEventCallback([this](const mgfx::Event& event) {
         onEvent(event);
     });
+
+    // Register custom fonts
+    registerCustomFonts();
+
+#ifdef MGFX_HAS_SKPARAGRAPH
+    // Enumerate system fonts
+    systemFonts_ = mgfx::enumerateFontFamilies();
+    printf("Found %zu system fonts\n", systemFonts_.size());
+#endif
 }
 
 ParagraphDemo::~ParagraphDemo() = default;
+
+void ParagraphDemo::registerCustomFonts() {
+#ifdef MGFX_HAS_SKPARAGRAPH
+    if (fontsRegistered_) return;
+
+    printf("Registering custom fonts...\n");
+
+    // Register bundled fonts
+    struct FontDef {
+        const char* path;
+        const char* family;
+    };
+
+    static const FontDef fonts[] = {
+        {"res://Roboto-Regular.ttf", "Roboto"},
+        {"res://Roboto-Bold.ttf", "Roboto"},
+        {"res://DroidSans.ttf", "Droid Sans"},
+        {"res://Akronim-Regular.ttf", "Akronim"},
+        {"res://Inconsolata-Medium.ttf", "Inconsolata"},
+        {"res://SourceCodePro-Regular.ttf", "Source Code Pro"},
+    };
+
+    for (const auto& font : fonts) {
+        if (resources_.exists(font.path)) {
+            bool success = mgfx::ParagraphBuilder::registerFont(resources_, font.path, font.family);
+            if (success) {
+                printf("  Registered: %s from %s\n", font.family, font.path);
+            } else {
+                printf("  Failed to register: %s\n", font.path);
+            }
+        }
+    }
+
+    fontsRegistered_ = true;
+#endif
+}
 
 void ParagraphDemo::onRender(SkCanvas* skCanvas) {
     animationTime_ += 1.0f / 60.0f;
@@ -48,233 +112,57 @@ void ParagraphDemo::onRender(SkCanvas* skCanvas) {
     ctx.setFillStyle("#1a1a2e");
     ctx.fillRect(0, 0, w, h);
 
-    float y = 30;
-    const float margin = 30;
-    const float contentWidth = w - margin * 2;
+    // Draw header panel
+    ctx.setFillStyle("#16213e");
+    ctx.fillRect(0, 0, w, 60);
 
     // Title
-    ctx.setFillStyle("#ffffff");
-    ctx.setFont("28px sans-serif");
-    ctx.fillText("SkParagraph Demo", margin, y);
-    y += 20;
+    ctx.setFillStyle("#4ECDC4");
+    ctx.setFont("bold 24px sans-serif");
+    ctx.fillText("ParagraphBuilder Demo", 20, 40);
 
-    // Display scale info
+    // Demo indicator
+    ctx.setFillStyle("#888888");
+    ctx.setFont("16px sans-serif");
+    char demoInfo[64];
+    snprintf(demoInfo, sizeof(demoInfo), "Demo %d/%d: %s",
+             currentDemo_ + 1, kNumDemos, demoNames_[currentDemo_]);
+    ctx.setTextAlign(mgfx::TextAlign::Right);
+    ctx.fillText(demoInfo, w - 20, 40);
+    ctx.setTextAlign(mgfx::TextAlign::Left);
+
+    // Navigation hint at bottom
     ctx.setFillStyle("#666666");
-    ctx.setFont("12px sans-serif");
-    char scaleInfo[64];
-    snprintf(scaleInfo, sizeof(scaleInfo), "Display scale: %.1fx | Window: %.0f x %.0f", displayScale_, w, h);
-    ctx.fillText(scaleInfo, margin, y);
-    y += 30;
+    ctx.setFont("14px sans-serif");
+    ctx.setTextAlign(mgfx::TextAlign::Center);
+    ctx.fillText("LEFT/RIGHT arrows to navigate demos", w / 2, h - 20);
+    ctx.setTextAlign(mgfx::TextAlign::Left);
+
+    // Content area
+    const float margin = 30;
+    const float contentWidth = w - margin * 2;
+    const float contentY = 80;
 
 #ifdef MGFX_HAS_SKPARAGRAPH
-    // Demo 1: Basic text with emoji
-    {
-        ctx.setFillStyle("#888888");
-        ctx.setFont("12px sans-serif");
-        ctx.fillText("1. Basic text with emoji (using Canvas2D.fillText):", margin, y);
-        y += 22;
-
-        ctx.setFillStyle("#ffffff");
-        ctx.setFont("20px sans-serif");
-        // This uses SkParagraph under the hood when MGFX_HAS_SKPARAGRAPH is defined
-        ctx.fillText("Hello World! \xF0\x9F\x8C\x8D \xF0\x9F\x9A\x80 Welcome to MGFX!", margin, y);
-        y += 40;
+    // Render current demo
+    switch (currentDemo_) {
+        case 0: renderBasicStyling(skCanvas, margin, contentY, contentWidth); break;
+        case 1: renderFontFamilies(skCanvas, margin, contentY, contentWidth); break;
+        case 2: renderTextAlignment(skCanvas, margin, contentY, contentWidth); break;
+        case 3: renderDecorations(skCanvas, margin, contentY, contentWidth); break;
+        case 4: renderTruncation(skCanvas, margin, contentY, contentWidth); break;
+        case 5: renderEmoji(skCanvas, margin, contentY, contentWidth); break;
     }
-
-    // Demo 2: Styled text spans using ParagraphBuilder
-    {
-        ctx.setFillStyle("#888888");
-        ctx.setFont("12px sans-serif");
-        ctx.fillText("2. Rich styled text (using ParagraphBuilder):", margin, y);
-        y += 24;
-
-        mgfx::ParagraphBuilder builder;
-
-        // Regular text
-        mgfx::TextStyleSpan regular;
-        regular.fontSize = 16.0f;
-        regular.color = 0xFFCCCCCC;
-
-        // Bold text
-        mgfx::TextStyleSpan bold = regular;
-        bold.bold = true;
-        bold.color = 0xFFFFFFFF;
-
-        // Colored text
-        mgfx::TextStyleSpan green = regular;
-        green.color = 0xFF00FF88;
-
-        // Underlined text
-        mgfx::TextStyleSpan underlined = regular;
-        underlined.decoration = mgfx::TextDecoration::Underline;
-        underlined.decorationColor = 0xFF4488FF;
-
-        builder.pushStyle(regular);
-        builder.addText("This is ");
-        builder.pop();
-
-        builder.pushStyle(bold);
-        builder.addText("bold");
-        builder.pop();
-
-        builder.pushStyle(regular);
-        builder.addText(", this is ");
-        builder.pop();
-
-        builder.pushStyle(green);
-        builder.addText("colored");
-        builder.pop();
-
-        builder.pushStyle(regular);
-        builder.addText(", and this is ");
-        builder.pop();
-
-        builder.pushStyle(underlined);
-        builder.addText("underlined");
-        builder.pop();
-
-        builder.pushStyle(regular);
-        builder.addText(" text.");
-
-        auto para = builder.build();
-        para->layout(contentWidth);
-        para->paint(ctx, margin, y);
-        y += para->height() + 24;
-    }
-
-    // Demo 3: Multi-line text with word wrap
-    {
-        ctx.setFillStyle("#888888");
-        ctx.setFont("12px sans-serif");
-        ctx.fillText("3. Multi-line text with word wrap:", margin, y);
-        y += 24;
-
-        mgfx::ParagraphStyleConfig config;
-        config.textAlign = mgfx::ParagraphAlign::Left;
-
-        mgfx::ParagraphBuilder builder(config);
-
-        mgfx::TextStyleSpan style;
-        style.fontSize = 14.0f;
-        style.color = 0xFFAAAAAA;
-
-        builder.pushStyle(style);
-        builder.addText(
-            "Lorem ipsum dolor sit amet, consectetur adipiscing elit. "
-            "Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. "
-            "Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris "
-            "nisi ut aliquip ex ea commodo consequat.");
-
-        auto para = builder.build();
-        para->layout(contentWidth);
-        para->paint(ctx, margin, y);
-        y += para->height() + 24;
-    }
-
-    // Demo 4: Text with ellipsis
-    {
-        ctx.setFillStyle("#888888");
-        ctx.setFont("12px sans-serif");
-        ctx.fillText("4. Text with ellipsis (max 2 lines):", margin, y);
-        y += 24;
-
-        mgfx::ParagraphStyleConfig config;
-        config.maxLines = 2;
-        config.ellipsis = "...";
-
-        mgfx::ParagraphBuilder builder(config);
-
-        mgfx::TextStyleSpan style;
-        style.fontSize = 14.0f;
-        style.color = 0xFFFFAA00;
-
-        builder.pushStyle(style);
-        builder.addText(
-            "This is a very long text that will be truncated after two lines. "
-            "The ellipsis will appear at the end to indicate that there is more content. "
-            "Users can see that the text continues beyond what is visible. "
-            "This is useful for preview text in UI elements.");
-
-        auto para = builder.build();
-        para->layout(contentWidth * 0.7f);  // Narrower width to force wrapping
-        para->paint(ctx, margin, y);
-        y += para->height() + 24;
-    }
-
-    // Demo 5: Different alignments
-    {
-        ctx.setFillStyle("#888888");
-        ctx.setFont("12px sans-serif");
-        ctx.fillText("5. Text alignment (Left, Center, Right):", margin, y);
-        y += 24;
-
-        const char* alignments[] = {"Left aligned", "Center aligned", "Right aligned"};
-        mgfx::ParagraphAlign aligns[] = {
-            mgfx::ParagraphAlign::Left,
-            mgfx::ParagraphAlign::Center,
-            mgfx::ParagraphAlign::Right
-        };
-
-        for (int i = 0; i < 3; i++) {
-            mgfx::ParagraphStyleConfig config;
-            config.textAlign = aligns[i];
-
-            mgfx::ParagraphBuilder builder(config);
-
-            mgfx::TextStyleSpan style;
-            style.fontSize = 13.0f;
-            style.color = 0xFFFFFFFF;
-
-            builder.pushStyle(style);
-            builder.addText(alignments[i]);
-
-            auto para = builder.build();
-            para->layout(contentWidth);
-            para->paint(ctx, margin, y);
-            y += para->height() + 4;
-        }
-        y += 16;
-    }
-
-    // Demo 6: Emoji showcase
-    {
-        ctx.setFillStyle("#888888");
-        ctx.setFont("12px sans-serif");
-        ctx.fillText("6. Emoji rendering:", margin, y);
-        y += 24;
-
-        mgfx::ParagraphBuilder builder;
-
-        mgfx::TextStyleSpan style;
-        style.fontSize = 24.0f;
-        style.color = 0xFFFFFFFF;
-
-        builder.pushStyle(style);
-        builder.addText(
-            "\xF0\x9F\x98\x80 \xF0\x9F\x98\x8D \xF0\x9F\x8E\x89 "  // Grinning, heart eyes, party
-            "\xF0\x9F\x8E\xB8 \xF0\x9F\x8E\xB9 \xF0\x9F\x8E\xBA "  // Guitar, piano, trumpet
-            "\xF0\x9F\x8C\x88 \xF0\x9F\x8C\x99 \xE2\xAD\x90 "      // Rainbow, moon, star
-            "\xF0\x9F\x8D\x95 \xF0\x9F\x8D\x94 \xF0\x9F\x8D\x9F"   // Pizza, hamburger, fries
-        );
-
-        auto para = builder.build();
-        para->layout(contentWidth);
-        para->paint(ctx, margin, y);
-        y += para->height() + 10;
-    }
-
 #else
-    // SkParagraph not enabled
     ctx.setFillStyle("#ff6666");
     ctx.setFont("16px sans-serif");
-    ctx.fillText("SkParagraph is not enabled.", margin, y);
-    y += 26;
+    ctx.fillText("SkParagraph is not enabled.", margin, contentY);
     ctx.setFillStyle("#888888");
     ctx.setFont("12px sans-serif");
-    ctx.fillText("Build with -DMGFX_ENABLE_SKPARAGRAPH=ON to enable rich text support.", margin, y);
+    ctx.fillText("Build with -DMGFX_ENABLE_SKPARAGRAPH=ON to enable rich text support.", margin, contentY + 26);
 #endif
 
-    ctx.restore();  // Restore from display scale transform
+    ctx.restore();
 
 #else
     // No Graphite support
@@ -284,8 +172,638 @@ void ParagraphDemo::onRender(SkCanvas* skCanvas) {
 #endif
 }
 
+#ifdef MGFX_HAS_SKPARAGRAPH
+
+void ParagraphDemo::renderBasicStyling(SkCanvas* canvas, float x, float y, float width) {
+    mgfx::ParagraphBuilder builder;
+
+    // Section title
+    mgfx::TextStyleSpan title;
+    title.fontSize = 28.0f;
+    title.color = Colors::accent;
+    title.bold = true;
+    builder.pushStyle(title);
+    builder.addText("Basic Text Styling\n\n");
+    builder.pop();
+
+    // Normal, Bold, Italic, Bold Italic
+    mgfx::TextStyleSpan normal;
+    normal.fontSize = 18.0f;
+    normal.color = Colors::text;
+
+    mgfx::TextStyleSpan bold = normal;
+    bold.bold = true;
+
+    mgfx::TextStyleSpan italic = normal;
+    italic.italic = true;
+
+    mgfx::TextStyleSpan boldItalic = normal;
+    boldItalic.bold = true;
+    boldItalic.italic = true;
+
+    builder.pushStyle(normal);
+    builder.addText("Normal text - ");
+    builder.pop();
+
+    builder.pushStyle(bold);
+    builder.addText("Bold text - ");
+    builder.pop();
+
+    builder.pushStyle(italic);
+    builder.addText("Italic text - ");
+    builder.pop();
+
+    builder.pushStyle(boldItalic);
+    builder.addText("Bold Italic\n\n");
+    builder.pop();
+
+    // Different sizes
+    mgfx::TextStyleSpan size14;
+    size14.fontSize = 14.0f;
+    size14.color = Colors::textDim;
+
+    mgfx::TextStyleSpan size18;
+    size18.fontSize = 18.0f;
+    size18.color = Colors::text;
+
+    mgfx::TextStyleSpan size24;
+    size24.fontSize = 24.0f;
+    size24.color = Colors::text;
+
+    mgfx::TextStyleSpan size32;
+    size32.fontSize = 32.0f;
+    size32.color = Colors::accent;
+
+    builder.pushStyle(size14);
+    builder.addText("Size 14 - ");
+    builder.pop();
+
+    builder.pushStyle(size18);
+    builder.addText("Size 18 - ");
+    builder.pop();
+
+    builder.pushStyle(size24);
+    builder.addText("Size 24 - ");
+    builder.pop();
+
+    builder.pushStyle(size32);
+    builder.addText("Size 32\n\n");
+    builder.pop();
+
+    // Colors
+    mgfx::TextStyleSpan colored;
+    colored.fontSize = 20.0f;
+
+    colored.color = Colors::red;
+    builder.pushStyle(colored);
+    builder.addText("Red ");
+    builder.pop();
+
+    colored.color = Colors::orange;
+    builder.pushStyle(colored);
+    builder.addText("Orange ");
+    builder.pop();
+
+    colored.color = Colors::yellow;
+    builder.pushStyle(colored);
+    builder.addText("Yellow ");
+    builder.pop();
+
+    colored.color = Colors::green;
+    builder.pushStyle(colored);
+    builder.addText("Green ");
+    builder.pop();
+
+    colored.color = Colors::blue;
+    builder.pushStyle(colored);
+    builder.addText("Blue ");
+    builder.pop();
+
+    colored.color = Colors::purple;
+    builder.pushStyle(colored);
+    builder.addText("Purple");
+    builder.pop();
+
+    auto para = builder.build();
+    para->layout(width);
+    para->paint(canvas, x, y);
+}
+
+void ParagraphDemo::renderFontFamilies(SkCanvas* canvas, float x, float y, float width) {
+    float currentY = y;
+
+    // Title
+    {
+        mgfx::ParagraphBuilder builder;
+        mgfx::TextStyleSpan style;
+        style.fontSize = 28.0f;
+        style.color = Colors::accent;
+        style.bold = true;
+        builder.pushStyle(style);
+        builder.addText("Font Families");
+        auto para = builder.build();
+        para->layout(width);
+        para->paint(canvas, x, currentY);
+        currentY += para->height() + 10;
+    }
+
+    // Custom bundled fonts section
+    {
+        mgfx::ParagraphBuilder builder;
+        mgfx::TextStyleSpan style;
+        style.fontSize = 14.0f;
+        style.color = Colors::orange;
+        style.bold = true;
+        builder.pushStyle(style);
+        builder.addText("Custom Bundled Fonts (loaded via registerFont)");
+        auto para = builder.build();
+        para->layout(width);
+        para->paint(canvas, x, currentY);
+        currentY += para->height() + 10;
+    }
+
+    // Bundled fonts
+    struct FontInfo {
+        const char* name;
+        const char* style;
+    };
+
+    static const FontInfo bundledFonts[] = {
+        {"Roboto", "Sans-serif (Google)"},
+        {"Droid Sans", "Sans-serif (Android)"},
+        {"Akronim", "Display (Decorative)"},
+        {"Inconsolata", "Monospace (Coding)"},
+        {"Source Code Pro", "Monospace (Adobe)"},
+    };
+
+    const char* sampleText = "The quick brown fox jumps over the lazy dog.";
+
+    for (const auto& font : bundledFonts) {
+        // Font name label
+        {
+            mgfx::ParagraphBuilder builder;
+            mgfx::TextStyleSpan accentStyle;
+            accentStyle.fontSize = 11.0f;
+            accentStyle.color = Colors::accent;
+            builder.pushStyle(accentStyle);
+            builder.addText(font.name);
+            builder.pop();
+
+            mgfx::TextStyleSpan dimStyle;
+            dimStyle.fontSize = 11.0f;
+            dimStyle.color = Colors::textDim;
+            builder.pushStyle(dimStyle);
+            builder.addText(" \xE2\x80\x94 ");  // em dash
+            builder.addText(font.style);
+
+            auto para = builder.build();
+            para->layout(width);
+            para->paint(canvas, x, currentY);
+            currentY += para->height() + 2;
+        }
+
+        // Sample text in font
+        {
+            mgfx::ParagraphBuilder builder;
+            mgfx::TextStyleSpan style;
+            style.fontFamily = font.name;
+            style.fontSize = 20.0f;
+            style.color = Colors::text;
+            builder.pushStyle(style);
+            builder.addText(sampleText);
+
+            auto para = builder.build();
+            para->layout(width);
+            para->paint(canvas, x, currentY);
+            currentY += para->height() + 10;
+        }
+    }
+
+    currentY += 15;
+
+    // System fonts section
+    {
+        mgfx::ParagraphBuilder builder;
+        mgfx::TextStyleSpan style;
+        style.fontSize = 14.0f;
+        style.color = Colors::blue;
+        style.bold = true;
+        builder.pushStyle(style);
+        builder.addText("System Fonts (platform-native)");
+        auto para = builder.build();
+        para->layout(width);
+        para->paint(canvas, x, currentY);
+        currentY += para->height() + 10;
+    }
+
+    // System fonts (platform-specific)
+    static const FontInfo systemFonts[] = {
+#ifdef __APPLE__
+        {"Helvetica Neue", "Sans-serif (Swiss)"},
+        {"Avenir", "Sans-serif (Geometric)"},
+        {"Times New Roman", "Serif (Old Style)"},
+        {"Georgia", "Serif (Transitional)"},
+        {"Menlo", "Monospace (Coding)"},
+        {"American Typewriter", "Slab Serif"},
+#elif _WIN32
+        {"Segoe UI", "Sans-serif (Windows)"},
+        {"Arial", "Sans-serif (Classic)"},
+        {"Times New Roman", "Serif (Old Style)"},
+        {"Georgia", "Serif (Transitional)"},
+        {"Consolas", "Monospace (Coding)"},
+        {"Cambria", "Serif (Modern)"},
+#else
+        {"DejaVu Sans", "Sans-serif (Linux)"},
+        {"Liberation Sans", "Sans-serif (Metric)"},
+        {"Liberation Serif", "Serif (Metric)"},
+        {"DejaVu Serif", "Serif (Linux)"},
+        {"DejaVu Sans Mono", "Monospace (Linux)"},
+        {"Liberation Mono", "Monospace (Metric)"},
+#endif
+    };
+
+    for (const auto& font : systemFonts) {
+        // Font name label
+        {
+            mgfx::ParagraphBuilder builder;
+            mgfx::TextStyleSpan accentStyle;
+            accentStyle.fontSize = 11.0f;
+            accentStyle.color = Colors::accent;
+            builder.pushStyle(accentStyle);
+            builder.addText(font.name);
+            builder.pop();
+
+            mgfx::TextStyleSpan dimStyle;
+            dimStyle.fontSize = 11.0f;
+            dimStyle.color = Colors::textDim;
+            builder.pushStyle(dimStyle);
+            builder.addText(" \xE2\x80\x94 ");
+            builder.addText(font.style);
+
+            auto para = builder.build();
+            para->layout(width);
+            para->paint(canvas, x, currentY);
+            currentY += para->height() + 2;
+        }
+
+        // Sample text in font
+        {
+            mgfx::ParagraphBuilder builder;
+            mgfx::TextStyleSpan style;
+            style.fontFamily = font.name;
+            style.fontSize = 20.0f;
+            style.color = Colors::text;
+            builder.pushStyle(style);
+            builder.addText(sampleText);
+
+            auto para = builder.build();
+            para->layout(width);
+            para->paint(canvas, x, currentY);
+            currentY += para->height() + 12;
+        }
+    }
+}
+
+void ParagraphDemo::renderTextAlignment(SkCanvas* canvas, float x, float y, float width) {
+    float currentY = y;
+
+    // Title
+    {
+        mgfx::ParagraphBuilder builder;
+        mgfx::TextStyleSpan style;
+        style.fontSize = 28.0f;
+        style.color = Colors::accent;
+        style.bold = true;
+        builder.pushStyle(style);
+        builder.addText("Text Alignment");
+        auto para = builder.build();
+        para->layout(width);
+        para->paint(canvas, x, currentY);
+        currentY += para->height() + 20;
+    }
+
+    const char* sampleText = "The quick brown fox jumps over the lazy dog. "
+                              "This sentence demonstrates text alignment and word wrapping behavior.";
+
+    struct AlignInfo {
+        const char* name;
+        mgfx::ParagraphAlign align;
+    };
+
+    static const AlignInfo alignments[] = {
+        {"LEFT", mgfx::ParagraphAlign::Left},
+        {"CENTER", mgfx::ParagraphAlign::Center},
+        {"RIGHT", mgfx::ParagraphAlign::Right},
+        {"JUSTIFY", mgfx::ParagraphAlign::Justify},
+    };
+
+    for (const auto& alignment : alignments) {
+        // Label
+        {
+            mgfx::ParagraphBuilder builder;
+            mgfx::TextStyleSpan style;
+            style.fontSize = 14.0f;
+            style.color = Colors::textDim;
+            style.bold = true;
+            builder.pushStyle(style);
+            builder.addText(alignment.name);
+            auto para = builder.build();
+            para->layout(width);
+            para->paint(canvas, x, currentY);
+            currentY += para->height() + 5;
+        }
+
+        // Aligned text
+        {
+            mgfx::ParagraphStyleConfig config;
+            config.textAlign = alignment.align;
+            mgfx::ParagraphBuilder builder(config);
+
+            mgfx::TextStyleSpan style;
+            style.fontSize = 16.0f;
+            style.color = Colors::text;
+            builder.pushStyle(style);
+            builder.addText(sampleText);
+
+            auto para = builder.build();
+            para->layout(width);
+            para->paint(canvas, x, currentY);
+            currentY += para->height() + 20;
+        }
+    }
+}
+
+void ParagraphDemo::renderDecorations(SkCanvas* canvas, float x, float y, float width) {
+    mgfx::ParagraphBuilder builder;
+
+    // Title
+    mgfx::TextStyleSpan title;
+    title.fontSize = 28.0f;
+    title.color = Colors::accent;
+    title.bold = true;
+    builder.pushStyle(title);
+    builder.addText("Text Decorations\n\n");
+    builder.pop();
+
+    mgfx::TextStyleSpan normal;
+    normal.fontSize = 20.0f;
+    normal.color = Colors::text;
+
+    mgfx::TextStyleSpan dim;
+    dim.fontSize = 20.0f;
+    dim.color = Colors::textDim;
+
+    // Underline
+    mgfx::TextStyleSpan underline = normal;
+    underline.decoration = mgfx::TextDecoration::Underline;
+    builder.pushStyle(underline);
+    builder.addText("Underlined text");
+    builder.pop();
+
+    builder.pushStyle(dim);
+    builder.addText(" - useful for links\n\n");
+    builder.pop();
+
+    // Strikethrough
+    mgfx::TextStyleSpan strikethrough = normal;
+    strikethrough.decoration = mgfx::TextDecoration::LineThrough;
+    builder.pushStyle(strikethrough);
+    builder.addText("Strikethrough text");
+    builder.pop();
+
+    builder.pushStyle(dim);
+    builder.addText(" - for deleted content\n\n");
+    builder.pop();
+
+    // Overline
+    mgfx::TextStyleSpan overline = normal;
+    overline.decoration = mgfx::TextDecoration::Overline;
+    builder.pushStyle(overline);
+    builder.addText("Overlined text");
+    builder.pop();
+
+    builder.pushStyle(dim);
+    builder.addText(" - less common\n\n");
+    builder.pop();
+
+    // Colored decoration
+    mgfx::TextStyleSpan coloredUnderline = normal;
+    coloredUnderline.decoration = mgfx::TextDecoration::Underline;
+    coloredUnderline.decorationColor = Colors::red;
+    builder.pushStyle(coloredUnderline);
+    builder.addText("Colored underline");
+    builder.pop();
+
+    builder.pushStyle(dim);
+    builder.addText(" - for emphasis\n\n");
+    builder.pop();
+
+    // Letter spacing
+    mgfx::TextStyleSpan wideSpacing = normal;
+    wideSpacing.letterSpacing = 5.0f;
+    builder.pushStyle(wideSpacing);
+    builder.addText("WIDE LETTER SPACING");
+    builder.pop();
+
+    builder.pushStyle(dim);
+    builder.addText("\n\n");
+    builder.pop();
+
+    // Background color
+    mgfx::TextStyleSpan highlighted;
+    highlighted.fontSize = 20.0f;
+    highlighted.color = Colors::background;
+    highlighted.backgroundColor = Colors::yellow;
+    builder.pushStyle(highlighted);
+    builder.addText(" Highlighted text ");
+    builder.pop();
+
+    builder.pushStyle(dim);
+    builder.addText(" - with background color");
+    builder.pop();
+
+    auto para = builder.build();
+    para->layout(width);
+    para->paint(canvas, x, y);
+}
+
+void ParagraphDemo::renderTruncation(SkCanvas* canvas, float x, float y, float width) {
+    float currentY = y;
+
+    // Title
+    {
+        mgfx::ParagraphBuilder builder;
+        mgfx::TextStyleSpan style;
+        style.fontSize = 28.0f;
+        style.color = Colors::accent;
+        style.bold = true;
+        builder.pushStyle(style);
+        builder.addText("Text Truncation");
+        auto para = builder.build();
+        para->layout(width);
+        para->paint(canvas, x, currentY);
+        currentY += para->height() + 20;
+    }
+
+    const char* longText = "This is a very long text that will be truncated after "
+                           "a certain number of lines. The ParagraphBuilder supports "
+                           "setting a maximum line count with an ellipsis character "
+                           "to indicate that the text has been cut off.";
+
+    for (int maxLines = 1; maxLines <= 4; maxLines++) {
+        // Label
+        {
+            mgfx::ParagraphBuilder builder;
+            mgfx::TextStyleSpan style;
+            style.fontSize = 14.0f;
+            style.color = Colors::textDim;
+            style.bold = true;
+            builder.pushStyle(style);
+            char label[32];
+            snprintf(label, sizeof(label), "MAX %d LINE%s", maxLines, maxLines > 1 ? "S" : "");
+            builder.addText(label);
+            auto para = builder.build();
+            para->layout(width);
+            para->paint(canvas, x, currentY);
+            currentY += para->height() + 5;
+        }
+
+        // Truncated text
+        {
+            mgfx::ParagraphStyleConfig config;
+            config.maxLines = maxLines;
+            config.ellipsis = "...";
+            mgfx::ParagraphBuilder builder(config);
+
+            mgfx::TextStyleSpan style;
+            style.fontSize = 16.0f;
+            style.color = Colors::text;
+            builder.pushStyle(style);
+            builder.addText(longText);
+
+            auto para = builder.build();
+            para->layout(width);
+            para->paint(canvas, x, currentY);
+            currentY += para->height() + 15;
+        }
+    }
+}
+
+void ParagraphDemo::renderEmoji(SkCanvas* canvas, float x, float y, float width) {
+    float currentY = y;
+
+    // Title
+    {
+        mgfx::ParagraphBuilder builder;
+        mgfx::TextStyleSpan style;
+        style.fontSize = 28.0f;
+        style.color = Colors::accent;
+        style.bold = true;
+        builder.pushStyle(style);
+        builder.addText("Emoji Rendering");
+        auto para = builder.build();
+        para->layout(width);
+        para->paint(canvas, x, currentY);
+        currentY += para->height() + 20;
+    }
+
+    struct EmojiSection {
+        const char* label;
+        const char* text;
+    };
+
+    static const EmojiSection sections[] = {
+        {"Faces", "\xF0\x9F\x98\x80 \xF0\x9F\x98\x83 \xF0\x9F\x98\x84 \xF0\x9F\x98\x81 "
+                  "\xF0\x9F\x98\x86 \xF0\x9F\x98\x85 \xF0\x9F\xA4\xA3 \xF0\x9F\x98\x82 "
+                  "\xF0\x9F\x99\x82 \xF0\x9F\x98\x8A \xF0\x9F\x98\x87 \xF0\x9F\xA5\xB0"},
+        {"Animals", "\xF0\x9F\x90\xB6 \xF0\x9F\x90\xB1 \xF0\x9F\x90\xAD \xF0\x9F\x90\xB9 "
+                    "\xF0\x9F\x90\xB0 \xF0\x9F\xA6\x8A \xF0\x9F\x90\xBB \xF0\x9F\x90\xBC "
+                    "\xF0\x9F\x90\xA8 \xF0\x9F\x90\xAF \xF0\x9F\xA6\x81 \xF0\x9F\x90\xAE"},
+        {"Food", "\xF0\x9F\x8D\x8E \xF0\x9F\x8D\x90 \xF0\x9F\x8D\x8A \xF0\x9F\x8D\x8B "
+                 "\xF0\x9F\x8D\x8C \xF0\x9F\x8D\x89 \xF0\x9F\x8D\x87 \xF0\x9F\x8D\x93 "
+                 "\xF0\x9F\x8D\x95 \xF0\x9F\x8D\x94 \xF0\x9F\x8D\x9F \xF0\x9F\x8C\xAE"},
+        {"Travel", "\xF0\x9F\x9A\x97 \xF0\x9F\x9A\x95 \xF0\x9F\x9A\x99 \xF0\x9F\x9A\x8C "
+                   "\xF0\x9F\x9A\x8E \xF0\x9F\x9A\x93 \xF0\x9F\x9A\x91 \xF0\x9F\x9A\x92 "
+                   "\xE2\x9C\x88\xEF\xB8\x8F \xF0\x9F\x9A\x80 \xF0\x9F\x9B\xB8 \xF0\x9F\x9A\x82"},
+        {"Symbols", "\xE2\x9D\xA4\xEF\xB8\x8F \xF0\x9F\xA7\xA1 \xF0\x9F\x92\x9B \xF0\x9F\x92\x9A "
+                    "\xF0\x9F\x92\x99 \xF0\x9F\x92\x9C \xE2\xAD\x90 \xF0\x9F\x8C\x9F "
+                    "\xE2\x9C\xA8 \xF0\x9F\x94\xA5 \xF0\x9F\x8E\x89 \xF0\x9F\x8E\xB5"},
+    };
+
+    for (const auto& section : sections) {
+        // Label
+        {
+            mgfx::ParagraphBuilder builder;
+            mgfx::TextStyleSpan style;
+            style.fontSize = 12.0f;
+            style.color = Colors::textDim;
+            builder.pushStyle(style);
+            builder.addText(section.label);
+            auto para = builder.build();
+            para->layout(width);
+            para->paint(canvas, x, currentY);
+            currentY += para->height() + 2;
+        }
+
+        // Emoji
+        {
+            mgfx::ParagraphBuilder builder;
+            mgfx::TextStyleSpan style;
+            style.fontSize = 24.0f;
+            style.color = Colors::text;
+            builder.pushStyle(style);
+            builder.addText(section.text);
+            auto para = builder.build();
+            para->layout(width);
+            para->paint(canvas, x, currentY);
+            currentY += para->height() + 10;
+        }
+    }
+
+    // Mixed text with emoji
+    currentY += 10;
+    {
+        mgfx::ParagraphBuilder builder;
+        mgfx::TextStyleSpan label;
+        label.fontSize = 14.0f;
+        label.color = Colors::textDim;
+        label.bold = true;
+        builder.pushStyle(label);
+        builder.addText("Mixed Text with Emoji:\n");
+        builder.pop();
+
+        mgfx::TextStyleSpan text;
+        text.fontSize = 18.0f;
+        text.color = Colors::text;
+        builder.pushStyle(text);
+        builder.addText("Hello World! \xF0\x9F\x91\x8B How are you today? \xF0\x9F\x98\x8A "
+                        "Let's code! \xF0\x9F\x92\xBB");
+
+        auto para = builder.build();
+        para->layout(width);
+        para->paint(canvas, x, currentY);
+    }
+}
+
+#endif // MGFX_HAS_SKPARAGRAPH
+
 void ParagraphDemo::onEvent(const mgfx::Event& event) {
-    if (event.type == mgfx::Event::Type::WindowCloseRequested) {
-        shouldClose_ = true;
+    switch (event.type) {
+        case mgfx::Event::Type::WindowCloseRequested:
+            shouldClose_ = true;
+            break;
+
+        case mgfx::Event::Type::KeyDown:
+            if (event.key.keycode == SDLK_ESCAPE) {
+                shouldClose_ = true;
+            } else if (event.key.keycode == SDLK_LEFT) {
+                currentDemo_ = (currentDemo_ - 1 + kNumDemos) % kNumDemos;
+            } else if (event.key.keycode == SDLK_RIGHT) {
+                currentDemo_ = (currentDemo_ + 1) % kNumDemos;
+            }
+            break;
+
+        default:
+            break;
     }
 }

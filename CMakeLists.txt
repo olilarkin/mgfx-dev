@@ -676,6 +676,16 @@ if(MGFX_ENABLE_SKPARAGRAPH)
   target_copy_sdl3_binaries(paragraph_demo)
   target_copy_mgfx_binaries(paragraph_demo)
   configure_emscripten_target(paragraph_demo)
+  mgfx_embed_resources(TARGET paragraph_demo
+      BASE_DIR examples/paragraph/fonts
+      RESOURCES
+          Roboto-Regular.ttf
+          Roboto-Bold.ttf
+          DroidSans.ttf
+          Akronim-Regular.ttf
+          Inconsolata-Medium.ttf
+          SourceCodePro-Regular.ttf
+  )
 endif()
 
 # Shader demo example (SkSL runtime shaders)

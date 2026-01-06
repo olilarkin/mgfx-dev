@@ -5,31 +5,56 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Build Commands
 
 ```bash
-# Configure (from project root)
-cmake -B build
+# Using CMake Presets (recommended)
+cmake --preset release        # Configure release build
+cmake --build --preset release # Build
 
-# With Ninja (faster)
-cmake -B build -G Ninja
-
-# With Ninja + ccache (fastest rebuilds)
-cmake -B build -G Ninja -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-
-# Build all examples
+# Manual configuration (from project root)
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
+```
 
-# Run examples
-./build/triangle_demo      # WebGPU triangle with drag-to-move, scroll-to-zoom
-./build/skia_demo          # Skia 2D graphics demo
-./build/canvas_demo        # Canvas 2D API demo
-./build/event_viewer       # Event testing/debugging
-./build/dialogs_test       # Native dialog testing
-./build/multiwindow_demo   # Multi-window support demo
-./build/shader_demo        # SkSL runtime shader gallery
-./build/lygia_demo         # LYGIA shader library demos
-./build/paragraph_demo     # Rich text paragraph layout
-./build/offscreen3d_demo   # 3D rendering to texture
-./build/js_canvas_demo     # JavaScript canvas scripting
-./build/wgpu_demo          # WebGPU example browser
+## CMake Presets
+
+The project includes `CMakePresets.json` with pre-configured build types:
+
+| Preset | Description | Output Directory |
+|--------|-------------|------------------|
+| `debug` | Debug build with symbols | `build/debug/` |
+| `release` | Optimized release build | `build/release/` |
+| `relwithdebinfo` | Release with debug symbols | `build/relwithdebinfo/` |
+| `minsizerel` | Minimum size release | `build/minsizerel/` |
+
+```bash
+# List available presets
+cmake --list-presets
+
+# Configure and build
+cmake --preset minsizerel
+cmake --build --preset minsizerel
+```
+
+The `minsizerel` preset enables additional size optimizations:
+- Link-Time Optimization (LTO) via `CMAKE_INTERPROCEDURAL_OPTIMIZATION`
+- Dead code stripping (`-Wl,-dead_strip`)
+- Symbol stripping (`-Wl,-x`)
+
+All presets use Ninja generator and ccache for fast rebuilds.
+
+```bash
+# Run examples (path varies by preset, e.g., build/release/, build/minsizerel/)
+./build/release/triangle_demo      # WebGPU triangle with drag-to-move, scroll-to-zoom
+./build/release/skia_demo          # Skia 2D graphics demo
+./build/release/canvas_demo        # Canvas 2D API demo
+./build/release/event_viewer       # Event testing/debugging
+./build/release/dialogs_test       # Native dialog testing
+./build/release/multiwindow_demo   # Multi-window support demo
+./build/release/shader_demo        # SkSL runtime shader gallery
+./build/release/lygia_demo         # LYGIA shader library demos
+./build/release/paragraph_demo     # Rich text paragraph layout
+./build/release/offscreen3d_demo   # 3D rendering to texture
+./build/release/js_canvas_demo     # JavaScript canvas scripting
+./build/release/wgpu_demo          # WebGPU example browser
 ```
 
 ## Architecture

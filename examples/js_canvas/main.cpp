@@ -45,10 +45,10 @@ void printUsage(const char* progName) {
     std::cerr << "  -h, --height <N>         Window height (default: 600)\n";
     std::cerr << "  --help                   Show this help message\n";
     std::cerr << "\nExamples:\n";
-    std::cerr << "  " << progName << "                          # Launch in drop mode\n";
-    std::cerr << "  " << progName << " scripts/breakout.js\n";
-    std::cerr << "  " << progName << " -s output.png scripts/demo.js\n";
-    std::cerr << "  " << progName << " -s output.jpg -f 60 -q 95 scripts/animation.js\n";
+    std::cerr << "  " << progName << "                                    # Launch in drop mode\n";
+    std::cerr << "  " << progName << " js_canvas_scripts/breakout.js\n";
+    std::cerr << "  " << progName << " -s output.png js_canvas_scripts/demo.js\n";
+    std::cerr << "  " << progName << " -s output.jpg -f 60 -q 95 js_canvas_scripts/animation.js\n";
 }
 
 #ifdef MGFX_HAS_GRAPHITE

@@ -791,7 +791,7 @@ if(MGFX_ENABLE_JS)
   add_custom_command(TARGET js_canvas_demo POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
       ${CMAKE_SOURCE_DIR}/examples/js_canvas/scripts
-      $<TARGET_FILE_DIR:js_canvas_demo>/scripts
+      $<TARGET_FILE_DIR:js_canvas_demo>/js_canvas_scripts
     COMMENT "Copying JavaScript scripts to build directory"
   )
 endif()

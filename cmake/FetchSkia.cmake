@@ -201,10 +201,16 @@ else()
             SK_GANESH
             SK_GL
         )
-    else()
+    elseif(APPLE)
         target_compile_definitions(skia INTERFACE
             SK_GANESH
             SK_METAL
+        )
+    else()
+        # Windows and Linux use OpenGL for Ganesh
+        target_compile_definitions(skia INTERFACE
+            SK_GANESH
+            SK_GL
         )
     endif()
 endif()

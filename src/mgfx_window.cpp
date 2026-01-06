@@ -119,6 +119,7 @@ struct Window::Impl {
             Uint32 flags = 0;
             if (config.highDPI) flags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
             if (config.resizable) flags |= SDL_WINDOW_RESIZABLE;
+            if (config.transparent) flags |= SDL_WINDOW_TRANSPARENT;
 
 #ifdef __EMSCRIPTEN__
             // Tell SDL which canvas to use (must be set before window creation)
@@ -234,7 +235,9 @@ struct Window::Impl {
         surfaceConfig.width = w;
         surfaceConfig.height = h;
         surfaceConfig.presentMode = WGPUPresentMode_Fifo;  // Vsync
-        surfaceConfig.alphaMode = WGPUCompositeAlphaMode_Auto;
+        surfaceConfig.alphaMode = config.transparent
+            ? WGPUCompositeAlphaMode_Premultiplied
+            : WGPUCompositeAlphaMode_Auto;
         wgpuSurfaceConfigure(surface, &surfaceConfig);
     }
 #endif  // MGFX_HAS_GRAPHITE

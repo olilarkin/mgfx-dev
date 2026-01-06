@@ -578,6 +578,17 @@ target_copy_sdl3_binaries(multiwindow_demo)
 target_copy_mgfx_binaries(multiwindow_demo)
 configure_emscripten_target(multiwindow_demo)
 
+# Transparent window demo
+add_executable(transparent_demo
+    examples/transparent/main.cpp
+)
+target_link_libraries(transparent_demo PRIVATE mgfx)
+set_target_properties(transparent_demo PROPERTIES CXX_STANDARD 20)
+target_treat_all_warnings_as_errors(transparent_demo)
+target_copy_webgpu_binaries(transparent_demo)
+target_copy_sdl3_binaries(transparent_demo)
+target_copy_mgfx_binaries(transparent_demo)
+
 # WebGPU Demo
 add_executable(wgpu_demo
     examples/wgpu_demo/main.cpp

@@ -41,6 +41,7 @@ struct Config {
     int height = 480;
     bool resizable = true;
     bool highDPI = true;
+    bool transparent = false;  // Enable window transparency (see-through background)
 
     // Native view attachment (optional - nullptr creates standalone window)
     void* nativeView = nullptr;     // NSView* on macOS, HWND on Windows

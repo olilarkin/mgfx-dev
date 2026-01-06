@@ -19,8 +19,7 @@ namespace mgfx {
 class Context;
 class Window;
 
-// Callback for Skia rendering - receives an SkCanvas for 2D drawing
-using SkiaRenderCallback = std::function<void(SkCanvas*)>;
+// SkiaRenderCallback is defined in mgfx_types.h (when MGFX_HAS_GRAPHITE is set)
 
 // Wraps a Skia Graphite Recorder for per-window rendering
 class MGFX_API GraphiteRecorder {

@@ -21,8 +21,11 @@ namespace mgfx {
 class Window;
 class Context;
 
-// Callback type for Skia rendering
+// SkiaRenderCallback: defined in mgfx_types.h for Graphite builds
+// For Ganesh-only builds (non-Graphite), define it here
+#ifndef MGFX_HAS_GRAPHITE
 using SkiaRenderCallback = std::function<void(SkCanvas*)>;
+#endif
 
 // Abstract interface for Skia GPU backends (Graphite or Ganesh)
 class MGFX_API SkiaBackend {

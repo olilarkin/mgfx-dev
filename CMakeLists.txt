@@ -691,6 +691,21 @@ target_copy_webgpu_binaries(shader_demo)
 target_copy_sdl3_binaries(shader_demo)
 target_copy_mgfx_binaries(shader_demo)
 configure_emscripten_target(shader_demo)
+mgfx_embed_resources(TARGET shader_demo
+    BASE_DIR examples/shader/shaders
+    RESOURCES
+        ether.sksl
+        flame.sksl
+        grayscale_filter.sksl
+        julia.sksl
+        mandelbrot.sksl
+        neon_plasma.sksl
+        plasma.sksl
+        rainbow.sksl
+        rings.sksl
+        simplicity.sksl
+        star_nest.sksl
+)
 # Lygia shader library demo
 add_executable(lygia_demo
     examples/lygia/main.cpp
@@ -704,6 +719,21 @@ target_copy_webgpu_binaries(lygia_demo)
 target_copy_sdl3_binaries(lygia_demo)
 target_copy_mgfx_binaries(lygia_demo)
 configure_emscripten_target(lygia_demo)
+mgfx_embed_resources(TARGET lygia_demo
+    BASE_DIR examples/lygia/shaders
+    RESOURCES
+        fbm_clouds.sksl
+        hue_rotation.sksl
+        noise_terrain.sksl
+        palette_waves.sksl
+        sdf_flower.sksl
+        sdf_morphing.sksl
+        sdf_neon_glow.sksl
+        sdf_shapes.sksl
+        simplex_flow.sksl
+        voronoi_cells.sksl
+        worley_texture.sksl
+)
 # Offscreen 3D to Skia example (requires Graphite)
 if(SKIA_USE_GRAPHITE)
   add_executable(offscreen3d_demo
@@ -716,12 +746,11 @@ if(SKIA_USE_GRAPHITE)
   target_copy_sdl3_binaries(offscreen3d_demo)
   target_copy_mgfx_binaries(offscreen3d_demo)
 
-  # Copy resources to build directory
-  add_custom_command(TARGET offscreen3d_demo POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-      ${CMAKE_SOURCE_DIR}/examples/offscreen3d/resources
-      $<TARGET_FILE_DIR:offscreen3d_demo>/resources
-    COMMENT "Copying offscreen3d resources to build directory"
+  # Embed SVG resource into executable
+  mgfx_embed_resources(TARGET offscreen3d_demo
+      BASE_DIR examples/offscreen3d/resources
+      RESOURCES
+          webgpu.svg
   )
 endif()
 

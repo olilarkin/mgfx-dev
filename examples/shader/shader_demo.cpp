@@ -16,22 +16,40 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <fstream>
+#include <sstream>
 
 namespace fs = std::filesystem;
 
 using mgfx::drawText;
 using mgfx::getBaseName;
 
-ShaderDemo::ShaderDemo(mgfx::Context& ctx, const std::string& shaderDir)
-    : window_(ctx.windows()[0]), shaderDir_(shaderDir) {
+// List of embedded shader names (without .sksl extension)
+static const char* kEmbeddedShaders[] = {
+    "ether",
+    "flame",
+    "julia",
+    "mandelbrot",
+    "neon_plasma",
+    "plasma",
+    "rainbow",
+    "rings",
+    "simplicity",
+    "star_nest",
+};
 
-    loadShaders();
+ShaderDemo::ShaderDemo(mgfx::Context& ctx, mgfx::ResourceManager& resources)
+    : window_(ctx.windows()[0]), resources_(resources) {
 
-    // Load grayscale filter
-    std::string filterPath = shaderDir_ + "/grayscale_filter.sksl";
-    auto filterResult = mgfx::RuntimeShader::MakeColorFilterFromFile(filterPath);
-    if (filterResult.ok()) {
-        grayscaleFilter_ = std::move(*filterResult);
+    loadEmbeddedShaders();
+
+    // Load grayscale filter from embedded resources
+    std::string filterSource = resources_.loadString("res://grayscale_filter.sksl");
+    if (!filterSource.empty()) {
+        auto filterResult = mgfx::RuntimeShader::MakeColorFilter(filterSource);
+        if (filterResult.ok()) {
+            grayscaleFilter_ = std::move(*filterResult);
+        }
     }
 
     // Load first shader
@@ -54,28 +72,19 @@ ShaderDemo::ShaderDemo(mgfx::Context& ctx, const std::string& shaderDir)
 
 ShaderDemo::~ShaderDemo() = default;
 
-void ShaderDemo::loadShaders() {
+void ShaderDemo::loadEmbeddedShaders() {
     shaderFiles_.clear();
 
-    // Scan shader directory for .sksl files
-    try {
-        for (const auto& entry : fs::directory_iterator(shaderDir_)) {
-            if (entry.is_regular_file() && entry.path().extension() == ".sksl") {
-                std::string filename = entry.path().filename().string();
-                // Skip filter and blender files (they have different signatures)
-                if (filename.find("filter") != std::string::npos ||
-                    filename.find("blender") != std::string::npos) {
-                    continue;
-                }
-
-                ShaderInfo info;
-                info.name = getBaseName(entry.path().string());
-                info.path = entry.path().string();
-                shaderFiles_.push_back(info);
-            }
+    // Load embedded shaders
+    for (const char* name : kEmbeddedShaders) {
+        std::string virtualPath = std::string("res://") + name + ".sksl";
+        if (resources_.exists(virtualPath)) {
+            ShaderInfo info;
+            info.name = name;
+            info.path = virtualPath;
+            info.isEmbedded = true;
+            shaderFiles_.push_back(info);
         }
-    } catch (const std::exception& e) {
-        printf("Error scanning shader directory: %s\n", e.what());
     }
 
     // Sort by name
@@ -84,9 +93,69 @@ void ShaderDemo::loadShaders() {
                   return a.name < b.name;
               });
 
-    printf("Found %zu shaders in %s\n", shaderFiles_.size(), shaderDir_.c_str());
+    printf("Loaded %zu embedded shaders\n", shaderFiles_.size());
     for (const auto& info : shaderFiles_) {
         printf("  - %s\n", info.name.c_str());
+    }
+}
+
+void ShaderDemo::loadShaderFromFile(const std::string& path) {
+    // Check if it's a .sksl file
+    if (path.size() < 5 || path.substr(path.size() - 5) != ".sksl") {
+        shaderError_ = "Not a .sksl file: " + path;
+        printf("%s\n", shaderError_.c_str());
+        return;
+    }
+
+    // Load shader source from file
+    std::ifstream file(path);
+    if (!file) {
+        shaderError_ = "Failed to open: " + path;
+        printf("%s\n", shaderError_.c_str());
+        return;
+    }
+
+    std::stringstream buffer;
+    buffer << file.rdbuf();
+    std::string source = buffer.str();
+
+    // Get shader name from filename
+    std::string name = getBaseName(path);
+
+    // Try to compile
+    auto result = mgfx::RuntimeShader::MakeShader(source);
+    if (result.ok()) {
+        currentShader_ = std::move(*result);
+        currentShaderName_ = name + " (dropped)";
+        shaderError_.clear();
+
+        // Add to shader list if not already there
+        bool found = false;
+        for (size_t i = 0; i < shaderFiles_.size(); i++) {
+            if (shaderFiles_[i].path == path) {
+                currentShaderIndex_ = static_cast<int>(i);
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            ShaderInfo info;
+            info.name = name;
+            info.path = path;
+            info.isEmbedded = false;
+            shaderFiles_.push_back(info);
+            currentShaderIndex_ = static_cast<int>(shaderFiles_.size()) - 1;
+        }
+
+        printf("Loaded dropped shader: %s\n", name.c_str());
+        printf("  Uniforms:\n");
+        for (const auto& u : currentShader_.uniforms()) {
+            printf("    %s (type=%d, offset=%zu)\n",
+                   u.name.c_str(), static_cast<int>(u.type), u.offset);
+        }
+    } else {
+        shaderError_ = name + ": " + result.error;
+        printf("Failed to compile %s: %s\n", name.c_str(), result.error.c_str());
     }
 }
 
@@ -98,10 +167,33 @@ void ShaderDemo::loadShader(int index) {
     currentShaderIndex_ = index;
     const auto& info = shaderFiles_[index];
 
-    auto result = mgfx::RuntimeShader::MakeShaderFromFile(info.path);
+    std::string source;
+    if (info.isEmbedded) {
+        // Load from embedded resources
+        source = resources_.loadString(info.path);
+    } else {
+        // Load from filesystem
+        std::ifstream file(info.path);
+        if (file) {
+            std::stringstream buffer;
+            buffer << file.rdbuf();
+            source = buffer.str();
+        }
+    }
+
+    if (source.empty()) {
+        shaderError_ = info.name + ": Failed to load source";
+        printf("Failed to load %s\n", info.name.c_str());
+        return;
+    }
+
+    auto result = mgfx::RuntimeShader::MakeShader(source);
     if (result.ok()) {
         currentShader_ = std::move(*result);
         currentShaderName_ = info.name;
+        if (!info.isEmbedded) {
+            currentShaderName_ += " (file)";
+        }
         shaderError_.clear();
         printf("Loaded shader: %s\n", info.name.c_str());
 
@@ -206,7 +298,7 @@ void ShaderDemo::onRender(SkCanvas* canvas) {
     }
 
     // Instructions
-    drawText(canvas, "LEFT/RIGHT: Change shader | F: Toggle filter | ESC: Quit",
+    drawText(canvas, "LEFT/RIGHT: Change shader | F: Toggle filter | Drop .sksl files to load",
              20, height - 20, 14, SK_ColorGRAY);
 }
 
@@ -226,6 +318,12 @@ void ShaderDemo::onEvent(const mgfx::Event& event) {
                 nextShader();
             } else if (event.key.keycode == SDLK_F) {
                 applyFilter_ = !applyFilter_;
+            }
+            break;
+
+        case mgfx::Event::Type::DropFile:
+            if (event.drop.data) {
+                loadShaderFromFile(event.drop.data);
             }
             break;
 

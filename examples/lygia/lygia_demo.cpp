@@ -15,17 +15,34 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <fstream>
+#include <sstream>
 
 namespace fs = std::filesystem;
 
 using mgfx::drawText;
 using mgfx::getBaseName;
 
-LygiaDemo::LygiaDemo(mgfx::Context& ctx, const std::string& shaderDir,
-                     const std::string& initialShader)
-    : window_(ctx.windows()[0]), shaderDir_(shaderDir) {
+// List of embedded shader names (without .sksl extension)
+static const char* kEmbeddedShaders[] = {
+    "fbm_clouds",
+    "hue_rotation",
+    "noise_terrain",
+    "palette_waves",
+    "sdf_flower",
+    "sdf_morphing",
+    "sdf_neon_glow",
+    "sdf_shapes",
+    "simplex_flow",
+    "voronoi_cells",
+    "worley_texture",
+};
 
-    loadShaders();
+LygiaDemo::LygiaDemo(mgfx::Context& ctx, mgfx::ResourceManager& resources,
+                     const std::string& initialShader)
+    : window_(ctx.windows()[0]), resources_(resources) {
+
+    loadEmbeddedShaders();
 
     // Find initial shader by name, or default to first
     int initialIndex = 0;
@@ -80,22 +97,20 @@ std::string LygiaDemo::categorizeShader(const std::string& name) const {
     return "Combined";
 }
 
-void LygiaDemo::loadShaders() {
+void LygiaDemo::loadEmbeddedShaders() {
     shaderFiles_.clear();
 
-    // Scan shader directory for .sksl files
-    try {
-        for (const auto& entry : fs::directory_iterator(shaderDir_)) {
-            if (entry.is_regular_file() && entry.path().extension() == ".sksl") {
-                ShaderInfo info;
-                info.name = getBaseName(entry.path().string());
-                info.path = entry.path().string();
-                info.category = categorizeShader(info.name);
-                shaderFiles_.push_back(info);
-            }
+    // Load embedded shaders
+    for (const char* name : kEmbeddedShaders) {
+        std::string virtualPath = std::string("res://") + name + ".sksl";
+        if (resources_.exists(virtualPath)) {
+            ShaderInfo info;
+            info.name = name;
+            info.path = virtualPath;
+            info.category = categorizeShader(name);
+            info.isEmbedded = true;
+            shaderFiles_.push_back(info);
         }
-    } catch (const std::exception& e) {
-        printf("Error scanning shader directory: %s\n", e.what());
     }
 
     // Sort by category then name
@@ -107,9 +122,71 @@ void LygiaDemo::loadShaders() {
                   return a.name < b.name;
               });
 
-    printf("Found %zu Lygia shaders in %s\n", shaderFiles_.size(), shaderDir_.c_str());
+    printf("Loaded %zu embedded Lygia shaders\n", shaderFiles_.size());
     for (const auto& info : shaderFiles_) {
         printf("  [%s] %s\n", info.category.c_str(), info.name.c_str());
+    }
+}
+
+void LygiaDemo::loadShaderFromFile(const std::string& path) {
+    // Check if it's a .sksl file
+    if (path.size() < 5 || path.substr(path.size() - 5) != ".sksl") {
+        shaderError_ = "Not a .sksl file: " + path;
+        printf("%s\n", shaderError_.c_str());
+        return;
+    }
+
+    // Load shader source from file
+    std::ifstream file(path);
+    if (!file) {
+        shaderError_ = "Failed to open: " + path;
+        printf("%s\n", shaderError_.c_str());
+        return;
+    }
+
+    std::stringstream buffer;
+    buffer << file.rdbuf();
+    std::string source = buffer.str();
+
+    // Get shader name from filename
+    std::string name = getBaseName(path);
+
+    // Try to compile
+    auto result = mgfx::RuntimeShader::MakeShader(source);
+    if (result.ok()) {
+        currentShader_ = std::move(*result);
+        currentShaderName_ = name + " (dropped)";
+        currentCategory_ = categorizeShader(name);
+        shaderError_.clear();
+
+        // Add to shader list if not already there
+        bool found = false;
+        for (size_t i = 0; i < shaderFiles_.size(); i++) {
+            if (shaderFiles_[i].path == path) {
+                currentShaderIndex_ = static_cast<int>(i);
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            ShaderInfo info;
+            info.name = name;
+            info.path = path;
+            info.category = categorizeShader(name);
+            info.isEmbedded = false;
+            shaderFiles_.push_back(info);
+            currentShaderIndex_ = static_cast<int>(shaderFiles_.size()) - 1;
+        }
+
+        printf("Loaded dropped shader: [%s] %s\n", currentCategory_.c_str(), name.c_str());
+        printf("  Uniforms:\n");
+        for (const auto& u : currentShader_.uniforms()) {
+            printf("    %s (type=%d, offset=%zu)\n",
+                   u.name.c_str(), static_cast<int>(u.type), u.offset);
+        }
+    } else {
+        shaderError_ = name + ": " + result.error;
+        printf("Failed to compile %s: %s\n", name.c_str(), result.error.c_str());
     }
 }
 
@@ -121,10 +198,33 @@ void LygiaDemo::loadShader(int index) {
     currentShaderIndex_ = index;
     const auto& info = shaderFiles_[index];
 
-    auto result = mgfx::RuntimeShader::MakeShaderFromFile(info.path);
+    std::string source;
+    if (info.isEmbedded) {
+        // Load from embedded resources
+        source = resources_.loadString(info.path);
+    } else {
+        // Load from filesystem
+        std::ifstream file(info.path);
+        if (file) {
+            std::stringstream buffer;
+            buffer << file.rdbuf();
+            source = buffer.str();
+        }
+    }
+
+    if (source.empty()) {
+        shaderError_ = info.name + ": Failed to load source";
+        printf("Failed to load %s\n", info.name.c_str());
+        return;
+    }
+
+    auto result = mgfx::RuntimeShader::MakeShader(source);
     if (result.ok()) {
         currentShader_ = std::move(*result);
         currentShaderName_ = info.name;
+        if (!info.isEmbedded) {
+            currentShaderName_ += " (file)";
+        }
         currentCategory_ = info.category;
         shaderError_.clear();
         printf("Loaded shader: [%s] %s\n", info.category.c_str(), info.name.c_str());
@@ -212,7 +312,7 @@ void LygiaDemo::onRender(SkCanvas* canvas) {
     drawText(canvas, info, 20, 30, 20, SK_ColorWHITE);
 
     // Instructions
-    drawText(canvas, "LEFT/RIGHT: Change shader | ESC: Quit",
+    drawText(canvas, "LEFT/RIGHT: Change shader | Drop .sksl files to load",
              20, height - 20, 14, SK_ColorGRAY);
 
     // Lygia attribution
@@ -250,6 +350,12 @@ void LygiaDemo::onEvent(const mgfx::Event& event) {
 
         case mgfx::Event::Type::MouseButtonUp:
             mouseDown_ = false;
+            break;
+
+        case mgfx::Event::Type::DropFile:
+            if (event.drop.data) {
+                loadShaderFromFile(event.drop.data);
+            }
             break;
 
         default:

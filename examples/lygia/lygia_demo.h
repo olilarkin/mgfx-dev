@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mgfx.h"
+#include "mgfx_resources.h"
 
 #include <string>
 #include <vector>
@@ -9,7 +10,7 @@ class SkCanvas;
 
 class LygiaDemo {
 public:
-    explicit LygiaDemo(mgfx::Context& ctx, const std::string& shaderDir,
+    explicit LygiaDemo(mgfx::Context& ctx, mgfx::ResourceManager& resources,
                        const std::string& initialShader = "");
     ~LygiaDemo();
 
@@ -21,6 +22,9 @@ public:
     void onEvent(const mgfx::Event& event);
     bool shouldClose() const { return shouldClose_; }
 
+    // Load a shader from a file path (for drag-and-drop)
+    void loadShaderFromFile(const std::string& path);
+
     // Accessors for ImGui
     const std::string& currentShaderName() const { return currentShaderName_; }
     const std::string& currentCategory() const { return currentCategory_; }
@@ -28,14 +32,14 @@ public:
     int currentIndex() const { return currentShaderIndex_ + 1; }
 
 private:
-    void loadShaders();
+    void loadEmbeddedShaders();
     void loadShader(int index);
     void nextShader();
     void prevShader();
     std::string categorizeShader(const std::string& name) const;
 
     mgfx::Window* window_;
-    std::string shaderDir_;
+    mgfx::ResourceManager& resources_;
     bool shouldClose_ = false;
     float time_ = 0.0f;
 
@@ -49,8 +53,9 @@ private:
     // Shader collection
     struct ShaderInfo {
         std::string name;
-        std::string path;
+        std::string path;      // Virtual path (res://) or filesystem path
         std::string category;
+        bool isEmbedded;       // True if loaded from embedded resources
     };
     std::vector<ShaderInfo> shaderFiles_;
     int currentShaderIndex_ = 0;

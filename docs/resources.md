@@ -151,10 +151,28 @@ public:
     // Load with HiDPI support
     ScaledImage loadScaledImage(std::string_view path, float displayScale);
 
-    // Cache management
+    // Load SVG document (requires MGFX_HAS_SVG)
+    SVGDocument loadSVG(std::string_view path);
+
+    // Load typeface/font
+    sk_sp<SkTypeface> loadTypeface(std::string_view path);
+
+    // Load raw text content (shaders, config files, etc.)
+    std::string loadString(std::string_view path);
+
+    // Check if a resource exists
+    bool exists(std::string_view path) const;
+
+    // Image cache management
     bool isImageCached(std::string_view path) const;
-    void clearCache();
     void evict(std::string_view path);
+
+    // SVG cache management (requires MGFX_HAS_SVG)
+    bool isSVGCached(std::string_view path) const;
+    void evictSVG(std::string_view path);
+
+    // Clear all caches
+    void clearCache();
     size_t cacheCount() const;
 
     // Configuration
@@ -205,13 +223,100 @@ mgfx_preload_resources(TARGET <target>
 )
 ```
 
+## SVG Support
+
+Load and cache SVG documents for resolution-independent graphics:
+
+```cpp
+// Load SVG (cached after first load)
+auto svg = resources.loadSVG("res://icons/logo.svg");
+
+// Check intrinsic dimensions
+float width = svg.intrinsicWidth();
+float height = svg.intrinsicHeight();
+
+// Set container size for responsive SVGs
+svg.setContainerSize(200, 200);
+
+// Render to canvas
+svg.render(skCanvas);
+
+// Or use Canvas2D integration
+mgfx::Canvas2D ctx(skCanvas);
+ctx.drawSVG(svg, x, y);           // Draw at intrinsic size
+ctx.drawSVG(svg, x, y, 100, 100); // Draw scaled to size
+```
+
+SVG documents share the underlying `SkSVGDOM` when cached, but each returned `SVGDocument` can have its own container size set independently.
+
+## Shader Loading
+
+Load SkSL shader source from embedded or file system resources:
+
+```cpp
+mgfx::ResourceManager resources("shaders");
+
+// Check if shader exists
+if (resources.exists("res://plasma.sksl")) {
+    // Load shader source
+    std::string source = resources.loadString("res://plasma.sksl");
+
+    // Compile shader
+    auto result = mgfx::RuntimeShader::MakeShader(source);
+    if (result.ok()) {
+        // Use shader...
+    }
+}
+```
+
+### Embedding Shaders
+
+```cmake
+mgfx_embed_resources(TARGET shader_demo
+    BASE_DIR shaders
+    RESOURCES
+        plasma.sksl
+        mandelbrot.sksl
+        julia.sksl
+)
+```
+
+The shader demos (`shader_demo`, `lygia_demo`) use this pattern to embed default shaders while also supporting drag-and-drop of external `.sksl` files.
+
+### SVG Cache Management
+
+```cpp
+// Check if SVG is cached
+bool cached = resources.isSVGCached("res://icons/logo.svg");
+
+// Evict specific SVG
+resources.evictSVG("res://icons/logo.svg");
+
+// Clear all caches (images, fonts, and SVGs)
+resources.clearCache();
+```
+
 ## Supported Formats
 
+**Images:**
 - PNG
 - JPEG
 - GIF
 - BMP
 - ICO
+
+**Fonts:**
+- TTF
+- OTF
+- TTC
+
+**Vector:**
+- SVG
+
+**Text (via loadString):**
+- SkSL shaders (.sksl)
+- Configuration files
+- Any text-based format
 
 ## Thread Safety
 

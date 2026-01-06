@@ -97,8 +97,9 @@ public:
      *
      * Path format: "res://path/to/icon.svg"
      *
-     * SVG documents are NOT cached (unlike images) since they may need
-     * different container sizes for different uses. Cache externally if needed.
+     * SVG documents are cached after first load. The cached SVGDocument
+     * shares the underlying SkSVGDOM, so container size can still be set
+     * per-use via setContainerSize().
      *
      * @param path Virtual path starting with "res://"
      * @return Loaded SVGDocument, or empty document on failure
@@ -120,11 +121,45 @@ public:
     sk_sp<SkTypeface> loadTypeface(std::string_view path);
 
     /**
+     * Load raw text content from a virtual path.
+     *
+     * Useful for loading shader source, config files, etc.
+     * Not cached - loads fresh each time.
+     *
+     * @param path Virtual path starting with "res://"
+     * @return File contents as string, or empty string on failure
+     */
+    std::string loadString(std::string_view path);
+
+    /**
+     * Check if a resource exists at the given path.
+     *
+     * @param path Virtual path starting with "res://"
+     * @return true if the resource exists (embedded, bundle, or filesystem)
+     */
+    bool exists(std::string_view path) const;
+
+    /**
      * Check if an image is already in the cache.
      * @param path Virtual path
      * @return true if the image is cached
      */
     bool isImageCached(std::string_view path) const;
+
+#ifdef MGFX_HAS_SVG
+    /**
+     * Check if an SVG is already in the cache.
+     * @param path Virtual path
+     * @return true if the SVG is cached
+     */
+    bool isSVGCached(std::string_view path) const;
+
+    /**
+     * Remove a specific SVG from the cache.
+     * @param path Virtual path of SVG to evict
+     */
+    void evictSVG(std::string_view path);
+#endif
 
     /**
      * Clear all cached resources.

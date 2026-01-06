@@ -108,6 +108,9 @@ struct ResourceManager::Impl {
     mutable std::shared_mutex cacheMutex;
     std::unordered_map<std::string, sk_sp<SkImage>> imageCache;
     std::unordered_map<std::string, sk_sp<SkTypeface>> typefaceCache;
+#ifdef MGFX_HAS_SVG
+    std::unordered_map<std::string, sk_sp<SkSVGDOM>> svgCache;
+#endif
 
     Impl(const std::string& base) : basePath(base) {
         ensureDecodersRegistered();
@@ -227,6 +230,9 @@ struct ResourceManager::Impl {
         std::unique_lock<std::shared_mutex> lock(cacheMutex);
         imageCache.clear();
         typefaceCache.clear();
+#ifdef MGFX_HAS_SVG
+        svgCache.clear();
+#endif
     }
 
     void evict(std::string_view path) {
@@ -302,6 +308,18 @@ sk_sp<SkTypeface> ResourceManager::loadTypeface(std::string_view path) {
     return impl_->loadTypeface(path);
 }
 
+std::string ResourceManager::loadString(std::string_view path) {
+    sk_sp<SkData> data = impl_->loadData(path);
+    if (!data) {
+        return "";
+    }
+    return std::string(static_cast<const char*>(data->data()), data->size());
+}
+
+bool ResourceManager::exists(std::string_view path) const {
+    return !impl_->resolvePath(path).empty();
+}
+
 ScaledImage ResourceManager::loadScaledImage(std::string_view path, float displayScale) {
     // If high DPI, try loading @2x variant first
     if (displayScale >= 1.5f) {
@@ -328,14 +346,44 @@ ScaledImage ResourceManager::loadScaledImage(std::string_view path, float displa
 
 #ifdef MGFX_HAS_SVG
 SVGDocument ResourceManager::loadSVG(std::string_view path) {
+    std::string pathStr(path);
+
+    // Check cache first (shared lock)
+    {
+        std::shared_lock<std::shared_mutex> lock(impl_->cacheMutex);
+        auto it = impl_->svgCache.find(pathStr);
+        if (it != impl_->svgCache.end()) {
+            return SVGDocument(it->second);  // Create wrapper around cached DOM
+        }
+    }
+
+    // Load data
     sk_sp<SkData> data = impl_->loadData(path);
     if (!data) {
         return SVGDocument();
     }
 
-    SkMemoryStream stream(data);
+    // Parse SVG
+    SkMemoryStream stream(data->data(), data->size());
     sk_sp<SkSVGDOM> dom = SkSVGDOM::MakeFromStream(stream);
+
+    // Cache result (exclusive lock)
+    if (dom) {
+        std::unique_lock<std::shared_mutex> lock(impl_->cacheMutex);
+        impl_->svgCache[pathStr] = dom;
+    }
+
     return SVGDocument(std::move(dom));
+}
+
+bool ResourceManager::isSVGCached(std::string_view path) const {
+    std::shared_lock<std::shared_mutex> lock(impl_->cacheMutex);
+    return impl_->svgCache.find(std::string(path)) != impl_->svgCache.end();
+}
+
+void ResourceManager::evictSVG(std::string_view path) {
+    std::unique_lock<std::shared_mutex> lock(impl_->cacheMutex);
+    impl_->svgCache.erase(std::string(path));
 }
 #endif
 

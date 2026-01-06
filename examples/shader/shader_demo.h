@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mgfx.h"
+#include "mgfx_resources.h"
 
 #include <string>
 #include <vector>
@@ -9,7 +10,7 @@ class SkCanvas;
 
 class ShaderDemo {
 public:
-    explicit ShaderDemo(mgfx::Context& ctx, const std::string& shaderDir);
+    explicit ShaderDemo(mgfx::Context& ctx, mgfx::ResourceManager& resources);
     ~ShaderDemo();
 
     // Non-copyable
@@ -20,21 +21,25 @@ public:
     void onEvent(const mgfx::Event& event);
     bool shouldClose() const { return shouldClose_; }
 
+    // Load a shader from a file path (for drag-and-drop)
+    void loadShaderFromFile(const std::string& path);
+
 private:
-    void loadShaders();
+    void loadEmbeddedShaders();
     void loadShader(int index);
     void nextShader();
     void prevShader();
 
     mgfx::Window* window_;
-    std::string shaderDir_;
+    mgfx::ResourceManager& resources_;
     bool shouldClose_ = false;
     float time_ = 0.0f;
 
     // Shader collection
     struct ShaderInfo {
         std::string name;
-        std::string path;
+        std::string path;      // Virtual path (res://) or filesystem path
+        bool isEmbedded;       // True if loaded from embedded resources
     };
     std::vector<ShaderInfo> shaderFiles_;
     int currentShaderIndex_ = 0;

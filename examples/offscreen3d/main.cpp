@@ -12,6 +12,7 @@
 #include "mgfx.h"
 #include "mgfx_graphite.h"
 #include "mgfx_offscreen3d.h"
+#include "mgfx_resources.h"
 #include "mgfx_svg.h"
 
 #ifdef MGFX_HAS_IMGUI
@@ -29,10 +30,6 @@
 #include "include/core/SkSamplingOptions.h"
 #include "include/core/SkSurface.h"
 #include "include/effects/SkGradientShader.h"
-
-#include <fstream>
-#include <sstream>
-#include <mach-o/dyld.h>  // For _NSGetExecutablePath on macOS
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -115,29 +112,6 @@ struct OrbitCamera {
         distance = std::clamp(distance, minDistance, maxDistance);
     }
 };
-
-// Helper to get the directory containing the executable
-static std::string getExecutableDir() {
-    char path[1024];
-    uint32_t size = sizeof(path);
-    if (_NSGetExecutablePath(path, &size) == 0) {
-        std::string fullPath(path);
-        size_t lastSlash = fullPath.find_last_of('/');
-        if (lastSlash != std::string::npos) {
-            return fullPath.substr(0, lastSlash);
-        }
-    }
-    return ".";
-}
-
-// Helper to load file contents
-static std::string loadFile(const std::string& path) {
-    std::ifstream file(path);
-    if (!file) return "";
-    std::stringstream buffer;
-    buffer << file.rdbuf();
-    return buffer.str();
-}
 
 // Draw the Skia logo (from skia_demo.cpp)
 static void drawSkiaLogo(SkCanvas* canvas, float scale = 1.0f) {
@@ -241,8 +215,9 @@ static void drawSkiaLogo(SkCanvas* canvas, float scale = 1.0f) {
 // 3D Cube Renderer using WebGPU with SVG texture
 class CubeRenderer {
 public:
-    explicit CubeRenderer(mgfx::Context& ctx, const std::string& svgPath, int sampleCount = 1)
-        : ctx_(ctx), sampleCount_(sampleCount) {
+    explicit CubeRenderer(mgfx::Context& ctx, mgfx::ResourceManager& resources,
+                          std::string_view svgPath, int sampleCount = 1)
+        : ctx_(ctx), resources_(resources), sampleCount_(sampleCount) {
         createTexture(svgPath);
         createResources();
     }
@@ -294,6 +269,7 @@ private:
     static constexpr int textureSize_ = 256;
 
     mgfx::Context& ctx_;
+    mgfx::ResourceManager& resources_;
     int sampleCount_ = 1;
     WGPUShaderModule shaderModule_ = nullptr;
     WGPURenderPipeline pipeline_ = nullptr;
@@ -311,12 +287,12 @@ private:
     WGPUBuffer lineVertexBuffer_ = nullptr;
     WGPUBindGroup lineBindGroup_ = nullptr;
 
-    void createTexture(const std::string& svgPath) {
+    void createTexture(std::string_view svgPath) {
         WGPUDevice device = ctx_.device();
 
-        // Load and render SVG to Skia surface
-        std::string svgContent = loadFile(svgPath);
-        auto svgDoc = mgfx::SVGDocument::MakeFromString(svgContent);
+        // Load SVG using ResourceManager
+        auto svgDoc = resources_.loadSVG(svgPath);
+
 
         // Create a Skia raster surface to render the SVG
         // Use BGRA which is Skia's native format on most platforms
@@ -736,9 +712,9 @@ fn fs_main() -> @location(0) vec4f {
 // Main application
 class Offscreen3DDemo {
 public:
-    Offscreen3DDemo(mgfx::Context& ctx, const std::string& svgPath)
+    Offscreen3DDemo(mgfx::Context& ctx, mgfx::ResourceManager& resources)
         : window_(ctx.windows()[0])
-        , cubeRenderer_(ctx, svgPath, 4) {  // 4x MSAA
+        , cubeRenderer_(ctx, resources, "res://webgpu.svg", 4) {  // 4x MSAA
 
         // Create offscreen 3D texture with 4x MSAA (will be resized on first render)
         offscreen_ = mgfx::Offscreen3DTexture::Create(
@@ -952,9 +928,9 @@ int main(int argc, char* argv[]) {
 
     mgfx::Context ctx(config);
 
-    // Path to SVG file (relative to executable)
-    std::string svgPath = getExecutableDir() + "/resources/webgpu.svg";
-    Offscreen3DDemo demo(ctx, svgPath);
+    // ResourceManager checks embedded resources first, then falls back to file system
+    mgfx::ResourceManager resources("examples/offscreen3d/resources");
+    Offscreen3DDemo demo(ctx, resources);
 
 #ifdef MGFX_HAS_IMGUI
     ctx.windows()[0]->setImGuiCallback([&demo]() {

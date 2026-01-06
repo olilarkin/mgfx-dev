@@ -1,11 +1,10 @@
 #include "shader_demo.h"
+#include "skia_utils.h"
 
 // Skia headers
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColor.h"
 #include "include/core/SkPaint.h"
-#include "include/core/SkFont.h"
-#include "include/core/SkTypeface.h"
 #include "include/core/SkShader.h"
 #include "include/core/SkColorFilter.h"
 
@@ -20,23 +19,8 @@
 
 namespace fs = std::filesystem;
 
-namespace {
-
-void drawText(SkCanvas* canvas, const char* text, float x, float y, float size, SkColor color) {
-    SkPaint paint;
-    paint.setColor(color);
-    paint.setAntiAlias(true);
-
-    SkFont font(SkTypeface::MakeEmpty(), size);
-    canvas->drawString(text, x, y, font, paint);
-}
-
-std::string getBaseName(const std::string& path) {
-    fs::path p(path);
-    return p.stem().string();
-}
-
-} // anonymous namespace
+using mgfx::drawText;
+using mgfx::getBaseName;
 
 ShaderDemo::ShaderDemo(mgfx::Context& ctx, const std::string& shaderDir)
     : window_(ctx.windows()[0]), shaderDir_(shaderDir) {

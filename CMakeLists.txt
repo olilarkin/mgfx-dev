@@ -452,10 +452,11 @@ endif()
 # C++17 is sufficient for all configurations (QuickJS via CHOC works with C++17)
 set_target_properties(mgfx PROPERTIES CXX_STANDARD 17)
 
-# Example common library (CLI args, screenshots)
+# Example common library (CLI args, screenshots, utilities)
 add_library(example_common STATIC
     examples/common/example_app.cpp
     examples/common/example_app.h
+    examples/common/skia_utils.h
 )
 target_include_directories(example_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/examples/common)
 target_link_libraries(example_common PUBLIC mgfx)

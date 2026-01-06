@@ -48,7 +48,7 @@ struct DialogContext::Impl {
 };
 
 DialogContext::DialogContext(void* nativeWindow)
-    : pImpl(std::make_unique<Impl>(nativeWindow)) {}
+    : impl_(std::make_unique<Impl>(nativeWindow)) {}
 
 DialogContext::~DialogContext() = default;
 

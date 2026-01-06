@@ -189,10 +189,10 @@ struct PopupMenuBuilder::Impl {
 };
 
 PopupMenuBuilder::PopupMenuBuilder()
-    : pImpl(std::make_unique<Impl>("")) {}
+    : impl_(std::make_unique<Impl>("")) {}
 
 PopupMenuBuilder::PopupMenuBuilder(std::string title)
-    : pImpl(std::make_unique<Impl>(std::move(title))) {}
+    : impl_(std::make_unique<Impl>(std::move(title))) {}
 
 PopupMenuBuilder::~PopupMenuBuilder() = default;
 
@@ -200,75 +200,75 @@ PopupMenuBuilder::PopupMenuBuilder(PopupMenuBuilder&&) noexcept = default;
 PopupMenuBuilder& PopupMenuBuilder::operator=(PopupMenuBuilder&&) noexcept = default;
 
 PopupMenuBuilder& PopupMenuBuilder::item(std::string text, int tag) {
-    pImpl->current().addItem(std::move(text), MenuItemFlags::None, tag);
+    impl_->current().addItem(std::move(text), MenuItemFlags::None, tag);
     return *this;
 }
 
 PopupMenuBuilder& PopupMenuBuilder::item(std::string text, std::string iconPath, int tag) {
-    pImpl->current().addItem(std::move(text), std::move(iconPath), tag);
+    impl_->current().addItem(std::move(text), std::move(iconPath), tag);
     return *this;
 }
 
 PopupMenuBuilder& PopupMenuBuilder::disabledItem(std::string text, int tag) {
-    pImpl->current().addItem(std::move(text), MenuItemFlags::Disabled, tag);
+    impl_->current().addItem(std::move(text), MenuItemFlags::Disabled, tag);
     return *this;
 }
 
 PopupMenuBuilder& PopupMenuBuilder::checkedItem(std::string text, int tag) {
-    pImpl->current().addItem(std::move(text), MenuItemFlags::Checked, tag);
+    impl_->current().addItem(std::move(text), MenuItemFlags::Checked, tag);
     return *this;
 }
 
 PopupMenuBuilder& PopupMenuBuilder::separator() {
-    pImpl->current().addSeparator();
+    impl_->current().addSeparator();
     return *this;
 }
 
 PopupMenuBuilder& PopupMenuBuilder::title(std::string text) {
-    pImpl->current().addTitle(std::move(text));
+    impl_->current().addTitle(std::move(text));
     return *this;
 }
 
 PopupMenuBuilder& PopupMenuBuilder::beginSubmenu(std::string text, int tag) {
     // Save the text and tag for when we end the submenu
-    pImpl->pendingSubmenus.push({std::move(text), tag});
+    impl_->pendingSubmenus.push({std::move(text), tag});
     // Create a new menu for the submenu items
-    pImpl->menuStack.push(std::make_unique<PopupMenu>());
+    impl_->menuStack.push(std::make_unique<PopupMenu>());
     return *this;
 }
 
 PopupMenuBuilder& PopupMenuBuilder::endSubmenu() {
-    if (pImpl->menuStack.size() > 1 && !pImpl->pendingSubmenus.empty()) {
+    if (impl_->menuStack.size() > 1 && !impl_->pendingSubmenus.empty()) {
         // Pop the submenu
-        auto submenu = std::move(pImpl->menuStack.top());
-        pImpl->menuStack.pop();
+        auto submenu = std::move(impl_->menuStack.top());
+        impl_->menuStack.pop();
 
         // Get the saved text and tag
-        auto [text, tag] = pImpl->pendingSubmenus.top();
-        pImpl->pendingSubmenus.pop();
+        auto [text, tag] = impl_->pendingSubmenus.top();
+        impl_->pendingSubmenus.pop();
 
         // Add to parent menu
-        pImpl->current().addSubmenu(std::move(text), std::move(submenu), tag);
+        impl_->current().addSubmenu(std::move(text), std::move(submenu), tag);
     }
     return *this;
 }
 
 PopupMenuBuilder& PopupMenuBuilder::prefix(MenuPrefix p) {
-    pImpl->current().setPrefix(p);
+    impl_->current().setPrefix(p);
     return *this;
 }
 
 PopupMenuBuilder& PopupMenuBuilder::multiCheck(bool enabled) {
-    pImpl->current().setMultiCheck(enabled);
+    impl_->current().setMultiCheck(enabled);
     return *this;
 }
 
 std::unique_ptr<PopupMenu> PopupMenuBuilder::build() {
     // Close any unclosed submenus
-    while (pImpl->menuStack.size() > 1) {
+    while (impl_->menuStack.size() > 1) {
         endSubmenu();
     }
-    return std::move(pImpl->menuStack.top());
+    return std::move(impl_->menuStack.top());
 }
 
 } // namespace mgfx::dialogs

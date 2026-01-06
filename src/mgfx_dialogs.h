@@ -172,7 +172,7 @@ public:
 
 private:
     struct Impl;
-    std::unique_ptr<Impl> pImpl;
+    std::unique_ptr<Impl> impl_;
 };
 
 } // namespace mgfx::dialogs

@@ -154,7 +154,7 @@ struct DialogContext::Impl {
 };
 
 DialogContext::DialogContext(void* nativeWindow)
-    : pImpl(std::make_unique<Impl>(nativeWindow)) {}
+    : impl_(std::make_unique<Impl>(nativeWindow)) {}
 
 DialogContext::~DialogContext() = default;
 
@@ -175,7 +175,7 @@ MessageBoxResult DialogContext::showMessageBox(
     std::wstring wideTitle = utf8_to_wide(title);
 
     int result = MessageBoxW(
-        pImpl->hwnd,
+        impl_->hwnd,
         wideMessage.c_str(),
         wideTitle.c_str(),
         static_cast<UINT>(type)
@@ -256,7 +256,7 @@ std::optional<std::filesystem::path> DialogContext::promptForFile(
 
     OPENFILENAMEW ofn = {0};
     ofn.lStructSize = sizeof(OPENFILENAMEW);
-    ofn.hwndOwner = pImpl->hwnd;
+    ofn.hwndOwner = impl_->hwnd;
     ofn.lpstrFile = fileNameBuffer;
     ofn.nMaxFile = MAX_PATH;
     ofn.lpstrFilter = filter.c_str();
@@ -312,7 +312,7 @@ std::vector<std::filesystem::path> DialogContext::promptForFiles(
 
     OPENFILENAMEW ofn = {0};
     ofn.lStructSize = sizeof(OPENFILENAMEW);
-    ofn.hwndOwner = pImpl->hwnd;
+    ofn.hwndOwner = impl_->hwnd;
     ofn.lpstrFile = fileNameBuffer.data();
     ofn.nMaxFile = static_cast<DWORD>(BUFFER_SIZE);
     ofn.lpstrFilter = filter.c_str();
@@ -362,7 +362,7 @@ std::optional<std::filesystem::path> DialogContext::promptForDirectory(
     ::OleInitialize(nullptr);
 
     BROWSEINFOW bi = {0};
-    bi.hwndOwner = pImpl->hwnd;
+    bi.hwndOwner = impl_->hwnd;
     bi.lpszTitle = L"Choose a Directory";
     bi.ulFlags = BIF_USENEWUI | BIF_RETURNONLYFSDIRS;
 
@@ -417,7 +417,7 @@ bool DialogContext::showColorPicker(
 
     CHOOSECOLORW cc = {0};
     cc.lStructSize = sizeof(CHOOSECOLORW);
-    cc.hwndOwner = pImpl->hwnd;
+    cc.hwndOwner = impl_->hwnd;
     cc.rgbResult = RGB(color.r, color.g, color.b);
     cc.lpCustColors = customColors;
     cc.Flags = CC_RGBINIT | CC_ANYCOLOR | CC_FULLOPEN | CC_SOLIDCOLOR;
@@ -575,7 +575,7 @@ MenuSelection DialogContext::showPopupMenu(
         flags,
         screenX, screenY,
         0,
-        pImpl->hwnd,
+        impl_->hwnd,
         nullptr
     );
 

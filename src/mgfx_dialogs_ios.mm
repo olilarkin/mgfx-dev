@@ -187,7 +187,7 @@ struct DialogContext::Impl {
 };
 
 DialogContext::DialogContext(void* nativeWindow)
-    : pImpl(std::make_unique<Impl>(nativeWindow)) {}
+    : impl_(std::make_unique<Impl>(nativeWindow)) {}
 
 DialogContext::~DialogContext() = default;
 
@@ -205,7 +205,7 @@ MessageBoxResult DialogContext::showMessageBox(
     MessageBoxCallback callback)
 {
     @autoreleasepool {
-        UIViewController* vc = pImpl->getViewController();
+        UIViewController* vc = impl_->getViewController();
         if (!vc) return MessageBoxResult::Cancel;
 
         NSString* nsMessage = [[NSString alloc] initWithBytes:message.data()
@@ -221,10 +221,10 @@ MessageBoxResult DialogContext::showMessageBox(
             preferredStyle:UIAlertControllerStyleAlert];
 
         // Store callback
-        if (!pImpl->alertHandler) {
-            pImpl->alertHandler = [[MGFXAlertHandler alloc] init];
+        if (!impl_->alertHandler) {
+            impl_->alertHandler = [[MGFXAlertHandler alloc] init];
         }
-        pImpl->alertHandler.callback = callback;
+        impl_->alertHandler.callback = callback;
 
         auto addAction = [alert, callback](NSString* title, MessageBoxResult result) {
             UIAlertAction* action = [UIAlertAction
@@ -308,15 +308,15 @@ std::optional<std::filesystem::path> DialogContext::promptForFile(
 {
     @autoreleasepool {
         if (@available(iOS 14.0, *)) {
-            UIViewController* vc = pImpl->getViewController();
+            UIViewController* vc = impl_->getViewController();
             if (!vc || !callback) return std::nullopt;
 
             // Create delegate
-            if (!pImpl->docPickerDelegate) {
-                pImpl->docPickerDelegate = [[MGFXDocumentPickerDelegate alloc] init];
+            if (!impl_->docPickerDelegate) {
+                impl_->docPickerDelegate = [[MGFXDocumentPickerDelegate alloc] init];
             }
-            pImpl->docPickerDelegate.singleCallback = callback;
-            pImpl->docPickerDelegate.multiCallback = nullptr;
+            impl_->docPickerDelegate.singleCallback = callback;
+            impl_->docPickerDelegate.multiCallback = nullptr;
 
             NSArray<UTType*>* types = parseExtensionsToUTTypes(extensions);
             if (types.count == 0) {
@@ -333,7 +333,7 @@ std::optional<std::filesystem::path> DialogContext::promptForFile(
                 picker.allowsMultipleSelection = NO;
             }
 
-            picker.delegate = pImpl->docPickerDelegate;
+            picker.delegate = impl_->docPickerDelegate;
             [vc presentViewController:picker animated:YES completion:nil];
             [picker release];
         }
@@ -353,14 +353,14 @@ std::vector<std::filesystem::path> DialogContext::promptForFiles(
 {
     @autoreleasepool {
         if (@available(iOS 14.0, *)) {
-            UIViewController* vc = pImpl->getViewController();
+            UIViewController* vc = impl_->getViewController();
             if (!vc || !callback) return {};
 
-            if (!pImpl->docPickerDelegate) {
-                pImpl->docPickerDelegate = [[MGFXDocumentPickerDelegate alloc] init];
+            if (!impl_->docPickerDelegate) {
+                impl_->docPickerDelegate = [[MGFXDocumentPickerDelegate alloc] init];
             }
-            pImpl->docPickerDelegate.singleCallback = nullptr;
-            pImpl->docPickerDelegate.multiCallback = callback;
+            impl_->docPickerDelegate.singleCallback = nullptr;
+            impl_->docPickerDelegate.multiCallback = callback;
 
             NSArray<UTType*>* types = parseExtensionsToUTTypes(extensions);
             if (types.count == 0) {
@@ -370,7 +370,7 @@ std::vector<std::filesystem::path> DialogContext::promptForFiles(
             UIDocumentPickerViewController* picker =
                 [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types];
             picker.allowsMultipleSelection = YES;
-            picker.delegate = pImpl->docPickerDelegate;
+            picker.delegate = impl_->docPickerDelegate;
 
             [vc presentViewController:picker animated:YES completion:nil];
             [picker release];
@@ -390,19 +390,19 @@ std::optional<std::filesystem::path> DialogContext::promptForDirectory(
 {
     @autoreleasepool {
         if (@available(iOS 14.0, *)) {
-            UIViewController* vc = pImpl->getViewController();
+            UIViewController* vc = impl_->getViewController();
             if (!vc || !callback) return std::nullopt;
 
-            if (!pImpl->docPickerDelegate) {
-                pImpl->docPickerDelegate = [[MGFXDocumentPickerDelegate alloc] init];
+            if (!impl_->docPickerDelegate) {
+                impl_->docPickerDelegate = [[MGFXDocumentPickerDelegate alloc] init];
             }
-            pImpl->docPickerDelegate.singleCallback = callback;
-            pImpl->docPickerDelegate.multiCallback = nullptr;
+            impl_->docPickerDelegate.singleCallback = callback;
+            impl_->docPickerDelegate.multiCallback = nullptr;
 
             UTType* folderType = [UTType typeWithIdentifier:@"public.folder"];
             UIDocumentPickerViewController* picker =
                 [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[folderType]];
-            picker.delegate = pImpl->docPickerDelegate;
+            picker.delegate = impl_->docPickerDelegate;
 
             [vc presentViewController:picker animated:YES completion:nil];
             [picker release];
@@ -423,17 +423,17 @@ bool DialogContext::showColorPicker(
 {
     @autoreleasepool {
         if (@available(iOS 14.0, *)) {
-            UIViewController* vc = pImpl->getViewController();
+            UIViewController* vc = impl_->getViewController();
             if (!vc) return false;
 
-            if (!pImpl->colorPickerDelegate) {
-                pImpl->colorPickerDelegate = [[MGFXColorPickerDelegate alloc] init];
+            if (!impl_->colorPickerDelegate) {
+                impl_->colorPickerDelegate = [[MGFXColorPickerDelegate alloc] init];
             }
-            ((MGFXColorPickerDelegate*)pImpl->colorPickerDelegate).colorPtr = &color;
-            ((MGFXColorPickerDelegate*)pImpl->colorPickerDelegate).callback = callback;
+            ((MGFXColorPickerDelegate*)impl_->colorPickerDelegate).colorPtr = &color;
+            ((MGFXColorPickerDelegate*)impl_->colorPickerDelegate).callback = callback;
 
             UIColorPickerViewController* picker = [[UIColorPickerViewController alloc] init];
-            picker.delegate = (id<UIColorPickerViewControllerDelegate>)pImpl->colorPickerDelegate;
+            picker.delegate = (id<UIColorPickerViewControllerDelegate>)impl_->colorPickerDelegate;
             picker.supportsAlpha = YES;
 
             UIColor* initialColor = [UIColor colorWithRed:color.r / 255.0
@@ -453,7 +453,7 @@ bool DialogContext::showColorPicker(
 void DialogContext::closeColorPicker() {
     // Dismiss any presented color picker
     @autoreleasepool {
-        UIViewController* vc = pImpl->getViewController();
+        UIViewController* vc = impl_->getViewController();
         if (vc && vc.presentedViewController) {
             [vc dismissViewControllerAnimated:YES completion:nil];
         }
@@ -619,7 +619,7 @@ MenuSelection DialogContext::showPopupMenu(
         MenuSelection result;
 
         if (@available(iOS 14.0, *)) {
-            UIView* view = pImpl->view;
+            UIView* view = impl_->view;
             if (!view) {
                 if (callback) callback(result);
                 return result;
@@ -630,7 +630,7 @@ MenuSelection DialogContext::showPopupMenu(
             // Instead, we can use UIMenu with a UIButton or present via action sheet style
 
             // Get the view controller
-            UIViewController* vc = pImpl->getViewController();
+            UIViewController* vc = impl_->getViewController();
             if (!vc) {
                 if (callback) callback(result);
                 return result;

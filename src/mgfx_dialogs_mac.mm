@@ -141,7 +141,7 @@ struct DialogContext::Impl {
 };
 
 DialogContext::DialogContext(void* nativeWindow)
-    : pImpl(std::make_unique<Impl>(nativeWindow)) {}
+    : impl_(std::make_unique<Impl>(nativeWindow)) {}
 
 DialogContext::~DialogContext() = default;
 
@@ -290,7 +290,7 @@ std::optional<std::filesystem::path> DialogContext::promptForFile(
             [panel setFloatingPanel:YES];
 
             if (callback) {
-                NSWindow* parentWindow = pImpl->getNSWindow();
+                NSWindow* parentWindow = impl_->getNSWindow();
                 if (parentWindow) {
                     [panel beginSheetModalForWindow:parentWindow completionHandler:^(NSModalResponse response) {
                         if (response == NSModalResponseOK) {
@@ -325,7 +325,7 @@ std::optional<std::filesystem::path> DialogContext::promptForFile(
             [panel setFloatingPanel:YES];
 
             if (callback) {
-                NSWindow* parentWindow = pImpl->getNSWindow();
+                NSWindow* parentWindow = impl_->getNSWindow();
                 if (parentWindow) {
                     [panel beginSheetModalForWindow:parentWindow completionHandler:^(NSModalResponse response) {
                         if (response == NSModalResponseOK && [[panel URLs] count] > 0) {
@@ -389,7 +389,7 @@ std::vector<std::filesystem::path> DialogContext::promptForFiles(
         };
 
         if (callback) {
-            NSWindow* parentWindow = pImpl->getNSWindow();
+            NSWindow* parentWindow = impl_->getNSWindow();
             if (parentWindow) {
                 [panel beginSheetModalForWindow:parentWindow completionHandler:^(NSModalResponse response) {
                     if (response == NSModalResponseOK) {
@@ -436,7 +436,7 @@ std::optional<std::filesystem::path> DialogContext::promptForDirectory(
         if (defaultDir) [panel setDirectoryURL:[NSURL fileURLWithPath:defaultDir]];
 
         if (callback) {
-            NSWindow* parentWindow = pImpl->getNSWindow();
+            NSWindow* parentWindow = impl_->getNSWindow();
             if (parentWindow) {
                 [panel beginSheetModalForWindow:parentWindow completionHandler:^(NSModalResponse response) {
                     if (response == NSModalResponseOK && [[panel URLs] count] > 0) {
@@ -482,13 +482,13 @@ bool DialogContext::showColorPicker(
         [panel setShowsAlpha:YES];
 
         if (callback) {
-            if (!pImpl->colorDelegate) {
-                pImpl->colorDelegate = [[MGFXColorPanelDelegate alloc] init];
+            if (!impl_->colorDelegate) {
+                impl_->colorDelegate = [[MGFXColorPanelDelegate alloc] init];
             }
-            pImpl->colorDelegate.callback = callback;
-            pImpl->colorDelegate.colorPtr = &color;
+            impl_->colorDelegate.callback = callback;
+            impl_->colorDelegate.colorPtr = &color;
 
-            [panel setTarget:pImpl->colorDelegate];
+            [panel setTarget:impl_->colorDelegate];
             [panel setAction:@selector(colorDidChange:)];
             [panel setContinuous:YES];
         }
@@ -504,9 +504,9 @@ void DialogContext::closeColorPicker() {
         NSColorPanel* panel = [NSColorPanel sharedColorPanel];
         [panel orderOut:nil];
 
-        if (pImpl->colorDelegate) {
-            pImpl->colorDelegate.callback = nullptr;
-            pImpl->colorDelegate.colorPtr = nullptr;
+        if (impl_->colorDelegate) {
+            impl_->colorDelegate.callback = nullptr;
+            impl_->colorDelegate.colorPtr = nullptr;
         }
     }
 }
@@ -520,11 +520,11 @@ bool DialogContext::beginFileDrag(
     const Rect& iconBounds)
 {
     @autoreleasepool {
-        if (!pImpl->window) return false;
+        if (!impl_->window) return false;
 
         NSView* view = nil;
-        if ([(__bridge id)pImpl->window isKindOfClass:[NSView class]]) {
-            view = (__bridge NSView*)pImpl->window;
+        if ([(__bridge id)impl_->window isKindOfClass:[NSView class]]) {
+            view = (__bridge NSView*)impl_->window;
         } else {
             return false;
         }
@@ -700,11 +700,11 @@ MenuSelection DialogContext::showPopupMenu(
 
         // Get the view for positioning
         NSView* view = nil;
-        if (pImpl->window) {
-            if ([(__bridge id)pImpl->window isKindOfClass:[NSView class]]) {
-                view = (__bridge NSView*)pImpl->window;
-            } else if ([(__bridge id)pImpl->window isKindOfClass:[NSWindow class]]) {
-                view = [(__bridge NSWindow*)pImpl->window contentView];
+        if (impl_->window) {
+            if ([(__bridge id)impl_->window isKindOfClass:[NSView class]]) {
+                view = (__bridge NSView*)impl_->window;
+            } else if ([(__bridge id)impl_->window isKindOfClass:[NSWindow class]]) {
+                view = [(__bridge NSWindow*)impl_->window contentView];
             }
         }
 

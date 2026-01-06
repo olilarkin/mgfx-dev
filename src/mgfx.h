@@ -1,7 +1,14 @@
 #pragma once
 
 // MGFX - Multi-window Graphics Framework
-// Convenience header that includes all public MGFX headers
+//
+// Convenience header that includes core MGFX headers.
+// Additional headers available separately:
+//   - mgfx_dialogs.h - Native dialogs (file picker, message box, color picker)
+//   - mgfx_popup_menu.h - Native popup/context menus
+//
+// Graphite-dependent features (MGFX_HAS_GRAPHITE) are included automatically
+// when building with Skia Graphite backend.
 
 #include "mgfx_types.h"
 #include "mgfx_events.h"

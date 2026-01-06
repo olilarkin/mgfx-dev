@@ -177,14 +177,13 @@ if(MGFX_ENABLE_IMGUI)
     ${CMAKE_CURRENT_SOURCE_DIR}/modules/imgui/backends
   )
   # Determine WebGPU backend for ImGui
-  if(SKIA_USE_GRAPHITE OR WEBGPU_BACKEND STREQUAL "DAWN")
-    # Graphite uses Dawn, and native Dawn builds
+  # - Graphite uses Skia's bundled Dawn
+  # - Emscripten uses emdawnwebgpu (Dawn-compatible)
+  # - Non-Graphite native uses modules/webgpu (wgpu-native)
+  if(SKIA_USE_GRAPHITE OR EMSCRIPTEN)
     target_compile_definitions(imgui PUBLIC IMGUI_IMPL_WEBGPU_BACKEND_DAWN)
-  elseif(WEBGPU_BACKEND STREQUAL "WGPU")
-    target_compile_definitions(imgui PUBLIC IMGUI_IMPL_WEBGPU_BACKEND_WGPU)
   else()
-    # Default to Dawn (including emdawnwebgpu for Emscripten)
-    target_compile_definitions(imgui PUBLIC IMGUI_IMPL_WEBGPU_BACKEND_DAWN)
+    target_compile_definitions(imgui PUBLIC IMGUI_IMPL_WEBGPU_BACKEND_WGPU)
   endif()
   if(MGFX_STATIC)
     target_link_libraries(imgui PUBLIC SDL3::SDL3-static webgpu)

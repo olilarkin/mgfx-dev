@@ -43,6 +43,10 @@ function(mgfx_embed_resources)
 
     set(GENERATED_SOURCES "")
 
+    # Create a subdirectory for this target's embedded resources
+    set(EMBED_DIR "${CMAKE_CURRENT_BINARY_DIR}/${ARG_TARGET}_resources")
+    file(MAKE_DIRECTORY "${EMBED_DIR}")
+
     foreach(RESOURCE ${ARG_RESOURCES})
         # Build input path
         set(INPUT_FILE "${ARG_BASE_DIR}/${RESOURCE}")
@@ -50,9 +54,9 @@ function(mgfx_embed_resources)
         # Generate virtual path (res://path/to/file)
         set(VIRTUAL_PATH "res://${RESOURCE}")
 
-        # Generate output path for the C++ file
+        # Generate output path for the C++ file in the target's subdirectory
         string(MAKE_C_IDENTIFIER "${RESOURCE}" RESOURCE_ID)
-        set(OUTPUT_FILE "${CMAKE_CURRENT_BINARY_DIR}/embedded_${RESOURCE_ID}.cpp")
+        set(OUTPUT_FILE "${EMBED_DIR}/embedded_${RESOURCE_ID}.cpp")
 
         # Add custom command to generate the embedded source
         add_custom_command(

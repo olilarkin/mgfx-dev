@@ -35,7 +35,7 @@ SVGDocument::operator bool() const {
     return dom_ != nullptr;
 }
 
-void SVGDocument::setContainerSize(float width, float height) const {
+void SVGDocument::setContainerSize(float width, float height) {
     if (dom_) {
         dom_->setContainerSize(SkSize::Make(width, height));
     }

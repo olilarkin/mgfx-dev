@@ -543,7 +543,7 @@ public:
     void drawSVG(const SVGDocument& svg, float dx, float dy);
 
     /// Draw SVG document at position with specific size
-    void drawSVG(const SVGDocument& svg, float dx, float dy, float dWidth, float dHeight);
+    void drawSVG(SVGDocument& svg, float dx, float dy, float dWidth, float dHeight);
 
     /// Draw SVG from resource path at position (using intrinsic size)
     void drawSVG(ResourceManager& resources, std::string_view path, float dx, float dy);

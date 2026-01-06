@@ -65,13 +65,10 @@ public:
      * width/height are specified in relative units (e.g., percentages).
      * If the root dimensions are in absolute units, this has no effect.
      *
-     * Note: This is const because it only affects rendering context,
-     * not the document structure itself.
-     *
      * @param width Container width in pixels
      * @param height Container height in pixels
      */
-    void setContainerSize(float width, float height) const;
+    void setContainerSize(float width, float height);
 
     /**
      * Get the intrinsic width of the SVG.

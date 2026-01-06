@@ -2043,7 +2043,7 @@ void Canvas2D::drawSVG(const SVGDocument& svg, float dx, float dy) {
     impl_->canvas->restore();
 }
 
-void Canvas2D::drawSVG(const SVGDocument& svg, float dx, float dy, float dWidth, float dHeight) {
+void Canvas2D::drawSVG(SVGDocument& svg, float dx, float dy, float dWidth, float dHeight) {
     if (!svg) return;
 
     // For SVGs with percentage dimensions (width="100%" height="100%"),

@@ -326,8 +326,8 @@ if(MGFX_ENABLE_CLAY)
     src/mgfx_clay.h
     src/mgfx_clay.cpp
   )
-  # Clay requires C++20
-  set_source_files_properties(src/mgfx_clay.cpp PROPERTIES COMPILE_FLAGS "-std=c++20")
+  # Clay requires C++20 for this specific source file
+  set_source_files_properties(src/mgfx_clay.cpp PROPERTIES COMPILE_OPTIONS "-std=c++20")
 endif()
 
 # Platform-specific dialog implementations

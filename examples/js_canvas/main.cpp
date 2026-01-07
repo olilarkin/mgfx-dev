@@ -256,6 +256,13 @@ int main(int argc, char* argv[]) {
         std::filesystem::path exePath = std::filesystem::canonical(argv[0]);
         std::filesystem::path scriptsDir = exePath.parent_path() / "js_canvas_scripts";
 
+        // macOS app bundle: look in Resources folder
+#ifdef __APPLE__
+        if (!std::filesystem::exists(scriptsDir)) {
+            scriptsDir = exePath.parent_path().parent_path() / "Resources" / "js_canvas_scripts";
+        }
+#endif
+
         if (std::filesystem::exists(scriptsDir) && std::filesystem::is_directory(scriptsDir)) {
             for (const auto& entry : std::filesystem::directory_iterator(scriptsDir)) {
                 if (entry.is_regular_file() && entry.path().extension() == ".js") {
@@ -321,6 +328,18 @@ int main(int argc, char* argv[]) {
         ImGui::SameLine();
         if (!currentScriptPath.empty() && ImGui::Button("Reload")) {
             loadScript(currentScriptPath);
+        }
+        ImGui::SameLine();
+        if (!currentScriptPath.empty() && ImGui::Button("Edit")) {
+            std::string cmd;
+#ifdef __APPLE__
+            cmd = "open \"" + currentScriptPath.string() + "\"";
+#elif defined(_WIN32)
+            cmd = "start \"\" \"" + currentScriptPath.string() + "\"";
+#else
+            cmd = "xdg-open \"" + currentScriptPath.string() + "\"";
+#endif
+            std::system(cmd.c_str());
         }
 
         ImGui::Separator();

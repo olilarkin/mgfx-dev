@@ -55,6 +55,7 @@ All presets use Ninja generator and ccache for fast rebuilds.
 ./build/release/offscreen3d_demo   # 3D rendering to texture
 ./build/release/js_canvas_demo     # JavaScript canvas scripting
 ./build/release/wgpu_demo          # WebGPU example browser
+./build/release/camera_demo        # Camera capture to WebGPU texture
 ```
 
 ## Architecture
@@ -86,6 +87,7 @@ MGFX is a multi-window WebGPU graphics framework using SDL3 for window managemen
 **Optional modules:**
 - `mgfx_js.h/.cpp` - JavaScript scripting via QuickJS (requires `MGFX_ENABLE_JS=ON`)
 - `mgfx_clay.h/.cpp` - Clay UI layout library (requires `MGFX_ENABLE_CLAY=ON`)
+- `mgfx_camera.h/.cpp` - Camera capture via SDL3 (requires `MGFX_ENABLE_CAMERA=ON`)
 - `mgfx_popup_menu.h/.cpp` - Native popup menu support
 
 **Key Classes:**
@@ -95,6 +97,7 @@ MGFX is a multi-window WebGPU graphics framework using SDL3 for window managemen
 - `mgfx::RuntimeShader` - Compiles and manages SkSL runtime shaders
 - `mgfx::Canvas` - HTML5-like 2D drawing API
 - `mgfx::Paragraph` - Rich text layout and rendering
+- `mgfx::Camera` - Camera capture with WebGPU texture output
 
 **Run Modes:**
 - `run()` - Blocking event loop for standalone apps (main thread, required on macOS)
@@ -107,6 +110,7 @@ MGFX is a multi-window WebGPU graphics framework using SDL3 for window managemen
 - `canvas/` - HTML5-like Canvas 2D API demo
 - `shader/` - SkSL runtime shader gallery with file loading
 - `lygia/` - LYGIA shader library integration
+- `camera/` - Camera capture to WebGPU texture
 - `event_viewer/` - Debug/test all event types
 - `dialogs/` - Native dialog integration
 - `multiwindow/` - Multiple window management
@@ -210,6 +214,143 @@ auto result = mgfx::RuntimeShader::MakeShaderFromFile("shaders/plasma.sksl");
 
 **Supported uniform types:** `float`, `float2`, `float3`, `float4`, `float2x2`, `float3x3`, `float4x4`, `int`, `int2`, `int3`, `int4`, and arrays.
 
+## Camera Capture
+
+MGFX provides camera capture via SDL3, outputting frames to WebGPU textures for rendering with Skia or raw WebGPU.
+
+**Requirements:**
+- `MGFX_ENABLE_CAMERA=ON` (default)
+- macOS: App must be bundled with `NSCameraUsageDescription` in Info.plist
+- Not available on Emscripten
+
+### C++ API
+
+```cpp
+#include "mgfx_camera.h"
+
+// Enumerate available cameras
+auto cameras = mgfx::Camera::enumerate();
+for (const auto& cam : cameras) {
+    printf("Camera: %s (id: %llu)\n", cam.name.c_str(), cam.id);
+}
+
+// Create and open camera
+mgfx::Camera camera;
+camera.open();  // Opens first available camera
+// Or: camera.open(cameras[0].id);  // Open specific camera
+
+// Check permission state
+switch (camera.permissionState()) {
+    case mgfx::Camera::PermissionState::Pending:
+        // Waiting for user to grant permission
+        break;
+    case mgfx::Camera::PermissionState::Approved:
+        // Camera access granted
+        break;
+    case mgfx::Camera::PermissionState::Denied:
+        // Camera access denied
+        break;
+}
+
+// In render loop: update texture and use it
+if (camera.updateTexture(ctx.device(), ctx.queue())) {
+    // Frame available - camera.texture() returns WGPUTexture
+    // camera.textureView() returns WGPUTextureView
+    // camera.width(), camera.height() return frame dimensions
+}
+
+// Cleanup
+camera.close();
+```
+
+### Camera → Skia Integration
+
+Convert camera texture to SkImage for Skia rendering:
+
+```cpp
+#include "include/gpu/graphite/BackendTexture.h"
+#include "include/gpu/graphite/Image.h"
+#include "include/gpu/graphite/dawn/DawnGraphiteTypes.h"
+
+// After camera.updateTexture() succeeds:
+auto backendTex = skgpu::graphite::BackendTextures::MakeDawn(camera.texture());
+auto image = SkImages::WrapTexture(
+    recorder->recorder(),
+    backendTex,
+    kBGRA_8888_SkColorType,
+    kPremul_SkAlphaType,
+    SkColorSpace::MakeSRGB()
+);
+
+// Draw to canvas
+canvas->drawImage(image, x, y);
+```
+
+### JavaScript API
+
+When `MGFX_ENABLE_JS=ON`, the `CameraCapture` class is available:
+
+```javascript
+// Enumerate cameras
+const cameras = CameraCapture.enumerate();
+console.log('Found cameras:', cameras.length);
+cameras.forEach(cam => console.log(`  ${cam.name} (id: ${cam.id})`));
+
+// Create and open camera
+const camera = new CameraCapture();
+camera.open();  // Opens first camera
+// Or: camera.open(cameras[0].id);  // Open specific camera
+
+// Check permission state
+console.log('Permission:', camera.permissionState);  // 'pending', 'approved', 'denied'
+console.log('Approved:', camera.isApproved);  // boolean
+
+// In animation loop
+function draw() {
+    if (camera.updateFrame()) {
+        // Frame dimensions
+        console.log(`Frame: ${camera.width}x${camera.height}`);
+
+        // Draw camera to canvas (supports drawImage signatures)
+        camera.draw(0, 0);  // Draw at position
+        camera.draw(0, 0, canvas.width, canvas.height);  // Draw scaled
+        camera.draw(sx, sy, sw, sh, dx, dy, dw, dh);  // Draw region
+    }
+    requestAnimationFrame(draw);
+}
+
+// Cleanup
+camera.close();
+camera.destroy();
+```
+
+### macOS Permissions
+
+Camera access on macOS requires:
+
+1. **App Bundle**: The executable must be in a `.app` bundle
+2. **Info.plist**: Must contain `NSCameraUsageDescription`:
+
+```xml
+<key>NSCameraUsageDescription</key>
+<string>This app requires camera access to display video.</string>
+<key>NSCameraUseContinuityCameraDeviceType</key>
+<true/>
+```
+
+3. **First Launch**: Launch from Finder to trigger permission dialog
+
+The `camera_demo` and `js_canvas_demo` examples are automatically built as app bundles with camera permissions on macOS.
+
+### Supported Pixel Formats
+
+The camera module automatically converts these formats to BGRA for WebGPU:
+- BGRA32, BGRX32 (direct copy)
+- RGBA32, RGBX32 (channel swap)
+- RGB24, BGR24 (add alpha)
+- YUY2, UYVY (YUV 4:2:2)
+- NV12 (YUV 4:2:0)
+
 ## Build Options
 
 - `MGFX_STATIC` - Static linking for VST distribution (default: OFF)
@@ -219,6 +360,7 @@ auto result = mgfx::RuntimeShader::MakeShaderFromFile("shaders/plasma.sksl");
 - `MGFX_ENABLE_SKPARAGRAPH` - Enable SkParagraph rich text layout (default: ON)
 - `MGFX_ENABLE_JS` - Enable JavaScript support via QuickJS (default: ON)
 - `MGFX_ENABLE_CLAY` - Enable Clay UI layout library (default: OFF)
+- `MGFX_ENABLE_CAMERA` - Enable camera capture via SDL3 (default: ON)
 - `MGFX_SKIA_BACKEND` - Skia GPU backend selection: `auto`, `graphite`, `ganesh` (default: `auto`)
 
 ## Build Notes

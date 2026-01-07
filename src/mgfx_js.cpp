@@ -43,6 +43,16 @@
 #include "mgfx_paragraph.h"
 #endif
 
+#ifdef MGFX_HAS_CAMERA
+#include "mgfx_camera.h"
+#include "mgfx_graphite.h"
+#include "include/gpu/graphite/BackendTexture.h"
+#include "include/gpu/graphite/Image.h"
+#include "include/gpu/graphite/Recorder.h"
+#include "include/gpu/graphite/dawn/DawnGraphiteTypes.h"
+#include "include/core/SkColorSpace.h"
+#endif
+
 // Include CHOC QuickJS (this includes the entire QuickJS implementation)
 #ifdef __EMSCRIPTEN__
 // Emscripten needs sys/time.h for struct timeval used in QuickJS
@@ -159,11 +169,16 @@ struct JsContext::Impl {
     struct ShaderInfo {
         RuntimeShader shader;
         UniformData uniforms;
+        std::unordered_map<std::string, sk_sp<SkShader>> childShaders;
         std::string lastError;
     };
     std::map<int, ShaderInfo> shaders;
     int nextShaderId = 1;
     std::string lastShaderError;
+
+    // Raw SkShader storage (for image/camera shaders used as children)
+    std::map<int, sk_sp<SkShader>> rawShaders;
+    int nextRawShaderId = 10000;  // Start high to avoid collision with RuntimeShader IDs
 
     // Popup menu storage (id -> menu)
     std::map<int, std::unique_ptr<dialogs::PopupMenu>> popupMenus;
@@ -215,6 +230,18 @@ struct JsContext::Impl {
     // Clay UI state
     std::unique_ptr<ClayContext> clayContext;
     std::unique_ptr<ClayRenderer> clayRenderer;
+#endif
+
+#ifdef MGFX_HAS_CAMERA
+    // Camera storage (id -> camera info)
+    struct CameraInfo {
+        std::unique_ptr<Camera> camera;
+        sk_sp<SkImage> currentFrame;  // Cached SkImage of current frame
+        int width = 0;
+        int height = 0;
+    };
+    std::map<int, CameraInfo> cameras;
+    int nextCameraId = 1;
 #endif
 
     Impl(Window* win) : window(win)
@@ -390,6 +417,11 @@ struct JsContext::Impl {
 #ifdef MGFX_HAS_CLAY
         // Clay UI bindings
         registerClayBindings();
+#endif
+
+#ifdef MGFX_HAS_CAMERA
+        // Camera bindings
+        registerCameraBindings();
 #endif
     }
 
@@ -1710,6 +1742,34 @@ struct JsContext::Impl {
             return choc::value::Value();
         });
 
+        // Set child shader (for shaders with 'uniform shader' declarations)
+        jsContext.registerFunction("_shader_setChildShader", [this](choc::javascript::ArgumentList args) {
+            int shaderId = args.get<int>(0, -1);
+            auto childName = args.get<std::string>(1, "");
+            int childShaderId = args.get<int>(2, -1);
+
+            if (!shaders.count(shaderId) || childName.empty()) {
+                return choc::value::createBool(false);
+            }
+
+            // Look up the child shader in rawShaders (from camera/image)
+            if (rawShaders.count(childShaderId)) {
+                shaders[shaderId].childShaders[childName] = rawShaders[childShaderId];
+                return choc::value::createBool(true);
+            }
+
+            return choc::value::createBool(false);
+        });
+
+        // Clear child shaders
+        jsContext.registerFunction("_shader_clearChildShaders", [this](choc::javascript::ArgumentList args) {
+            int shaderId = args.get<int>(0, -1);
+            if (shaders.count(shaderId)) {
+                shaders[shaderId].childShaders.clear();
+            }
+            return choc::value::Value();
+        });
+
         // Destroy shader
         jsContext.registerFunction("_shader_destroy", [this](choc::javascript::ArgumentList args) {
             auto id = args.get<int>(0, -1);
@@ -1746,7 +1806,14 @@ struct JsContext::Impl {
             if (currentCanvas && shaders.count(shaderId)) {
                 auto& info = shaders[shaderId];
                 if (info.shader.isValid()) {
-                    auto skShader = info.shader.makeShader(info.uniforms);
+                    // Use child shaders if any are set
+                    sk_sp<SkShader> skShader;
+                    if (!info.childShaders.empty()) {
+                        skShader = info.shader.makeShader(info.uniforms, info.childShaders);
+                    } else {
+                        skShader = info.shader.makeShader(info.uniforms);
+                    }
+
                     if (skShader) {
                         // Use actual canvas dimensions if not specified
                         if (width < 0) width = static_cast<float>(currentCanvas->width());
@@ -2725,6 +2792,229 @@ struct JsContext::Impl {
     }
 #endif // MGFX_HAS_CLAY
 
+#ifdef MGFX_HAS_CAMERA
+    void registerCameraBindings()
+    {
+        // Enumerate available cameras
+        jsContext.registerFunction("_camera_enumerate", [](choc::javascript::ArgumentList) {
+            auto cameras = Camera::enumerate();
+            auto result = choc::value::createEmptyArray();
+            for (const auto& cam : cameras) {
+                auto camObj = choc::value::createObject("camera");
+                camObj.setMember("id", static_cast<int64_t>(cam.id));
+                camObj.setMember("name", cam.name);
+                result.addArrayElement(camObj);
+            }
+            return result;
+        });
+
+        // Create a camera object and return its ID
+        jsContext.registerFunction("_camera_create", [this](choc::javascript::ArgumentList) {
+            int id = nextCameraId++;
+            cameras[id] = CameraInfo();
+            cameras[id].camera = std::make_unique<Camera>();
+            return choc::value::createInt32(id);
+        });
+
+        // Open camera by device ID
+        jsContext.registerFunction("_camera_open", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            auto deviceId = args.get<int64_t>(1, 0);
+            if (!cameras.count(id) || !cameras[id].camera) {
+                return choc::value::createBool(false);
+            }
+            return choc::value::createBool(cameras[id].camera->open(static_cast<SDL_CameraID>(deviceId)));
+        });
+
+        // Close camera
+        jsContext.registerFunction("_camera_close", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (cameras.count(id) && cameras[id].camera) {
+                cameras[id].camera->close();
+                cameras[id].currentFrame = nullptr;
+                cameras[id].width = 0;
+                cameras[id].height = 0;
+            }
+            return choc::value::Value();
+        });
+
+        // Destroy camera
+        jsContext.registerFunction("_camera_destroy", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            cameras.erase(id);
+            return choc::value::Value();
+        });
+
+        // Check if camera permission is approved
+        jsContext.registerFunction("_camera_isApproved", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (!cameras.count(id) || !cameras[id].camera) {
+                return choc::value::createBool(false);
+            }
+            return choc::value::createBool(
+                cameras[id].camera->permissionState() == Camera::PermissionState::Approved
+            );
+        });
+
+        // Get camera permission state
+        jsContext.registerFunction("_camera_permissionState", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (!cameras.count(id) || !cameras[id].camera) {
+                return choc::value::createString("denied");
+            }
+            switch (cameras[id].camera->permissionState()) {
+                case Camera::PermissionState::Pending: return choc::value::createString("pending");
+                case Camera::PermissionState::Approved: return choc::value::createString("approved");
+                case Camera::PermissionState::Denied:
+                default: return choc::value::createString("denied");
+            }
+        });
+
+        // Get camera width
+        jsContext.registerFunction("_camera_getWidth", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (cameras.count(id)) {
+                return choc::value::createInt32(cameras[id].width);
+            }
+            return choc::value::createInt32(0);
+        });
+
+        // Get camera height
+        jsContext.registerFunction("_camera_getHeight", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (cameras.count(id)) {
+                return choc::value::createInt32(cameras[id].height);
+            }
+            return choc::value::createInt32(0);
+        });
+
+        // Update camera frame - acquires frame and converts to SkImage
+        // Returns true if we have valid frame data to draw (even if not new)
+        jsContext.registerFunction("_camera_updateFrame", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (!cameras.count(id) || !cameras[id].camera) {
+                return choc::value::createBool(false);
+            }
+
+            auto& info = cameras[id];
+
+            // Check permission
+            if (info.camera->permissionState() != Camera::PermissionState::Approved) {
+                return choc::value::createBool(false);
+            }
+
+            // Get device and queue from window
+            WGPUDevice device = window->device();
+            WGPUQueue queue = window->queue();
+            if (!device || !queue) {
+                return choc::value::createBool(false);
+            }
+
+            // Try to update WebGPU texture from camera (may fail if no new frame)
+            info.camera->updateTexture(device, queue);
+
+            // Check if we have a valid texture (from this or previous frame)
+            WGPUTexture tex = info.camera->texture();
+            if (!tex) {
+                return choc::value::createBool(false);
+            }
+
+            // Always re-wrap the texture as SkImage each frame
+            // (Graphite may invalidate the wrapper between frames)
+            auto* recorder = window->graphiteRecorder();
+            if (!recorder) {
+                return choc::value::createBool(false);
+            }
+
+            auto backendTex = skgpu::graphite::BackendTextures::MakeDawn(tex);
+            if (!backendTex.isValid()) {
+                return choc::value::createBool(false);
+            }
+
+            info.currentFrame = SkImages::WrapTexture(
+                recorder->recorder(),
+                backendTex,
+                kBGRA_8888_SkColorType,
+                kPremul_SkAlphaType,
+                SkColorSpace::MakeSRGB()
+            );
+
+            info.width = info.camera->width();
+            info.height = info.camera->height();
+
+            return choc::value::createBool(info.currentFrame != nullptr);
+        });
+
+        // Draw camera frame - draws to current canvas
+        jsContext.registerFunction("_camera_drawImage", [this](choc::javascript::ArgumentList args) {
+            if (!currentCanvas) return choc::value::Value();
+
+            auto cameraId = args.get<int>(0, -1);
+            if (!cameras.count(cameraId) || !cameras[cameraId].currentFrame) {
+                return choc::value::Value();
+            }
+
+            auto* img = cameras[cameraId].currentFrame.get();
+            auto numArgs = args.size();
+
+            if (numArgs == 3) {
+                // drawImage(camera, dx, dy)
+                auto dx = args.get<float>(1, 0.0f);
+                auto dy = args.get<float>(2, 0.0f);
+                currentCanvas->drawImage(img, dx, dy);
+            } else if (numArgs == 5) {
+                // drawImage(camera, dx, dy, dWidth, dHeight)
+                auto dx = args.get<float>(1, 0.0f);
+                auto dy = args.get<float>(2, 0.0f);
+                auto dw = args.get<float>(3, 0.0f);
+                auto dh = args.get<float>(4, 0.0f);
+                currentCanvas->drawImage(img, dx, dy, dw, dh);
+            } else if (numArgs == 9) {
+                // drawImage(camera, sx, sy, sWidth, sHeight, dx, dy, dWidth, dHeight)
+                auto sx = args.get<float>(1, 0.0f);
+                auto sy = args.get<float>(2, 0.0f);
+                auto sw = args.get<float>(3, 0.0f);
+                auto sh = args.get<float>(4, 0.0f);
+                auto dx = args.get<float>(5, 0.0f);
+                auto dy = args.get<float>(6, 0.0f);
+                auto dw = args.get<float>(7, 0.0f);
+                auto dh = args.get<float>(8, 0.0f);
+                currentCanvas->drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
+            }
+
+            return choc::value::Value();
+        });
+
+        // Get camera frame as shader for use with RuntimeShader
+        // The shader is scaled so that 0-1 normalized coordinates map to the full image
+        jsContext.registerFunction("_camera_makeShader", [this](choc::javascript::ArgumentList args) {
+            auto cameraId = args.get<int>(0, -1);
+            if (!cameras.count(cameraId) || !cameras[cameraId].currentFrame) {
+                return choc::value::createInt64(-1);
+            }
+
+            auto& info = cameras[cameraId];
+
+            // Create shader from the camera image (samples at pixel coordinates)
+            auto imgShader = info.currentFrame->makeShader(
+                SkTileMode::kClamp,
+                SkTileMode::kClamp,
+                SkSamplingOptions(SkFilterMode::kLinear)
+            );
+
+            if (!imgShader) {
+                return choc::value::createInt64(-1);
+            }
+
+            // Store in rawShaders map for use as child shader
+            int shaderId = nextRawShaderId++;
+            rawShaders[shaderId] = imgShader;
+
+            return choc::value::createInt64(shaderId);
+        });
+    }
+#endif // MGFX_HAS_CAMERA
+
     void setupFontEnumerationBindings()
     {
         // Enumerate all font families on the system
@@ -3146,6 +3436,88 @@ class Image {
     set onerror(fn) { this._onerror = fn; }
 }
 
+// CameraCapture class - Access device cameras
+// NOTE: Requires MGFX_HAS_CAMERA=ON and app bundle with camera permissions on macOS
+class CameraCapture {
+    constructor() {
+        // Check if camera support is available
+        if (typeof _camera_create !== 'function') {
+            throw new Error('Camera support not available. Ensure MGFX_HAS_CAMERA=ON');
+        }
+        this._id = _camera_create();
+    }
+
+    // Enumerate available cameras - returns array of {id, name}
+    static enumerate() {
+        if (typeof _camera_enumerate !== 'function') {
+            return [];
+        }
+        return _camera_enumerate();
+    }
+
+    // Open camera by device ID (0 = default camera)
+    open(deviceId = 0) {
+        return _camera_open(this._id, deviceId);
+    }
+
+    // Close the camera
+    close() {
+        _camera_close(this._id);
+    }
+
+    // Destroy the camera (cleanup resources)
+    destroy() {
+        _camera_destroy(this._id);
+    }
+
+    // Check if camera permission is approved
+    get isApproved() {
+        return _camera_isApproved(this._id);
+    }
+
+    // Get permission state: 'pending', 'approved', or 'denied'
+    get permissionState() {
+        return _camera_permissionState(this._id);
+    }
+
+    // Get current frame width (0 if no frame yet)
+    get width() {
+        return _camera_getWidth(this._id);
+    }
+
+    // Get current frame height (0 if no frame yet)
+    get height() {
+        return _camera_getHeight(this._id);
+    }
+
+    // Update frame from camera - returns true if new frame available
+    // Must be called each frame before drawing
+    updateFrame() {
+        return _camera_updateFrame(this._id);
+    }
+
+    // Draw camera frame to canvas
+    // Supports same signatures as drawImage:
+    //   draw(dx, dy)
+    //   draw(dx, dy, dWidth, dHeight)
+    //   draw(sx, sy, sWidth, sHeight, dx, dy, dWidth, dHeight)
+    draw(dx, dy, dw, dh, sx, sy, sw, sh) {
+        if (arguments.length === 2) {
+            _camera_drawImage(this._id, dx, dy);
+        } else if (arguments.length === 4) {
+            _camera_drawImage(this._id, dx, dy, dw, dh);
+        } else if (arguments.length === 8) {
+            _camera_drawImage(this._id, dx, dy, dw, dh, sx, sy, sw, sh);
+        }
+    }
+
+    // Get camera frame as shader for use with RuntimeShader
+    // Returns shader ID or -1 on failure
+    makeShader() {
+        return _camera_makeShader(this._id);
+    }
+}
+
 // Path2D class - Extended with Skia PathBuilder features
 class Path2D {
     constructor(pathOrSvg) {
@@ -3382,6 +3754,19 @@ class RuntimeShader {
     clearUniforms() {
         _shader_clearUniforms(this._id);
         this._uniforms = null;
+        return this;
+    }
+
+    // Set child shader (for shaders with 'uniform shader' declarations)
+    // childShaderId is the ID returned from camera.makeShader() or image.makeShader()
+    setChildShader(name, childShaderId) {
+        _shader_setChildShader(this._id, name, childShaderId);
+        return this;
+    }
+
+    // Clear all child shaders
+    clearChildShaders() {
+        _shader_clearChildShaders(this._id);
         return this;
     }
 

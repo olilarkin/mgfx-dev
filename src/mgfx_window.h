@@ -45,6 +45,10 @@ public:
     // Surface format
     WGPUTextureFormat surfaceFormat() const;
 
+    // WebGPU resources (shared via Context)
+    WGPUDevice device() const;
+    WGPUQueue queue() const;
+
     // Window control
     void setTitle(const char* title);
     void setSize(int width, int height);

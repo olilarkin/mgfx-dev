@@ -15,6 +15,7 @@ option(MGFX_ENABLE_SKPARAGRAPH "Enable SkParagraph rich text layout (requires SK
 option(MGFX_ENABLE_JS "Enable JavaScript support for scripting (uses QuickJS via CHOC)" ON)
 option(MGFX_ENABLE_CLAY "Enable Clay UI layout library" OFF)
 option(MGFX_ENABLE_ACCESSIBILITY "Enable AccessKit accessibility support" OFF)
+option(MGFX_ENABLE_CAMERA "Enable camera capture support via SDL3" ON)
 
 # Skia backend selection: auto, graphite, ganesh
 set(MGFX_SKIA_BACKEND "auto" CACHE STRING "Skia GPU backend: auto, graphite, ganesh")
@@ -290,6 +291,12 @@ if(MGFX_ENABLE_SKPARAGRAPH AND (MGFX_USE_GRAPHITE OR MGFX_USE_GANESH))
   )
 endif()
 
+# Bloom post-processing effect (pure WebGPU, no Skia dependency)
+list(APPEND MGFX_SOURCES
+  src/mgfx_bloom.h
+  src/mgfx_bloom.cpp
+)
+
 # Runtime shader support (SkSL)
 if(MGFX_USE_GRAPHITE OR MGFX_USE_GANESH)
   list(APPEND MGFX_SOURCES
@@ -368,6 +375,14 @@ if(MGFX_ENABLE_ACCESSIBILITY)
       src/mgfx_accessibility_js.cpp
     )
   endif()
+endif()
+
+# Camera capture support (optional, uses SDL3 camera API)
+if(MGFX_ENABLE_CAMERA AND NOT EMSCRIPTEN)
+  list(APPEND MGFX_SOURCES
+    src/mgfx_camera.h
+    src/mgfx_camera.cpp
+  )
 endif()
 
 # Platform-specific dialog implementations
@@ -475,6 +490,9 @@ endif()
 if(MGFX_ENABLE_ACCESSIBILITY)
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_ACCESSIBILITY)
   target_link_libraries(mgfx PRIVATE accesskit)
+endif()
+if(MGFX_ENABLE_CAMERA AND NOT EMSCRIPTEN)
+  target_compile_definitions(mgfx PUBLIC MGFX_HAS_CAMERA)
 endif()
 
 # Platform-specific dialog linking
@@ -784,16 +802,91 @@ if(MGFX_ENABLE_JS)
   set_target_properties(js_canvas_demo PROPERTIES CXX_STANDARD 20)
   target_treat_all_warnings_as_errors(js_canvas_demo)
   target_copy_webgpu_binaries(js_canvas_demo)
-  target_copy_sdl3_binaries(js_canvas_demo)
-  target_copy_mgfx_binaries(js_canvas_demo)
 
-  # Copy JavaScript scripts to build directory
-  add_custom_command(TARGET js_canvas_demo POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-      ${CMAKE_SOURCE_DIR}/examples/js_canvas/scripts
-      $<TARGET_FILE_DIR:js_canvas_demo>/js_canvas_scripts
-    COMMENT "Copying JavaScript scripts to build directory"
+  # macOS: Create app bundle with camera permission Info.plist (when camera is enabled)
+  if(APPLE AND MGFX_ENABLE_CAMERA)
+    set_target_properties(js_canvas_demo PROPERTIES
+      MACOSX_BUNDLE TRUE
+      MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/examples/js_canvas/Info.plist
+    )
+    # Copy shared libraries into bundle Frameworks/
+    add_custom_command(TARGET js_canvas_demo POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E make_directory
+        $<TARGET_FILE_DIR:js_canvas_demo>/../Frameworks
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_FILE:SDL3::SDL3>
+        $<TARGET_FILE_DIR:js_canvas_demo>/../Frameworks/$<TARGET_FILE_NAME:SDL3::SDL3>
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_FILE:mgfx>
+        $<TARGET_FILE_DIR:js_canvas_demo>/../Frameworks/$<TARGET_FILE_NAME:mgfx>
+      COMMENT "Copying shared libraries to js_canvas_demo bundle"
+    )
+    # Set rpath for bundle
+    set_target_properties(js_canvas_demo PROPERTIES
+      BUILD_RPATH "@executable_path/../Frameworks"
+      INSTALL_RPATH "@executable_path/../Frameworks"
+    )
+    # Copy JavaScript scripts to bundle Resources
+    add_custom_command(TARGET js_canvas_demo POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_SOURCE_DIR}/examples/js_canvas/scripts
+        $<TARGET_FILE_DIR:js_canvas_demo>/../Resources/js_canvas_scripts
+      COMMENT "Copying JavaScript scripts to bundle Resources"
+    )
+  else()
+    # Non-bundle: Copy shared libraries next to executable
+    target_copy_sdl3_binaries(js_canvas_demo)
+    target_copy_mgfx_binaries(js_canvas_demo)
+    # Copy JavaScript scripts to build directory
+    add_custom_command(TARGET js_canvas_demo POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_SOURCE_DIR}/examples/js_canvas/scripts
+        $<TARGET_FILE_DIR:js_canvas_demo>/js_canvas_scripts
+      COMMENT "Copying JavaScript scripts to build directory"
+    )
+  endif()
+endif()
+
+# Camera demo example (only when camera is enabled)
+if(MGFX_ENABLE_CAMERA AND NOT EMSCRIPTEN)
+  add_executable(camera_demo
+      examples/camera/main.cpp
+      examples/camera/camera_demo.cpp
+      examples/camera/camera_demo.h
   )
+  target_link_libraries(camera_demo PRIVATE mgfx example_common)
+  set_target_properties(camera_demo PROPERTIES CXX_STANDARD 20)
+  target_treat_all_warnings_as_errors(camera_demo)
+  target_copy_webgpu_binaries(camera_demo)
+
+  # macOS: Create app bundle with camera permission Info.plist
+  if(APPLE)
+    set_target_properties(camera_demo PROPERTIES
+      MACOSX_BUNDLE TRUE
+      MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/examples/camera/Info.plist
+    )
+    # Copy shared libraries into bundle Frameworks/
+    add_custom_command(TARGET camera_demo POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E make_directory
+        $<TARGET_FILE_DIR:camera_demo>/../Frameworks
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_FILE:SDL3::SDL3>
+        $<TARGET_FILE_DIR:camera_demo>/../Frameworks/$<TARGET_FILE_NAME:SDL3::SDL3>
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_FILE:mgfx>
+        $<TARGET_FILE_DIR:camera_demo>/../Frameworks/$<TARGET_FILE_NAME:mgfx>
+      COMMENT "Copying shared libraries to camera_demo bundle"
+    )
+    # Set rpath for bundle
+    set_target_properties(camera_demo PROPERTIES
+      BUILD_RPATH "@executable_path/../Frameworks"
+      INSTALL_RPATH "@executable_path/../Frameworks"
+    )
+  else()
+    # Non-bundle: Copy shared libraries next to executable
+    target_copy_sdl3_binaries(camera_demo)
+    target_copy_mgfx_binaries(camera_demo)
+  endif()
 endif()
 
 # MGFX Web Module (Emscripten-only, for browser-based editor)

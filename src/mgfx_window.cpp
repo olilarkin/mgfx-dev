@@ -626,6 +626,14 @@ WGPUTextureFormat Window::surfaceFormat() const {
 #endif
 }
 
+WGPUDevice Window::device() const {
+    return impl_->context.device();
+}
+
+WGPUQueue Window::queue() const {
+    return impl_->context.queue();
+}
+
 void Window::setTitle(const char* title) {
     if (impl_->window) {
         SDL_SetWindowTitle(impl_->window, title);

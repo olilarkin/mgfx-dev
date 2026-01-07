@@ -26,6 +26,7 @@
 #include "examples/shadow_mapping.h"
 #include "examples/stencil_mask.h"
 #include "examples/bloom.h"
+#include "examples/particle_bloom.h"
 
 WgpuDemo::WgpuDemo(mgfx::Context& ctx) : ctx_(ctx) {
     lastFrameTime_ = std::chrono::high_resolution_clock::now();
@@ -81,6 +82,8 @@ void WgpuDemo::initializeExamples() {
         [](mgfx::Context& ctx) { return std::make_unique<BlendingExample>(ctx); });
     registry.addExample("Effects", "Bloom",
         [](mgfx::Context& ctx) { return std::make_unique<BloomExample>(ctx); });
+    registry.addExample("Effects", "Particle Bloom",
+        [](mgfx::Context& ctx) { return std::make_unique<ParticleBloomExample>(ctx); });
 
     registry.addCategory("Compute");
     registry.addExample("Compute", "Game of Life",

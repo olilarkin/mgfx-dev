@@ -113,20 +113,16 @@ void drawSkiaLogo(SkCanvas* canvas, float scale = 1.0f) {
     canvas->restore();
 }
 
-} // anonymous namespace
+}  // anonymous namespace
 
 SkiaDemo::SkiaDemo(mgfx::Context& ctx) : window_(ctx.windows()[0]) {
     // Set up the Skia render callback
 #ifdef MGFX_HAS_GRAPHITE
-    window_->setSkiaRenderCallback([this](SkCanvas* canvas) {
-        onRender(canvas);
-    });
+    window_->setSkiaRenderCallback([this](SkCanvas* canvas) { onRender(canvas); });
 #endif
 
     // Set up event callback
-    window_->setEventCallback([this](const mgfx::Event& event) {
-        onEvent(event);
-    });
+    window_->setEventCallback([this](const mgfx::Event& event) { onEvent(event); });
 }
 
 SkiaDemo::~SkiaDemo() = default;
@@ -141,15 +137,13 @@ void SkiaDemo::onRender(SkCanvas* canvas) {
     canvas->clear(SkColorSetRGB(13, 13, 13));
 
     // Get canvas dimensions (logical, not pixel)
-    SkRect bounds = SkRect::MakeWH(
-        static_cast<float>(window_->width()),
-        static_cast<float>(window_->height())
-    );
+    SkRect bounds =
+        SkRect::MakeWH(static_cast<float>(window_->width()), static_cast<float>(window_->height()));
 
     // Center the logo
     canvas->save();
-    float logoWidth = 200.0f;  // Approximate width at scale 1
-    float logoHeight = 120.0f; // Approximate height at scale 1
+    float logoWidth = 200.0f;   // Approximate width at scale 1
+    float logoHeight = 120.0f;  // Approximate height at scale 1
     float scale = 2.0f;
     float x = (bounds.width() - logoWidth * scale) / 2.0f;
     float y = (bounds.height() - logoHeight * scale) / 2.0f;
@@ -160,23 +154,16 @@ void SkiaDemo::onRender(SkCanvas* canvas) {
     canvas->restore();
 
     // Draw some animated content to show Graphite is working
-    animationTime_ += 0.016f; // ~60fps
+    animationTime_ += 0.016f;  // ~60fps
 
     SkPaint circlePaint;
     circlePaint.setAntiAlias(true);
-    circlePaint.setColor(SkColorSetARGB(200, 70, 130, 180)); // Steel blue
+    circlePaint.setColor(SkColorSetARGB(200, 70, 130, 180));  // Steel blue
 
     float radius = 30.0f + 10.0f * std::sin(animationTime_ * 2.0f);
     float cx = bounds.width() / 2.0f + 150.0f * std::cos(animationTime_);
     float cy = bounds.height() - 60.0f;
     canvas->drawCircle(cx, cy, radius, circlePaint);
-
-    // Draw "Graphite" label
-    SkPaint textBgPaint;
-    textBgPaint.setColor(SkColorSetARGB(180, 0, 0, 0));
-    SkRRect labelBg;
-    labelBg.setRectXY(SkRect::MakeXYWH(10, bounds.height() - 40, 120, 30), 5, 5);
-    canvas->drawRRect(labelBg, textBgPaint);
 
     // Restore HiDPI scale
     canvas->restore();

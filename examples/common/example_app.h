@@ -80,7 +80,12 @@ inline RunOptions toRunOptions(const ExampleArgs& args) {
     RunOptions opts;
     opts.maxFrames = args.frames;
     opts.screenshotPath = args.screenshot;
-    opts.screenshotFrame = args.screenshotFrame;
+    // When --frames is specified with --screenshot, capture the last frame
+    if (!args.screenshot.empty() && args.frames > 1 && args.screenshotFrame == 1) {
+        opts.screenshotFrame = args.frames - 1;
+    } else {
+        opts.screenshotFrame = args.screenshotFrame;
+    }
     opts.jpegQuality = args.quality;
     return opts;
 }

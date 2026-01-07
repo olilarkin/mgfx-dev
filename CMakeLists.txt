@@ -20,16 +20,6 @@ option(MGFX_ENABLE_CAMERA "Enable camera capture support via SDL3" ON)
 # Skia backend selection: auto, graphite, ganesh
 set(MGFX_SKIA_BACKEND "auto" CACHE STRING "Skia GPU backend: auto, graphite, ganesh")
 
-# Detect if MGFX is being used as a subproject (via add_subdirectory or FetchContent)
-if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-    set(MGFX_MAIN_PROJECT ON)
-else()
-    set(MGFX_MAIN_PROJECT OFF)
-endif()
-
-# Option to build examples (default ON for main project, OFF for subproject)
-option(MGFX_BUILD_EXAMPLES "Build MGFX example applications" ${MGFX_MAIN_PROJECT})
-
 # Determine which backend to use based on platform and options
 if(MGFX_SKIA_BACKEND STREQUAL "auto")
     if(EMSCRIPTEN)
@@ -526,9 +516,6 @@ endif()
 # C++20 enables std::format, concepts, std::span, and other modern features
 set_target_properties(mgfx PROPERTIES CXX_STANDARD 20)
 
-# Examples (only built when MGFX_BUILD_EXAMPLES is ON)
-if(MGFX_BUILD_EXAMPLES)
-
 # Example common library (CLI args, screenshots, utilities)
 add_library(example_common STATIC
     examples/common/example_app.cpp
@@ -902,6 +889,39 @@ if(MGFX_ENABLE_CAMERA AND NOT EMSCRIPTEN)
   endif()
 endif()
 
+# NanoVG WebGPU demo example
+add_executable(nanovg_demo
+    examples/nanovg/main.cpp
+    examples/nanovg/nanovg_demo.cpp
+    examples/nanovg/nanovg_demo.h
+    examples/nanovg/nanovg_wgpu.h
+    modules/nanovg/src/nanovg.c
+    examples/nanovg/demo.c
+)
+target_include_directories(nanovg_demo PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/modules/nanovg/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/modules/nanovg/example
+    ${CMAKE_CURRENT_SOURCE_DIR}/examples/nanovg
+)
+target_link_libraries(nanovg_demo PRIVATE mgfx example_common)
+set_target_properties(nanovg_demo PROPERTIES CXX_STANDARD 20)
+target_treat_all_warnings_as_errors(nanovg_demo)
+target_copy_webgpu_binaries(nanovg_demo)
+target_copy_sdl3_binaries(nanovg_demo)
+target_copy_mgfx_binaries(nanovg_demo)
+configure_emscripten_target(nanovg_demo)
+
+# Suppress warnings from nanovg.c and demo.c (third-party code)
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
+    set_source_files_properties(modules/nanovg/src/nanovg.c examples/nanovg/demo.c PROPERTIES
+        COMPILE_FLAGS "-Wno-sign-compare -Wno-unused-parameter -Wno-float-conversion -Wno-implicit-float-conversion -Wno-double-promotion -Wno-newline-eof -Wno-missing-field-initializers"
+    )
+elseif(MSVC)
+    set_source_files_properties(modules/nanovg/src/nanovg.c examples/nanovg/demo.c PROPERTIES
+        COMPILE_FLAGS "/W0"
+    )
+endif()
+
 # MGFX Web Module (Emscripten-only, for browser-based editor)
 if(EMSCRIPTEN AND MGFX_ENABLE_JS)
   add_executable(mgfx_web
@@ -928,5 +948,3 @@ if(EMSCRIPTEN AND MGFX_ENABLE_JS)
     OUTPUT_NAME "mgfx"
   )
 endif()
-
-endif() # MGFX_BUILD_EXAMPLES

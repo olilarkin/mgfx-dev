@@ -25,3 +25,6 @@
 [submodule "modules/glm"]
 	path = modules/glm
 	url = git@github.com:g-truc/glm.git
+[submodule "modules/nanovg"]
+	path = modules/nanovg
+	url = https://github.com/memononen/nanovg.git

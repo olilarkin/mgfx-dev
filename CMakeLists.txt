@@ -20,6 +20,16 @@ option(MGFX_ENABLE_CAMERA "Enable camera capture support via SDL3" ON)
 # Skia backend selection: auto, graphite, ganesh
 set(MGFX_SKIA_BACKEND "auto" CACHE STRING "Skia GPU backend: auto, graphite, ganesh")
 
+# Detect if MGFX is being used as a subproject (via add_subdirectory or FetchContent)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    set(MGFX_MAIN_PROJECT ON)
+else()
+    set(MGFX_MAIN_PROJECT OFF)
+endif()
+
+# Option to build examples (default ON for main project, OFF for subproject)
+option(MGFX_BUILD_EXAMPLES "Build MGFX example applications" ${MGFX_MAIN_PROJECT})
+
 # Determine which backend to use based on platform and options
 if(MGFX_SKIA_BACKEND STREQUAL "auto")
     if(EMSCRIPTEN)
@@ -516,6 +526,9 @@ endif()
 # C++20 enables std::format, concepts, std::span, and other modern features
 set_target_properties(mgfx PROPERTIES CXX_STANDARD 20)
 
+# Examples (only built when MGFX_BUILD_EXAMPLES is ON)
+if(MGFX_BUILD_EXAMPLES)
+
 # Example common library (CLI args, screenshots, utilities)
 add_library(example_common STATIC
     examples/common/example_app.cpp
@@ -915,3 +928,5 @@ if(EMSCRIPTEN AND MGFX_ENABLE_JS)
     OUTPUT_NAME "mgfx"
   )
 endif()
+
+endif() # MGFX_BUILD_EXAMPLES

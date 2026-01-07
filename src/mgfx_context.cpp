@@ -32,6 +32,7 @@
 #include <atomic>
 #include <unordered_map>
 #include <cstring>
+#include <filesystem>
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -146,7 +147,12 @@ bool savePixelsToFile(const uint8_t* pixels, int width, int height,
     }
 
     if (success) {
-        log::info("Screenshot saved to: {}", path);
+        // Print absolute path to stdout for agent parsing
+        // Use SCREENSHOT: prefix for easy grep filtering
+        auto absPath = std::filesystem::absolute(path);
+        printf("SCREENSHOT:%s\n", absPath.string().c_str());
+        fflush(stdout);
+        fprintf(stderr, "Screenshot saved to: %s\n", path.c_str());
     } else {
         log::error("Screenshot: Failed to encode image");
     }

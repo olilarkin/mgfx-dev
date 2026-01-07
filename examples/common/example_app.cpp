@@ -3,6 +3,7 @@
 #include <cstring>
 #include <cstdio>
 #include <algorithm>
+#include <filesystem>
 
 // Skia headers for image encoding
 #include "include/core/SkBitmap.h"
@@ -31,6 +32,7 @@ void printUsage(const char* appName) {
     fprintf(stderr, "  --help, -h              Show this help message\n");
     fprintf(stderr, "  --screenshot <path>     Capture screenshot and save to file (.jpg, .png)\n");
     fprintf(stderr, "  --screenshot-frame <n>  Frame to capture (default: 1)\n");
+    fprintf(stderr, "  --quality, -q <n>       JPEG quality 1-100 (default: 70)\n");
     fprintf(stderr, "  --width <w>             Window width\n");
     fprintf(stderr, "  --height <h>            Window height\n");
     fprintf(stderr, "  --frames <n>            Exit after N frames\n");
@@ -87,6 +89,14 @@ bool parseArgs(int argc, char* argv[], ExampleArgs& args, const char* appName) {
                 args.frames = std::atoi(argv[++i]);
             } else {
                 fprintf(stderr, "Error: --frames requires a number\n");
+                return false;
+            }
+        }
+        else if (strcmp(arg, "--quality") == 0 || strcmp(arg, "-q") == 0) {
+            if (i + 1 < argc) {
+                args.quality = std::atoi(argv[++i]);
+            } else {
+                fprintf(stderr, "Error: --quality requires a number\n");
                 return false;
             }
         }
@@ -190,6 +200,11 @@ bool savePixelsToFile(const uint8_t* pixels, int width, int height,
     }
 
     if (success) {
+        // Print absolute path to stdout for agent parsing
+        // Use SCREENSHOT: prefix for easy grep filtering
+        auto absPath = std::filesystem::absolute(path);
+        printf("SCREENSHOT:%s\n", absPath.string().c_str());
+        fflush(stdout);
         fprintf(stderr, "Screenshot saved to: %s\n", path.c_str());
     } else {
         fprintf(stderr, "Screenshot: Failed to encode image\n");

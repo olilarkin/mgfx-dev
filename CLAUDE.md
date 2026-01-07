@@ -228,3 +228,39 @@ auto result = mgfx::RuntimeShader::MakeShaderFromFile("shaders/plasma.sksl");
 - Skia and Dawn are fetched via CMake on first build (when SKIA_USE_GRAPHITE=ON)
 - For Emscripten builds, emdawnwebgpu is used from WebGPU-distribution
 - Ganesh backend uses Metal on macOS/iOS, OpenGL on Windows/Linux/Emscripten
+
+## Screenshots (IMPORTANT)
+
+**DO NOT use OS-level screenshot APIs** (screencapture, AppleScript, etc.) for capturing MGFX examples. They are unreliable and capture wrong windows.
+
+**Instead, use the built-in framebuffer capture:**
+
+```bash
+# Capture screenshot with built-in CLI options
+./build/release/EXAMPLE --screenshot OUTPUT.jpg -q QUALITY --frames N
+
+# Example: shader_demo at quality 50, exit after 2 frames
+./build/release/shader_demo --screenshot /tmp/shader.jpg -q 50 --frames 2
+
+# Output includes SCREENSHOT:/path/to/file.jpg for parsing
+# Parse with: grep "^SCREENSHOT:" | sed 's/SCREENSHOT://'
+```
+
+**CLI options for all examples:**
+
+| Option | Description |
+|--------|-------------|
+| `--screenshot <path>` | Output file (.jpg or .png) |
+| `-q, --quality <1-100>` | JPEG quality (default 70) |
+| `--frames <n>` | Exit after N frames (use 2-3) |
+| `--width <w>` | Window width |
+| `--height <h>` | Window height |
+
+**Why this approach:**
+- Captures exact GPU framebuffer content
+- No window focus or timing issues
+- Cross-platform (macOS, Windows, Linux)
+- Small files with quality control
+- Absolute path output for automation
+
+See `.claude/skills/mgfx-screenshot/SKILL.md` for detailed usage.

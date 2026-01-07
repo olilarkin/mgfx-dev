@@ -15,6 +15,7 @@ struct ExampleArgs {
     int width = 0;           // Window width override (0 = use default)
     int height = 0;          // Window height override (0 = use default)
     int frames = 0;          // Exit after N frames (0 = run indefinitely)
+    int quality = 70;        // JPEG quality 1-100 (default 70 for smaller files)
     bool help = false;       // Show help and exit
     std::vector<std::string> positionalArgs;  // Non-flag arguments
 };
@@ -80,7 +81,7 @@ inline RunOptions toRunOptions(const ExampleArgs& args) {
     opts.maxFrames = args.frames;
     opts.screenshotPath = args.screenshot;
     opts.screenshotFrame = args.screenshotFrame;
-    opts.jpegQuality = 90;
+    opts.jpegQuality = args.quality;
     return opts;
 }
 

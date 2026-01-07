@@ -183,6 +183,7 @@ public:
 protected:
     Direction mDirection = Direction::Vertical;
     bool mHideCursor = true;
+    bool mCursorWasHidden = false;
     float mSensitivity = 200.f;  // pixels for full value range
     double mDragStartValue = 0.0;
     float mDragStartX = 0.f;
@@ -214,6 +215,10 @@ public:
     float handleSize() const { return mHandleSize; }
     void setHandleSize(float size) { mHandleSize = size; }
 
+    /// Whether to hide cursor during drag (true by default on desktop).
+    bool hideCursorOnDrag() const { return mHideCursor; }
+    void setHideCursorOnDrag(bool hide) { mHideCursor = hide; }
+
     // ─────────────────────────────────────────────────────────────────────────
     // Geometry Helpers
     // ─────────────────────────────────────────────────────────────────────────
@@ -240,6 +245,10 @@ protected:
     Direction mDirection = Direction::Vertical;
     float mHandleSize = 20.f;
     bool mDraggingHandle = false;
+    bool mHideCursor = true;
+    bool mCursorWasHidden = false;
+    float mDragStartX = 0.f;
+    float mDragStartY = 0.f;
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -267,6 +276,7 @@ public:
 
     bool onMouseDown(float x, float y, MouseButton btn, Modifiers mods) override;
     bool onMouseUp(float x, float y, MouseButton btn, Modifiers mods) override;
+    void onMouseEnter() override;
     void onMouseLeave() override;
     bool onKeyDown(WidgetKey key, Modifiers mods) override;
     bool onKeyUp(WidgetKey key, Modifiers mods) override;
@@ -316,6 +326,8 @@ public:
     // ─────────────────────────────────────────────────────────────────────────
 
     bool onMouseDown(float x, float y, MouseButton btn, Modifiers mods) override;
+    void onMouseEnter() override;
+    void onMouseLeave() override;
     bool onKeyDown(WidgetKey key, Modifiers mods) override;
 
 protected:

@@ -1,5 +1,6 @@
 #include "mgfx_widget_context.h"
 #include "mgfx_canvas.h"
+#include "mgfx_window.h"
 
 #ifdef MGFX_HAS_ACCESSIBILITY
 #include "mgfx_accessibility.h"
@@ -185,6 +186,20 @@ void WidgetContext::setCapture(Widget* widget) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Cursor
+// ─────────────────────────────────────────────────────────────────────────────
+
+void WidgetContext::setCursor(CursorType type) {
+    if (mWindow) {
+        mWindow->setCursor(type);
+    }
+}
+
+void WidgetContext::resetCursor() {
+    setCursor(CursorType::Arrow);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Dirty Rectangle Management
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -247,6 +262,9 @@ void WidgetContext::updateMouseOver(float x, float y) {
         mMouseOverWidget = newMouseOver;
         if (mMouseOverWidget) {
             mMouseOverWidget->onMouseEnter();
+        } else if (!mCapturedWidget) {
+            // Mouse left all widgets and no capture - reset cursor
+            resetCursor();
         }
     }
 }

@@ -7,6 +7,8 @@
 #include <mgfx_js.h>
 #include <mgfx_canvas.h>
 #include <mgfx_resources.h>
+#include <mgfx_widget_context.h>
+#include <mgfx_controls_vector.h>
 #include <include/core/SkCanvas.h>
 #include <include/core/SkPaint.h>
 #include <include/core/SkFont.h>
@@ -32,6 +34,29 @@
 #include <chrono>
 #include <cstring>
 #include <functional>
+#include <SDL3/SDL_keycode.h>
+
+#ifdef MGFX_HAS_JS
+namespace {
+mgfx::WidgetKey sdlToWidgetKey(int32_t keycode) {
+    switch (keycode) {
+        case SDLK_TAB: return mgfx::WidgetKey::Tab;
+        case SDLK_RETURN: return mgfx::WidgetKey::Enter;
+        case SDLK_SPACE: return mgfx::WidgetKey::Space;
+        case SDLK_ESCAPE: return mgfx::WidgetKey::Escape;
+        case SDLK_UP: return mgfx::WidgetKey::Up;
+        case SDLK_DOWN: return mgfx::WidgetKey::Down;
+        case SDLK_LEFT: return mgfx::WidgetKey::Left;
+        case SDLK_RIGHT: return mgfx::WidgetKey::Right;
+        case SDLK_HOME: return mgfx::WidgetKey::Home;
+        case SDLK_END: return mgfx::WidgetKey::End;
+        case SDLK_PAGEUP: return mgfx::WidgetKey::PageUp;
+        case SDLK_PAGEDOWN: return mgfx::WidgetKey::PageDown;
+        default: return mgfx::WidgetKey::Unknown;
+    }
+}
+} // namespace
+#endif
 
 void printUsage(const char* progName) {
     std::cerr << "Usage: " << progName << " [options] [script.js]\n";
@@ -165,9 +190,10 @@ int main(int argc, char* argv[]) {
     mgfx::Context ctx(config);
     auto* window = ctx.windows()[0];
 
-    // Create JavaScript context and resource manager
+    // Create JavaScript context, resource manager, and widget context
     std::unique_ptr<mgfx::JsContext> jsCtx;
     std::unique_ptr<mgfx::ResourceManager> resources;
+    std::unique_ptr<mgfx::WidgetContext> widgetContext;
 
     // Helper to load a script
     std::function<bool(const std::filesystem::path&)> loadScript =
@@ -182,6 +208,10 @@ int main(int argc, char* argv[]) {
         // Create resource manager
         resources = std::make_unique<mgfx::ResourceManager>(basePath.string());
         jsCtx->setResourceManager(resources.get());
+
+        // Create widget context and register JS bindings
+        widgetContext = std::make_unique<mgfx::WidgetContext>(window);
+        mgfx::registerWidgetBindings(*jsCtx, *widgetContext);
 
         // Set error callback
         jsCtx->setErrorCallback([](const std::string& message, const std::string& stack) {
@@ -244,6 +274,66 @@ int main(int argc, char* argv[]) {
             return;
         }
 
+        // Dispatch events to widget context for mouse/keyboard handling
+        if (widgetContext) {
+            switch (event.type) {
+                case mgfx::Event::Type::MouseMotion: {
+                    mgfx::Modifiers mods;  // Motion events don't have modifiers
+                    widgetContext->dispatchMouseMove(event.motion.x, event.motion.y, mods);
+                    break;
+                }
+                case mgfx::Event::Type::MouseButtonDown: {
+                    mgfx::Modifiers mods;
+                    mods.shift = !!(event.key.mod & mgfx::KeyMod::Shift);
+                    mods.ctrl = !!(event.key.mod & mgfx::KeyMod::Ctrl);
+                    mods.alt = !!(event.key.mod & mgfx::KeyMod::Alt);
+                    mods.gui = !!(event.key.mod & mgfx::KeyMod::Gui);
+                    widgetContext->dispatchMouseDown(
+                        event.button.x, event.button.y,
+                        static_cast<mgfx::MouseButton>(1 << (event.button.button - 1)), mods);
+                    break;
+                }
+                case mgfx::Event::Type::MouseButtonUp: {
+                    mgfx::Modifiers mods;
+                    mods.shift = !!(event.key.mod & mgfx::KeyMod::Shift);
+                    mods.ctrl = !!(event.key.mod & mgfx::KeyMod::Ctrl);
+                    mods.alt = !!(event.key.mod & mgfx::KeyMod::Alt);
+                    mods.gui = !!(event.key.mod & mgfx::KeyMod::Gui);
+                    widgetContext->dispatchMouseUp(
+                        event.button.x, event.button.y,
+                        static_cast<mgfx::MouseButton>(1 << (event.button.button - 1)), mods);
+                    break;
+                }
+                case mgfx::Event::Type::MouseWheel: {
+                    mgfx::Modifiers mods;
+                    widgetContext->dispatchMouseWheel(
+                        event.wheel.mouseX, event.wheel.mouseY,
+                        event.wheel.x, event.wheel.y, mods);
+                    break;
+                }
+                case mgfx::Event::Type::KeyDown: {
+                    mgfx::Modifiers mods;
+                    mods.shift = !!(event.key.mod & mgfx::KeyMod::Shift);
+                    mods.ctrl = !!(event.key.mod & mgfx::KeyMod::Ctrl);
+                    mods.alt = !!(event.key.mod & mgfx::KeyMod::Alt);
+                    mods.gui = !!(event.key.mod & mgfx::KeyMod::Gui);
+                    widgetContext->dispatchKeyDown(sdlToWidgetKey(event.key.keycode), mods);
+                    break;
+                }
+                case mgfx::Event::Type::KeyUp: {
+                    mgfx::Modifiers mods;
+                    mods.shift = !!(event.key.mod & mgfx::KeyMod::Shift);
+                    mods.ctrl = !!(event.key.mod & mgfx::KeyMod::Ctrl);
+                    mods.alt = !!(event.key.mod & mgfx::KeyMod::Alt);
+                    mods.gui = !!(event.key.mod & mgfx::KeyMod::Gui);
+                    widgetContext->dispatchKeyUp(sdlToWidgetKey(event.key.keycode), mods);
+                    break;
+                }
+                default:
+                    break;
+            }
+        }
+
         // Pass events to JavaScript (only if script is loaded)
         if (jsCtx) {
             jsCtx->dispatchEvent(event);
@@ -297,6 +387,11 @@ int main(int argc, char* argv[]) {
 
         // Call requestAnimationFrame callbacks
         jsCtx->processAnimationFrame(timestamp);
+
+        // Draw widgets on top
+        if (widgetContext) {
+            widgetContext->drawAll(canvas);
+        }
 
         // Clear canvas reference
         jsCtx->setCurrentCanvas(nullptr);

@@ -84,6 +84,12 @@ bool Widget::isCaptured() const {
     return mContext && mContext->capturedWidget() == this;
 }
 
+void Widget::setCursor(CursorType type) {
+    if (mContext) {
+        mContext->setCursor(type);
+    }
+}
+
 void Widget::requestFocus() {
     if (mContext && isFocusable()) {
         mContext->setFocus(this);

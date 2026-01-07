@@ -119,6 +119,16 @@ public:
     Widget* mouseOverWidget() const { return mMouseOverWidget; }
 
     // ─────────────────────────────────────────────────────────────────────────
+    // Cursor
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// Set the mouse cursor
+    void setCursor(CursorType type);
+
+    /// Reset cursor to default arrow
+    void resetCursor();
+
+    // ─────────────────────────────────────────────────────────────────────────
     // Dirty Rectangle Management
     // ─────────────────────────────────────────────────────────────────────────
 

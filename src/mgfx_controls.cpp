@@ -2,9 +2,11 @@
 
 #include "mgfx_controls.h"
 #include "mgfx_widget_context.h"
+#include "mgfx_window.h"
 
 #include <algorithm>
 #include <cmath>
+#include <SDL3/SDL.h>  // For SDL_WarpMouseInWindow
 
 namespace mgfx {
 
@@ -162,7 +164,11 @@ bool KnobBase::onMouseDown(float x, float y, MouseButton btn, Modifiers mods)
 
     beginEdit();
 
-    // TODO: Hide cursor if mHideCursor
+    // Hide cursor during drag
+    if (mHideCursor) {
+        setCursor(CursorType::Hidden);
+        mCursorWasHidden = true;
+    }
 
     return true;
 }
@@ -176,7 +182,16 @@ bool KnobBase::onMouseUp(float x, float y, MouseButton btn, Modifiers /*mods*/)
 
     endEdit();
 
-    // TODO: Show cursor if was hidden
+    // Restore cursor and position
+    if (mCursorWasHidden) {
+        setCursor(CursorType::Arrow);
+        if (mContext && mContext->window()) {
+            SDL_WarpMouseInWindow(mContext->window()->sdlWindow(),
+                                  static_cast<int>(mDragStartX),
+                                  static_cast<int>(mDragStartY));
+        }
+        mCursorWasHidden = false;
+    }
 
     return true;
 }
@@ -332,6 +347,9 @@ bool SliderBase::onMouseDown(float x, float y, MouseButton btn, Modifiers /*mods
     if (btn != MouseButton::Left)
         return false;
 
+    mDragStartX = x;
+    mDragStartY = y;
+
     beginEdit();
 
     // Check if clicking on handle or track
@@ -341,6 +359,12 @@ bool SliderBase::onMouseDown(float x, float y, MouseButton btn, Modifiers /*mods
         // Click on track - jump to position
         mDraggingHandle = true;
         setValue(std::clamp(pointToValue(x, y), 0.0, 1.0));
+    }
+
+    // Hide cursor during drag
+    if (mHideCursor) {
+        setCursor(CursorType::Hidden);
+        mCursorWasHidden = true;
     }
 
     return true;
@@ -355,6 +379,17 @@ bool SliderBase::onMouseUp(float x, float y, MouseButton btn, Modifiers /*mods*/
 
     mDraggingHandle = false;
     endEdit();
+
+    // Restore cursor and position
+    if (mCursorWasHidden) {
+        setCursor(CursorType::Arrow);
+        if (mContext && mContext->window()) {
+            SDL_WarpMouseInWindow(mContext->window()->sdlWindow(),
+                                  static_cast<int>(mDragStartX),
+                                  static_cast<int>(mDragStartY));
+        }
+        mCursorWasHidden = false;
+    }
 
     return true;
 }
@@ -415,12 +450,18 @@ bool ButtonBase::onMouseUp(float x, float y, MouseButton btn, Modifiers /*mods*/
     return true;
 }
 
+void ButtonBase::onMouseEnter()
+{
+    setCursor(CursorType::Hand);
+}
+
 void ButtonBase::onMouseLeave()
 {
     if (mPressed) {
         mPressed = false;
         setDirty();
     }
+    setCursor(CursorType::Arrow);
 }
 
 bool ButtonBase::onKeyDown(WidgetKey key, Modifiers /*mods*/)
@@ -486,6 +527,16 @@ bool SwitchBase::onMouseDown(float /*x*/, float /*y*/, MouseButton btn, Modifier
     endEdit();
 
     return true;
+}
+
+void SwitchBase::onMouseEnter()
+{
+    setCursor(CursorType::Hand);
+}
+
+void SwitchBase::onMouseLeave()
+{
+    setCursor(CursorType::Arrow);
 }
 
 bool SwitchBase::onKeyDown(WidgetKey key, Modifiers /*mods*/)

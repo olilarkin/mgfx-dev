@@ -4798,6 +4798,10 @@ namespace {
     int gNextWidgetId = 1;
     WidgetContext* gCurrentWidgetContext = nullptr;
 
+    // For onValueChange callbacks
+    std::map<int, std::string> gWidgetCallbacks;  // Widget ID -> JS callback function name
+    JsContext* gCurrentJsContext = nullptr;
+
     int registerWidget(Widget* widget) {
         int id = gNextWidgetId++;
         gWidgetRegistry[id] = widget;
@@ -4813,6 +4817,7 @@ namespace {
 void registerWidgetBindings(JsContext& js, WidgetContext& ctx)
 {
     gCurrentWidgetContext = &ctx;
+    gCurrentJsContext = &js;
     auto& jsCtx = js.impl_->jsContext;
 
     // Rect creation helper
@@ -4933,6 +4938,104 @@ void registerWidgetBindings(JsContext& js, WidgetContext& ctx)
         return choc::value::Value(paramWidget->paramIndex());
     });
 
+    // Style getter - returns object with fgColor, bgColor, frameColor, roundness
+    jsCtx.registerFunction("_widget_getStyle", [](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 1 || !args[0]->isInt()) return {};
+        Widget* widget = getWidgetById(args[0]->getInt32());
+        if (!widget) return {};
+
+        auto result = choc::value::createObject("Style");
+
+        if (auto* knob = dynamic_cast<VectorKnob*>(widget)) {
+            const auto& s = knob->style();
+            result.setMember("fgColor", static_cast<int64_t>(s.fgColor));
+            result.setMember("bgColor", static_cast<int64_t>(s.bgColor));
+            result.setMember("frameColor", static_cast<int64_t>(s.frameColor));
+            result.setMember("roundness", s.roundness);
+        } else if (auto* slider = dynamic_cast<VectorSlider*>(widget)) {
+            const auto& s = slider->style();
+            result.setMember("fgColor", static_cast<int64_t>(s.fgColor));
+            result.setMember("bgColor", static_cast<int64_t>(s.bgColor));
+            result.setMember("frameColor", static_cast<int64_t>(s.frameColor));
+            result.setMember("roundness", s.roundness);
+        } else if (auto* button = dynamic_cast<VectorButton*>(widget)) {
+            const auto& s = button->style();
+            result.setMember("fgColor", static_cast<int64_t>(s.fgColor));
+            result.setMember("bgColor", static_cast<int64_t>(s.bgColor));
+            result.setMember("frameColor", static_cast<int64_t>(s.frameColor));
+            result.setMember("roundness", s.roundness);
+        } else if (auto* sw = dynamic_cast<VectorSwitch*>(widget)) {
+            const auto& s = sw->style();
+            result.setMember("fgColor", static_cast<int64_t>(s.fgColor));
+            result.setMember("bgColor", static_cast<int64_t>(s.bgColor));
+            result.setMember("frameColor", static_cast<int64_t>(s.frameColor));
+            result.setMember("roundness", s.roundness);
+        }
+
+        return result;
+    });
+
+    // Style setter - accepts object with fgColor, bgColor, frameColor, roundness
+    jsCtx.registerFunction("_widget_setStyle", [](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 2 || !args[0]->isInt() || !args[1]->isObject()) return {};
+        Widget* widget = getWidgetById(args[0]->getInt32());
+        if (!widget) return {};
+
+        auto styleObj = *args[1];
+        VectorStyle style;
+
+        // Read existing style first to preserve unset properties
+        if (auto* knob = dynamic_cast<VectorKnob*>(widget)) {
+            style = knob->style();
+        } else if (auto* slider = dynamic_cast<VectorSlider*>(widget)) {
+            style = slider->style();
+        } else if (auto* button = dynamic_cast<VectorButton*>(widget)) {
+            style = button->style();
+        } else if (auto* sw = dynamic_cast<VectorSwitch*>(widget)) {
+            style = sw->style();
+        }
+
+        // Update with provided values
+        if (styleObj.hasObjectMember("fgColor")) {
+            style.fgColor = static_cast<uint32_t>(styleObj["fgColor"].getInt64());
+        }
+        if (styleObj.hasObjectMember("bgColor")) {
+            style.bgColor = static_cast<uint32_t>(styleObj["bgColor"].getInt64());
+        }
+        if (styleObj.hasObjectMember("frameColor")) {
+            style.frameColor = static_cast<uint32_t>(styleObj["frameColor"].getInt64());
+        }
+        if (styleObj.hasObjectMember("roundness")) {
+            style.roundness = static_cast<float>(styleObj["roundness"].getFloat64());
+        }
+
+        // Apply to widget
+        if (auto* knob = dynamic_cast<VectorKnob*>(widget)) {
+            knob->setStyle(style);
+        } else if (auto* slider = dynamic_cast<VectorSlider*>(widget)) {
+            slider->setStyle(style);
+        } else if (auto* button = dynamic_cast<VectorButton*>(widget)) {
+            button->setStyle(style);
+        } else if (auto* sw = dynamic_cast<VectorSwitch*>(widget)) {
+            sw->setStyle(style);
+        }
+
+        return {};
+    });
+
+    // Callback registration for onValueChange
+    jsCtx.registerFunction("_widget_setOnValueChange", [](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 2 || !args[0]->isInt()) return {};
+        int widgetId = args[0]->getInt32();
+
+        if (args[1]->isString()) {
+            gWidgetCallbacks[widgetId] = args[1]->getString();
+        } else {
+            gWidgetCallbacks.erase(widgetId);
+        }
+        return {};
+    });
+
     // Widget creation
     jsCtx.registerFunction("_widget_createVectorKnob", [](choc::javascript::ArgumentList args) -> choc::value::Value {
         if (!gCurrentWidgetContext || args.size() < 4) return choc::value::Value(-1);
@@ -4945,7 +5048,20 @@ void registerWidgetBindings(JsContext& js, WidgetContext& ctx)
 
         Container* root = gCurrentWidgetContext->root();
         auto* knob = root->createChild<VectorKnob>(Rect(x, y, x + w, y + h), paramIdx);
-        return choc::value::Value(registerWidget(knob));
+        int widgetId = registerWidget(knob);
+
+        // Set up action callback to invoke JS callback
+        knob->setActionFunc([widgetId](Widget* w) {
+            auto it = gWidgetCallbacks.find(widgetId);
+            if (it != gWidgetCallbacks.end() && gCurrentJsContext) {
+                auto* paramWidget = dynamic_cast<ParameterWidget*>(w);
+                double value = paramWidget ? paramWidget->value() : 0.0;
+                std::string code = it->second + "(" + std::to_string(widgetId) + "," + std::to_string(value) + ")";
+                gCurrentJsContext->run(code);
+            }
+        });
+
+        return choc::value::Value(widgetId);
     });
 
     jsCtx.registerFunction("_widget_createVectorSlider", [](choc::javascript::ArgumentList args) -> choc::value::Value {
@@ -4959,7 +5075,19 @@ void registerWidgetBindings(JsContext& js, WidgetContext& ctx)
 
         Container* root = gCurrentWidgetContext->root();
         auto* slider = root->createChild<VectorSlider>(Rect(x, y, x + w, y + h), paramIdx);
-        return choc::value::Value(registerWidget(slider));
+        int widgetId = registerWidget(slider);
+
+        slider->setActionFunc([widgetId](Widget* w) {
+            auto it = gWidgetCallbacks.find(widgetId);
+            if (it != gWidgetCallbacks.end() && gCurrentJsContext) {
+                auto* paramWidget = dynamic_cast<ParameterWidget*>(w);
+                double value = paramWidget ? paramWidget->value() : 0.0;
+                std::string code = it->second + "(" + std::to_string(widgetId) + "," + std::to_string(value) + ")";
+                gCurrentJsContext->run(code);
+            }
+        });
+
+        return choc::value::Value(widgetId);
     });
 
     jsCtx.registerFunction("_widget_createVectorButton", [](choc::javascript::ArgumentList args) -> choc::value::Value {
@@ -4975,7 +5103,17 @@ void registerWidgetBindings(JsContext& js, WidgetContext& ctx)
 
         Container* root = gCurrentWidgetContext->root();
         auto* button = root->createChild<VectorButton>(Rect(x, y, x + w, y + h), label);
-        return choc::value::Value(registerWidget(button));
+        int widgetId = registerWidget(button);
+
+        button->setActionFunc([widgetId](Widget*) {
+            auto it = gWidgetCallbacks.find(widgetId);
+            if (it != gWidgetCallbacks.end() && gCurrentJsContext) {
+                std::string code = it->second + "(" + std::to_string(widgetId) + ",1)";
+                gCurrentJsContext->run(code);
+            }
+        });
+
+        return choc::value::Value(widgetId);
     });
 
     jsCtx.registerFunction("_widget_createVectorSwitch", [](choc::javascript::ArgumentList args) -> choc::value::Value {
@@ -4990,7 +5128,19 @@ void registerWidgetBindings(JsContext& js, WidgetContext& ctx)
 
         Container* root = gCurrentWidgetContext->root();
         auto* sw = root->createChild<VectorSwitch>(Rect(x, y, x + w, y + h), paramIdx, numStates);
-        return choc::value::Value(registerWidget(sw));
+        int widgetId = registerWidget(sw);
+
+        sw->setActionFunc([widgetId](Widget* w) {
+            auto it = gWidgetCallbacks.find(widgetId);
+            if (it != gWidgetCallbacks.end() && gCurrentJsContext) {
+                auto* paramWidget = dynamic_cast<ParameterWidget*>(w);
+                double value = paramWidget ? paramWidget->value() : 0.0;
+                std::string code = it->second + "(" + std::to_string(widgetId) + "," + std::to_string(value) + ")";
+                gCurrentJsContext->run(code);
+            }
+        });
+
+        return choc::value::Value(widgetId);
     });
 
     // Context access
@@ -5034,7 +5184,7 @@ mgfx.rect = function(x, y, w, h) {
 class MgfxWidget {
     constructor(id) {
         this._id = id;
-        this._onValueChange = null;
+        this._onValueChangeFn = null;
     }
 
     get bounds() { return _widget_getBounds(this._id); }
@@ -5057,8 +5207,27 @@ class MgfxWidget {
 
     setDirty() { _widget_setDirty(this._id); }
 
-    set onValueChange(fn) { this._onValueChange = fn; }
-    get onValueChange() { return this._onValueChange; }
+    // Style property - get/set style object with fgColor, bgColor, frameColor, roundness
+    get style() { return _widget_getStyle(this._id); }
+    set style(s) { _widget_setStyle(this._id, s); }
+
+    // onValueChange callback - registers a global callback that C++ can invoke
+    set onValueChange(fn) {
+        this._onValueChangeFn = fn;
+        if (fn) {
+            const callbackName = '_widgetCb_' + this._id;
+            const self = this;
+            globalThis[callbackName] = function(id, value) {
+                if (self._onValueChangeFn) {
+                    self._onValueChangeFn(value, self);
+                }
+            };
+            _widget_setOnValueChange(this._id, callbackName);
+        } else {
+            _widget_setOnValueChange(this._id, null);
+        }
+    }
+    get onValueChange() { return this._onValueChangeFn; }
 }
 
 // Container wrapper with widget creation methods

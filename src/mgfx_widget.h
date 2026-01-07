@@ -225,6 +225,15 @@ public:
     bool isCaptured() const;
 
     // ─────────────────────────────────────────────────────────────────────────
+    // Cursor
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// Set the mouse cursor
+    /// Call from onMouseMove to change cursor based on position within widget.
+    /// The cursor resets to Arrow when mouse leaves all widgets.
+    void setCursor(CursorType type);
+
+    // ─────────────────────────────────────────────────────────────────────────
     // Rendering
     // ─────────────────────────────────────────────────────────────────────────
 

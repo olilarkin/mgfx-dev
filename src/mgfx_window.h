@@ -52,6 +52,10 @@ public:
     void close();
     bool shouldClose() const;
 
+    // Cursor control
+    void setCursor(CursorType type);
+    CursorType cursor() const;
+
     // Platform handles
     SDL_Window* sdlWindow() const;
     WGPUSurface surface() const;

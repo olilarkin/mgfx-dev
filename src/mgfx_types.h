@@ -34,6 +34,21 @@ namespace mgfx {
 
 using WindowID = uint32_t;
 
+/// Mouse cursor types for UI feedback
+enum class CursorType {
+    Arrow,          ///< Default pointer
+    IBeam,          ///< Text editing cursor
+    Hand,           ///< Clickable/link cursor
+    Crosshair,      ///< Precision selection
+    ResizeH,        ///< Horizontal resize (left-right)
+    ResizeV,        ///< Vertical resize (up-down)
+    ResizeNESW,     ///< Diagonal resize (northeast-southwest)
+    ResizeNWSE,     ///< Diagonal resize (northwest-southeast)
+    Move,           ///< Move/drag cursor
+    NotAllowed,     ///< Disabled/not allowed
+    Hidden          ///< Invisible cursor (for drag operations)
+};
+
 // Configuration for creating a window
 struct Config {
     const char* title = "MGFX Window";

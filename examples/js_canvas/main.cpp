@@ -34,7 +34,12 @@
 #include <chrono>
 #include <cstring>
 #include <functional>
+#include <algorithm>
 #include <SDL3/SDL_keycode.h>
+
+#ifdef MGFX_HAS_IMGUI
+#include <imgui.h>
+#endif
 
 #ifdef MGFX_HAS_JS
 namespace {
@@ -186,6 +191,9 @@ int main(int argc, char* argv[]) {
     config.width = windowWidth;
     config.height = windowHeight;
     config.resizable = true;
+#ifdef MGFX_HAS_IMGUI
+    config.enableImGui = true;
+#endif
 
     mgfx::Context ctx(config);
     auto* window = ctx.windows()[0];
@@ -236,11 +244,98 @@ int main(int argc, char* argv[]) {
         return true;
     };
 
+    // Enumerate scripts from scripts folder adjacent to executable
+    std::vector<std::filesystem::path> availableScripts;
+    int selectedScriptIndex = -1;
+
+    auto refreshScriptList = [&]() {
+        availableScripts.clear();
+        selectedScriptIndex = -1;
+
+        // Get executable directory
+        std::filesystem::path exePath = std::filesystem::canonical(argv[0]);
+        std::filesystem::path scriptsDir = exePath.parent_path() / "js_canvas_scripts";
+
+        if (std::filesystem::exists(scriptsDir) && std::filesystem::is_directory(scriptsDir)) {
+            for (const auto& entry : std::filesystem::directory_iterator(scriptsDir)) {
+                if (entry.is_regular_file() && entry.path().extension() == ".js") {
+                    availableScripts.push_back(entry.path());
+                }
+            }
+            // Sort alphabetically by filename
+            std::sort(availableScripts.begin(), availableScripts.end(),
+                      [](const auto& a, const auto& b) {
+                          return a.filename().string() < b.filename().string();
+                      });
+        }
+
+        // Find currently loaded script in list
+        if (!currentScriptPath.empty()) {
+            for (size_t i = 0; i < availableScripts.size(); ++i) {
+                if (std::filesystem::equivalent(availableScripts[i], currentScriptPath)) {
+                    selectedScriptIndex = static_cast<int>(i);
+                    break;
+                }
+            }
+        }
+    };
+
+    refreshScriptList();
+
+#ifdef MGFX_HAS_IMGUI
+    window->setImGuiCallback([&]() {
+        ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_FirstUseEver);
+        ImGui::Begin("Scripts", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+
+        if (availableScripts.empty()) {
+            ImGui::TextDisabled("No scripts found in js_canvas_scripts/");
+        } else {
+            ImGui::Text("Script:");
+            ImGui::SameLine();
+
+            // Store filename strings to keep them alive during combo
+            std::vector<std::string> filenames;
+            for (const auto& script : availableScripts) {
+                filenames.push_back(script.filename().string());
+            }
+
+            if (ImGui::BeginCombo("##scripts", selectedScriptIndex >= 0 ? filenames[selectedScriptIndex].c_str() : "Select...")) {
+                for (size_t i = 0; i < availableScripts.size(); ++i) {
+                    bool isSelected = (static_cast<int>(i) == selectedScriptIndex);
+                    if (ImGui::Selectable(filenames[i].c_str(), isSelected)) {
+                        if (loadScript(availableScripts[i])) {
+                            selectedScriptIndex = static_cast<int>(i);
+                        }
+                    }
+                    if (isSelected) {
+                        ImGui::SetItemDefaultFocus();
+                    }
+                }
+                ImGui::EndCombo();
+            }
+        }
+
+        if (ImGui::Button("Refresh")) {
+            refreshScriptList();
+        }
+        ImGui::SameLine();
+        if (!currentScriptPath.empty() && ImGui::Button("Reload")) {
+            loadScript(currentScriptPath);
+        }
+
+        ImGui::Separator();
+        ImGui::Text("FPS: %.1f", ImGui::GetIO().Framerate);
+
+        ImGui::End();
+    });
+#endif
+
     // Load initial script if provided
     if (!scriptPath.empty()) {
         if (!loadScript(scriptPath)) {
             return 1;
         }
+        refreshScriptList();  // Update selection in dropdown
         if (!runOptions.screenshotPath.empty()) {
             std::cout << "Screenshot mode: capturing frame " << runOptions.screenshotFrame
                       << " to " << runOptions.screenshotPath << "\n";
@@ -256,7 +351,9 @@ int main(int argc, char* argv[]) {
             std::string droppedPath = event.drop.data ? event.drop.data : "";
             if (droppedPath.size() >= 3 &&
                 droppedPath.substr(droppedPath.size() - 3) == ".js") {
-                loadScript(droppedPath);
+                if (loadScript(droppedPath)) {
+                    refreshScriptList();  // Update selection in dropdown
+                }
             } else {
                 std::cerr << "Only .js files are supported.\n";
             }

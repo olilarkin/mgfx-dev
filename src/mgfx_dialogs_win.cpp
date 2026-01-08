@@ -1,4 +1,5 @@
 #include "mgfx_dialogs.h"
+#include "mgfx_dialogs_sdl3.h"
 #include "mgfx_utf8_win.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -8,85 +9,21 @@
 #include <commdlg.h>
 #include <shlobj.h>
 #include <shellapi.h>
-#include <wininet.h>
 #include <ole2.h>
 #include <oleidl.h>
 #include <objidl.h>
 
+#include <SDL3/SDL.h>
+
 #pragma comment(lib, "comdlg32.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "shell32.lib")
-#pragma comment(lib, "wininet.lib")
 
 namespace mgfx::dialogs {
 
 //------------------------------------------------------------------------------
-// Clipboard Operations
+// Clipboard file path (platform-specific - SDL3 only handles text)
 //------------------------------------------------------------------------------
-
-std::optional<std::string> getClipboardText() {
-    if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) {
-        return std::nullopt;
-    }
-
-    if (!OpenClipboard(nullptr)) {
-        return std::nullopt;
-    }
-
-    std::optional<std::string> result;
-
-    HGLOBAL hglb = GetClipboardData(CF_UNICODETEXT);
-    if (hglb) {
-        const wchar_t* wstr = static_cast<const wchar_t*>(GlobalLock(hglb));
-        if (wstr) {
-            result = wide_to_utf8(wstr);
-            GlobalUnlock(hglb);
-        }
-    }
-
-    CloseClipboard();
-    return result;
-}
-
-bool setClipboardText(std::string_view text) {
-    if (!OpenClipboard(nullptr)) {
-        return false;
-    }
-
-    EmptyClipboard();
-
-    if (text.empty()) {
-        CloseClipboard();
-        return true;
-    }
-
-    std::wstring wide = utf8_to_wide(text);
-    size_t bytes = (wide.size() + 1) * sizeof(wchar_t);
-
-    HGLOBAL hglb = GlobalAlloc(GMEM_MOVEABLE, bytes);
-    if (!hglb) {
-        CloseClipboard();
-        return false;
-    }
-
-    wchar_t* dest = static_cast<wchar_t*>(GlobalLock(hglb));
-    if (!dest) {
-        GlobalFree(hglb);
-        CloseClipboard();
-        return false;
-    }
-
-    memcpy(dest, wide.c_str(), bytes);
-    GlobalUnlock(hglb);
-
-    bool success = SetClipboardData(CF_UNICODETEXT, hglb) != nullptr;
-    if (!success) {
-        GlobalFree(hglb);
-    }
-
-    CloseClipboard();
-    return success;
-}
 
 bool setClipboardFilePath(const std::filesystem::path& path) {
     // Windows clipboard file path uses CF_HDROP format
@@ -132,26 +69,12 @@ bool setClipboardFilePath(const std::filesystem::path& path) {
 }
 
 //------------------------------------------------------------------------------
-// URL Operations
-//------------------------------------------------------------------------------
-
-bool openURL(std::string_view url) {
-    std::wstring wideURL = utf8_to_wide(url);
-
-    HINSTANCE result = ShellExecuteW(
-        nullptr, L"open", wideURL.c_str(),
-        nullptr, nullptr, SW_SHOWNORMAL
-    );
-
-    return reinterpret_cast<INT_PTR>(result) > 32;
-}
-
-//------------------------------------------------------------------------------
 // DialogContext Implementation
 //------------------------------------------------------------------------------
 
 struct DialogContext::Impl {
     HWND hwnd = nullptr;
+    SDL_Window* sdlWindow = nullptr;
 
     explicit Impl(void* w) : hwnd(static_cast<HWND>(w)) {}
 };
@@ -165,7 +88,7 @@ DialogContext::DialogContext(DialogContext&&) noexcept = default;
 DialogContext& DialogContext::operator=(DialogContext&&) noexcept = default;
 
 //------------------------------------------------------------------------------
-// Message Box
+// Message Box (SDL3)
 //------------------------------------------------------------------------------
 
 MessageBoxResult DialogContext::showMessageBox(
@@ -174,64 +97,11 @@ MessageBoxResult DialogContext::showMessageBox(
     MessageBoxType type,
     MessageBoxCallback callback)
 {
-    std::wstring wideMessage = utf8_to_wide(message);
-    std::wstring wideTitle = utf8_to_wide(title);
-
-    int result = MessageBoxW(
-        impl_->hwnd,
-        wideMessage.c_str(),
-        wideTitle.c_str(),
-        static_cast<UINT>(type)
-    );
-
-    auto mbResult = static_cast<MessageBoxResult>(result);
-
-    if (callback) {
-        callback(mbResult);
-    }
-
-    return mbResult;
+    return showMessageBoxSDL3(impl_->sdlWindow, message, title, type, callback);
 }
 
 //------------------------------------------------------------------------------
-// File Dialog Helper
-//------------------------------------------------------------------------------
-
-static std::wstring buildFilterString(std::string_view extensions) {
-    if (extensions.empty()) {
-        return L"All Files\0*.*\0\0";
-    }
-
-    // Convert "wav;aif;mp3" to "Supported Files\0*.wav;*.aif;*.mp3\0\0"
-    std::wstring filter = L"Supported Files\0";
-    std::wstring extPart;
-
-    std::string ext(extensions);
-    size_t start = 0;
-    size_t pos;
-
-    while ((pos = ext.find(';', start)) != std::string::npos) {
-        if (start != 0) extPart += L";";
-        extPart += L"*.";
-        extPart += utf8_to_wide(ext.substr(start, pos - start));
-        start = pos + 1;
-    }
-
-    if (start < ext.size()) {
-        if (!extPart.empty()) extPart += L";";
-        extPart += L"*.";
-        extPart += utf8_to_wide(ext.substr(start));
-    }
-
-    filter += extPart;
-    filter += L'\0';
-    filter += L"All Files\0*.*\0\0";
-
-    return filter;
-}
-
-//------------------------------------------------------------------------------
-// Single File Dialog
+// File Dialogs (SDL3)
 //------------------------------------------------------------------------------
 
 std::optional<std::filesystem::path> DialogContext::promptForFile(
@@ -240,160 +110,30 @@ std::optional<std::filesystem::path> DialogContext::promptForFile(
     const std::filesystem::path& defaultPath,
     FileDialogCallback callback)
 {
-    wchar_t fileNameBuffer[MAX_PATH] = {0};
-
-    std::wstring defaultDir;
-    std::wstring defaultFile;
-
-    if (!defaultPath.empty()) {
-        if (std::filesystem::is_directory(defaultPath)) {
-            defaultDir = utf8_to_wide(defaultPath.string());
-        } else {
-            defaultDir = utf8_to_wide(defaultPath.parent_path().string());
-            defaultFile = utf8_to_wide(defaultPath.filename().string());
-            wcsncpy(fileNameBuffer, defaultFile.c_str(), MAX_PATH - 1);
-        }
-    }
-
-    std::wstring filter = buildFilterString(extensions);
-
-    OPENFILENAMEW ofn = {0};
-    ofn.lStructSize = sizeof(OPENFILENAMEW);
-    ofn.hwndOwner = impl_->hwnd;
-    ofn.lpstrFile = fileNameBuffer;
-    ofn.nMaxFile = MAX_PATH;
-    ofn.lpstrFilter = filter.c_str();
-    ofn.lpstrInitialDir = defaultDir.empty() ? nullptr : defaultDir.c_str();
-    ofn.Flags = OFN_PATHMUSTEXIST | OFN_EXPLORER;
-
-    bool success = false;
-
-    if (mode == FileDialogMode::Save) {
-        ofn.Flags |= OFN_OVERWRITEPROMPT;
-        success = GetSaveFileNameW(&ofn) == TRUE;
-    } else {
-        ofn.Flags |= OFN_FILEMUSTEXIST;
-        success = GetOpenFileNameW(&ofn) == TRUE;
-    }
-
-    if (success) {
-        std::filesystem::path result(wide_to_utf8(fileNameBuffer));
-
-        if (callback) {
-            callback(result);
-        }
-
-        return result;
-    }
-
-    if (callback) {
-        callback({});
-    }
-
-    return std::nullopt;
+    return promptForFileSDL3(impl_->sdlWindow, mode, extensions, defaultPath, callback);
 }
-
-//------------------------------------------------------------------------------
-// Multiple Files Dialog
-//------------------------------------------------------------------------------
 
 std::vector<std::filesystem::path> DialogContext::promptForFiles(
     std::string_view extensions,
     const std::filesystem::path& defaultPath,
     MultiFileDialogCallback callback)
 {
-    // Use larger buffer for multi-select
-    constexpr size_t BUFFER_SIZE = 32768;
-    std::vector<wchar_t> fileNameBuffer(BUFFER_SIZE, 0);
-
-    std::wstring defaultDir;
-    if (!defaultPath.empty()) {
-        defaultDir = utf8_to_wide(defaultPath.string());
-    }
-
-    std::wstring filter = buildFilterString(extensions);
-
-    OPENFILENAMEW ofn = {0};
-    ofn.lStructSize = sizeof(OPENFILENAMEW);
-    ofn.hwndOwner = impl_->hwnd;
-    ofn.lpstrFile = fileNameBuffer.data();
-    ofn.nMaxFile = static_cast<DWORD>(BUFFER_SIZE);
-    ofn.lpstrFilter = filter.c_str();
-    ofn.lpstrInitialDir = defaultDir.empty() ? nullptr : defaultDir.c_str();
-    ofn.Flags = OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_ALLOWMULTISELECT | OFN_EXPLORER;
-
-    std::vector<std::filesystem::path> results;
-
-    if (GetOpenFileNameW(&ofn)) {
-        // Parse multi-select result
-        // Format: directory\0file1\0file2\0...\0\0
-        // Or if single file: fullpath\0\0
-
-        const wchar_t* ptr = fileNameBuffer.data();
-        std::wstring dir = ptr;
-        ptr += dir.size() + 1;
-
-        if (*ptr == L'\0') {
-            // Single file selected
-            results.emplace_back(wide_to_utf8(dir));
-        } else {
-            // Multiple files selected
-            while (*ptr != L'\0') {
-                std::wstring fileName = ptr;
-                std::wstring fullPath = dir + L"\\" + fileName;
-                results.emplace_back(wide_to_utf8(fullPath));
-                ptr += fileName.size() + 1;
-            }
-        }
-    }
-
-    if (callback) {
-        callback(results);
-    }
-
-    return results;
+    return promptForFilesSDL3(impl_->sdlWindow, extensions, defaultPath, callback);
 }
-
-//------------------------------------------------------------------------------
-// Directory Dialog
-//------------------------------------------------------------------------------
 
 std::optional<std::filesystem::path> DialogContext::promptForDirectory(
     const std::filesystem::path& defaultPath,
     FileDialogCallback callback)
 {
-    ::OleInitialize(nullptr);
-
-    BROWSEINFOW bi = {0};
-    bi.hwndOwner = impl_->hwnd;
-    bi.lpszTitle = L"Choose a Directory";
-    bi.ulFlags = BIF_USENEWUI | BIF_RETURNONLYFSDIRS;
-
-    LPITEMIDLIST pidl = ::SHBrowseForFolderW(&bi);
-    std::optional<std::filesystem::path> result;
-
-    if (pidl) {
-        wchar_t buffer[MAX_PATH] = {0};
-        if (::SHGetPathFromIDListW(pidl, buffer)) {
-            result = std::filesystem::path(wide_to_utf8(buffer));
-        }
-        CoTaskMemFree(pidl);
-    }
-
-    ::OleUninitialize();
-
-    if (callback) {
-        callback(result.value_or(std::filesystem::path{}));
-    }
-
-    return result;
+    return promptForDirectorySDL3(impl_->sdlWindow, defaultPath, callback);
 }
 
 //------------------------------------------------------------------------------
-// Color Picker
+// Color Picker (platform-specific - no SDL3 equivalent)
 //------------------------------------------------------------------------------
 
 static UINT_PTR CALLBACK ColorPickerHookProc(HWND hdlg, UINT uiMsg, WPARAM wParam, LPARAM lParam) {
+    (void)wParam;
     if (uiMsg == WM_INITDIALOG && lParam) {
         CHOOSECOLORW* cc = reinterpret_cast<CHOOSECOLORW*>(lParam);
         if (cc && cc->lCustData) {
@@ -451,7 +191,7 @@ void DialogContext::closeColorPicker() {
 }
 
 //------------------------------------------------------------------------------
-// Drag & Drop - OLE Implementation
+// Drag & Drop - OLE Implementation (platform-specific)
 //------------------------------------------------------------------------------
 
 // IDropSource implementation for initiating drag operations
@@ -688,7 +428,7 @@ bool DialogContext::beginFileDrag(
 }
 
 //------------------------------------------------------------------------------
-// Popup Menu Helper - Build HMENU from PopupMenu with flattened ID space
+// Popup Menu Helper (platform-specific - no SDL3 equivalent)
 //------------------------------------------------------------------------------
 
 struct MenuIdMapper {

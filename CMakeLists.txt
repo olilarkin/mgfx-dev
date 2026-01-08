@@ -386,18 +386,32 @@ if(MGFX_ENABLE_CAMERA AND NOT EMSCRIPTEN)
 endif()
 
 # Platform-specific dialog implementations
+# Desktop platforms use SDL3 for file dialogs and message boxes
 if(EMSCRIPTEN)
   list(APPEND MGFX_SOURCES src/mgfx_dialogs_web.cpp)
 elseif(APPLE)
   if(IOS)
     list(APPEND MGFX_SOURCES src/mgfx_dialogs_ios.mm)
   else()
-    list(APPEND MGFX_SOURCES src/mgfx_dialogs_mac.mm)
+    list(APPEND MGFX_SOURCES
+      src/mgfx_dialogs_sdl3.h
+      src/mgfx_dialogs_sdl3.cpp
+      src/mgfx_dialogs_mac.mm
+    )
   endif()
 elseif(WIN32)
-  list(APPEND MGFX_SOURCES src/mgfx_dialogs_win.cpp src/mgfx_utf8_win.h)
+  list(APPEND MGFX_SOURCES
+    src/mgfx_dialogs_sdl3.h
+    src/mgfx_dialogs_sdl3.cpp
+    src/mgfx_dialogs_win.cpp
+    src/mgfx_utf8_win.h
+  )
 elseif(UNIX)
-  list(APPEND MGFX_SOURCES src/mgfx_dialogs_linux.cpp)
+  list(APPEND MGFX_SOURCES
+    src/mgfx_dialogs_sdl3.h
+    src/mgfx_dialogs_sdl3.cpp
+    src/mgfx_dialogs_linux.cpp
+  )
 endif()
 
 # Build type: shared by default for faster iteration, static for distribution

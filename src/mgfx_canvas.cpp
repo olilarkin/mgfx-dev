@@ -1,3 +1,7 @@
+// Must be defined before cmath for M_PI on Windows
+#define _USE_MATH_DEFINES
+#include <cmath>
+
 #include "mgfx_canvas.h"
 #include "mgfx_resources.h"
 

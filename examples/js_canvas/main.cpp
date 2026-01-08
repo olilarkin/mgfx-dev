@@ -21,7 +21,7 @@
 #include <include/ports/SkFontMgr_mac_ct.h>
 #pragma clang diagnostic pop
 #elif defined(_WIN32)
-#include <include/ports/SkFontMgr_directwrite.h>
+#include <include/ports/SkTypeface_win.h>
 #elif defined(__linux__)
 #include <include/ports/SkFontMgr_fontconfig.h>
 #else

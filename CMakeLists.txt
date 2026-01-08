@@ -819,7 +819,10 @@ if(MGFX_ENABLE_JS)
       COMMAND ${CMAKE_COMMAND} -E copy_if_different
         $<TARGET_FILE:mgfx>
         $<TARGET_FILE_DIR:js_canvas_demo>/../Frameworks/$<TARGET_FILE_NAME:mgfx>
-      COMMENT "Copying shared libraries to js_canvas_demo bundle"
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${CMAKE_SOURCE_DIR}/cmake/templates/icons/mac.icns
+        $<TARGET_FILE_DIR:js_canvas_demo>/../Resources/AppIcon.icns
+      COMMENT "Copying shared libraries and icon to js_canvas_demo bundle"
     )
     # Set rpath for bundle
     set_target_properties(js_canvas_demo PROPERTIES
@@ -875,7 +878,10 @@ if(MGFX_ENABLE_CAMERA AND NOT EMSCRIPTEN)
       COMMAND ${CMAKE_COMMAND} -E copy_if_different
         $<TARGET_FILE:mgfx>
         $<TARGET_FILE_DIR:camera_demo>/../Frameworks/$<TARGET_FILE_NAME:mgfx>
-      COMMENT "Copying shared libraries to camera_demo bundle"
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${CMAKE_SOURCE_DIR}/cmake/templates/icons/mac.icns
+        $<TARGET_FILE_DIR:camera_demo>/../Resources/AppIcon.icns
+      COMMENT "Copying shared libraries and icon to camera_demo bundle"
     )
     # Set rpath for bundle
     set_target_properties(camera_demo PROPERTIES

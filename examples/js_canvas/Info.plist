@@ -16,5 +16,7 @@
     <string>This app requires camera access to display video from your camera in JavaScript scripts.</string>
     <key>NSCameraUseContinuityCameraDeviceType</key>
     <true/>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
 </dict>
 </plist>

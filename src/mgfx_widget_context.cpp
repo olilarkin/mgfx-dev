@@ -48,6 +48,28 @@ Widget* WidgetContext::widgetWithTagRecursive(Widget* widget, Widget::Tag tag) {
     return nullptr;
 }
 
+Widget* WidgetContext::widgetWithName(std::string_view name) {
+    return widgetWithNameRecursive(mRoot.get(), name);
+}
+
+Widget* WidgetContext::widgetWithNameRecursive(Widget* widget, std::string_view name) {
+    if (!widget) return nullptr;
+
+    if (!name.empty() && widget->name() == name) {
+        return widget;
+    }
+
+    if (auto* container = dynamic_cast<Container*>(widget)) {
+        for (size_t i = 0; i < container->childCount(); ++i) {
+            if (auto* found = widgetWithNameRecursive(container->childAt(i), name)) {
+                return found;
+            }
+        }
+    }
+
+    return nullptr;
+}
+
 Widget* WidgetContext::widgetAtPoint(float x, float y) {
     return widgetAtPointRecursive(mRoot.get(), x, y);
 }

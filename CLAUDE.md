@@ -398,11 +398,102 @@ The camera module automatically converts these formats to BGRA for WebGPU:
 | `--width <w>` | Window width |
 | `--height <h>` | Window height |
 
+### Widget and Region Screenshots
+
+For applications with widgets, additional CLI options enable targeted screenshots:
+
+| Option | Description |
+|--------|-------------|
+| `--widget-tag <n>` | Screenshot widget with integer tag N |
+| `--widget-name <name>` | Screenshot widget with name |
+| `--region <x,y,w,h>` | Screenshot rectangular region |
+| `--list-widgets` | List all widgets with tags/names/bounds |
+
+**Usage examples:**
+
+```bash
+# List available widgets (for agent discovery)
+./build/release/widget_demo --list-widgets --frames 1
+# Output format: WIDGET:<tag>|<name>|<x>,<y>,<w>,<h>|<depth>
+
+# Screenshot a specific widget by tag
+./build/release/widget_demo --screenshot /tmp/knob.jpg --widget-tag 42 --frames 2
+
+# Screenshot a widget by name
+./build/release/widget_demo --screenshot /tmp/gain.jpg --widget-name "gain-knob" --frames 2
+
+# Screenshot a rectangular region (x,y,w,h)
+./build/release/widget_demo --screenshot /tmp/region.jpg --region 100,50,200,150 --frames 2
+```
+
+**For widget apps to support these features:**
+
+```cpp
+// In your app, after creating widgets:
+if (args.listWidgets) {
+    mgfx::listWidgets(widgetContext.get());
+    return 0;
+}
+
+// For widget screenshots, resolve widget bounds to region:
+auto region = args.region;
+if (args.widgetTag >= 0 || !args.widgetName.empty()) {
+    region = mgfx::getWidgetRegion(widgetContext.get(), args.widgetTag, args.widgetName);
+}
+screenshot.captureToFile(args.screenshot, args.quality, region);
+```
+
+**Widget naming for agentic use:**
+```cpp
+knob->setName("gain-knob");  // Enable lookup by name
+knob->setTag(42);            // Enable lookup by integer tag
+```
+
+### Visual Feedback for Screenshots
+
+When capturing widget or region screenshots, visual feedback shows users what the AI is capturing:
+
+1. **Crosshairs phase** (~500ms): Red lines marking region bounds with pulsing corner markers
+2. **Flash phase** (~150ms): Bright overlay on the region that fades out
+3. **Capture**: Screenshot taken without overlay
+
+**Integration in apps:**
+
+```cpp
+// Screenshot with visual feedback (enabled by default for regions)
+Screenshot screenshot(ctx, window);
+
+// Customize feedback settings
+ScreenshotFeedback feedback;
+feedback.crosshairDurationMs = 500;   // How long to show crosshairs
+feedback.flashDurationMs = 150;       // Flash duration
+feedback.crosshairColor = 0xFFFF0000; // Red (ARGB)
+feedback.enabled = true;              // Set false to disable
+screenshot.setFeedback(feedback);
+
+// In your Skia render callback, draw the overlay:
+window->setSkiaRenderCallback([&](SkCanvas* canvas) {
+    // Your normal rendering...
+    myWidget->draw(canvas);
+
+    // Draw screenshot overlay on top (crosshairs/flash)
+    screenshot.drawOverlay(canvas);
+
+    // Update overlay animation state
+    screenshot.updateOverlay();
+});
+
+// Trigger capture (animation starts automatically for regions)
+screenshot.captureToFile(path, quality, region);
+```
+
 **Why this approach:**
 - Captures exact GPU framebuffer content
 - No window focus or timing issues
 - Cross-platform (macOS, Windows, Linux)
 - Small files with quality control
 - Absolute path output for automation
+- Widget discovery via `--list-widgets` for AI agents
+- Visual feedback shows users what the AI is capturing
 
 See `.claude/skills/mgfx-screenshot/SKILL.md` for detailed usage.

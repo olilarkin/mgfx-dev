@@ -137,6 +137,12 @@ public:
     /// Set the widget's tag
     void setTag(Tag tag) { mTag = tag; }
 
+    /// Get the widget's name (for lookup via WidgetContext)
+    std::string_view name() const { return mName; }
+
+    /// Set the widget's name (for CLI screenshot targeting)
+    void setName(std::string_view name) { mName = name; }
+
     /// Get the widget's group name (for batch show/hide)
     std::string_view group() const { return mGroup; }
 
@@ -388,6 +394,7 @@ protected:
     Rect mBounds;
     Rect mTargetBounds;
     Tag mTag = kNoTag;
+    std::string mName;
     std::string mGroup;
     std::string mTooltip;
 

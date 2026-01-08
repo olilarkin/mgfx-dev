@@ -93,12 +93,22 @@ using ImGuiCallback = std::function<void()>;
 using SkiaRenderCallback = std::function<void(SkCanvas*)>;
 #endif
 
+// Screenshot region specification
+struct ScreenshotRegion {
+    int x = 0;
+    int y = 0;
+    int w = 0;
+    int h = 0;
+    bool valid = false;  // True if region was specified
+};
+
 // Run loop options for Context::run()
 struct RunOptions {
     int maxFrames = 0;              // Exit after N frames (0 = unlimited)
     std::string screenshotPath;     // Output path for screenshot (empty = no screenshot)
     int screenshotFrame = 1;        // Frame to capture (1-indexed)
     int jpegQuality = 90;           // JPEG quality (1-100)
+    ScreenshotRegion screenshotRegion;  // Region to capture (optional)
 };
 
 } // namespace mgfx

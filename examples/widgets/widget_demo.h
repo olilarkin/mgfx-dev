@@ -5,6 +5,7 @@
 #include "mgfx_widget_context.h"
 #include "mgfx_controls.h"
 #include "mgfx_controls_vector.h"
+#include <functional>
 
 namespace mgfx {
 class Canvas2D;
@@ -20,6 +21,13 @@ public:
     WidgetDemo(const WidgetDemo&) = delete;
     WidgetDemo& operator=(const WidgetDemo&) = delete;
 
+    // Access widget context for --list-widgets and widget screenshots
+    mgfx::WidgetContext* widgetContext() { return widgetContext_.get(); }
+
+    // Get the Skia render callback (so main can wrap it)
+    using SkiaCallback = std::function<void(SkCanvas*)>;
+    SkiaCallback getSkiaCallback() { return skiaCallback_; }
+
 private:
     void onRender(SkCanvas* canvas);
     void onEvent(const mgfx::Event& event);
@@ -27,6 +35,7 @@ private:
 
     mgfx::Window* window_;
     std::unique_ptr<mgfx::WidgetContext> widgetContext_;
+    SkiaCallback skiaCallback_;  // Stored callback for external wrapping
 
     // Control values (displayed in UI)
     double gainValue_ = 0.75;

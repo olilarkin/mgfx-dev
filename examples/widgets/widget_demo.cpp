@@ -15,10 +15,11 @@ WidgetDemo::WidgetDemo(mgfx::Context& ctx)
     // Create the widget tree
     createWidgets();
 
-    // Set up Skia render callback
-    window_->setSkiaRenderCallback([this](SkCanvas* canvas) {
+    // Set up Skia render callback and store it for external wrapping
+    skiaCallback_ = [this](SkCanvas* canvas) {
         onRender(canvas);
-    });
+    };
+    window_->setSkiaRenderCallback(skiaCallback_);
 #endif
 
     // Set up event callback
@@ -83,6 +84,8 @@ void WidgetDemo::createWidgets() {
     gainKnob_ = root->createChild<mgfx::VectorKnob>(knob1Bounds);
     gainKnob_->setStyle(knobStyle);
     gainKnob_->setValue(gainValue_);
+    gainKnob_->setName("gain-knob");
+    gainKnob_->setTag(1);
     gainKnob_->setActionFunc([this](mgfx::Widget* w) {
         gainValue_ = static_cast<mgfx::VectorKnob*>(w)->value();
         std::cout << "Gain: " << gainValue_ << "\n";
@@ -92,6 +95,8 @@ void WidgetDemo::createWidgets() {
     panKnob_ = root->createChild<mgfx::VectorKnob>(knob2Bounds);
     panKnob_->setStyle(knobStyle);
     panKnob_->setValue(panValue_);
+    panKnob_->setName("pan-knob");
+    panKnob_->setTag(2);
     panKnob_->setActionFunc([this](mgfx::Widget* w) {
         panValue_ = static_cast<mgfx::VectorKnob*>(w)->value();
         std::cout << "Pan: " << panValue_ << "\n";
@@ -106,6 +111,8 @@ void WidgetDemo::createWidgets() {
     reverbSlider_ = root->createChild<mgfx::VectorSlider>(slider1Bounds);
     reverbSlider_->setStyle(sliderStyle);
     reverbSlider_->setValue(reverbValue_);
+    reverbSlider_->setName("reverb-slider");
+    reverbSlider_->setTag(3);
     reverbSlider_->setActionFunc([this](mgfx::Widget* w) {
         reverbValue_ = static_cast<mgfx::VectorSlider*>(w)->value();
         std::cout << "Reverb: " << reverbValue_ << "\n";
@@ -115,6 +122,8 @@ void WidgetDemo::createWidgets() {
     delaySlider_ = root->createChild<mgfx::VectorSlider>(slider2Bounds);
     delaySlider_->setStyle(sliderStyle);
     delaySlider_->setValue(delayValue_);
+    delaySlider_->setName("delay-slider");
+    delaySlider_->setTag(4);
     delaySlider_->setActionFunc([this](mgfx::Widget* w) {
         delayValue_ = static_cast<mgfx::VectorSlider*>(w)->value();
         std::cout << "Delay: " << delayValue_ << "\n";
@@ -128,6 +137,8 @@ void WidgetDemo::createWidgets() {
 
     muteButton_ = root->createChild<mgfx::VectorButton>(btn1Bounds);
     muteButton_->setStyle(buttonStyle);
+    muteButton_->setName("mute-button");
+    muteButton_->setTag(5);
     muteButton_->setActionFunc([this](mgfx::Widget*) {
         muteEnabled_ = !muteEnabled_;
         std::cout << "Mute: " << (muteEnabled_ ? "ON" : "OFF") << "\n";
@@ -136,6 +147,8 @@ void WidgetDemo::createWidgets() {
     buttonStyle.fgColor = 0xFFF1C40F;  // Yellow for solo
     soloButton_ = root->createChild<mgfx::VectorButton>(btn2Bounds);
     soloButton_->setStyle(buttonStyle);
+    soloButton_->setName("solo-button");
+    soloButton_->setTag(6);
     soloButton_->setActionFunc([this](mgfx::Widget*) {
         soloEnabled_ = !soloEnabled_;
         std::cout << "Solo: " << (soloEnabled_ ? "ON" : "OFF") << "\n";
@@ -149,12 +162,15 @@ void WidgetDemo::createWidgets() {
 
     channelSwitch_ = root->createChild<mgfx::VectorSwitch>(switchBounds, mgfx::ParameterWidget::kNoParameter, 3);
     channelSwitch_->setStyle(switchStyle);
+    channelSwitch_->setName("channel-switch");
+    channelSwitch_->setTag(7);
     channelSwitch_->setActionFunc([this](mgfx::Widget* w) {
         channelMode_ = static_cast<mgfx::VectorSwitch*>(w)->selectedState();
         const char* modes[] = {"Stereo", "Mono", "Mid-Side"};
         std::cout << "Channel Mode: " << modes[channelMode_] << "\n";
     });
 
+#ifndef NDEBUG
     std::cout << "Widget demo initialized!\n";
     std::cout << "  - Use mouse to drag knobs/sliders\n";
     std::cout << "  - Click buttons to toggle\n";
@@ -170,6 +186,7 @@ void WidgetDemo::createWidgets() {
     printBounds("Gain knob", gainKnob_);
     printBounds("Pan knob", panKnob_);
     printBounds("Mute button", muteButton_);
+#endif
 }
 
 void WidgetDemo::onRender(SkCanvas* skCanvas) {

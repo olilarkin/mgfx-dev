@@ -98,7 +98,8 @@ bool hasExtension(const std::string& path, const char* ext) {
 
 bool savePixelsToFile(const uint8_t* pixels, int width, int height,
                       size_t srcRowBytes, WGPUTextureFormat format,
-                      const std::string& path, int quality) {
+                      const std::string& path, int quality,
+                      const ScreenshotRegion& region = ScreenshotRegion{}) {
     SkColorType colorType;
     switch (format) {
         case WGPUTextureFormat_RGBA8Unorm:
@@ -114,8 +115,22 @@ bool savePixelsToFile(const uint8_t* pixels, int width, int height,
             return false;
     }
 
-    SkImageInfo info = SkImageInfo::Make(width, height, colorType, kPremul_SkAlphaType);
-    SkPixmap srcPixmap(info, pixels, srcRowBytes);
+    // Determine output dimensions (full image or region)
+    int outX = 0, outY = 0, outW = width, outH = height;
+    if (region.valid) {
+        // Clamp region to image bounds
+        outX = std::max(0, std::min(region.x, width));
+        outY = std::max(0, std::min(region.y, height));
+        outW = std::max(0, std::min(region.w, width - outX));
+        outH = std::max(0, std::min(region.h, height - outY));
+
+        if (outW <= 0 || outH <= 0) {
+            log::error("Screenshot: Region is outside image bounds");
+            return false;
+        }
+    }
+
+    SkImageInfo info = SkImageInfo::Make(outW, outH, colorType, kPremul_SkAlphaType);
 
     SkBitmap bitmap;
     if (!bitmap.tryAllocPixels(info)) {
@@ -123,8 +138,10 @@ bool savePixelsToFile(const uint8_t* pixels, int width, int height,
         return false;
     }
 
-    for (int y = 0; y < height; ++y) {
-        memcpy(bitmap.getAddr(0, y), srcPixmap.addr(0, y), static_cast<size_t>(width) * 4);
+    // Copy row by row, extracting the region
+    for (int y = 0; y < outH; ++y) {
+        const uint8_t* srcRow = pixels + static_cast<size_t>(outY + y) * srcRowBytes + static_cast<size_t>(outX) * 4;
+        memcpy(bitmap.getAddr(0, y), srcRow, static_cast<size_t>(outW) * 4);
     }
 
     SkFILEWStream stream(path.c_str());
@@ -1254,7 +1271,8 @@ void Context::run(const RunOptions& options) {
                 if (data) {
                     savePixelsToFile(static_cast<const uint8_t*>(data), width, height,
                                      rowBytes, win->surfaceFormat(),
-                                     options.screenshotPath, options.jpegQuality);
+                                     options.screenshotPath, options.jpegQuality,
+                                     options.screenshotRegion);
                 }
                 wgpuBufferUnmap(stagingBuffer);
             } else {

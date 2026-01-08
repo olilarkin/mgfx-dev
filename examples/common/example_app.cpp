@@ -1,16 +1,20 @@
 #include "example_app.h"
+#include "mgfx_widget_context.h"
 
 #include <cstring>
 #include <cstdio>
 #include <algorithm>
 #include <filesystem>
 
-// Skia headers for image encoding
+// Skia headers for image encoding and overlay rendering
 #include "include/core/SkBitmap.h"
+#include "include/core/SkCanvas.h"
 #include "include/core/SkColorSpace.h"
 #include "include/core/SkData.h"
 #include "include/core/SkImage.h"
+#include "include/core/SkPaint.h"
 #include "include/core/SkPixmap.h"
+#include "include/core/SkRect.h"
 #include "include/core/SkStream.h"
 #include "include/encode/SkJpegEncoder.h"
 #include "include/encode/SkPngEncoder.h"
@@ -36,6 +40,11 @@ void printUsage(const char* appName) {
     fprintf(stderr, "  --width <w>             Window width\n");
     fprintf(stderr, "  --height <h>            Window height\n");
     fprintf(stderr, "  --frames <n>            Exit after N frames\n");
+    fprintf(stderr, "\nWidget Screenshot Options:\n");
+    fprintf(stderr, "  --widget-tag <n>        Screenshot widget with tag N\n");
+    fprintf(stderr, "  --widget-name <name>    Screenshot widget with name\n");
+    fprintf(stderr, "  --region <x,y,w,h>      Screenshot rectangular region\n");
+    fprintf(stderr, "  --list-widgets          List all widgets with tags/names/bounds and exit\n");
 }
 
 bool parseArgs(int argc, char* argv[], ExampleArgs& args, const char* appName) {
@@ -100,6 +109,44 @@ bool parseArgs(int argc, char* argv[], ExampleArgs& args, const char* appName) {
                 return false;
             }
         }
+        else if (strcmp(arg, "--widget-tag") == 0) {
+            if (i + 1 < argc) {
+                args.widgetTag = std::atoi(argv[++i]);
+            } else {
+                fprintf(stderr, "Error: --widget-tag requires a number\n");
+                return false;
+            }
+        }
+        else if (strcmp(arg, "--widget-name") == 0) {
+            if (i + 1 < argc) {
+                args.widgetName = argv[++i];
+            } else {
+                fprintf(stderr, "Error: --widget-name requires a name\n");
+                return false;
+            }
+        }
+        else if (strcmp(arg, "--region") == 0) {
+            if (i + 1 < argc) {
+                // Parse x,y,w,h format
+                int x, y, w, h;
+                if (sscanf(argv[++i], "%d,%d,%d,%d", &x, &y, &w, &h) == 4) {
+                    args.region.x = x;
+                    args.region.y = y;
+                    args.region.w = w;
+                    args.region.h = h;
+                    args.region.valid = true;
+                } else {
+                    fprintf(stderr, "Error: --region requires x,y,w,h format\n");
+                    return false;
+                }
+            } else {
+                fprintf(stderr, "Error: --region requires x,y,w,h argument\n");
+                return false;
+            }
+        }
+        else if (strcmp(arg, "--list-widgets") == 0) {
+            args.listWidgets = true;
+        }
         else if (strcmp(arg, "--example") == 0 || strcmp(arg, "-e") == 0) {
             // Skip --example and its value (handled by wgpu_demo)
             if (i + 1 < argc) ++i;
@@ -143,7 +190,8 @@ bool hasExtension(const std::string& path, const char* ext) {
 
 bool savePixelsToFile(const uint8_t* pixels, int width, int height,
                       size_t srcRowBytes, WGPUTextureFormat format,
-                      const std::string& path, int quality) {
+                      const std::string& path, int quality,
+                      const ScreenshotRegion& region = ScreenshotRegion{}) {
     // Determine color type based on WebGPU format
     SkColorType colorType;
 
@@ -161,9 +209,23 @@ bool savePixelsToFile(const uint8_t* pixels, int width, int height,
             return false;
     }
 
-    // Create SkImageInfo and pixmap
-    SkImageInfo info = SkImageInfo::Make(width, height, colorType, kPremul_SkAlphaType);
-    SkPixmap srcPixmap(info, pixels, srcRowBytes);
+    // Determine output dimensions (full image or region)
+    int outX = 0, outY = 0, outW = width, outH = height;
+    if (region.valid) {
+        // Clamp region to image bounds
+        outX = std::max(0, std::min(region.x, width));
+        outY = std::max(0, std::min(region.y, height));
+        outW = std::max(0, std::min(region.w, width - outX));
+        outH = std::max(0, std::min(region.h, height - outY));
+
+        if (outW <= 0 || outH <= 0) {
+            fprintf(stderr, "Screenshot: Region is outside image bounds\n");
+            return false;
+        }
+    }
+
+    // Create SkImageInfo for output dimensions
+    SkImageInfo info = SkImageInfo::Make(outW, outH, colorType, kPremul_SkAlphaType);
 
     // Create a bitmap with packed rows (no padding)
     SkBitmap bitmap;
@@ -172,9 +234,10 @@ bool savePixelsToFile(const uint8_t* pixels, int width, int height,
         return false;
     }
 
-    // Copy row by row to remove padding
-    for (int y = 0; y < height; ++y) {
-        memcpy(bitmap.getAddr(0, y), srcPixmap.addr(0, y), static_cast<size_t>(width) * 4);
+    // Copy row by row, extracting the region
+    for (int y = 0; y < outH; ++y) {
+        const uint8_t* srcRow = pixels + static_cast<size_t>(outY + y) * srcRowBytes + static_cast<size_t>(outX) * 4;
+        memcpy(bitmap.getAddr(0, y), srcRow, static_cast<size_t>(outW) * 4);
     }
 
     // Encode to file
@@ -205,7 +268,14 @@ bool savePixelsToFile(const uint8_t* pixels, int width, int height,
         auto absPath = std::filesystem::absolute(path);
         printf("SCREENSHOT:%s\n", absPath.string().c_str());
         fflush(stdout);
-        fprintf(stderr, "Screenshot saved to: %s\n", path.c_str());
+#ifndef NDEBUG
+        if (region.valid) {
+            fprintf(stderr, "Screenshot saved to: %s (region: %d,%d %dx%d)\n",
+                    path.c_str(), outX, outY, outW, outH);
+        } else {
+            fprintf(stderr, "Screenshot saved to: %s\n", path.c_str());
+        }
+#endif
     } else {
         fprintf(stderr, "Screenshot: Failed to encode image\n");
     }
@@ -244,11 +314,20 @@ void Screenshot::capture(ScreenshotCallback callback) {
     pendingPath_.clear();
 }
 
-void Screenshot::captureToFile(const std::string& path, int quality) {
-    pending_ = true;
+void Screenshot::captureToFile(const std::string& path, int quality,
+                               const ScreenshotRegion& region) {
     pendingPath_ = path;
     pendingQuality_ = quality;
+    pendingRegion_ = region;
     callback_ = nullptr;
+
+    // If visual feedback is enabled and we have a region, start animation
+    if (feedback_.enabled && region.valid) {
+        startOverlayAnimation();
+    } else {
+        // No feedback - capture immediately
+        pending_ = true;
+    }
 }
 
 void Screenshot::ensureStagingBuffer(int width, int height) {
@@ -345,13 +424,23 @@ void Screenshot::captureTexture(WGPUTexture texture, int width, int height) {
                 callback_(static_cast<const uint8_t*>(data), width, height, true);
             }
             else if (!pendingPath_.empty()) {
+                // Scale region by display scale for HiDPI
+                ScreenshotRegion scaledRegion = pendingRegion_;
+                if (scaledRegion.valid && window_) {
+                    float scale = window_->displayScale();
+                    scaledRegion.x = static_cast<int>(scaledRegion.x * scale);
+                    scaledRegion.y = static_cast<int>(scaledRegion.y * scale);
+                    scaledRegion.w = static_cast<int>(scaledRegion.w * scale);
+                    scaledRegion.h = static_cast<int>(scaledRegion.h * scale);
+                }
                 savePixelsToFile(
                     static_cast<const uint8_t*>(data),
                     width, height,
                     rowBytes,
                     window_->surfaceFormat(),
                     pendingPath_,
-                    pendingQuality_
+                    pendingQuality_,
+                    scaledRegion
                 );
             }
         }
@@ -366,7 +455,14 @@ void Screenshot::captureTexture(WGPUTexture texture, int width, int height) {
 
     pending_ = false;
     pendingPath_.clear();
+    pendingRegion_ = ScreenshotRegion{};
     callback_ = nullptr;
+
+    // Mark as complete and invoke completion callback
+    captureComplete_ = true;
+    if (completionCallback_) {
+        completionCallback_();
+    }
 }
 
 bool Screenshot::processFrame() {
@@ -374,6 +470,180 @@ bool Screenshot::processFrame() {
     // This method is kept for API compatibility but is now a no-op.
     // Returns true if a capture was pending (and will be processed by the callback).
     return pending_;
+}
+
+// -----------------------------------------------------------------------------
+// Screenshot Visual Feedback
+// -----------------------------------------------------------------------------
+
+void Screenshot::startOverlayAnimation() {
+    overlayState_ = OverlayState::Crosshairs;
+    overlayStartTime_ = std::chrono::steady_clock::now();
+#ifndef NDEBUG
+    fprintf(stderr, "Screenshot: Starting visual feedback animation\n");
+#endif
+}
+
+void Screenshot::advanceOverlayState() {
+    switch (overlayState_) {
+        case OverlayState::Crosshairs:
+            overlayState_ = OverlayState::Flash;
+            overlayStartTime_ = std::chrono::steady_clock::now();
+            break;
+        case OverlayState::Flash:
+            overlayState_ = OverlayState::Capture;
+            pending_ = true;  // Now ready to capture
+            break;
+        case OverlayState::Capture:
+            overlayState_ = OverlayState::Idle;
+            break;
+        case OverlayState::Idle:
+            break;
+    }
+}
+
+float Screenshot::overlayProgress() const {
+    if (overlayState_ == OverlayState::Idle || overlayState_ == OverlayState::Capture) {
+        return 0.f;
+    }
+
+    auto now = std::chrono::steady_clock::now();
+    auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - overlayStartTime_).count();
+
+    int durationMs = (overlayState_ == OverlayState::Crosshairs)
+        ? feedback_.crosshairDurationMs
+        : feedback_.flashDurationMs;
+
+    if (durationMs <= 0) return 1.f;
+    return std::min(1.f, static_cast<float>(elapsed) / static_cast<float>(durationMs));
+}
+
+bool Screenshot::updateOverlay() {
+    if (overlayState_ == OverlayState::Idle) {
+        return false;
+    }
+
+    float progress = overlayProgress();
+    if (progress >= 1.f) {
+        advanceOverlayState();
+        return true;
+    }
+    return false;
+}
+
+bool Screenshot::drawOverlay(SkCanvas* canvas) {
+    if (!canvas || !hasOverlay() || !pendingRegion_.valid) {
+        return false;
+    }
+
+    // Apply display scale for HiDPI support
+    float scale = window_ ? window_->displayScale() : 1.0f;
+    canvas->save();
+    canvas->scale(scale, scale);
+
+    float progress = overlayProgress();
+    const auto& r = pendingRegion_;
+
+    // Convert region to SkRect (in logical coordinates)
+    SkRect regionRect = SkRect::MakeXYWH(
+        static_cast<float>(r.x),
+        static_cast<float>(r.y),
+        static_cast<float>(r.w),
+        static_cast<float>(r.h)
+    );
+
+    // Get logical canvas dimensions for crosshairs that span the full window
+    float canvasWidth = window_ ? static_cast<float>(window_->width()) : 0;
+    float canvasHeight = window_ ? static_cast<float>(window_->height()) : 0;
+
+    if (overlayState_ == OverlayState::Crosshairs) {
+        // Draw red crosshairs at region bounds
+        SkPaint linePaint;
+        linePaint.setAntiAlias(true);
+        linePaint.setStrokeWidth(feedback_.crosshairThickness);
+        linePaint.setStyle(SkPaint::kStroke_Style);
+
+        // Convert ARGB to Skia color
+        uint8_t a = (feedback_.crosshairColor >> 24) & 0xFF;
+        uint8_t rr = (feedback_.crosshairColor >> 16) & 0xFF;
+        uint8_t g = (feedback_.crosshairColor >> 8) & 0xFF;
+        uint8_t b = feedback_.crosshairColor & 0xFF;
+
+        // Pulsing effect: vary alpha with progress
+        float pulse = 0.7f + 0.3f * std::sin(progress * 6.f * 3.14159f);
+        linePaint.setColor(SkColorSetARGB(
+            static_cast<uint8_t>(a * pulse),
+            rr, g, b
+        ));
+
+        // Horizontal lines at top and bottom of region (spanning full width)
+        float top = static_cast<float>(r.y);
+        float bottom = static_cast<float>(r.y + r.h);
+        canvas->drawLine(0, top, canvasWidth, top, linePaint);
+        canvas->drawLine(0, bottom, canvasWidth, bottom, linePaint);
+
+        // Vertical lines at left and right of region (spanning full height)
+        float left = static_cast<float>(r.x);
+        float right = static_cast<float>(r.x + r.w);
+        canvas->drawLine(left, 0, left, canvasHeight, linePaint);
+        canvas->drawLine(right, 0, right, canvasHeight, linePaint);
+
+        // Draw corner markers for emphasis
+        float markerSize = 20.f;
+        linePaint.setStrokeWidth(feedback_.crosshairThickness * 2.f);
+
+        // Top-left corner
+        canvas->drawLine(left, top, left + markerSize, top, linePaint);
+        canvas->drawLine(left, top, left, top + markerSize, linePaint);
+
+        // Top-right corner
+        canvas->drawLine(right - markerSize, top, right, top, linePaint);
+        canvas->drawLine(right, top, right, top + markerSize, linePaint);
+
+        // Bottom-left corner
+        canvas->drawLine(left, bottom - markerSize, left, bottom, linePaint);
+        canvas->drawLine(left, bottom, left + markerSize, bottom, linePaint);
+
+        // Bottom-right corner
+        canvas->drawLine(right - markerSize, bottom, right, bottom, linePaint);
+        canvas->drawLine(right, bottom - markerSize, right, bottom, linePaint);
+
+    } else if (overlayState_ == OverlayState::Flash) {
+        // Draw flash effect: bright overlay that fades
+        SkPaint flashPaint;
+        flashPaint.setAntiAlias(true);
+        flashPaint.setStyle(SkPaint::kFill_Style);
+
+        // Convert ARGB to Skia color with fade
+        uint8_t a = (feedback_.flashColor >> 24) & 0xFF;
+        uint8_t rr = (feedback_.flashColor >> 16) & 0xFF;
+        uint8_t g = (feedback_.flashColor >> 8) & 0xFF;
+        uint8_t b = feedback_.flashColor & 0xFF;
+
+        // Flash starts bright and fades out
+        float fadeOut = 1.f - progress;
+        flashPaint.setColor(SkColorSetARGB(
+            static_cast<uint8_t>(a * fadeOut),
+            rr, g, b
+        ));
+
+        canvas->drawRect(regionRect, flashPaint);
+
+        // Draw border around flash region
+        SkPaint borderPaint;
+        borderPaint.setAntiAlias(true);
+        borderPaint.setStyle(SkPaint::kStroke_Style);
+        borderPaint.setStrokeWidth(3.f);
+        borderPaint.setColor(SkColorSetARGB(
+            static_cast<uint8_t>(255 * fadeOut),
+            255, 255, 255
+        ));
+        canvas->drawRect(regionRect, borderPaint);
+    }
+
+    // Restore canvas state (undo scale)
+    canvas->restore();
+    return true;
 }
 
 // -----------------------------------------------------------------------------
@@ -441,6 +711,93 @@ int ExampleApp::run() {
     ctx_.run(toRunOptions(args_));
 
     return 0;
+}
+
+// -----------------------------------------------------------------------------
+// Widget Screenshot Utilities
+// -----------------------------------------------------------------------------
+
+namespace {
+
+void printWidgetRecursive(Widget* widget, int depth) {
+    if (!widget) return;
+
+    // Print this widget
+    const auto& bounds = widget->bounds();
+    int x = static_cast<int>(bounds.left);
+    int y = static_cast<int>(bounds.top);
+    int w = static_cast<int>(bounds.width());
+    int h = static_cast<int>(bounds.height());
+
+    // Machine-parseable format: WIDGET:<tag>|<name>|<x>,<y>,<w>,<h>|<depth>
+    printf("WIDGET:%d|%s|%d,%d,%d,%d|%d\n",
+           widget->tag(),
+           std::string(widget->name()).c_str(),
+           x, y, w, h,
+           depth);
+
+    // Recurse into children if this is a container
+    if (auto* container = dynamic_cast<Container*>(widget)) {
+        container->forEachChild([depth](Widget* child) {
+            printWidgetRecursive(child, depth + 1);
+        });
+    }
+}
+
+} // anonymous namespace
+
+void listWidgets(WidgetContext* ctx) {
+    if (!ctx) {
+        fprintf(stderr, "No widget context available\n");
+        return;
+    }
+
+    printf("# Widget List (WIDGET:<tag>|<name>|<x>,<y>,<w>,<h>|<depth>)\n");
+    printWidgetRecursive(ctx->root(), 0);
+    fflush(stdout);
+}
+
+ScreenshotRegion getWidgetRegion(WidgetContext* ctx, int tag, const std::string& name) {
+    ScreenshotRegion region;
+
+    if (!ctx) {
+        return region;
+    }
+
+    Widget* widget = nullptr;
+
+    // Try tag first (if specified)
+    if (tag >= 0) {
+        widget = ctx->widgetWithTag(tag);
+    }
+    // Fall back to name lookup
+    else if (!name.empty()) {
+        widget = ctx->widgetWithName(name);
+    }
+
+    if (widget) {
+        const auto& bounds = widget->bounds();
+        region.x = static_cast<int>(bounds.left);
+        region.y = static_cast<int>(bounds.top);
+        region.w = static_cast<int>(bounds.width());
+        region.h = static_cast<int>(bounds.height());
+        region.valid = true;
+
+#ifndef NDEBUG
+        fprintf(stderr, "Found widget '%s' (tag: %d) at %d,%d size %dx%d\n",
+                std::string(widget->name()).c_str(),
+                widget->tag(),
+                region.x, region.y, region.w, region.h);
+#endif
+    } else {
+        if (tag >= 0) {
+            fprintf(stderr, "Widget with tag %d not found\n", tag);
+        } else if (!name.empty()) {
+            fprintf(stderr, "Widget with name '%s' not found\n", name.c_str());
+        }
+    }
+
+    return region;
 }
 
 } // namespace mgfx

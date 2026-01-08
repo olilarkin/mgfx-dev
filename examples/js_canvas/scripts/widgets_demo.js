@@ -42,6 +42,8 @@ function createWidgets() {
         x: 80, y: 100,
         width: 70, height: 70
     });
+    widgets.gainKnob.name = 'gain-knob';
+    widgets.gainKnob.tag = 1;
     widgets.gainKnob.value = values.gain;
     widgets.gainKnob.style = {
         fgColor: colors.green,
@@ -57,6 +59,8 @@ function createWidgets() {
         x: 180, y: 100,
         width: 70, height: 70
     });
+    widgets.panKnob.name = 'pan-knob';
+    widgets.panKnob.tag = 2;
     widgets.panKnob.value = values.pan;
     widgets.panKnob.style = {
         fgColor: colors.blue,
@@ -74,6 +78,8 @@ function createWidgets() {
         x: 320, y: 80,
         width: 24, height: 120
     });
+    widgets.filterSlider.name = 'filter-slider';
+    widgets.filterSlider.tag = 3;
     widgets.filterSlider.value = values.filter;
     widgets.filterSlider.style = {
         fgColor: colors.red,
@@ -89,6 +95,8 @@ function createWidgets() {
         x: 380, y: 80,
         width: 24, height: 120
     });
+    widgets.mixSlider.name = 'mix-slider';
+    widgets.mixSlider.tag = 4;
     widgets.mixSlider.value = values.mix;
     widgets.mixSlider.style = {
         fgColor: colors.purple,
@@ -106,6 +114,8 @@ function createWidgets() {
         width: 60, height: 30,
         numStates: 2
     });
+    widgets.bypassSwitch.name = 'bypass-switch';
+    widgets.bypassSwitch.tag = 5;
     widgets.bypassSwitch.value = values.bypass ? 1 : 0;
     widgets.bypassSwitch.style = {
         fgColor: colors.teal,
@@ -123,6 +133,8 @@ function createWidgets() {
         width: 80, height: 30,
         label: 'Reset'
     });
+    widgets.resetButton.name = 'reset-button';
+    widgets.resetButton.tag = 6;
     widgets.resetButton.style = {
         fgColor: colors.orange,
         bgColor: colors.dark,

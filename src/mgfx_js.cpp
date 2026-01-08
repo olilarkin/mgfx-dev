@@ -5265,6 +5265,20 @@ void registerWidgetBindings(JsContext& js, WidgetContext& ctx)
         return {};
     });
 
+    jsCtx.registerFunction("_widget_getName", [](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 1 || !args[0]->isInt()) return choc::value::Value("");
+        Widget* widget = getWidgetById(args[0]->getInt32());
+        if (!widget) return choc::value::Value("");
+        return choc::value::Value(std::string(widget->name()));
+    });
+
+    jsCtx.registerFunction("_widget_setName", [](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 2 || !args[0]->isInt() || !args[1]->isString()) return {};
+        Widget* widget = getWidgetById(args[0]->getInt32());
+        if (widget) widget->setName(args[1]->getString());
+        return {};
+    });
+
     jsCtx.registerFunction("_widget_isHidden", [](choc::javascript::ArgumentList args) -> choc::value::Value {
         if (args.size() < 1 || !args[0]->isInt()) return choc::value::Value(false);
         Widget* widget = getWidgetById(args[0]->getInt32());
@@ -5578,6 +5592,9 @@ class MgfxWidget {
 
     get tag() { return _widget_getTag(this._id); }
     set tag(t) { _widget_setTag(this._id, t); }
+
+    get name() { return _widget_getName(this._id); }
+    set name(n) { _widget_setName(this._id, n); }
 
     get hidden() { return _widget_isHidden(this._id); }
     set hidden(h) { _widget_setHidden(this._id, h); }

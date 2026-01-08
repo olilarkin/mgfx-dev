@@ -64,6 +64,9 @@ public:
     /// Find a widget by tag
     Widget* widgetWithTag(Widget::Tag tag);
 
+    /// Find a widget by name
+    Widget* widgetWithName(std::string_view name);
+
     /// Find the widget at a point
     Widget* widgetAtPoint(float x, float y);
 
@@ -238,6 +241,7 @@ private:
     }
 
     Widget* widgetWithTagRecursive(Widget* widget, Widget::Tag tag);
+    Widget* widgetWithNameRecursive(Widget* widget, std::string_view name);
     Widget* widgetAtPointRecursive(Widget* widget, float x, float y);
     void collectFocusableWidgets(Widget* widget, std::vector<Widget*>& focusable);
 

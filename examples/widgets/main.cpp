@@ -25,10 +25,51 @@ int main(int argc, char* argv[]) {
     mgfx::applyArgsToConfig(args, config);
 
     mgfx::Context ctx(config);
+    auto* window = ctx.windows()[0];
+
+    // Create widget demo (sets up widgets with names and tags)
     WidgetDemo demo(ctx);
 
+    // Handle --list-widgets: print all widgets and exit
+    if (args.listWidgets) {
+        mgfx::listWidgets(demo.widgetContext());
+        return 0;
+    }
+
+    // Set up screenshot with visual feedback
+    mgfx::Screenshot screenshot(ctx, window);
+
+    // Configure visual feedback - longer duration so users can see it
+    mgfx::ScreenshotFeedback feedback;
+    feedback.enabled = true;
+    feedback.crosshairDurationMs = 1000;  // 1 second for crosshairs
+    feedback.flashDurationMs = 300;       // 300ms flash
+    feedback.crosshairColor = 0xFFFF0000; // Red
+    feedback.flashColor = 0xAAFFFFFF;     // Bright white flash
+    screenshot.setFeedback(feedback);
+
+    // Resolve widget tag/name to region if specified
+    mgfx::ScreenshotRegion region = args.region;
+    if (args.widgetTag >= 0 || !args.widgetName.empty()) {
+        region = mgfx::getWidgetRegion(demo.widgetContext(), args.widgetTag, args.widgetName);
+    }
+
+    // Store original Skia callback and wrap it to add overlay
+    auto originalSkiaCallback = demo.getSkiaCallback();
+    window->setSkiaRenderCallback([&](SkCanvas* canvas) {
+        // Call original render
+        if (originalSkiaCallback) {
+            originalSkiaCallback(canvas);
+        }
+
+        // Draw screenshot overlay on top (crosshairs/flash)
+        screenshot.drawOverlay(canvas);
+
+        // Update overlay animation state
+        screenshot.updateOverlay();
+    });
+
 #ifdef MGFX_HAS_IMGUI
-    auto* window = ctx.windows()[0];
     window->setImGuiCallback([&]() {
         ImGui::Begin("Widget Demo");
         ImGui::Text("FPS: %.1f", ImGui::GetIO().Framerate);
@@ -43,6 +84,25 @@ int main(int argc, char* argv[]) {
     });
 #endif
 
-    ctx.run(mgfx::toRunOptions(args));
+    // Trigger screenshot capture if requested
+    if (!args.screenshot.empty() && region.valid) {
+        // Set completion callback to close window when capture is done
+        screenshot.setCompletionCallback([window]() {
+            window->close();
+        });
+
+        // Use Screenshot class with visual feedback for region captures
+        screenshot.captureToFile(args.screenshot, args.quality, region);
+
+        // Run until window is closed by completion callback
+        // The animation is time-based so we need real-time to pass
+        mgfx::RunOptions opts = mgfx::toRunOptions(args);
+        opts.screenshotPath.clear();  // Don't use Context's built-in screenshot
+        opts.maxFrames = 0;  // Run until window closes
+        ctx.run(opts);
+    } else {
+        ctx.run(mgfx::toRunOptions(args));
+    }
+
     return 0;
 }

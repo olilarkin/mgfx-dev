@@ -2,6 +2,7 @@
 
 #include "mgfx_types.h"
 #include "include/core/SkRefCnt.h"
+#include "include/core/SkImage.h"  // Full include needed for sk_sp<SkImage>
 
 #include <cstddef>
 #include <memory>
@@ -10,7 +11,6 @@
 #include <string_view>
 
 // Forward declarations
-class SkImage;
 class SkTypeface;
 
 namespace mgfx {

@@ -6,6 +6,9 @@
 # Creates the following imported targets:
 #   skia::skia - Main Skia library with all dependencies
 #
+# Exports:
+#   SKIA_ICU_DATA_FILE - Path to icudtl.dat (for SkParagraph text support)
+#
 # Options:
 #   SKIA_USE_GRAPHITE - Use Graphite GPU backend (requires Dawn)
 #   SKIA_LOCAL_DIR - Path to local Skia build (skips download if set)
@@ -37,46 +40,58 @@ set(SKIA_HASH_mac-universal-gpu "82d5e2a2db3a70a45a8a9626a66bcb69f9be0b66fdf5864
 # set(SKIA_HASH_wasm-wasm32-gpu "...")
 option(SKIA_USE_GRAPHITE "Use Skia Graphite GPU backend with Dawn" ON)
 
-# Determine platform and architecture
-# All platforms use consistent naming: skia-build-<platform>-<arch>-<variant>.zip
+# =============================================================================
+# Platform and Architecture Detection
+# =============================================================================
+# skia-builder naming conventions:
+#   Archive name: skia-build-{platform}-{variant}.zip (no arch for any platform)
+#
+#   Library path has arch subdir: win, linux, ios
+#   Library path no arch subdir:  mac (universal binary), wasm
+
 if(EMSCRIPTEN)
     set(SKIA_PLATFORM "wasm")
-    set(SKIA_ARCH "wasm32")
+    set(SKIA_ARCH_FOR_PATH "")      # No arch subdir in lib path
 elseif(APPLE)
     if(IOS)
         set(SKIA_PLATFORM "ios")
-        set(SKIA_ARCH "arm64")  # iOS is arm64 only (simulator uses separate build)
+        set(SKIA_ARCH_FOR_PATH "arm64") # Has arch subdir (arm64 or x86_64 for sim)
     else()
         set(SKIA_PLATFORM "mac")
-        set(SKIA_ARCH "universal")  # macOS uses universal binaries (x64 + arm64)
+        set(SKIA_ARCH_FOR_PATH "")      # No arch subdir (universal binary)
     endif()
 elseif(WIN32)
     set(SKIA_PLATFORM "win")
-    # Detect Windows architecture
     if(CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64|aarch64")
-        set(SKIA_ARCH "arm64")
+        set(SKIA_ARCH_FOR_PATH "arm64")
     else()
-        set(SKIA_ARCH "x64")
+        set(SKIA_ARCH_FOR_PATH "x64")
     endif()
 elseif(UNIX)
     set(SKIA_PLATFORM "linux")
-    set(SKIA_ARCH "x64")  # Linux x64 for now
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+        set(SKIA_ARCH_FOR_PATH "arm64")
+    else()
+        set(SKIA_ARCH_FOR_PATH "x64")
+    endif()
 else()
     message(FATAL_ERROR "Unsupported platform for Skia")
 endif()
-message(STATUS "Skia: Platform=${SKIA_PLATFORM}, Architecture=${SKIA_ARCH}")
 
-# Determine GPU or CPU variant
-# - Graphite always needs GPU
-# - Emscripten always needs GPU (Ganesh/WebGL)
-# - Native can use CPU if no GPU backend needed
+message(STATUS "Skia: Platform=${SKIA_PLATFORM}, ArchForPath=${SKIA_ARCH_FOR_PATH}")
+
+# =============================================================================
+# Variant Selection (GPU or CPU)
+# =============================================================================
 if(SKIA_USE_GRAPHITE OR EMSCRIPTEN)
     set(SKIA_VARIANT "gpu")
 else()
     set(SKIA_VARIANT "cpu")
 endif()
 
-# Use local Skia build or download from GitHub
+# =============================================================================
+# Download or Use Local Build
+# =============================================================================
 if(SKIA_LOCAL_DIR)
     # Use local Skia build directory
     if(NOT EXISTS "${SKIA_LOCAL_DIR}")
@@ -85,12 +100,10 @@ if(SKIA_LOCAL_DIR)
     message(STATUS "Using local Skia build: ${SKIA_LOCAL_DIR}")
     set(SKIA_SOURCE_DIR "${SKIA_LOCAL_DIR}")
 else()
-    # Build archive name - consistent for all platforms:
-    # skia-build-<platform>-<arch>-<variant>.zip
-    # Examples: skia-build-win-x64-gpu.zip, skia-build-mac-universal-gpu.zip
-    set(SKIA_ARCHIVE_NAME "skia-build-${SKIA_PLATFORM}-${SKIA_ARCH}-${SKIA_VARIANT}.zip")
-    set(SKIA_DOWNLOAD_URL "https://github.com/${SKIA_REPO}/releases/download/${SKIA_VERSION}/${SKIA_ARCHIVE_NAME}")
+    # Build archive name (no arch in name for any platform)
+    set(SKIA_ARCHIVE_NAME "skia-build-${SKIA_PLATFORM}-${SKIA_VARIANT}.zip")
 
+    set(SKIA_DOWNLOAD_URL "https://github.com/${SKIA_REPO}/releases/download/${SKIA_VERSION}/${SKIA_ARCHIVE_NAME}")
     message(STATUS "Fetching Skia from: ${SKIA_DOWNLOAD_URL}")
 
     # Look up hash for this platform/arch/variant
@@ -114,43 +127,38 @@ else()
 
     FetchContent_MakeAvailable(skia_prebuilt)
 
-    # Set up paths - the archive extracts with build/ prefix and platform-variant subdirectory
-    set(SKIA_SOURCE_DIR ${skia_prebuilt_SOURCE_DIR})
-
-    # Handle archive structure: build/include and build/<platform>-<variant>/lib/Release
-    if(EXISTS "${SKIA_SOURCE_DIR}/build")
-        set(SKIA_SOURCE_DIR "${SKIA_SOURCE_DIR}/build")
-    endif()
+    # The archive extracts directly (no prefix)
+    set(SKIA_SOURCE_DIR "${skia_prebuilt_SOURCE_DIR}")
 endif()
 
-set(SKIA_INCLUDE_DIR ${SKIA_SOURCE_DIR}/include)
+# =============================================================================
+# Set Up Paths
+# =============================================================================
+set(SKIA_INCLUDE_DIR "${SKIA_SOURCE_DIR}/include")
+set(SKIA_SHARE_DIR "${SKIA_SOURCE_DIR}/share")
 
-# Build library directory path - try multiple naming conventions:
-# 1. New: <platform>-<arch>-<variant>/lib/Release (e.g., win-arm64-gpu/lib/Release)
-# 2. Old: <platform>-<variant>/lib/Release/<arch> (e.g., win-gpu/lib/Release/arm64)
-# 3. Old: <platform>-<variant>/lib/Release (e.g., mac-gpu/lib/Release for universal)
-set(SKIA_LIB_DIR_NEW "${SKIA_SOURCE_DIR}/${SKIA_PLATFORM}-${SKIA_ARCH}-${SKIA_VARIANT}/lib/Release")
-set(SKIA_LIB_DIR_OLD_ARCH "${SKIA_SOURCE_DIR}/${SKIA_PLATFORM}-${SKIA_VARIANT}/lib/Release/${SKIA_ARCH}")
-set(SKIA_LIB_DIR_OLD "${SKIA_SOURCE_DIR}/${SKIA_PLATFORM}-${SKIA_VARIANT}/lib/Release")
-
-if(EXISTS "${SKIA_LIB_DIR_NEW}")
-    set(SKIA_LIB_DIR "${SKIA_LIB_DIR_NEW}")
-    message(STATUS "Using new naming: ${SKIA_LIB_DIR}")
-elseif(EXISTS "${SKIA_LIB_DIR_OLD_ARCH}")
-    set(SKIA_LIB_DIR "${SKIA_LIB_DIR_OLD_ARCH}")
-    message(STATUS "Using old naming with arch subdir: ${SKIA_LIB_DIR}")
-elseif(EXISTS "${SKIA_LIB_DIR_OLD}")
-    set(SKIA_LIB_DIR "${SKIA_LIB_DIR_OLD}")
-    message(STATUS "Using old naming: ${SKIA_LIB_DIR}")
+# Library path: {platform}-{variant}/lib/Release[/{arch}]
+set(SKIA_LIB_BASE "${SKIA_SOURCE_DIR}/${SKIA_PLATFORM}-${SKIA_VARIANT}/lib/Release")
+if(SKIA_ARCH_FOR_PATH STREQUAL "")
+    set(SKIA_LIB_DIR "${SKIA_LIB_BASE}")
 else()
-    # Default to new naming (for download case where directory will be created)
-    set(SKIA_LIB_DIR "${SKIA_LIB_DIR_NEW}")
+    set(SKIA_LIB_DIR "${SKIA_LIB_BASE}/${SKIA_ARCH_FOR_PATH}")
 endif()
 
-# Dawn headers are in the include directory (for Graphite)
-set(SKIA_DAWN_INCLUDE_DIR ${SKIA_INCLUDE_DIR}/third_party/externals/dawn/include)
+# Dawn headers (for Graphite builds)
+set(SKIA_DAWN_INCLUDE_DIR "${SKIA_INCLUDE_DIR}/third_party/externals/dawn/include")
 
-# Platform-specific library naming
+# ICU data file (for SkParagraph text support)
+set(SKIA_ICU_DATA_FILE "${SKIA_SHARE_DIR}/icudtl.dat")
+if(EXISTS "${SKIA_ICU_DATA_FILE}")
+    message(STATUS "Found ICU data file: ${SKIA_ICU_DATA_FILE}")
+else()
+    set(SKIA_ICU_DATA_FILE "")
+endif()
+
+# =============================================================================
+# Platform-specific Library Naming
+# =============================================================================
 if(WIN32)
     set(SKIA_LIB_PREFIX "")
     set(SKIA_LIB_EXT ".lib")
@@ -159,13 +167,17 @@ else()
     set(SKIA_LIB_EXT ".a")
 endif()
 
-# Create imported library for main Skia
+# =============================================================================
+# Create Imported Libraries
+# =============================================================================
+
+# Main Skia library
 add_library(skia_lib STATIC IMPORTED GLOBAL)
 set_target_properties(skia_lib PROPERTIES
     IMPORTED_LOCATION "${SKIA_LIB_DIR}/${SKIA_LIB_PREFIX}skia${SKIA_LIB_EXT}"
 )
 
-# Create interface library to bundle everything
+# Interface library to bundle everything
 add_library(skia INTERFACE)
 add_library(skia::skia ALIAS skia)
 
@@ -174,7 +186,7 @@ target_include_directories(skia INTERFACE
     ${SKIA_INCLUDE_DIR}/include  # Headers use #include "include/core/..."
 )
 
-# Add Dawn headers for Graphite builds (NOT for Emscripten - uses emdawnwebgpu)
+# Add Dawn headers for Graphite builds (NOT for Emscripten)
 if(SKIA_USE_GRAPHITE AND EXISTS "${SKIA_DAWN_INCLUDE_DIR}" AND NOT EMSCRIPTEN)
     target_include_directories(skia INTERFACE ${SKIA_DAWN_INCLUDE_DIR})
     message(STATUS "Skia Dawn include dir: ${SKIA_DAWN_INCLUDE_DIR}")
@@ -212,8 +224,8 @@ else()
 endif()
 
 # Add Dawn libraries for Graphite builds (bundled with Skia GPU build)
+# Add Dawn libraries for Graphite builds
 if(SKIA_USE_GRAPHITE)
-    # Try dawn_combined first (combined Dawn library from cmake build)
     set(DAWN_COMBINED_PATH "${SKIA_LIB_DIR}/${SKIA_LIB_PREFIX}dawn_combined${SKIA_LIB_EXT}")
     if(EXISTS "${DAWN_COMBINED_PATH}")
         add_library(skia_dawn_combined STATIC IMPORTED GLOBAL)
@@ -238,10 +250,11 @@ if(SKIA_USE_GRAPHITE)
     endif()
 endif()
 
-# Platform-specific dependencies
+# =============================================================================
+# Platform-specific Dependencies
+# =============================================================================
 if(EMSCRIPTEN)
     # No additional system dependencies for WASM
-    # WebGL is provided by the browser
 elseif(APPLE)
     find_library(COREFOUNDATION_FRAMEWORK CoreFoundation REQUIRED)
     find_library(CORETEXT_FRAMEWORK CoreText REQUIRED)
@@ -301,15 +314,15 @@ elseif(UNIX)
     )
 endif()
 
-# Skia compile definitions - these enable API declarations in headers
+# =============================================================================
+# Compile Definitions
+# =============================================================================
 if(SKIA_USE_GRAPHITE)
-    # Graphite with Dawn backend
     target_compile_definitions(skia INTERFACE
         SK_GRAPHITE
         SK_DAWN
     )
 else()
-    # Legacy Ganesh backend
     if(EMSCRIPTEN)
         target_compile_definitions(skia INTERFACE
             SK_GANESH
@@ -321,7 +334,6 @@ else()
             SK_METAL
         )
     else()
-        # Windows and Linux use OpenGL for Ganesh
         target_compile_definitions(skia INTERFACE
             SK_GANESH
             SK_GL
@@ -329,7 +341,7 @@ else()
     endif()
 endif()
 
-# Skia headers use GNU extensions, suppress warnings
+# Suppress warnings from Skia headers
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(skia INTERFACE
         -Wno-gnu-zero-variadic-macro-arguments
@@ -338,22 +350,22 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     )
 endif()
 
+# =============================================================================
+# Status Output
+# =============================================================================
 message(STATUS "Skia include dir: ${SKIA_INCLUDE_DIR}")
 message(STATUS "Skia library dir: ${SKIA_LIB_DIR}")
 
-# When using Graphite, Skia provides Dawn. Create a 'webgpu' interface target
-# so the rest of the project can use it without linking modules/webgpu.
+# =============================================================================
+# WebGPU Interface (for Graphite builds)
+# =============================================================================
 if(SKIA_USE_GRAPHITE AND NOT EMSCRIPTEN)
     if(NOT TARGET webgpu)
         add_library(webgpu INTERFACE)
-        # Dawn headers:
-        # - webgpu/webgpu.h from third_party/externals/dawn/include
-        # - dawn/webgpu.h (generated) from include/dawn
         target_include_directories(webgpu INTERFACE
             ${SKIA_DAWN_INCLUDE_DIR}
             ${SKIA_INCLUDE_DIR}
         )
-        # Dawn implementation is already linked via skia::skia
         message(STATUS "Using Skia's bundled Dawn for WebGPU")
     endif()
 

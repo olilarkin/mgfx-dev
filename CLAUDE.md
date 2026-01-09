@@ -371,6 +371,25 @@ The camera module automatically converts these formats to BGRA for WebGPU:
 - For Emscripten builds, emdawnwebgpu is used from WebGPU-distribution
 - Ganesh backend uses Metal on macOS/iOS, OpenGL on Windows/Linux/Emscripten
 
+## Sharing Skia Cache Across Worktrees
+
+To avoid re-downloading Skia (~50MB) for each git worktree, use `FETCHCONTENT_SOURCE_DIR_SKIA_PREBUILT` to point to a shared extracted copy:
+
+```bash
+# Download and extract once (adjust URL for your platform):
+curl -L -o /path/to/cache/skia.zip \
+  https://github.com/olilarkin/skia-builder/releases/download/chrome/m144/skia-build-mac-universal-gpu.zip
+unzip /path/to/cache/skia.zip -d /path/to/cache/skia-temp
+mv /path/to/cache/skia-temp/build /path/to/cache/skia
+rm -rf /path/to/cache/skia-temp /path/to/cache/skia.zip
+
+# Then configure any worktree with:
+cmake -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DFETCHCONTENT_SOURCE_DIR_SKIA_PREBUILT=/path/to/cache/skia
+```
+
+This bypasses the FetchContent download entirely and uses the pre-extracted Skia.
+
 ## Command-Line Arguments (ArgParser)
 
 All examples use `mgfx::ArgParser` for consistent CLI handling. Standard arguments (help, screenshot, width, height, frames, quality) are built-in; custom arguments can be added per-example.

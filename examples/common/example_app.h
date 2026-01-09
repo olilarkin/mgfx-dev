@@ -36,6 +36,7 @@ struct ScreenshotFeedback {
 //       --height N          Window height (no short flag to avoid -h conflict)
 //   -f, --frames N          Exit after N frames
 //       --screenshot-frame  Frame to capture (default: 1)
+//       --region x,y,w,h    Screenshot rectangular region
 //
 // Usage:
 //   mgfx::ArgParser args("my_demo", "Description");
@@ -67,6 +68,7 @@ public:
     int quality() const { return quality_; }
     int screenshotFrame() const { return screenshotFrame_; }
     const std::string& screenshot() const { return screenshot_; }
+    const ScreenshotRegion& region() const { return region_; }
     bool help() const { return help_; }
     const std::vector<std::string>& positionalArgs() const { return positionalArgs_; }
 
@@ -113,10 +115,8 @@ private:
     int quality_ = 70;
     int screenshotFrame_ = 1;
     std::string screenshot_;
+    ScreenshotRegion region_;
     bool help_ = false;
-
-    // Optional widget args (set via addWidgetArgs)
-    ScreenshotRegion* regionPtr_ = nullptr;
 
     // Find argument by long or short name
     ArgDef* findArg(const std::string& name);

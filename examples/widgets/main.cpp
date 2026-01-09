@@ -9,13 +9,15 @@ int main(int argc, char* argv[]) {
     // Widget-specific args
     int widgetTag = -1;
     std::string widgetName;
-    mgfx::ScreenshotRegion region;
     bool listWidgets = false;
 
     mgfx::ArgParser args("widget_demo", "Widget system demo");
-    args.addWidgetArgs(&widgetTag, &widgetName, &region, &listWidgets);
+    args.addWidgetArgs(&widgetTag, &widgetName, nullptr, &listWidgets);
 
     if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
+
+    // Start with --region from command line (if specified)
+    mgfx::ScreenshotRegion region = args.region();
 
     mgfx::Config config;
     config.title = "MGFX Widget Demo";
@@ -86,8 +88,8 @@ int main(int argc, char* argv[]) {
     });
 #endif
 
-    // Trigger screenshot capture if requested
-    if (!args.screenshot().empty() && region.valid) {
+    // Trigger screenshot capture if requested (with region or widget)
+    if (!args.screenshot().empty() && (region.valid || widgetTag >= 0 || !widgetName.empty())) {
         // Set completion callback to close window when capture is done
         screenshot.setCompletionCallback([window]() {
             window->close();

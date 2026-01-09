@@ -40,6 +40,7 @@ ArgParser::ArgParser(const char* appName, const char* description)
     addInt("width", 'w', "Window width", &width_);
     addInt("height", '\0', "Window height", &height_);  // No short flag to avoid -h conflict
     addInt("frames", 'f', "Exit after N frames", &frames_);
+    // --region is handled specially in parse() since it needs x,y,w,h parsing
 }
 
 void ArgParser::addWidgetArgs(int* widgetTag, std::string* widgetName,
@@ -50,9 +51,8 @@ void ArgParser::addWidgetArgs(int* widgetTag, std::string* widgetName,
     if (widgetName) {
         addString("widget-name", '\0', "Screenshot widget by name", widgetName);
     }
-    if (region) {
-        regionPtr_ = region;  // Store for special handling in parse()
-    }
+    // Note: region parameter is ignored - use args.region() to access the standard --region arg
+    (void)region;
     if (listWidgets) {
         addFlag("list-widgets", '\0', "List all widgets and exit", listWidgets);
     }
@@ -168,7 +168,7 @@ bool ArgParser::parse(int argc, char* argv[]) {
             }
 
             // Special handling for --region (x,y,w,h format)
-            if (name == "region" && regionPtr_) {
+            if (name == "region") {
                 if (valueStr == nullptr) {
                     if (i + 1 < argc) {
                         valueStr = argv[++i];
@@ -179,11 +179,11 @@ bool ArgParser::parse(int argc, char* argv[]) {
                 }
                 int x, y, w, h;
                 if (sscanf(valueStr, "%d,%d,%d,%d", &x, &y, &w, &h) == 4) {
-                    regionPtr_->x = x;
-                    regionPtr_->y = y;
-                    regionPtr_->w = w;
-                    regionPtr_->h = h;
-                    regionPtr_->valid = true;
+                    region_.x = x;
+                    region_.y = y;
+                    region_.w = w;
+                    region_.h = h;
+                    region_.valid = true;
                     providedArgs_.push_back("region");
                 } else {
                     fprintf(stderr, "Error: --region requires x,y,w,h format\n");
@@ -309,9 +309,7 @@ void ArgParser::printHelp(FILE* out) const {
     }
 
     // Print --region if widget args were added
-    if (regionPtr_) {
-        fprintf(out, "      --region <x,y,w,h>        Screenshot rectangular region\n");
-    }
+    fprintf(out, "      --region <x,y,w,h>        Screenshot rectangular region\n");
 }
 
 void ArgParser::applyToConfig(Config& config) const {
@@ -330,6 +328,7 @@ RunOptions ArgParser::toRunOptions() const {
         opts.screenshotFrame = screenshotFrame_;
     }
     opts.jpegQuality = quality_;
+    opts.screenshotRegion = region_;
     return opts;
 }
 

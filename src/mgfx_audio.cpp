@@ -240,14 +240,15 @@ void AudioDataBridge::unbindFromJS()
 // existing CHOC API without needing SharedArrayBuffer extensions.
 // The JS side will poll the data via registered functions.
 
+// Forward declaration for the JS binding function (defined in mgfx_js.cpp)
+void registerAudioBridgeBindings(JsContext& js, AudioDataBridge& bridge, const char* name);
+
 void AudioDataBridge::bindToJS(JsContext& js, const char* name)
 {
     impl_->boundContext = &js;
     impl_->boundName = name;
 
     // The actual binding is done through registerAudioBridge in mgfx_js.cpp
-    // This is called from there after the bridge is set up
-    extern void registerAudioBridgeBindings(JsContext& js, AudioDataBridge& bridge, const char* name);
     registerAudioBridgeBindings(js, *this, name);
 }
 

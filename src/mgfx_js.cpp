@@ -3518,6 +3518,9 @@ class CameraCapture {
     }
 }
 
+)JS"
+// String continuation - split for MSVC string literal size limit
+R"JS(
 // Path2D class - Extended with Skia PathBuilder features
 class Path2D {
     constructor(pathOrSvg) {
@@ -3797,6 +3800,9 @@ class RuntimeShader {
     }
 }
 
+)JS"
+// String continuation - split for MSVC string literal size limit
+R"JS(
 // SVGImage class - similar to HTML Image but for SVG
 class SVGImage {
     constructor() {
@@ -4220,6 +4226,9 @@ const MenuItemFlags = {
     Title: 8
 };
 
+)JS"
+// String continuation - split for MSVC string literal size limit
+R"JS(
 // PopupMenu class - creates and manages native popup/context menus
 class PopupMenu {
     constructor(title = '') {
@@ -4528,6 +4537,9 @@ const FontManager = {
     }
 };
 
+)JS"
+// String continuation - split for MSVC string literal size limit
+R"JS(
 // TextInput - text editing widget
 class TextInput {
     /**

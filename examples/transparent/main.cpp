@@ -1,4 +1,5 @@
 #include "mgfx.h"
+#include "example_app.h"
 
 #ifdef MGFX_HAS_GRAPHITE
 #include "include/core/SkCanvas.h"
@@ -7,13 +8,17 @@
 #include <SDL3/SDL_keycode.h>
 #include <cmath>
 
-int main() {
+int main(int argc, char* argv[]) {
+    mgfx::ArgParser args("transparent_demo", "Transparent window demo");
+    if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
+
     mgfx::Config config;
     config.title = "Transparent Window";
     config.width = 400;
     config.height = 400;
     config.transparent = true;
     config.resizable = false;
+    args.applyToConfig(config);
 
     mgfx::Context ctx(config);
     auto* window = ctx.windows()[0];
@@ -78,14 +83,14 @@ int main() {
         }
     });
 
-    ctx.run();
+    ctx.run(args.toRunOptions());
     return 0;
 }
 
 #else
 
 #include <cstdio>
-int main() {
+int main(int, char**) {
     printf("Transparent window demo requires MGFX_HAS_GRAPHITE (Skia support)\n");
     return 1;
 }

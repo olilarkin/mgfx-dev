@@ -1,8 +1,12 @@
 #include "dialogs_test.h"
+#include "example_app.h"
 #include <SDL3/SDL.h>
 #include <iostream>
 
-int main() {
+int main(int argc, char* argv[]) {
+    mgfx::ArgParser args("dialogs_test", "Native dialog testing");
+    if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
+
     mgfx::Config config;
     config.title = "MGFX Dialogs Test";
     config.width = 500;
@@ -10,6 +14,7 @@ int main() {
 #ifdef MGFX_HAS_IMGUI
     config.enableImGui = true;
 #endif
+    args.applyToConfig(config);
 
     mgfx::Context ctx(config);
     auto* window = ctx.windows()[0];
@@ -58,7 +63,7 @@ int main() {
     std::cout << "=================\n";
     std::cout << "Use the ImGui window to test various dialog functions.\n\n";
 
-    ctx.run();
+    ctx.run(args.toRunOptions());
 
     return 0;
 }

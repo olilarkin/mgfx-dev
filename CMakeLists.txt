@@ -560,7 +560,7 @@ add_executable(event_viewer
     examples/event_viewer/event_viewer.cpp
     examples/event_viewer/event_viewer.h
 )
-target_link_libraries(event_viewer PRIVATE mgfx)
+target_link_libraries(event_viewer PRIVATE mgfx example_common)
 set_target_properties(event_viewer PROPERTIES CXX_STANDARD 20)
 target_treat_all_warnings_as_errors(event_viewer)
 target_copy_webgpu_binaries(event_viewer)
@@ -574,7 +574,7 @@ add_executable(dialogs_test
     examples/dialogs/dialogs_test.cpp
     examples/dialogs/dialogs_test.h
 )
-target_link_libraries(dialogs_test PRIVATE mgfx)
+target_link_libraries(dialogs_test PRIVATE mgfx example_common)
 set_target_properties(dialogs_test PROPERTIES CXX_STANDARD 20)
 target_treat_all_warnings_as_errors(dialogs_test)
 target_copy_webgpu_binaries(dialogs_test)
@@ -588,7 +588,7 @@ add_executable(multiwindow_demo
     examples/multiwindow/multiwindow_demo.cpp
     examples/multiwindow/multiwindow_demo.h
 )
-target_link_libraries(multiwindow_demo PRIVATE mgfx)
+target_link_libraries(multiwindow_demo PRIVATE mgfx example_common)
 set_target_properties(multiwindow_demo PROPERTIES CXX_STANDARD 20)
 target_treat_all_warnings_as_errors(multiwindow_demo)
 target_copy_webgpu_binaries(multiwindow_demo)
@@ -600,7 +600,7 @@ configure_emscripten_target(multiwindow_demo)
 add_executable(transparent_demo
     examples/transparent/main.cpp
 )
-target_link_libraries(transparent_demo PRIVATE mgfx)
+target_link_libraries(transparent_demo PRIVATE mgfx example_common)
 set_target_properties(transparent_demo PROPERTIES CXX_STANDARD 20)
 target_treat_all_warnings_as_errors(transparent_demo)
 target_copy_webgpu_binaries(transparent_demo)
@@ -698,7 +698,7 @@ if(MGFX_ENABLE_SKPARAGRAPH)
       examples/paragraph/paragraph_demo.cpp
       examples/paragraph/paragraph_demo.h
   )
-  target_link_libraries(paragraph_demo PRIVATE mgfx)
+  target_link_libraries(paragraph_demo PRIVATE mgfx example_common)
   set_target_properties(paragraph_demo PROPERTIES CXX_STANDARD 20)
   target_treat_all_warnings_as_errors(paragraph_demo)
   target_copy_webgpu_binaries(paragraph_demo)
@@ -778,7 +778,7 @@ if(SKIA_USE_GRAPHITE)
   add_executable(offscreen3d_demo
       examples/offscreen3d/main.cpp
   )
-  target_link_libraries(offscreen3d_demo PRIVATE mgfx glm::glm)
+  target_link_libraries(offscreen3d_demo PRIVATE mgfx glm::glm example_common)
   set_target_properties(offscreen3d_demo PROPERTIES CXX_STANDARD 20)
   target_treat_all_warnings_as_errors(offscreen3d_demo)
   target_copy_webgpu_binaries(offscreen3d_demo)

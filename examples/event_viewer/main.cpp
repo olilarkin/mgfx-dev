@@ -1,12 +1,13 @@
 #include "event_viewer.h"
+#include "example_app.h"
 
 #ifdef MGFX_HAS_IMGUI
 #include <imgui.h>
 #endif
 
 int main(int argc, char* argv[]) {
-    (void)argc;
-    (void)argv;
+    mgfx::ArgParser args("event_viewer", "Event debugging and testing");
+    if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
 
     mgfx::Config config;
     config.title = "MGFX Event Viewer";
@@ -15,6 +16,7 @@ int main(int argc, char* argv[]) {
 #ifdef MGFX_HAS_IMGUI
     config.enableImGui = true;
 #endif
+    args.applyToConfig(config);
 
     mgfx::Context ctx(config);
     auto* window = ctx.windows()[0];
@@ -34,7 +36,7 @@ int main(int argc, char* argv[]) {
     });
 #endif
 
-    ctx.run();
+    ctx.run(args.toRunOptions());
 
     return 0;
 }

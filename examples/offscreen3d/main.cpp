@@ -14,6 +14,7 @@
 #include "mgfx_offscreen3d.h"
 #include "mgfx_resources.h"
 #include "mgfx_svg.h"
+#include "example_app.h"
 
 #ifdef MGFX_HAS_IMGUI
 #include <imgui.h>
@@ -915,7 +916,8 @@ private:
 };
 
 int main(int argc, char* argv[]) {
-    (void)argc; (void)argv;
+    mgfx::ArgParser args("offscreen3d_demo", "3D rendering to Skia texture");
+    if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
 
     mgfx::Config config;
     config.title = "Offscreen 3D to Skia Demo";
@@ -925,6 +927,7 @@ int main(int argc, char* argv[]) {
 #ifdef MGFX_HAS_IMGUI
     config.enableImGui = true;
 #endif
+    args.applyToConfig(config);
 
     mgfx::Context ctx(config);
 
@@ -962,6 +965,6 @@ int main(int argc, char* argv[]) {
     });
 #endif
 
-    ctx.run();
+    ctx.run(args.toRunOptions());
     return 0;
 }

@@ -1,15 +1,17 @@
 #include "paragraph_demo.h"
 #include "mgfx_resources.h"
+#include "example_app.h"
 
 int main(int argc, char* argv[]) {
-    (void)argc;
-    (void)argv;
+    mgfx::ArgParser args("paragraph_demo", "Rich text paragraph layout");
+    if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
 
     mgfx::Config config;
     config.title = "MGFX Paragraph Demo";
     config.width = 900;
     config.height = 700;
     config.resizable = true;
+    args.applyToConfig(config);
 
     mgfx::Context ctx(config);
 
@@ -17,7 +19,7 @@ int main(int argc, char* argv[]) {
     mgfx::ResourceManager resources("examples/paragraph/fonts");
     ParagraphDemo demo(ctx, resources);
 
-    ctx.run();
+    ctx.run(args.toRunOptions());
 
     return 0;
 }

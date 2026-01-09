@@ -458,17 +458,43 @@ if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
 | `-q, --quality <1-100>` | JPEG quality (default 70) |
 | `-f, --frames <n>` | Exit after N frames (use 2-3) |
 | `-w, --width <w>` | Window width |
-| `--height <h>` | Window height (no short flag to avoid `-h` conflict)
+| `--height <h>` | Window height (no short flag to avoid `-h` conflict) |
+| `--region <x,y,w,h>` | Screenshot rectangular region (all examples) |
 
-### Widget and Region Screenshots
+### Region Screenshots
 
-For applications with widgets, additional CLI options enable targeted screenshots:
+The `--region` option works on **all examples** without any code changes:
+
+```bash
+# Capture a region of any example
+./build/release/shader_demo -s /tmp/region.jpg --region 0,0,400,400 -f 2
+./build/release/skia_demo -s /tmp/corner.jpg --region 100,100,300,300 -f 2
+./build/release/offscreen3d_demo -s /tmp/logo.jpg --region 1250,0,350,200 -f 3
+```
+
+### HiDPI/Retina Displays
+
+Region coordinates are in **physical pixels**, not logical window coordinates:
+
+| Display | Window Size | Framebuffer Size | Scale |
+|---------|-------------|------------------|-------|
+| Standard | 800×600 | 800×600 | 1× |
+| Retina | 800×600 | 1600×1200 | 2× |
+
+To capture the right edge of an 800×600 window on Retina:
+```bash
+# Physical pixel coordinates (2× scale)
+./build/release/offscreen3d_demo -s /tmp/right.jpg --region 1200,0,400,1200 -f 2
+```
+
+### Widget Screenshots
+
+For widget applications, additional options enable widget-specific captures:
 
 | Option | Description |
 |--------|-------------|
 | `--widget-tag <n>` | Screenshot widget with integer tag N |
 | `--widget-name <name>` | Screenshot widget with name |
-| `--region <x,y,w,h>` | Screenshot rectangular region |
 | `--list-widgets` | List all widgets with tags/names/bounds |
 
 **Usage examples:**
@@ -483,9 +509,6 @@ For applications with widgets, additional CLI options enable targeted screenshot
 
 # Screenshot a widget by name (auto-exits after capture)
 ./build/release/widget_demo -s /tmp/gain.jpg --widget-name "gain-knob"
-
-# Screenshot a rectangular region (auto-exits after capture)
-./build/release/widget_demo -s /tmp/region.jpg --region 100,50,200,150
 ```
 
 Note: Widget screenshots with visual feedback auto-exit after capture - don't use `--frames`.

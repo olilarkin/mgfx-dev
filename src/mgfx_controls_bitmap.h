@@ -147,6 +147,37 @@ public:
                         x, y, frameW, frameH);
     }
 
+    /// Draw frame scaled to fit bounds (maintaining aspect ratio, centered).
+    void drawFrameFit(Canvas2D& canvas, int frame) {
+        if (!mImage) return;
+
+        frame = std::clamp(frame, 0, mNumFrames - 1);
+
+        float frameW = static_cast<float>(mFrameWidth) / mScale;
+        float frameH = static_cast<float>(mFrameHeight) / mScale;
+
+        Rect dest = this->bounds();
+
+        // Calculate scale to fit within bounds
+        float scaleX = dest.width() / frameW;
+        float scaleY = dest.height() / frameH;
+        float fitScale = std::min(scaleX, scaleY);
+
+        float drawW = frameW * fitScale;
+        float drawH = frameH * fitScale;
+
+        // Center in bounds
+        float x = dest.left + (dest.width() - drawW) * 0.5f;
+        float y = dest.top + (dest.height() - drawH) * 0.5f;
+
+        float srcY = static_cast<float>(frame * mFrameHeight);
+        canvas.drawImage(mImage.get(),
+                        0, srcY,
+                        static_cast<float>(mFrameWidth),
+                        static_cast<float>(mFrameHeight),
+                        x, y, drawW, drawH);
+    }
+
 protected:
     sk_sp<SkImage> mImage;
     int mNumFrames = 1;

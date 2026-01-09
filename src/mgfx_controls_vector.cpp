@@ -319,4 +319,568 @@ void VectorSwitch::draw(Canvas2D& canvas)
     }
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// VectorLabel
+// ─────────────────────────────────────────────────────────────────────────────
+
+VectorLabel::VectorLabel(const Rect& bounds, const std::string& text)
+    : VectorMixin<Widget>(bounds)
+    , mText(text)
+{
+    mStyle.roundness = 0.f;
+}
+
+void VectorLabel::draw(Canvas2D& canvas)
+{
+    canvas.setFillStyle(mStyle.textColor);
+    canvas.setFont(mFont.c_str());
+    canvas.setTextAlign(mTextAlign);
+    canvas.setTextBaseline(TextBaseline::Middle);
+
+    float x;
+    switch (mTextAlign) {
+        case TextAlign::Left:
+            x = bounds().left;
+            break;
+        case TextAlign::Center:
+            x = bounds().midX();
+            break;
+        case TextAlign::Right:
+            x = bounds().right;
+            break;
+        default:
+            x = bounds().left;
+            break;
+    }
+
+    canvas.fillText(mText.c_str(), x, bounds().midY());
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// VectorToggle
+// ─────────────────────────────────────────────────────────────────────────────
+
+VectorToggle::VectorToggle(const Rect& bounds, int paramIdx,
+                           const std::string& offText, const std::string& onText)
+    : VectorMixin<SwitchBase>(bounds, paramIdx, 2)
+    , mOffText(offText)
+    , mOnText(onText)
+{
+    mStyle.roundness = 0.2f;
+}
+
+void VectorToggle::setLabels(const std::string& offText, const std::string& onText)
+{
+    mOffText = offText;
+    mOnText = onText;
+    setDirty();
+}
+
+void VectorToggle::draw(Canvas2D& canvas)
+{
+    Rect r = bounds();
+    bool on = isOn();
+
+    // Draw background
+    uint32_t bgColor = on ? mStyle.fgColor : mStyle.bgColor;
+    canvas.setFillStyle(bgColor);
+    float cr = cornerRadius();
+    canvas.beginPath();
+    canvas.roundRect(r.left, r.top, r.width(), r.height(), cr);
+    canvas.fill();
+
+    // Draw frame
+    if (mStyle.drawFrame) {
+        canvas.setStrokeStyle(mStyle.frameColor);
+        canvas.setLineWidth(mStyle.frameThickness);
+        canvas.stroke();
+    }
+
+    // Draw text
+    canvas.setFillStyle(mStyle.textColor);
+    canvas.setFont("12px sans-serif");
+    canvas.setTextAlign(TextAlign::Center);
+    canvas.setTextBaseline(TextBaseline::Middle);
+    canvas.fillText(on ? mOnText.c_str() : mOffText.c_str(), r.midX(), r.midY());
+
+    // Highlight on hover
+    if (isMouseOver()) {
+        drawHighlight(canvas);
+    }
+
+    // Focus ring
+    if (isFocused()) {
+        canvas.setStrokeStyle(mStyle.fgColor);
+        canvas.setLineWidth(2.f);
+        Rect focusRect = r.padded(-2.f);
+        canvas.beginPath();
+        canvas.roundRect(focusRect.left, focusRect.top,
+                         focusRect.width(), focusRect.height(), cr + 2.f);
+        canvas.stroke();
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// VectorTabSwitch
+// ─────────────────────────────────────────────────────────────────────────────
+
+VectorTabSwitch::VectorTabSwitch(const Rect& bounds, int paramIdx,
+                                 const std::vector<std::string>& labels)
+    : VectorMixin<SwitchBase>(bounds, paramIdx, std::max(2, static_cast<int>(labels.size())))
+    , mLabels(labels)
+{
+    mStyle.roundness = 0.1f;
+    if (mLabels.empty()) {
+        mLabels = {"Option 1", "Option 2"};
+    }
+}
+
+void VectorTabSwitch::setLabels(const std::vector<std::string>& labels)
+{
+    mLabels = labels;
+    setNumStates(std::max(2, static_cast<int>(labels.size())));
+    setDirty();
+}
+
+Rect VectorTabSwitch::tabBounds(int index) const
+{
+    int n = static_cast<int>(mLabels.size());
+    if (n == 0) return Rect();
+
+    Rect r = bounds();
+    if (mLayout == Layout::Horizontal) {
+        float tabWidth = r.width() / n;
+        return Rect::xywh(r.left + index * tabWidth, r.top, tabWidth, r.height());
+    } else {
+        float tabHeight = r.height() / n;
+        return Rect::xywh(r.left, r.top + index * tabHeight, r.width(), tabHeight);
+    }
+}
+
+void VectorTabSwitch::draw(Canvas2D& canvas)
+{
+    Rect r = bounds();
+    float cr = cornerRadius();
+
+    // Draw overall background
+    canvas.setFillStyle(mStyle.bgColor);
+    canvas.beginPath();
+    canvas.roundRect(r.left, r.top, r.width(), r.height(), cr);
+    canvas.fill();
+
+    // Clip to rounded bounds before drawing tabs
+    pushClip(canvas, r);
+
+    // Draw tabs
+    int selected = selectedState();
+    for (size_t i = 0; i < mLabels.size(); ++i) {
+        Rect tabRect = tabBounds(static_cast<int>(i));
+        bool isSelected = (static_cast<int>(i) == selected);
+
+        // Selected tab background
+        if (isSelected) {
+            canvas.setFillStyle(mStyle.fgColor);
+            canvas.beginPath();
+            float tabCR = std::min(cr, std::min(tabRect.width(), tabRect.height()) * 0.3f);
+            canvas.roundRect(tabRect.left + 2.f, tabRect.top + 2.f,
+                             tabRect.width() - 4.f, tabRect.height() - 4.f, tabCR);
+            canvas.fill();
+        }
+
+        // Tab text
+        canvas.setFillStyle(isSelected ? mStyle.textColor : mStyle.frameColor);
+        canvas.setFont("12px sans-serif");
+        canvas.setTextAlign(TextAlign::Center);
+        canvas.setTextBaseline(TextBaseline::Middle);
+        canvas.fillText(mLabels[i].c_str(), tabRect.midX(), tabRect.midY());
+    }
+
+    // End clipping
+    popClip(canvas);
+
+    // Draw frame
+    if (mStyle.drawFrame) {
+        canvas.setStrokeStyle(mStyle.frameColor);
+        canvas.setLineWidth(mStyle.frameThickness);
+        canvas.beginPath();
+        canvas.roundRect(r.left, r.top, r.width(), r.height(), cr);
+        canvas.stroke();
+    }
+
+    // Focus ring
+    if (isFocused()) {
+        canvas.setStrokeStyle(mStyle.fgColor);
+        canvas.setLineWidth(2.f);
+        Rect focusRect = r.padded(-2.f);
+        canvas.beginPath();
+        canvas.roundRect(focusRect.left, focusRect.top,
+                         focusRect.width(), focusRect.height(), cr + 2.f);
+        canvas.stroke();
+    }
+}
+
+bool VectorTabSwitch::onMouseDown(float x, float y, MouseButton btn, Modifiers /*mods*/)
+{
+    if (btn != MouseButton::Left)
+        return false;
+
+    // Find which tab was clicked
+    for (size_t i = 0; i < mLabels.size(); ++i) {
+        if (tabBounds(static_cast<int>(i)).contains(x, y)) {
+            beginEdit();
+            setSelectedState(static_cast<int>(i));
+            endEdit();
+            return true;
+        }
+    }
+
+    return true;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// VectorRadioButton
+// ─────────────────────────────────────────────────────────────────────────────
+
+VectorRadioButton::VectorRadioButton(const Rect& bounds, int paramIdx,
+                                     const std::vector<std::string>& labels)
+    : VectorMixin<SwitchBase>(bounds, paramIdx, std::max(2, static_cast<int>(labels.size())))
+    , mLabels(labels)
+{
+    mStyle.roundness = 1.0f;
+    if (mLabels.empty()) {
+        mLabels = {"Option 1", "Option 2"};
+    }
+}
+
+void VectorRadioButton::setLabels(const std::vector<std::string>& labels)
+{
+    mLabels = labels;
+    setNumStates(std::max(2, static_cast<int>(labels.size())));
+    setDirty();
+}
+
+Rect VectorRadioButton::optionBounds(int index) const
+{
+    int n = static_cast<int>(mLabels.size());
+    if (n == 0) return Rect();
+
+    Rect r = bounds();
+    if (mLayout == Layout::Horizontal) {
+        float optWidth = r.width() / n;
+        return Rect::xywh(r.left + index * optWidth, r.top, optWidth, r.height());
+    } else {
+        float optHeight = r.height() / n;
+        return Rect::xywh(r.left, r.top + index * optHeight, r.width(), optHeight);
+    }
+}
+
+void VectorRadioButton::draw(Canvas2D& canvas)
+{
+    int selected = selectedState();
+
+    for (size_t i = 0; i < mLabels.size(); ++i) {
+        Rect optRect = optionBounds(static_cast<int>(i));
+        bool isSelected = (static_cast<int>(i) == selected);
+
+        // Radio button circle position
+        float radioX = optRect.left + mRadioSize / 2.f + 4.f;
+        float radioY = optRect.midY();
+
+        // Draw outer circle
+        canvas.setStrokeStyle(isSelected ? mStyle.fgColor : mStyle.frameColor);
+        canvas.setLineWidth(2.f);
+        canvas.beginPath();
+        canvas.arc(radioX, radioY, mRadioSize / 2.f, 0, 2.f * 3.14159f, false);
+        canvas.stroke();
+
+        // Draw inner filled circle if selected
+        if (isSelected) {
+            canvas.setFillStyle(mStyle.fgColor);
+            canvas.beginPath();
+            canvas.arc(radioX, radioY, mRadioSize / 2.f - 4.f, 0, 2.f * 3.14159f, false);
+            canvas.fill();
+        }
+
+        // Draw label
+        canvas.setFillStyle(mStyle.textColor);
+        canvas.setFont("12px sans-serif");
+        canvas.setTextAlign(TextAlign::Left);
+        canvas.setTextBaseline(TextBaseline::Middle);
+        canvas.fillText(mLabels[i].c_str(), radioX + mRadioSize / 2.f + 8.f, radioY);
+    }
+
+    // Focus ring around selected option
+    if (isFocused() && selected >= 0 && selected < static_cast<int>(mLabels.size())) {
+        Rect optRect = optionBounds(selected);
+        float radioX = optRect.left + mRadioSize / 2.f + 4.f;
+        float radioY = optRect.midY();
+
+        canvas.setStrokeStyle(mStyle.fgColor);
+        canvas.setLineWidth(2.f);
+        canvas.beginPath();
+        canvas.arc(radioX, radioY, mRadioSize / 2.f + 4.f, 0, 2.f * 3.14159f, false);
+        canvas.stroke();
+    }
+}
+
+bool VectorRadioButton::onMouseDown(float x, float y, MouseButton btn, Modifiers /*mods*/)
+{
+    if (btn != MouseButton::Left)
+        return false;
+
+    // Find which option was clicked
+    for (size_t i = 0; i < mLabels.size(); ++i) {
+        if (optionBounds(static_cast<int>(i)).contains(x, y)) {
+            beginEdit();
+            setSelectedState(static_cast<int>(i));
+            endEdit();
+            return true;
+        }
+    }
+
+    return true;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// VectorRangeSlider
+// ─────────────────────────────────────────────────────────────────────────────
+
+VectorRangeSlider::VectorRangeSlider(const Rect& bounds, int paramIdxLow, int paramIdxHigh)
+    : VectorMixin<RangeSliderBase>(bounds, paramIdxLow, paramIdxHigh)
+{
+    mStyle.roundness = 0.5f;
+}
+
+void VectorRangeSlider::draw(Canvas2D& canvas)
+{
+    Rect track = trackBounds();
+    Rect lowHandle = lowHandleBounds();
+    Rect highHandle = highHandleBounds();
+    bool horizontal = (direction() == Direction::Horizontal);
+
+    // Draw track background
+    float trackWidth = mStyle.sliderTrackWidth;
+    Rect trackRect;
+    if (horizontal) {
+        float cy = bounds().midY();
+        trackRect = Rect(track.left, cy - trackWidth * 0.5f,
+                         track.right, cy + trackWidth * 0.5f);
+    } else {
+        float cx = bounds().midX();
+        trackRect = Rect(cx - trackWidth * 0.5f, track.top,
+                         cx + trackWidth * 0.5f, track.bottom);
+    }
+
+    canvas.setFillStyle(mStyle.frameColor);
+    float trackCR = trackWidth * 0.5f;
+    canvas.beginPath();
+    canvas.roundRect(trackRect.left, trackRect.top,
+                     trackRect.width(), trackRect.height(), trackCR);
+    canvas.fill();
+
+    // Draw filled range between handles
+    Rect filledRect;
+    if (horizontal) {
+        filledRect = Rect(lowHandle.midX(), trackRect.top,
+                          highHandle.midX(), trackRect.bottom);
+    } else {
+        filledRect = Rect(trackRect.left, highHandle.midY(),
+                          trackRect.right, lowHandle.midY());
+    }
+
+    if (!filledRect.isEmpty()) {
+        canvas.setFillStyle(mStyle.fgColor);
+        canvas.beginPath();
+        canvas.roundRect(filledRect.left, filledRect.top,
+                         filledRect.width(), filledRect.height(), trackCR);
+        canvas.fill();
+    }
+
+    // Draw handles
+    float handleRadius = handleSize() / 2.f;
+
+    // Low handle
+    float lx = lowHandle.midX();
+    float ly = lowHandle.midY();
+    canvas.setFillStyle(mStyle.bgColor);
+    canvas.beginPath();
+    canvas.arc(lx, ly, handleRadius, 0, 2.f * 3.14159f, false);
+    canvas.fill();
+    canvas.setStrokeStyle(mStyle.fgColor);
+    canvas.setLineWidth(2.f);
+    canvas.stroke();
+
+    // High handle
+    float hx = highHandle.midX();
+    float hy = highHandle.midY();
+    canvas.setFillStyle(mStyle.bgColor);
+    canvas.beginPath();
+    canvas.arc(hx, hy, handleRadius, 0, 2.f * 3.14159f, false);
+    canvas.fill();
+    canvas.setStrokeStyle(mStyle.fgColor);
+    canvas.setLineWidth(2.f);
+    canvas.stroke();
+
+    // Focus ring
+    if (isFocused()) {
+        canvas.setStrokeStyle(mStyle.fgColor);
+        canvas.setLineWidth(2.f);
+        Rect focusRect = bounds().padded(-2.f);
+        canvas.beginPath();
+        canvas.roundRect(focusRect.left, focusRect.top,
+                         focusRect.width(), focusRect.height(), 4.f);
+        canvas.stroke();
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// VectorXYPad
+// ─────────────────────────────────────────────────────────────────────────────
+
+VectorXYPad::VectorXYPad(const Rect& bounds, int paramIdxX, int paramIdxY)
+    : VectorMixin<XYPadBase>(bounds, paramIdxX, paramIdxY)
+{
+    mStyle.roundness = 0.05f;
+}
+
+void VectorXYPad::draw(Canvas2D& canvas)
+{
+    Rect r = bounds();
+    float cr = cornerRadius();
+
+    // Draw background
+    drawBackground(canvas, r);
+
+    // Clip to rounded bounds before drawing content
+    pushClip(canvas, r);
+
+    // Get handle position
+    auto [hx, hy] = handleCenter();
+
+    // Draw crosshairs if enabled
+    if (showCrosshairs()) {
+        canvas.setStrokeStyle(mStyle.frameColor);
+        canvas.setLineWidth(1.f);
+
+        // Vertical line
+        canvas.beginPath();
+        canvas.moveTo(hx, r.top);
+        canvas.lineTo(hx, r.bottom);
+        canvas.stroke();
+
+        // Horizontal line
+        canvas.beginPath();
+        canvas.moveTo(r.left, hy);
+        canvas.lineTo(r.right, hy);
+        canvas.stroke();
+    }
+
+    // Draw handle
+    float radius = handleRadius();
+
+    // Handle shadow
+    if (mStyle.drawShadow) {
+        canvas.setFillStyle(mStyle.shadowColor);
+        canvas.beginPath();
+        canvas.arc(hx + mStyle.shadowOffset, hy + mStyle.shadowOffset,
+                   radius, 0, 2.f * 3.14159f, false);
+        canvas.fill();
+    }
+
+    // Handle body
+    canvas.setFillStyle(mStyle.fgColor);
+    canvas.beginPath();
+    canvas.arc(hx, hy, radius, 0, 2.f * 3.14159f, false);
+    canvas.fill();
+
+    // Handle border
+    canvas.setStrokeStyle(mStyle.textColor);
+    canvas.setLineWidth(2.f);
+    canvas.stroke();
+
+    // End clipping
+    popClip(canvas);
+
+    // Draw frame
+    drawFrame(canvas, r);
+
+    // Highlight on hover
+    if (isMouseOver()) {
+        drawHighlight(canvas);
+    }
+
+    // Focus ring
+    if (isFocused()) {
+        canvas.setStrokeStyle(mStyle.fgColor);
+        canvas.setLineWidth(2.f);
+        Rect focusRect = r.padded(-2.f);
+        canvas.beginPath();
+        canvas.roundRect(focusRect.left, focusRect.top,
+                         focusRect.width(), focusRect.height(), cr + 2.f);
+        canvas.stroke();
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// VectorPanel
+// ─────────────────────────────────────────────────────────────────────────────
+
+VectorPanel::VectorPanel(const Rect& bounds, const std::string& title)
+    : VectorMixin<Container>(bounds)
+    , mTitle(title)
+{
+    mStyle.roundness = 0.05f;
+}
+
+Rect VectorPanel::contentBounds() const
+{
+    Rect r = bounds();
+    if (!mTitle.empty()) {
+        return Rect(r.left, r.top + mTitleHeight, r.right, r.bottom);
+    }
+    return r;
+}
+
+void VectorPanel::drawBackground(Canvas2D& canvas)
+{
+    Rect r = bounds();
+    float cr = cornerRadius();
+
+    // Draw panel background
+    canvas.setFillStyle(mStyle.bgColor);
+    canvas.beginPath();
+    canvas.roundRect(r.left, r.top, r.width(), r.height(), cr);
+    canvas.fill();
+
+    // Draw frame
+    if (mStyle.drawFrame) {
+        canvas.setStrokeStyle(mStyle.frameColor);
+        canvas.setLineWidth(mStyle.frameThickness);
+        canvas.stroke();
+    }
+
+    // Draw title bar
+    if (!mTitle.empty()) {
+        // Title bar separator
+        canvas.setStrokeStyle(mStyle.frameColor);
+        canvas.setLineWidth(1.f);
+        canvas.beginPath();
+        canvas.moveTo(r.left, r.top + mTitleHeight);
+        canvas.lineTo(r.right, r.top + mTitleHeight);
+        canvas.stroke();
+
+        // Title text
+        canvas.setFillStyle(mStyle.textColor);
+        canvas.setFont("12px sans-serif");
+        canvas.setTextAlign(TextAlign::Center);
+        canvas.setTextBaseline(TextBaseline::Middle);
+        canvas.fillText(mTitle.c_str(), r.midX(), r.top + mTitleHeight / 2.f);
+    }
+}
+
+void VectorPanel::drawForeground(Canvas2D& /*canvas*/)
+{
+    // Optional: draw overlay effects after children
+}
+
 } // namespace mgfx

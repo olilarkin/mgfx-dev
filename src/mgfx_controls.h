@@ -334,4 +334,142 @@ protected:
     int mNumStates = 2;
 };
 
+// ─────────────────────────────────────────────────────────────────────────────
+// RangeSliderBase - Dual-Handle Range Slider
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Base class for dual-handle range slider controls.
+///
+/// Controls two parameters: a low value and a high value.
+/// Subclasses implement draw() to render the slider.
+class MGFX_API RangeSliderBase : public ParameterWidget {
+public:
+    enum class Direction { Vertical, Horizontal };
+
+    explicit RangeSliderBase(const Rect& bounds, int paramIdxLow = kNoParameter,
+                             int paramIdxHigh = kNoParameter);
+    ~RangeSliderBase() override;
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Configuration
+    // ─────────────────────────────────────────────────────────────────────────
+
+    Direction direction() const { return mDirection; }
+    void setDirection(Direction dir) { mDirection = dir; }
+
+    float handleSize() const { return mHandleSize; }
+    void setHandleSize(float size) { mHandleSize = size; }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Value Access
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// Get the low value (0-1)
+    double lowValue() const { return value(0); }
+
+    /// Get the high value (0-1)
+    double highValue() const { return value(1); }
+
+    /// Set the low value (clamped to [0, highValue])
+    void setLowValue(double v);
+
+    /// Set the high value (clamped to [lowValue, 1])
+    void setHighValue(double v);
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Geometry Helpers
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// Get the track area
+    Rect trackBounds() const;
+
+    /// Get the low handle bounds
+    Rect lowHandleBounds() const;
+
+    /// Get the high handle bounds
+    Rect highHandleBounds() const;
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Events
+    // ─────────────────────────────────────────────────────────────────────────
+
+    bool onMouseDown(float x, float y, MouseButton btn, Modifiers mods) override;
+    bool onMouseUp(float x, float y, MouseButton btn, Modifiers mods) override;
+    void onMouseDrag(float x, float y, float dx, float dy, Modifiers mods) override;
+    bool onMouseWheel(float x, float y, float dx, float dy, Modifiers mods) override;
+
+protected:
+    /// Convert point to normalized value
+    double pointToValue(float x, float y) const;
+
+    Direction mDirection = Direction::Horizontal;
+    float mHandleSize = 16.f;
+
+    enum class DragTarget { None, Low, High } mDragTarget = DragTarget::None;
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// XYPadBase - 2D Parameter Control
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Base class for 2D XY pad controls.
+///
+/// Controls two parameters: X and Y position.
+/// Subclasses implement draw() to render the pad.
+class MGFX_API XYPadBase : public ParameterWidget {
+public:
+    explicit XYPadBase(const Rect& bounds, int paramIdxX = kNoParameter,
+                       int paramIdxY = kNoParameter);
+    ~XYPadBase() override;
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Value Access
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// Get the X value (0-1)
+    double valueX() const { return value(0); }
+
+    /// Get the Y value (0-1)
+    double valueY() const { return value(1); }
+
+    /// Set the X value
+    void setValueX(double v);
+
+    /// Set the Y value
+    void setValueY(double v);
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Configuration
+    // ─────────────────────────────────────────────────────────────────────────
+
+    float handleRadius() const { return mHandleRadius; }
+    void setHandleRadius(float r) { mHandleRadius = r; }
+
+    /// Whether to draw crosshairs at handle position
+    bool showCrosshairs() const { return mShowCrosshairs; }
+    void setShowCrosshairs(bool show) { mShowCrosshairs = show; }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Geometry
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// Get the center point of the handle
+    std::pair<float, float> handleCenter() const;
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Events
+    // ─────────────────────────────────────────────────────────────────────────
+
+    bool onMouseDown(float x, float y, MouseButton btn, Modifiers mods) override;
+    bool onMouseUp(float x, float y, MouseButton btn, Modifiers mods) override;
+    void onMouseDrag(float x, float y, float dx, float dy, Modifiers mods) override;
+
+protected:
+    /// Convert point to X/Y values
+    void pointToValues(float x, float y, double& outX, double& outY) const;
+
+    float mHandleRadius = 12.f;
+    bool mShowCrosshairs = true;
+};
+
 } // namespace mgfx

@@ -551,4 +551,251 @@ bool SwitchBase::onKeyDown(WidgetKey key, Modifiers /*mods*/)
     return false;
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// RangeSliderBase
+// ─────────────────────────────────────────────────────────────────────────────
+
+RangeSliderBase::RangeSliderBase(const Rect& bounds, int paramIdxLow, int paramIdxHigh)
+    : ParameterWidget(bounds, paramIdxLow)
+{
+    // Add second parameter binding for high value
+    addParamIndex(paramIdxHigh);
+    // Initialize high value to 1.0
+    setValueFromHost(1.0, 1);
+}
+
+RangeSliderBase::~RangeSliderBase() = default;
+
+void RangeSliderBase::setLowValue(double v)
+{
+    v = std::clamp(v, 0.0, highValue());
+    setValue(v, 0);
+}
+
+void RangeSliderBase::setHighValue(double v)
+{
+    v = std::clamp(v, lowValue(), 1.0);
+    setValue(v, 1);
+}
+
+Rect RangeSliderBase::trackBounds() const
+{
+    Rect r = bounds();
+    float half = mHandleSize / 2.f;
+    if (mDirection == Direction::Vertical) {
+        return Rect(r.left, r.top + half, r.right, r.bottom - half);
+    } else {
+        return Rect(r.left + half, r.top, r.right - half, r.bottom);
+    }
+}
+
+Rect RangeSliderBase::lowHandleBounds() const
+{
+    Rect track = trackBounds();
+    float pos = static_cast<float>(lowValue());
+
+    if (mDirection == Direction::Vertical) {
+        float y = track.bottom - pos * track.height();
+        return Rect::xywh(bounds().midX() - mHandleSize / 2.f,
+                          y - mHandleSize / 2.f,
+                          mHandleSize, mHandleSize);
+    } else {
+        float x = track.left + pos * track.width();
+        return Rect::xywh(x - mHandleSize / 2.f,
+                          bounds().midY() - mHandleSize / 2.f,
+                          mHandleSize, mHandleSize);
+    }
+}
+
+Rect RangeSliderBase::highHandleBounds() const
+{
+    Rect track = trackBounds();
+    float pos = static_cast<float>(highValue());
+
+    if (mDirection == Direction::Vertical) {
+        float y = track.bottom - pos * track.height();
+        return Rect::xywh(bounds().midX() - mHandleSize / 2.f,
+                          y - mHandleSize / 2.f,
+                          mHandleSize, mHandleSize);
+    } else {
+        float x = track.left + pos * track.width();
+        return Rect::xywh(x - mHandleSize / 2.f,
+                          bounds().midY() - mHandleSize / 2.f,
+                          mHandleSize, mHandleSize);
+    }
+}
+
+double RangeSliderBase::pointToValue(float x, float y) const
+{
+    Rect track = trackBounds();
+
+    if (mDirection == Direction::Vertical) {
+        if (track.height() <= 0) return 0.0;
+        return 1.0 - static_cast<double>((y - track.top) / track.height());
+    } else {
+        if (track.width() <= 0) return 0.0;
+        return static_cast<double>((x - track.left) / track.width());
+    }
+}
+
+bool RangeSliderBase::onMouseDown(float x, float y, MouseButton btn, Modifiers /*mods*/)
+{
+    if (btn != MouseButton::Left)
+        return false;
+
+    // Determine which handle to drag
+    Rect lowRect = lowHandleBounds();
+    Rect highRect = highHandleBounds();
+
+    if (lowRect.contains(x, y)) {
+        mDragTarget = DragTarget::Low;
+        beginEdit(0);
+    } else if (highRect.contains(x, y)) {
+        mDragTarget = DragTarget::High;
+        beginEdit(1);
+    } else {
+        // Click in track - move closest handle
+        double clickVal = std::clamp(pointToValue(x, y), 0.0, 1.0);
+        double distLow = std::abs(clickVal - lowValue());
+        double distHigh = std::abs(clickVal - highValue());
+
+        if (distLow <= distHigh) {
+            mDragTarget = DragTarget::Low;
+            beginEdit(0);
+            setLowValue(clickVal);
+        } else {
+            mDragTarget = DragTarget::High;
+            beginEdit(1);
+            setHighValue(clickVal);
+        }
+    }
+
+    return true;
+}
+
+bool RangeSliderBase::onMouseUp(float /*x*/, float /*y*/, MouseButton btn, Modifiers /*mods*/)
+{
+    if (btn != MouseButton::Left)
+        return false;
+
+    if (mDragTarget == DragTarget::Low) {
+        endEdit(0);
+    } else if (mDragTarget == DragTarget::High) {
+        endEdit(1);
+    }
+    mDragTarget = DragTarget::None;
+
+    return true;
+}
+
+void RangeSliderBase::onMouseDrag(float x, float y, float /*dx*/, float /*dy*/, Modifiers /*mods*/)
+{
+    double val = std::clamp(pointToValue(x, y), 0.0, 1.0);
+
+    if (mDragTarget == DragTarget::Low) {
+        setLowValue(val);
+    } else if (mDragTarget == DragTarget::High) {
+        setHighValue(val);
+    }
+}
+
+bool RangeSliderBase::onMouseWheel(float x, float y, float /*dx*/, float dy, Modifiers mods)
+{
+    float step = 0.01f;
+    if (isFineControl(mods)) {
+        step /= static_cast<float>(mGearing);
+    }
+
+    // Determine which handle based on mouse position
+    Rect lowRect = lowHandleBounds();
+    Rect highRect = highHandleBounds();
+
+    float distLow = std::abs(x - lowRect.midX()) + std::abs(y - lowRect.midY());
+    float distHigh = std::abs(x - highRect.midX()) + std::abs(y - highRect.midY());
+
+    if (distLow <= distHigh) {
+        setLowValue(lowValue() + dy * step);
+    } else {
+        setHighValue(highValue() + dy * step);
+    }
+
+    return true;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// XYPadBase
+// ─────────────────────────────────────────────────────────────────────────────
+
+XYPadBase::XYPadBase(const Rect& bounds, int paramIdxX, int paramIdxY)
+    : ParameterWidget(bounds, paramIdxX)
+{
+    // Add second parameter binding for Y value
+    addParamIndex(paramIdxY);
+    // Initialize both to center
+    setValueFromHost(0.5, 0);
+    setValueFromHost(0.5, 1);
+}
+
+XYPadBase::~XYPadBase() = default;
+
+void XYPadBase::setValueX(double v)
+{
+    setValue(std::clamp(v, 0.0, 1.0), 0);
+}
+
+void XYPadBase::setValueY(double v)
+{
+    setValue(std::clamp(v, 0.0, 1.0), 1);
+}
+
+std::pair<float, float> XYPadBase::handleCenter() const
+{
+    Rect r = bounds();
+    float x = r.left + static_cast<float>(valueX()) * r.width();
+    float y = r.bottom - static_cast<float>(valueY()) * r.height(); // Y inverted
+    return {x, y};
+}
+
+void XYPadBase::pointToValues(float x, float y, double& outX, double& outY) const
+{
+    Rect r = bounds();
+    outX = (r.width() > 0) ? static_cast<double>((x - r.left) / r.width()) : 0.5;
+    outY = (r.height() > 0) ? 1.0 - static_cast<double>((y - r.top) / r.height()) : 0.5;
+}
+
+bool XYPadBase::onMouseDown(float x, float y, MouseButton btn, Modifiers /*mods*/)
+{
+    if (btn != MouseButton::Left)
+        return false;
+
+    beginEdit(0);
+    beginEdit(1);
+
+    double vx, vy;
+    pointToValues(x, y, vx, vy);
+    setValueX(vx);
+    setValueY(vy);
+
+    return true;
+}
+
+bool XYPadBase::onMouseUp(float /*x*/, float /*y*/, MouseButton btn, Modifiers /*mods*/)
+{
+    if (btn != MouseButton::Left)
+        return false;
+
+    endEdit(0);
+    endEdit(1);
+
+    return true;
+}
+
+void XYPadBase::onMouseDrag(float x, float y, float /*dx*/, float /*dy*/, Modifiers /*mods*/)
+{
+    double vx, vy;
+    pointToValues(x, y, vx, vy);
+    setValueX(vx);
+    setValueY(vy);
+}
+
 } // namespace mgfx

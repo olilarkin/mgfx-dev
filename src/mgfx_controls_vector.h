@@ -150,6 +150,28 @@ public:
         drawFrame(canvas, this->bounds());
     }
 
+    /// Push a clip region with rounded corners (call popClip after drawing content).
+    void pushClip(Canvas2D& canvas, const Rect& r) {
+        canvas.save();
+        float cr = cornerRadius(r);
+        canvas.beginPath();
+        if (cr > 0) {
+            canvas.roundRect(r.left, r.top, r.width(), r.height(), cr);
+        } else {
+            canvas.rect(r.left, r.top, r.width(), r.height());
+        }
+        canvas.clip();
+    }
+
+    void pushClip(Canvas2D& canvas) {
+        pushClip(canvas, this->bounds());
+    }
+
+    /// Pop the clip region (restores canvas state).
+    void popClip(Canvas2D& canvas) {
+        canvas.restore();
+    }
+
     /// Draw highlight overlay (for hover/focus states).
     void drawHighlight(Canvas2D& canvas, const Rect& r) {
         canvas.setFillStyle(mStyle.highlightColor);
@@ -262,6 +284,179 @@ public:
                           int numStates = 2);
 
     void draw(Canvas2D& canvas) override;
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// VectorLabel - Static Text Display
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Vector-rendered text label.
+class MGFX_API VectorLabel : public VectorMixin<Widget> {
+public:
+    explicit VectorLabel(const Rect& bounds, const std::string& text = "");
+
+    const std::string& text() const { return mText; }
+    void setText(const std::string& text) { mText = text; setDirty(); }
+
+    const std::string& font() const { return mFont; }
+    void setFont(const std::string& font) { mFont = font; setDirty(); }
+
+    TextAlign textAlign() const { return mTextAlign; }
+    void setTextAlign(TextAlign align) { mTextAlign = align; setDirty(); }
+
+    void draw(Canvas2D& canvas) override;
+
+private:
+    std::string mText;
+    std::string mFont = "14px sans-serif";
+    TextAlign mTextAlign = TextAlign::Left;
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// VectorToggle - On/Off Toggle with Labels
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Vector-rendered toggle switch with customizable labels.
+class MGFX_API VectorToggle : public VectorMixin<SwitchBase> {
+public:
+    explicit VectorToggle(const Rect& bounds, int paramIdx = kNoParameter,
+                          const std::string& offText = "OFF",
+                          const std::string& onText = "ON");
+
+    const std::string& offText() const { return mOffText; }
+    const std::string& onText() const { return mOnText; }
+    void setLabels(const std::string& offText, const std::string& onText);
+
+    void draw(Canvas2D& canvas) override;
+
+private:
+    std::string mOffText;
+    std::string mOnText;
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// VectorTabSwitch - Tab Button Selector
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Vector-rendered tab selector with multiple options.
+class MGFX_API VectorTabSwitch : public VectorMixin<SwitchBase> {
+public:
+    enum class Layout { Horizontal, Vertical };
+
+    explicit VectorTabSwitch(const Rect& bounds, int paramIdx = kNoParameter,
+                             const std::vector<std::string>& labels = {});
+
+    const std::vector<std::string>& labels() const { return mLabels; }
+    void setLabels(const std::vector<std::string>& labels);
+
+    Layout layout() const { return mLayout; }
+    void setLayout(Layout layout) { mLayout = layout; setDirty(); }
+
+    void draw(Canvas2D& canvas) override;
+    bool onMouseDown(float x, float y, MouseButton btn, Modifiers mods) override;
+
+private:
+    Rect tabBounds(int index) const;
+
+    std::vector<std::string> mLabels;
+    Layout mLayout = Layout::Horizontal;
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// VectorRadioButton - Radio Button Group
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Vector-rendered radio button group.
+class MGFX_API VectorRadioButton : public VectorMixin<SwitchBase> {
+public:
+    enum class Layout { Horizontal, Vertical };
+
+    explicit VectorRadioButton(const Rect& bounds, int paramIdx = kNoParameter,
+                               const std::vector<std::string>& labels = {});
+
+    const std::vector<std::string>& labels() const { return mLabels; }
+    void setLabels(const std::vector<std::string>& labels);
+
+    Layout layout() const { return mLayout; }
+    void setLayout(Layout layout) { mLayout = layout; setDirty(); }
+
+    float radioSize() const { return mRadioSize; }
+    void setRadioSize(float size) { mRadioSize = size; setDirty(); }
+
+    void draw(Canvas2D& canvas) override;
+    bool onMouseDown(float x, float y, MouseButton btn, Modifiers mods) override;
+
+private:
+    Rect optionBounds(int index) const;
+
+    std::vector<std::string> mLabels;
+    Layout mLayout = Layout::Vertical;
+    float mRadioSize = 16.f;
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// VectorRangeSlider - Dual-Handle Range Slider
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Vector-rendered dual-handle range slider.
+class MGFX_API VectorRangeSlider : public VectorMixin<RangeSliderBase> {
+public:
+    explicit VectorRangeSlider(const Rect& bounds, int paramIdxLow = kNoParameter,
+                               int paramIdxHigh = kNoParameter);
+
+    void draw(Canvas2D& canvas) override;
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// VectorXYPad - 2D Parameter Control
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Vector-rendered XY pad for controlling two parameters.
+class MGFX_API VectorXYPad : public VectorMixin<XYPadBase> {
+public:
+    explicit VectorXYPad(const Rect& bounds, int paramIdxX = kNoParameter,
+                         int paramIdxY = kNoParameter);
+
+    void draw(Canvas2D& canvas) override;
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// VectorPanel - Visual Container with Title
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Vector-rendered container with optional title and frame.
+class MGFX_API VectorPanel : public VectorMixin<Container> {
+public:
+    explicit VectorPanel(const Rect& bounds, const std::string& title = "");
+
+    const std::string& title() const { return mTitle; }
+    void setTitle(const std::string& title) { mTitle = title; setDirty(); }
+
+    float titleHeight() const { return mTitleHeight; }
+    void setTitleHeight(float h) { mTitleHeight = h; setDirty(); }
+
+    /// Get the content area (bounds minus title bar)
+    Rect contentBounds() const;
+
+    void drawBackground(Canvas2D& canvas) override;
+    void drawForeground(Canvas2D& canvas) override;
+
+private:
+    std::string mTitle;
+    float mTitleHeight = 24.f;
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// VectorGroup - Invisible Grouping Container
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Invisible container for grouping widgets.
+class MGFX_API VectorGroup : public Container {
+public:
+    using Container::Container;
+
+    /// No-op draw - completely invisible
+    void draw(Canvas2D& canvas) override { Container::draw(canvas); }
 };
 
 } // namespace mgfx

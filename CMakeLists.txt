@@ -227,6 +227,14 @@ set(MGFX_SOURCES
   src/mgfx_controls_vector.cpp
   src/mgfx_controls_bitmap.h
   src/mgfx_controls_bitmap.cpp
+  src/mgfx_controls_meters.h
+  src/mgfx_controls_meters.cpp
+  src/mgfx_controls_text.h
+  src/mgfx_controls_text.cpp
+  src/mgfx_controls_specialty.h
+  src/mgfx_controls_specialty.cpp
+  src/mgfx_controls_svg.h
+  src/mgfx_controls_svg.cpp
   src/mgfx_anim.h
   src/mgfx_sender.h
 )
@@ -690,6 +698,41 @@ target_copy_webgpu_binaries(widget_demo)
 target_copy_sdl3_binaries(widget_demo)
 target_copy_mgfx_binaries(widget_demo)
 configure_emscripten_target(widget_demo)
+
+# Widget Library demo example (showcases all control types)
+add_executable(widget_library_demo
+    examples/widget_library/main.cpp
+    examples/widget_library/widget_library_demo.cpp
+    examples/widget_library/widget_library_demo.h
+)
+target_link_libraries(widget_library_demo PRIVATE mgfx example_common)
+set_target_properties(widget_library_demo PROPERTIES CXX_STANDARD 20)
+target_treat_all_warnings_as_errors(widget_library_demo)
+target_copy_webgpu_binaries(widget_library_demo)
+target_copy_sdl3_binaries(widget_library_demo)
+target_copy_mgfx_binaries(widget_library_demo)
+configure_emscripten_target(widget_library_demo)
+mgfx_embed_resources(TARGET widget_library_demo
+    BASE_DIR examples/widget_library/resources
+    RESOURCES
+        img/knob.png
+        img/knob@2x.png
+        img/knob-rotate.png
+        img/knob-rotate@2x.png
+        img/button.png
+        img/button@2x.png
+        img/slider-track.png
+        img/slider-track@2x.png
+        img/slider-handle.png
+        img/slider-handle@2x.png
+        img/switch.png
+        img/switch@2x.png
+        svg/vector-knob.svg
+        svg/slider-track.svg
+        svg/slider-handle.svg
+        svg/hslider-track.svg
+        svg/hslider-handle.svg
+)
 
 # Paragraph demo example (only when SkParagraph is enabled)
 if(MGFX_ENABLE_SKPARAGRAPH)

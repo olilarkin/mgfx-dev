@@ -16,7 +16,34 @@ BitmapKnob::BitmapKnob(const Rect& bounds, int paramIdx)
 void BitmapKnob::draw(Canvas2D& canvas)
 {
     if (hasBitmap()) {
-        drawBitmap(canvas);
+        if (numFrames() == 1) {
+            // Single frame: rotate the image based on value
+            Rect r = bounds();
+            float cx = r.midX();
+            float cy = r.midY();
+
+            // Calculate scale to fit within bounds
+            float frameW = static_cast<float>(mFrameWidth) / mScale;
+            float frameH = static_cast<float>(mFrameHeight) / mScale;
+            float scaleX = r.width() / frameW;
+            float scaleY = r.height() / frameH;
+            float fitScale = std::min(scaleX, scaleY);
+            float drawW = frameW * fitScale;
+            float drawH = frameH * fitScale;
+
+            // Calculate rotation angle: -135° at value=0, +135° at value=1
+            float angle = -135.f + static_cast<float>(value()) * 270.f;
+            float radians = angle * 3.14159f / 180.f;
+
+            canvas.save();
+            canvas.translate(cx, cy);
+            canvas.rotate(radians);
+            canvas.drawImage(mImage.get(), -drawW * 0.5f, -drawH * 0.5f, drawW, drawH);
+            canvas.restore();
+        } else {
+            // Multi-frame: use filmstrip scaled to fit
+            drawFrameFit(canvas, currentFrame());
+        }
     } else {
         // Fallback: draw a simple circle if no bitmap
         Rect r = bounds();
@@ -71,21 +98,51 @@ void BitmapSlider::draw(Canvas2D& canvas)
     Rect r = bounds();
     bool vertical = (direction() == Direction::Vertical);
 
-    // Draw track
+    // Draw track - scale to fit bounds
     if (mTrackImage) {
-        float trackW = static_cast<float>(mTrackImage->width()) / mTrackScale;
-        float trackH = static_cast<float>(mTrackImage->height()) / mTrackScale;
+        float imgW = static_cast<float>(mTrackImage->width()) / mTrackScale;
+        float imgH = static_cast<float>(mTrackImage->height()) / mTrackScale;
+        bool imgIsVertical = (imgH > imgW);
 
-        float x, y;
         if (vertical) {
-            x = r.midX() - trackW * 0.5f;
-            y = r.top + (r.height() - trackH) * 0.5f;
+            // Vertical slider - scale track to fit height, center horizontally
+            float scale = r.height() / imgH;
+            float drawW = imgW * scale;
+            float drawH = r.height();
+            float x = r.midX() - drawW * 0.5f;
+            float y = r.top;
+            canvas.drawImage(mTrackImage.get(), 0, 0,
+                            static_cast<float>(mTrackImage->width()),
+                            static_cast<float>(mTrackImage->height()),
+                            x, y, drawW, drawH);
         } else {
-            x = r.left + (r.width() - trackW) * 0.5f;
-            y = r.midY() - trackH * 0.5f;
+            // Horizontal slider
+            if (imgIsVertical) {
+                // Rotate vertical image 90° for horizontal slider
+                float scale = r.width() / imgH;  // imgH becomes width after rotation
+                float drawW = r.width();
+                float drawH = imgW * scale;  // imgW becomes height after rotation
+                canvas.save();
+                canvas.translate(r.midX(), r.midY());
+                canvas.rotate(-3.14159f / 2.f);  // -90 degrees
+                canvas.drawImage(mTrackImage.get(), 0, 0,
+                                static_cast<float>(mTrackImage->width()),
+                                static_cast<float>(mTrackImage->height()),
+                                -drawH * 0.5f, -drawW * 0.5f, drawH, drawW);
+                canvas.restore();
+            } else {
+                // Already horizontal image
+                float scale = r.width() / imgW;
+                float drawW = r.width();
+                float drawH = imgH * scale;
+                float x = r.left;
+                float y = r.midY() - drawH * 0.5f;
+                canvas.drawImage(mTrackImage.get(), 0, 0,
+                                static_cast<float>(mTrackImage->width()),
+                                static_cast<float>(mTrackImage->height()),
+                                x, y, drawW, drawH);
+            }
         }
-
-        canvas.drawImage(mTrackImage.get(), x, y);
     } else if (!hasBitmap()) {
         // Fallback track
         float trackWidth = 4.f;
@@ -93,18 +150,18 @@ void BitmapSlider::draw(Canvas2D& canvas)
 
         if (vertical) {
             float cx = r.midX();
-            canvas.setFillStyle(0xFF4D4D4D);  // Medium gray
+            canvas.setFillStyle(0xFF4D4D4D);
             canvas.fillRect(cx - trackWidth * 0.5f, track.top,
                            trackWidth, track.height());
         } else {
             float cy = r.midY();
-            canvas.setFillStyle(0xFF4D4D4D);  // Medium gray
+            canvas.setFillStyle(0xFF4D4D4D);
             canvas.fillRect(track.left, cy - trackWidth * 0.5f,
                            track.width(), trackWidth);
         }
     }
 
-    // Draw handle
+    // Draw handle - scale proportionally to slider size
     if (mHandleImage) {
         Rect handle = handleBounds();
         int frame = 0;
@@ -113,20 +170,61 @@ void BitmapSlider::draw(Canvas2D& canvas)
             frame = std::clamp(frame, 0, mHandleFrames - 1);
         }
 
-        int frameW = mHandleImage->width();
-        int frameH = mHandleImage->height() / mHandleFrames;
+        int srcFrameW = mHandleImage->width();
+        int srcFrameH = mHandleImage->height() / mHandleFrames;
+        float imgW = static_cast<float>(srcFrameW) / mHandleScale;
+        float imgH = static_cast<float>(srcFrameH) / mHandleScale;
+        bool imgIsVertical = (imgH > imgW);
 
-        float srcY = static_cast<float>(frame * frameH);
-        float destW = static_cast<float>(frameW) / mHandleScale;
-        float destH = static_cast<float>(frameH) / mHandleScale;
-        float destX = handle.midX() - destW * 0.5f;
-        float destY = handle.midY() - destH * 0.5f;
+        float srcY = static_cast<float>(frame * srcFrameH);
 
-        canvas.drawImage(mHandleImage.get(),
-                        0, srcY,
-                        static_cast<float>(frameW),
-                        static_cast<float>(frameH),
-                        destX, destY, destW, destH);
+        if (vertical) {
+            // Scale handle to fit width, maintain aspect ratio
+            float scale = std::min(r.width() * 0.8f / imgW, handle.height() / imgH);
+            float destW = imgW * scale;
+            float destH = imgH * scale;
+            float destX = r.midX() - destW * 0.5f;
+            float destY = handle.midY() - destH * 0.5f;
+
+            canvas.drawImage(mHandleImage.get(),
+                            0, srcY,
+                            static_cast<float>(srcFrameW),
+                            static_cast<float>(srcFrameH),
+                            destX, destY, destW, destH);
+        } else {
+            // Horizontal slider
+            if (imgIsVertical) {
+                // Rotate vertical handle 90° for horizontal slider
+                float scale = std::min(handle.width() / imgH, r.height() * 0.8f / imgW);
+                float destW = imgH * scale;  // After rotation
+                float destH = imgW * scale;
+                float destX = handle.midX();
+                float destY = r.midY();
+
+                canvas.save();
+                canvas.translate(destX, destY);
+                canvas.rotate(-3.14159f / 2.f);
+                canvas.drawImage(mHandleImage.get(),
+                                0, srcY,
+                                static_cast<float>(srcFrameW),
+                                static_cast<float>(srcFrameH),
+                                -destH * 0.5f, -destW * 0.5f, destH, destW);
+                canvas.restore();
+            } else {
+                // Already horizontal image
+                float scale = std::min(handle.width() / imgW, r.height() * 0.8f / imgH);
+                float destW = imgW * scale;
+                float destH = imgH * scale;
+                float destX = handle.midX() - destW * 0.5f;
+                float destY = r.midY() - destH * 0.5f;
+
+                canvas.drawImage(mHandleImage.get(),
+                                0, srcY,
+                                static_cast<float>(srcFrameW),
+                                static_cast<float>(srcFrameH),
+                                destX, destY, destW, destH);
+            }
+        }
     } else if (!hasBitmap()) {
         // Fallback handle
         Rect handle = handleBounds();
@@ -134,12 +232,12 @@ void BitmapSlider::draw(Canvas2D& canvas)
         float hy = vertical ? handle.midY() : r.midY();
         float radius = 8.f;
 
-        canvas.setFillStyle(0xFF999999);  // Gray
+        canvas.setFillStyle(0xFF999999);
         canvas.beginPath();
         canvas.arc(hx, hy, radius, 0, 2.f * 3.14159f, false);
         canvas.fill();
 
-        canvas.setStrokeStyle(0xFFCCCCCC);  // Light gray
+        canvas.setStrokeStyle(0xFFCCCCCC);
         canvas.setLineWidth(1.f);
         canvas.stroke();
     }
@@ -161,9 +259,13 @@ BitmapButton::BitmapButton(const Rect& bounds)
 
 void BitmapButton::setStates(sk_sp<SkImage> image, float scale)
 {
-    // Button uses 3 frames: normal, hover, pressed
-    setBitmap(std::move(image), 3);
-    mScale = scale;
+    if (image) {
+        // Calculate frame count assuming square frames (height / width)
+        int frames = image->height() / image->width();
+        frames = std::max(3, frames);  // At least 3 for normal/hover/pressed
+        setBitmap(std::move(image), frames);
+        mScale = scale;
+    }
 }
 
 void BitmapButton::draw(Canvas2D& canvas)
@@ -176,7 +278,7 @@ void BitmapButton::draw(Canvas2D& canvas)
             frame = 1;  // Hover
         }
         frame = std::min(frame, numFrames() - 1);
-        drawFrameCentered(canvas, frame);
+        drawFrameFit(canvas, frame);
     } else {
         // Fallback
         Rect r = bounds();
@@ -211,7 +313,7 @@ void BitmapSwitch::draw(Canvas2D& canvas)
         // Use selected state as frame index
         int frame = selectedState();
         frame = std::clamp(frame, 0, numFrames() - 1);
-        drawFrameCentered(canvas, frame);
+        drawFrameFit(canvas, frame);
     } else {
         // Fallback
         Rect r = bounds();

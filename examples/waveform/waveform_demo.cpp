@@ -81,15 +81,16 @@ WaveformDemo::WaveformDemo(mgfx::Context& ctx, mgfx::Window* window)
     // Suppress unused warning
     (void)ctx_;
 
-    // Set up style
+    // Set up style (Cool Edit classic look)
     mgfx::WaveformStyle style;
-    style.backgroundColor = 0xFF1A1A2E;     // Dark blue-gray
-    style.waveformColor = 0xFF4ECDC4;       // Teal
-    style.rmsColor = 0xFF2A8A85;            // Darker teal
-    style.selectionColor = 0x40FFFFFF;      // White overlay
-    style.playheadColor = 0xFFFF6B6B;       // Coral
+    style.backgroundColor = 0xFF000000;     // Black
+    style.waveformColor = 0xFF00FF00;       // Bright green
+    style.rmsColor = 0xFF008800;            // Darker green
+    style.selectionColor = 0x4000FF00;      // Green overlay
+    style.playheadColor = 0xFFFF4444;       // Red
     style.gridColor = 0x20FFFFFF;
     style.showGrid = true;
+    style.showRMS = false;                  // Classic look without RMS
 
     editor_.setStyle(style);
 
@@ -137,6 +138,11 @@ void WaveformDemo::loadFile(const std::string& path) {
 
 void WaveformDemo::render(SkCanvas* canvas) {
 #ifdef MGFX_HAS_GRAPHITE
+    // Apply HiDPI scale transform for Retina displays
+    float displayScale = window_->displayScale();
+    canvas->save();
+    canvas->scale(displayScale, displayScale);
+
     float w = static_cast<float>(window_->width());
     float h = static_cast<float>(window_->height());
 
@@ -208,6 +214,9 @@ void WaveformDemo::render(SkCanvas* canvas) {
         float textWidth = helpFont.measureText(helpText, strlen(helpText), SkTextEncoding::kUTF8);
         canvas->drawString(helpText, (w - textWidth) / 2, h / 2 + 40, helpFont, helpPaint);
     }
+
+    // Restore HiDPI scale
+    canvas->restore();
 #else
     (void)canvas;
 #endif
@@ -218,6 +227,7 @@ void WaveformDemo::handleEvent(const mgfx::Event& event) {
     float h = static_cast<float>(window_->height()) - 30.0f; // Exclude status bar
 
     // Let editor handle first
+    // Note: SDL3 reports mouse coordinates in logical coordinates, matching window_->width()/height()
     if (editor_.handleEvent(event, 0, 0, w, h)) {
         return;
     }

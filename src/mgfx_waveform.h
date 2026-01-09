@@ -38,10 +38,10 @@ public:
 
 // Waveform editor appearance settings
 struct WaveformStyle {
-    uint32_t backgroundColor = 0xFF1A1A1A;    // Dark gray
-    uint32_t waveformColor = 0xFF4A90D9;      // Blue
-    uint32_t rmsColor = 0xFF2A5080;           // Darker blue
-    uint32_t selectionColor = 0x404A90D9;     // Semi-transparent blue
+    uint32_t backgroundColor = 0xFF000000;    // Black (Cool Edit style)
+    uint32_t waveformColor = 0xFF00FF00;      // Bright green (Cool Edit style)
+    uint32_t rmsColor = 0xFF008800;           // Darker green
+    uint32_t selectionColor = 0x4000FF00;     // Semi-transparent green
     uint32_t playheadColor = 0xFFFF4444;      // Red
     uint32_t gridColor = 0x30FFFFFF;          // Semi-transparent white
     uint32_t cursorColor = 0xFFFFFFFF;        // White
@@ -53,6 +53,7 @@ struct WaveformStyle {
     bool showGrid = true;
     bool showTimeRuler = true;
     bool showChannelLabels = true;
+    bool showRMS = false;                     // Show RMS overlay (disabled for classic look)
 };
 
 // Main waveform editor class

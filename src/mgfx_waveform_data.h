@@ -265,11 +265,12 @@ struct WaveformView {
             targetEndSample = static_cast<double>(totalSamples);
         }
 
-        // Minimum zoom: at least 16 samples visible
-        if (targetEndSample - targetStartSample < 16.0) {
+        // Minimum zoom: at least 4096 samples visible (~93ms at 44.1kHz)
+        // This ensures ~16 mips visible at finest LOD (256 samples/mip)
+        if (targetEndSample - targetStartSample < 4096.0) {
             double center = (targetStartSample + targetEndSample) / 2.0;
-            targetStartSample = center - 8.0;
-            targetEndSample = center + 8.0;
+            targetStartSample = center - 2048.0;
+            targetEndSample = center + 2048.0;
         }
 
         zoomProgress = 0.0f;

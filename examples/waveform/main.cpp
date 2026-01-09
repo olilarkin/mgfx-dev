@@ -2,11 +2,8 @@
 #include "example_app.h"
 
 int main(int argc, char* argv[]) {
-    // Parse command-line arguments
-    mgfx::ExampleArgs args;
-    if (!mgfx::parseArgs(argc, argv, args, "waveform_demo")) {
-        return args.help ? 0 : 1;
-    }
+    mgfx::ArgParser args("waveform_demo", "Waveform Editor Demo");
+    if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
 
     mgfx::Config config;
     config.title = "Waveform Editor Demo";
@@ -14,8 +11,7 @@ int main(int argc, char* argv[]) {
     config.height = 600;
     config.resizable = true;
 
-    // Apply CLI overrides
-    mgfx::applyArgsToConfig(args, config);
+    args.applyToConfig(config);
 
     mgfx::Context ctx(config);
     auto* window = ctx.windows()[0];
@@ -23,8 +19,8 @@ int main(int argc, char* argv[]) {
     WaveformDemo demo(ctx, window);
 
     // Load audio file from positional argument if provided
-    if (!args.positionalArgs.empty()) {
-        demo.loadFile(args.positionalArgs[0]);
+    if (!args.positionalArgs().empty()) {
+        demo.loadFile(args.positionalArgs()[0]);
     }
 
     window->setSkiaRenderCallback([&](SkCanvas* canvas) {
@@ -35,6 +31,6 @@ int main(int argc, char* argv[]) {
         demo.handleEvent(event);
     });
 
-    ctx.run(mgfx::toRunOptions(args));
+    ctx.run(args.toRunOptions());
     return 0;
 }

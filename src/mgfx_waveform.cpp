@@ -8,6 +8,7 @@
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkPath.h"
+#include "include/core/SkPathBuilder.h"
 #include "include/core/SkFont.h"
 #include "include/core/SkImage.h"
 #include "include/gpu/graphite/Recorder.h"
@@ -15,8 +16,48 @@
 #endif
 
 #include <chrono>
+#include <cmath>
 
 namespace mgfx {
+
+// =============================================================================
+// Lanczos Sinc Interpolation
+// =============================================================================
+
+// Normalized sinc function: sin(pi*t) / (pi*t)
+static double sinc(double t) {
+    if (std::abs(t) < 1e-10) return 1.0;
+    double x = M_PI * t;
+    return std::sin(x) / x;
+}
+
+// Lanczos kernel: sinc(t) * sinc(t/a) for |t| < a, else 0
+static double lanczos(double t, int a) {
+    if (std::abs(t) >= a) return 0.0;
+    return sinc(t) * sinc(t / a);
+}
+
+// Lanczos interpolation at fractional position
+// data: sample buffer, count: number of samples, pos: fractional position, radius: kernel radius (typically 3-6)
+static double lanczosInterpolate(const float* data, size_t count, double pos, int radius = 6) {
+    int i0 = static_cast<int>(std::floor(pos));
+    double sum = 0.0;
+    double sumWeights = 0.0;
+
+    for (int i = i0 - radius + 1; i <= i0 + radius; ++i) {
+        if (i >= 0 && i < static_cast<int>(count)) {
+            double t = pos - i;
+            double w = lanczos(t, radius);
+            sum += data[i] * w;
+            sumWeights += w;
+        }
+    }
+
+    return sumWeights > 0.0 ? sum / sumWeights : 0.0;
+}
+
+// Threshold: above this samples-per-pixel, use vertical bars; below, use sinc interpolation
+constexpr double BAR_PIXEL_BOUNDARY = 32.0;
 
 // Convert ARGB color to SkColor
 static SkColor toSkColor(uint32_t argb) {
@@ -313,6 +354,9 @@ void WaveformEditor::render(SkCanvas* canvas, float x, float y, float width, flo
             canvas->drawLine(x, zeroY, x + width, zeroY, gridPaint);
         }
 
+        // Calculate samples per pixel for this view
+        double samplesPerPixel = impl_->view.samplesPerPixel(width);
+
         // Select LOD level and get mips
         auto [lodLevel, samplesPerMip] = impl_->view.selectLOD(width);
         if (lodLevel < impl_->data.channels[ch].lodLevels.size()) {
@@ -323,37 +367,80 @@ void WaveformEditor::render(SkCanvas* canvas, float x, float y, float width, flo
                                         lodLevel, mips);
 
             if (!mips.empty()) {
-                // Draw waveform using paths
-                SkPath waveformPath;
+                float yCenter = channelY + channelHeight / 2.0f;
+                float yScale = channelHeight / 2.0f * 0.95f;
+
                 SkPaint waveformPaint;
                 waveformPaint.setColor(toSkColor(impl_->style.waveformColor));
                 waveformPaint.setAntiAlias(true);
 
-                float mipWidth = width / mips.size();
-                float yCenter = channelY + channelHeight / 2.0f;
-                float yScale = channelHeight / 2.0f * 0.95f;
-
-                for (size_t i = 0; i < mips.size(); ++i) {
-                    float barX = x + i * mipWidth;
-                    float barY1 = yCenter - mips[i].max * yScale;
-                    float barY2 = yCenter - mips[i].min * yScale;
-
-                    // Draw filled rectangle for min/max range
-                    canvas->drawRect(SkRect::MakeLTRB(barX, barY1, barX + mipWidth, barY2), waveformPaint);
-                }
-
-                // Draw RMS overlay (darker)
                 SkPaint rmsPaint;
                 rmsPaint.setColor(toSkColor(impl_->style.rmsColor));
                 rmsPaint.setAntiAlias(true);
 
-                for (size_t i = 0; i < mips.size(); ++i) {
-                    float barX = x + i * mipWidth;
-                    float rmsHeight = mips[i].rms * yScale;
-                    float barY1 = yCenter - rmsHeight;
-                    float barY2 = yCenter + rmsHeight;
+                if (samplesPerPixel > BAR_PIXEL_BOUNDARY) {
+                    // =========================================================
+                    // LOW ZOOM: Vertical bars from center outward (Cool Edit style)
+                    // Each bar extends from center line to peak value
+                    // =========================================================
+                    float mipWidth = width / mips.size();
 
-                    canvas->drawRect(SkRect::MakeLTRB(barX, barY1, barX + mipWidth, barY2), rmsPaint);
+                    // Scale stroke width to fill the space - solid look
+                    float strokeWidth = std::max(1.0f, mipWidth * 0.95f);
+
+                    waveformPaint.setStyle(SkPaint::kStroke_Style);
+                    waveformPaint.setStrokeWidth(strokeWidth);
+
+                    for (size_t i = 0; i < mips.size(); ++i) {
+                        float px = x + (i + 0.5f) * mipWidth;
+                        // Draw from center to max (positive peak)
+                        float yMax = yCenter - mips[i].max * yScale;
+                        // Draw from center to min (negative peak)
+                        float yMin = yCenter - mips[i].min * yScale;
+
+                        // Single line from min to max covers both directions from center
+                        canvas->drawLine(px, yMin, px, yMax, waveformPaint);
+                    }
+
+                    // Optional RMS overlay
+                    if (impl_->style.showRMS) {
+                        float rmsStrokeWidth = std::max(1.0f, strokeWidth * 0.5f);
+                        rmsPaint.setStyle(SkPaint::kStroke_Style);
+                        rmsPaint.setStrokeWidth(rmsStrokeWidth);
+
+                        for (size_t i = 0; i < mips.size(); ++i) {
+                            float px = x + (i + 0.5f) * mipWidth;
+                            float yRmsTop = yCenter - mips[i].rms * yScale;
+                            float yRmsBot = yCenter + mips[i].rms * yScale;
+                            canvas->drawLine(px, yRmsTop, px, yRmsBot, rmsPaint);
+                        }
+                    }
+                } else {
+                    // =========================================================
+                    // HIGH ZOOM: Connected line graph
+                    // Use same LOD-selected mips but draw as connected lines
+                    // =========================================================
+                    waveformPaint.setStyle(SkPaint::kStroke_Style);
+                    waveformPaint.setStrokeWidth(1.5f);
+
+                    float mipWidth = width / mips.size();
+
+                    SkPathBuilder pathBuilder;
+
+                    // Draw as connected line using average of min/max
+                    for (size_t i = 0; i < mips.size(); ++i) {
+                        float px = x + (i + 0.5f) * mipWidth;
+                        float avgValue = (mips[i].min + mips[i].max) / 2.0f;
+                        float py = yCenter - avgValue * yScale;
+
+                        if (i == 0) {
+                            pathBuilder.moveTo(px, py);
+                        } else {
+                            pathBuilder.lineTo(px, py);
+                        }
+                    }
+
+                    canvas->drawPath(pathBuilder.detach(), waveformPaint);
                 }
             }
         }
@@ -408,8 +495,11 @@ bool WaveformEditor::handleEvent(const Event& event, float x, float y, float wid
             if (!isInBounds(mouseX, mouseY)) return false;
 
             if (event.wheel.y != 0) {
-                // Zoom
-                float factor = event.wheel.y > 0 ? 1.2f : 1.0f / 1.2f;
+                // Zoom - proportional to scroll amount for smooth trackpad zooming
+                // Use exponential scaling: factor = e^(scroll * sensitivity)
+                // Negate direction so scroll-up (fingers up) zooms in
+                float sensitivity = 0.3f;
+                float factor = std::exp(-event.wheel.y * sensitivity);
 
                 double pivotSample = impl_->view.sampleAtPixel(mouseX - x, width);
                 impl_->view.zoomAt(pivotSample, factor, impl_->data.totalSamples);

@@ -1,40 +1,19 @@
 #include "mgfx_dialogs.h"
+#include "mgfx_dialogs_sdl3.h"
 
-#include <cstring>
+#include <SDL3/SDL.h>
 
 namespace mgfx::dialogs {
 
 //------------------------------------------------------------------------------
-// Clipboard Operations
+// Clipboard file path (platform-specific - not supported on Linux via SDL3)
 //------------------------------------------------------------------------------
-
-std::optional<std::string> getClipboardText() {
-    // TODO: Implement using GTK or X11 clipboard
-    return std::nullopt;
-}
-
-bool setClipboardText(std::string_view text) {
-    (void)text;
-    // TODO: Implement using GTK or X11 clipboard
-    return false;
-}
 
 bool setClipboardFilePath(const std::filesystem::path& path) {
     (void)path;
-    // TODO: Implement using GTK or X11 clipboard
+    // Linux clipboard file path would require X11/Wayland specific code
+    // or use of a toolkit like GTK. Not currently implemented.
     return false;
-}
-
-//------------------------------------------------------------------------------
-// URL Operations
-//------------------------------------------------------------------------------
-
-bool openURL(std::string_view url) {
-    // Try xdg-open as a simple fallback
-    std::string command = "xdg-open '";
-    command += url;
-    command += "' &";
-    return system(command.c_str()) == 0;
 }
 
 //------------------------------------------------------------------------------
@@ -43,6 +22,8 @@ bool openURL(std::string_view url) {
 
 struct DialogContext::Impl {
     void* window = nullptr;
+    SDL_Window* sdlWindow = nullptr;
+
     explicit Impl(void* w) : window(w) {}
 };
 
@@ -55,7 +36,7 @@ DialogContext::DialogContext(DialogContext&&) noexcept = default;
 DialogContext& DialogContext::operator=(DialogContext&&) noexcept = default;
 
 //------------------------------------------------------------------------------
-// Message Box
+// Message Box (SDL3 - works via XDG Portal on Linux)
 //------------------------------------------------------------------------------
 
 MessageBoxResult DialogContext::showMessageBox(
@@ -64,18 +45,11 @@ MessageBoxResult DialogContext::showMessageBox(
     MessageBoxType type,
     MessageBoxCallback callback)
 {
-    (void)message;
-    (void)title;
-    (void)type;
-    // TODO: Implement using GTK dialog or zenity/kdialog
-    if (callback) {
-        callback(MessageBoxResult::Cancel);
-    }
-    return MessageBoxResult::Cancel;
+    return showMessageBoxSDL3(impl_->sdlWindow, message, title, type, callback);
 }
 
 //------------------------------------------------------------------------------
-// File Dialogs
+// File Dialogs (SDL3 - works via XDG Portal on Linux)
 //------------------------------------------------------------------------------
 
 std::optional<std::filesystem::path> DialogContext::promptForFile(
@@ -84,14 +58,7 @@ std::optional<std::filesystem::path> DialogContext::promptForFile(
     const std::filesystem::path& defaultPath,
     FileDialogCallback callback)
 {
-    (void)mode;
-    (void)extensions;
-    (void)defaultPath;
-    // TODO: Implement using GTK file chooser or zenity/kdialog
-    if (callback) {
-        callback({});
-    }
-    return std::nullopt;
+    return promptForFileSDL3(impl_->sdlWindow, mode, extensions, defaultPath, callback);
 }
 
 std::vector<std::filesystem::path> DialogContext::promptForFiles(
@@ -99,29 +66,19 @@ std::vector<std::filesystem::path> DialogContext::promptForFiles(
     const std::filesystem::path& defaultPath,
     MultiFileDialogCallback callback)
 {
-    (void)extensions;
-    (void)defaultPath;
-    // TODO: Implement using GTK file chooser or zenity/kdialog
-    if (callback) {
-        callback({});
-    }
-    return {};
+    return promptForFilesSDL3(impl_->sdlWindow, extensions, defaultPath, callback);
 }
 
 std::optional<std::filesystem::path> DialogContext::promptForDirectory(
     const std::filesystem::path& defaultPath,
     FileDialogCallback callback)
 {
-    (void)defaultPath;
-    // TODO: Implement using GTK file chooser or zenity/kdialog
-    if (callback) {
-        callback({});
-    }
-    return std::nullopt;
+    return promptForDirectorySDL3(impl_->sdlWindow, defaultPath, callback);
 }
 
 //------------------------------------------------------------------------------
-// Color Picker
+// Color Picker (platform-specific - not implemented)
+// Would require GTK or similar toolkit for native color picker
 //------------------------------------------------------------------------------
 
 bool DialogContext::showColorPicker(
@@ -132,7 +89,7 @@ bool DialogContext::showColorPicker(
     (void)color;
     (void)title;
     (void)callback;
-    // TODO: Implement using GTK color chooser or zenity/kdialog
+    // TODO: Could implement using zenity --color-selection or kdialog
     return false;
 }
 
@@ -141,7 +98,8 @@ void DialogContext::closeColorPicker() {
 }
 
 //------------------------------------------------------------------------------
-// Drag & Drop
+// Drag & Drop (platform-specific - not implemented)
+// SDL3 supports receiving drops but not initiating them
 //------------------------------------------------------------------------------
 
 bool DialogContext::beginFileDrag(
@@ -152,13 +110,12 @@ bool DialogContext::beginFileDrag(
     (void)iconBounds;
     // TODO: Implement when SDL3 adds drag initiation support.
     // SDL3 currently only supports receiving drops, not initiating them.
-    // GTK3 dlopen approach was removed due to event loop conflicts and
-    // Wayland compatibility issues.
     return false;
 }
 
 //------------------------------------------------------------------------------
-// Popup Menu
+// Popup Menu (platform-specific - not implemented)
+// Would require GTK or similar toolkit for native popup menus
 //------------------------------------------------------------------------------
 
 MenuSelection DialogContext::showPopupMenu(
@@ -170,7 +127,7 @@ MenuSelection DialogContext::showPopupMenu(
     (void)menu;
     (void)x;
     (void)y;
-    // TODO: Implement using GTK menu or xdg-desktop-portal
+    // TODO: Could implement using xdg-desktop-portal or GTK
     MenuSelection result;
     if (callback) {
         callback(result);
@@ -187,7 +144,7 @@ MenuSelection DialogContext::showPopupMenuAnchored(
     (void)menu;
     (void)anchor;
     (void)preferBelow;
-    // TODO: Implement using GTK menu or xdg-desktop-portal
+    // TODO: Could implement using xdg-desktop-portal or GTK
     MenuSelection result;
     if (callback) {
         callback(result);

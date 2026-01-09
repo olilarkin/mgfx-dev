@@ -1,8 +1,10 @@
 #include "mgfx_dialogs.h"
+#include "mgfx_dialogs_sdl3.h"
 
 #import <Cocoa/Cocoa.h>
 #import <AppKit/AppKit.h>
-#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+
+#include <SDL3/SDL.h>
 
 //------------------------------------------------------------------------------
 // Objective-C Delegate Classes (must be in global scope)
@@ -40,36 +42,8 @@
 namespace mgfx::dialogs {
 
 //------------------------------------------------------------------------------
-// Clipboard Operations
+// Clipboard file path (platform-specific - SDL3 only handles text)
 //------------------------------------------------------------------------------
-
-std::optional<std::string> getClipboardText() {
-    @autoreleasepool {
-        NSPasteboard* pb = [NSPasteboard generalPasteboard];
-        NSString* str = [pb stringForType:NSPasteboardTypeString];
-
-        if (!str) {
-            return std::nullopt;
-        }
-
-        return std::string([str UTF8String]);
-    }
-}
-
-bool setClipboardText(std::string_view text) {
-    @autoreleasepool {
-        NSString* nsText = [[NSString alloc] initWithBytes:text.data()
-                                                    length:text.size()
-                                                  encoding:NSUTF8StringEncoding];
-        if (!nsText) return false;
-
-        NSPasteboard* pb = [NSPasteboard generalPasteboard];
-        [pb clearContents];
-        BOOL success = [pb setString:nsText forType:NSPasteboardTypeString];
-
-        return success == YES;
-    }
-}
 
 bool setClipboardFilePath(const std::filesystem::path& path) {
     @autoreleasepool {
@@ -85,39 +59,21 @@ bool setClipboardFilePath(const std::filesystem::path& path) {
 }
 
 //------------------------------------------------------------------------------
-// URL Operations
-//------------------------------------------------------------------------------
-
-bool openURL(std::string_view url) {
-    @autoreleasepool {
-        NSString* nsURL = [[NSString alloc] initWithBytes:url.data()
-                                                   length:url.size()
-                                                 encoding:NSUTF8StringEncoding];
-        if (!nsURL) return false;
-
-        NSURL* pNSURL = nullptr;
-
-        if ([nsURL hasPrefix:@"http://"] || [nsURL hasPrefix:@"https://"]) {
-            pNSURL = [NSURL URLWithString:nsURL];
-        } else {
-            pNSURL = [NSURL fileURLWithPath:nsURL];
-        }
-
-        if (!pNSURL) return false;
-
-        return [[NSWorkspace sharedWorkspace] openURL:pNSURL] == YES;
-    }
-}
-
-//------------------------------------------------------------------------------
 // DialogContext Implementation
 //------------------------------------------------------------------------------
 
 struct DialogContext::Impl {
-    void* window = nullptr;
+    void* nativeWindow = nullptr;  // NSView* or NSWindow*
+    SDL_Window* sdlWindow = nullptr;
     MGFXColorPanelDelegate* colorDelegate = nil;
 
-    explicit Impl(void* w) : window(w) {}
+    explicit Impl(void* w) : nativeWindow(w) {
+        // Try to get SDL_Window from properties if available
+        if (w) {
+            // The native window might be associated with an SDL window
+            // We'll get it when needed via SDL_GetWindowFromID or similar
+        }
+    }
 
     ~Impl() {
         if (colorDelegate) {
@@ -126,14 +82,28 @@ struct DialogContext::Impl {
     }
 
     NSWindow* getNSWindow() {
-        if (!window) return nil;
+        if (!nativeWindow) return nil;
 
-        if ([(__bridge id)window isKindOfClass:[NSView class]]) {
-            return [(__bridge NSView*)window window];
+        if ([(__bridge id)nativeWindow isKindOfClass:[NSView class]]) {
+            return [(__bridge NSView*)nativeWindow window];
         }
 
-        if ([(__bridge id)window isKindOfClass:[NSWindow class]]) {
-            return (__bridge NSWindow*)window;
+        if ([(__bridge id)nativeWindow isKindOfClass:[NSWindow class]]) {
+            return (__bridge NSWindow*)nativeWindow;
+        }
+
+        return nil;
+    }
+
+    NSView* getNSView() {
+        if (!nativeWindow) return nil;
+
+        if ([(__bridge id)nativeWindow isKindOfClass:[NSView class]]) {
+            return (__bridge NSView*)nativeWindow;
+        }
+
+        if ([(__bridge id)nativeWindow isKindOfClass:[NSWindow class]]) {
+            return [(__bridge NSWindow*)nativeWindow contentView];
         }
 
         return nil;
@@ -149,7 +119,7 @@ DialogContext::DialogContext(DialogContext&&) noexcept = default;
 DialogContext& DialogContext::operator=(DialogContext&&) noexcept = default;
 
 //------------------------------------------------------------------------------
-// Message Box
+// Message Box (SDL3)
 //------------------------------------------------------------------------------
 
 MessageBoxResult DialogContext::showMessageBox(
@@ -158,103 +128,11 @@ MessageBoxResult DialogContext::showMessageBox(
     MessageBoxType type,
     MessageBoxCallback callback)
 {
-    @autoreleasepool {
-        NSString* nsMessage = [[NSString alloc] initWithBytes:message.data()
-                                                       length:message.size()
-                                                     encoding:NSUTF8StringEncoding];
-        NSString* nsTitle = [[NSString alloc] initWithBytes:title.data()
-                                                     length:title.size()
-                                                   encoding:NSUTF8StringEncoding];
-
-        NSAlert* alert = [[NSAlert alloc] init];
-        [alert setMessageText:nsTitle ?: @""];
-        [alert setInformativeText:nsMessage ?: @""];
-
-        switch (type) {
-            case MessageBoxType::OK:
-                [alert addButtonWithTitle:@"OK"];
-                break;
-            case MessageBoxType::OKCancel:
-                [alert addButtonWithTitle:@"OK"];
-                [alert addButtonWithTitle:@"Cancel"];
-                break;
-            case MessageBoxType::YesNo:
-                [alert addButtonWithTitle:@"Yes"];
-                [alert addButtonWithTitle:@"No"];
-                break;
-            case MessageBoxType::RetryCancel:
-                [alert addButtonWithTitle:@"Retry"];
-                [alert addButtonWithTitle:@"Cancel"];
-                break;
-            case MessageBoxType::YesNoCancel:
-                [alert addButtonWithTitle:@"Yes"];
-                [alert addButtonWithTitle:@"No"];
-                [alert addButtonWithTitle:@"Cancel"];
-                break;
-        }
-
-        NSModalResponse response = [alert runModal];
-
-        MessageBoxResult result = MessageBoxResult::Cancel;
-
-        switch (type) {
-            case MessageBoxType::OK:
-                result = MessageBoxResult::OK;
-                break;
-            case MessageBoxType::OKCancel:
-                result = (response == NSAlertFirstButtonReturn) ? MessageBoxResult::OK : MessageBoxResult::Cancel;
-                break;
-            case MessageBoxType::YesNo:
-                result = (response == NSAlertFirstButtonReturn) ? MessageBoxResult::Yes : MessageBoxResult::No;
-                break;
-            case MessageBoxType::RetryCancel:
-                result = (response == NSAlertFirstButtonReturn) ? MessageBoxResult::Retry : MessageBoxResult::Cancel;
-                break;
-            case MessageBoxType::YesNoCancel:
-                if (response == NSAlertFirstButtonReturn) result = MessageBoxResult::Yes;
-                else if (response == NSAlertSecondButtonReturn) result = MessageBoxResult::No;
-                else result = MessageBoxResult::Cancel;
-                break;
-        }
-
-        if (callback) {
-            callback(result);
-        }
-
-        return result;
-    }
+    return showMessageBoxSDL3(impl_->sdlWindow, message, title, type, callback);
 }
 
 //------------------------------------------------------------------------------
-// File Dialogs Helper - Use modern UTType API
-//------------------------------------------------------------------------------
-
-static NSArray<UTType*>* parseExtensionsToUTTypes(std::string_view extensions) API_AVAILABLE(macos(11.0)) {
-    if (extensions.empty()) return nil;
-
-    NSMutableArray<UTType*>* types = [NSMutableArray array];
-    std::string ext(extensions);
-    size_t start = 0;
-    size_t pos;
-
-    while ((pos = ext.find(';', start)) != std::string::npos) {
-        NSString* extStr = [NSString stringWithUTF8String:ext.substr(start, pos - start).c_str()];
-        UTType* type = [UTType typeWithFilenameExtension:extStr];
-        if (type) [types addObject:type];
-        start = pos + 1;
-    }
-
-    if (start < ext.size()) {
-        NSString* extStr = [NSString stringWithUTF8String:ext.substr(start).c_str()];
-        UTType* type = [UTType typeWithFilenameExtension:extStr];
-        if (type) [types addObject:type];
-    }
-
-    return types.count > 0 ? types : nil;
-}
-
-//------------------------------------------------------------------------------
-// Single File Dialog
+// File Dialogs (SDL3)
 //------------------------------------------------------------------------------
 
 std::optional<std::filesystem::path> DialogContext::promptForFile(
@@ -263,205 +141,26 @@ std::optional<std::filesystem::path> DialogContext::promptForFile(
     const std::filesystem::path& defaultPath,
     FileDialogCallback callback)
 {
-    @autoreleasepool {
-        NSString* defaultDir = nil;
-        NSString* defaultName = nil;
-
-        if (!defaultPath.empty()) {
-            NSString* path = [NSString stringWithUTF8String:defaultPath.c_str()];
-            if (std::filesystem::is_directory(defaultPath)) {
-                defaultDir = path;
-            } else {
-                defaultDir = [path stringByDeletingLastPathComponent];
-                defaultName = [path lastPathComponent];
-            }
-        }
-
-        if (mode == FileDialogMode::Save) {
-            NSSavePanel* panel = [NSSavePanel savePanel];
-
-            if (@available(macOS 11.0, *)) {
-                NSArray<UTType*>* types = parseExtensionsToUTTypes(extensions);
-                if (types) [panel setAllowedContentTypes:types];
-            }
-            if (defaultDir) [panel setDirectoryURL:[NSURL fileURLWithPath:defaultDir]];
-            if (defaultName) [panel setNameFieldStringValue:defaultName];
-            [panel setAllowsOtherFileTypes:NO];
-            [panel setFloatingPanel:YES];
-
-            if (callback) {
-                NSWindow* parentWindow = impl_->getNSWindow();
-                if (parentWindow) {
-                    [panel beginSheetModalForWindow:parentWindow completionHandler:^(NSModalResponse response) {
-                        if (response == NSModalResponseOK) {
-                            std::filesystem::path resultPath([[panel URL] fileSystemRepresentation]);
-                            callback(resultPath);
-                        } else {
-                            callback({});
-                        }
-                    }];
-                    return std::nullopt;
-                }
-            }
-
-            NSModalResponse response = [panel runModal];
-            if (response == NSModalResponseOK) {
-                return std::filesystem::path([[panel URL] fileSystemRepresentation]);
-            }
-            return std::nullopt;
-        }
-        else {
-            NSOpenPanel* panel = [NSOpenPanel openPanel];
-
-            if (@available(macOS 11.0, *)) {
-                NSArray<UTType*>* types = parseExtensionsToUTTypes(extensions);
-                if (types) [panel setAllowedContentTypes:types];
-            }
-            if (defaultDir) [panel setDirectoryURL:[NSURL fileURLWithPath:defaultDir]];
-            [panel setCanChooseFiles:YES];
-            [panel setCanChooseDirectories:NO];
-            [panel setAllowsMultipleSelection:NO];
-            [panel setResolvesAliases:YES];
-            [panel setFloatingPanel:YES];
-
-            if (callback) {
-                NSWindow* parentWindow = impl_->getNSWindow();
-                if (parentWindow) {
-                    [panel beginSheetModalForWindow:parentWindow completionHandler:^(NSModalResponse response) {
-                        if (response == NSModalResponseOK && [[panel URLs] count] > 0) {
-                            NSURL* url = [[panel URLs] objectAtIndex:0];
-                            std::filesystem::path resultPath([url fileSystemRepresentation]);
-                            callback(resultPath);
-                        } else {
-                            callback({});
-                        }
-                    }];
-                    return std::nullopt;
-                }
-            }
-
-            NSModalResponse response = [panel runModal];
-            if (response == NSModalResponseOK && [[panel URLs] count] > 0) {
-                NSURL* url = [[panel URLs] objectAtIndex:0];
-                return std::filesystem::path([url fileSystemRepresentation]);
-            }
-            return std::nullopt;
-        }
-    }
+    return promptForFileSDL3(impl_->sdlWindow, mode, extensions, defaultPath, callback);
 }
-
-//------------------------------------------------------------------------------
-// Multiple Files Dialog
-//------------------------------------------------------------------------------
 
 std::vector<std::filesystem::path> DialogContext::promptForFiles(
     std::string_view extensions,
     const std::filesystem::path& defaultPath,
     MultiFileDialogCallback callback)
 {
-    @autoreleasepool {
-        NSString* defaultDir = nil;
-
-        if (!defaultPath.empty()) {
-            defaultDir = [NSString stringWithUTF8String:defaultPath.c_str()];
-        }
-
-        NSOpenPanel* panel = [NSOpenPanel openPanel];
-
-        if (@available(macOS 11.0, *)) {
-            NSArray<UTType*>* types = parseExtensionsToUTTypes(extensions);
-            if (types) [panel setAllowedContentTypes:types];
-        }
-        if (defaultDir) [panel setDirectoryURL:[NSURL fileURLWithPath:defaultDir]];
-        [panel setCanChooseFiles:YES];
-        [panel setCanChooseDirectories:NO];
-        [panel setAllowsMultipleSelection:YES];
-        [panel setResolvesAliases:YES];
-        [panel setFloatingPanel:YES];
-
-        auto extractPaths = [](NSOpenPanel* p) -> std::vector<std::filesystem::path> {
-            std::vector<std::filesystem::path> paths;
-            NSArray* urls = [p URLs];
-            for (NSURL* url in urls) {
-                paths.emplace_back([url fileSystemRepresentation]);
-            }
-            return paths;
-        };
-
-        if (callback) {
-            NSWindow* parentWindow = impl_->getNSWindow();
-            if (parentWindow) {
-                [panel beginSheetModalForWindow:parentWindow completionHandler:^(NSModalResponse response) {
-                    if (response == NSModalResponseOK) {
-                        callback(extractPaths(panel));
-                    } else {
-                        callback({});
-                    }
-                }];
-                return {};
-            }
-        }
-
-        NSModalResponse response = [panel runModal];
-        if (response == NSModalResponseOK) {
-            return extractPaths(panel);
-        }
-        return {};
-    }
+    return promptForFilesSDL3(impl_->sdlWindow, extensions, defaultPath, callback);
 }
-
-//------------------------------------------------------------------------------
-// Directory Dialog
-//------------------------------------------------------------------------------
 
 std::optional<std::filesystem::path> DialogContext::promptForDirectory(
     const std::filesystem::path& defaultPath,
     FileDialogCallback callback)
 {
-    @autoreleasepool {
-        NSString* defaultDir = nil;
-
-        if (!defaultPath.empty()) {
-            defaultDir = [NSString stringWithUTF8String:defaultPath.c_str()];
-        }
-
-        NSOpenPanel* panel = [NSOpenPanel openPanel];
-
-        [panel setTitle:@"Choose a Directory"];
-        [panel setCanChooseFiles:NO];
-        [panel setCanChooseDirectories:YES];
-        [panel setResolvesAliases:YES];
-        [panel setCanCreateDirectories:YES];
-        [panel setFloatingPanel:YES];
-        if (defaultDir) [panel setDirectoryURL:[NSURL fileURLWithPath:defaultDir]];
-
-        if (callback) {
-            NSWindow* parentWindow = impl_->getNSWindow();
-            if (parentWindow) {
-                [panel beginSheetModalForWindow:parentWindow completionHandler:^(NSModalResponse response) {
-                    if (response == NSModalResponseOK && [[panel URLs] count] > 0) {
-                        NSURL* url = [[panel URLs] objectAtIndex:0];
-                        std::filesystem::path resultPath([url fileSystemRepresentation]);
-                        callback(resultPath);
-                    } else {
-                        callback({});
-                    }
-                }];
-                return std::nullopt;
-            }
-        }
-
-        NSModalResponse response = [panel runModal];
-        if (response == NSModalResponseOK && [[panel URLs] count] > 0) {
-            NSURL* url = [[panel URLs] objectAtIndex:0];
-            return std::filesystem::path([url fileSystemRepresentation]);
-        }
-        return std::nullopt;
-    }
+    return promptForDirectorySDL3(impl_->sdlWindow, defaultPath, callback);
 }
 
 //------------------------------------------------------------------------------
-// Color Picker
+// Color Picker (platform-specific - no SDL3 equivalent)
 //------------------------------------------------------------------------------
 
 bool DialogContext::showColorPicker(
@@ -512,7 +211,7 @@ void DialogContext::closeColorPicker() {
 }
 
 //------------------------------------------------------------------------------
-// Drag & Drop
+// Drag & Drop (platform-specific - SDL3 can receive but not initiate drags)
 //------------------------------------------------------------------------------
 
 bool DialogContext::beginFileDrag(
@@ -520,14 +219,8 @@ bool DialogContext::beginFileDrag(
     const Rect& iconBounds)
 {
     @autoreleasepool {
-        if (!impl_->window) return false;
-
-        NSView* view = nil;
-        if ([(__bridge id)impl_->window isKindOfClass:[NSView class]]) {
-            view = (__bridge NSView*)impl_->window;
-        } else {
-            return false;
-        }
+        NSView* view = impl_->getNSView();
+        if (!view) return false;
 
         NSString* nsPath = [NSString stringWithUTF8String:path.c_str()];
         NSURL* fileURL = [NSURL fileURLWithPath:nsPath];
@@ -683,7 +376,7 @@ static NSMenu* buildNSMenu(PopupMenu& menu, MGFXMenuTarget* target) {
 }
 
 //------------------------------------------------------------------------------
-// Popup Menu Implementation
+// Popup Menu Implementation (platform-specific - no SDL3 equivalent)
 //------------------------------------------------------------------------------
 
 MenuSelection DialogContext::showPopupMenu(
@@ -699,14 +392,7 @@ MenuSelection DialogContext::showPopupMenu(
         NSMenu* nsMenu = buildNSMenu(menu, target);
 
         // Get the view for positioning
-        NSView* view = nil;
-        if (impl_->window) {
-            if ([(__bridge id)impl_->window isKindOfClass:[NSView class]]) {
-                view = (__bridge NSView*)impl_->window;
-            } else if ([(__bridge id)impl_->window isKindOfClass:[NSWindow class]]) {
-                view = [(__bridge NSWindow*)impl_->window contentView];
-            }
-        }
+        NSView* view = impl_->getNSView();
 
         // Pop up the menu
         if (view) {

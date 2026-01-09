@@ -7,16 +7,13 @@
 #endif
 
 int main(int argc, char* argv[]) {
-    // Parse command-line arguments
-    mgfx::ExampleArgs args;
-    if (!mgfx::parseArgs(argc, argv, args, "lygia_demo")) {
-        return args.help ? 0 : 1;
-    }
+    mgfx::ArgParser args("lygia_demo", "LYGIA shader library demos");
+    if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
 
     // Get initial shader from positional args
     std::string initialShader;
-    if (!args.positionalArgs.empty()) {
-        initialShader = args.positionalArgs[0];
+    if (!args.positionalArgs().empty()) {
+        initialShader = args.positionalArgs()[0];
     }
 
     mgfx::Config config;
@@ -27,9 +24,7 @@ int main(int argc, char* argv[]) {
 #ifdef MGFX_HAS_IMGUI
     config.enableImGui = true;
 #endif
-
-    // Apply CLI overrides
-    mgfx::applyArgsToConfig(args, config);
+    args.applyToConfig(config);
 
     mgfx::Context ctx(config);
     auto* window = ctx.windows()[0];
@@ -56,6 +51,6 @@ int main(int argc, char* argv[]) {
     });
 #endif
 
-    ctx.run(mgfx::toRunOptions(args));
+    ctx.run(args.toRunOptions());
     return 0;
 }

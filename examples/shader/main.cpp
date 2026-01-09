@@ -7,11 +7,8 @@
 #endif
 
 int main(int argc, char* argv[]) {
-    // Parse command-line arguments
-    mgfx::ExampleArgs args;
-    if (!mgfx::parseArgs(argc, argv, args, "shader_demo")) {
-        return args.help ? 0 : 1;
-    }
+    mgfx::ArgParser args("shader_demo", "SkSL runtime shader gallery");
+    if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
 
     mgfx::Config config;
     config.title = "MGFX SkSL Shader Gallery";
@@ -21,9 +18,7 @@ int main(int argc, char* argv[]) {
 #ifdef MGFX_HAS_IMGUI
     config.enableImGui = true;
 #endif
-
-    // Apply CLI overrides
-    mgfx::applyArgsToConfig(args, config);
+    args.applyToConfig(config);
 
     mgfx::Context ctx(config);
     auto* window = ctx.windows()[0];
@@ -45,6 +40,6 @@ int main(int argc, char* argv[]) {
     });
 #endif
 
-    ctx.run(mgfx::toRunOptions(args));
+    ctx.run(args.toRunOptions());
     return 0;
 }

@@ -2,6 +2,7 @@
 // Demonstrates QuickJS JavaScript integration with Canvas API bindings
 
 #include <mgfx.h>
+#include "../common/example_app.h"
 
 #ifdef MGFX_HAS_JS
 #include <mgfx_js.h>
@@ -32,7 +33,6 @@
 #include <iostream>
 #include <filesystem>
 #include <chrono>
-#include <cstring>
 #include <functional>
 #include <algorithm>
 #include <SDL3/SDL_keycode.h>
@@ -63,22 +63,15 @@ mgfx::WidgetKey sdlToWidgetKey(int32_t keycode) {
 } // namespace
 #endif
 
-void printUsage(const char* progName) {
-    std::cerr << "Usage: " << progName << " [options] [script.js]\n";
+// Custom printUsage with js_canvas-specific examples
+void printJsCanvasUsage(const char* progName) {
     std::cerr << "\nIf no script is provided, launches in drop mode where you can\n";
     std::cerr << "drag and drop .js files onto the window to load them.\n";
-    std::cerr << "\nOptions:\n";
-    std::cerr << "  -s, --screenshot <path>  Save screenshot to file (PNG or JPG)\n";
-    std::cerr << "  -f, --frame <N>          Capture frame N (default: 1)\n";
-    std::cerr << "  -q, --quality <N>        JPEG quality 1-100 (default: 90)\n";
-    std::cerr << "  -w, --width <N>          Window width (default: 800)\n";
-    std::cerr << "  -h, --height <N>         Window height (default: 600)\n";
-    std::cerr << "  --help                   Show this help message\n";
     std::cerr << "\nExamples:\n";
     std::cerr << "  " << progName << "                                    # Launch in drop mode\n";
     std::cerr << "  " << progName << " js_canvas_scripts/breakout.js\n";
     std::cerr << "  " << progName << " -s output.png js_canvas_scripts/demo.js\n";
-    std::cerr << "  " << progName << " -s output.jpg -f 60 -q 95 js_canvas_scripts/animation.js\n";
+    std::cerr << "  " << progName << " -s output.jpg --screenshot-frame 60 -q 95 js_canvas_scripts/animation.js\n";
 }
 
 #ifdef MGFX_HAS_GRAPHITE
@@ -144,35 +137,25 @@ int main(int argc, char* argv[]) {
     std::cerr << "Reconfigure with: cmake -B build -DMGFX_ENABLE_JS=ON\n";
     return 1;
 #else
-    // Parse command line arguments
-    std::filesystem::path scriptPath;  // Empty = launcher mode
-    mgfx::RunOptions runOptions;
-    int windowWidth = 800;
-    int windowHeight = 600;
+    mgfx::ArgParser args("js_canvas_demo", "JavaScript canvas scripting");
 
-    for (int i = 1; i < argc; i++) {
-        std::string arg = argv[i];
-
-        if (arg == "--help") {
-            printUsage(argv[0]);
-            return 0;
-        } else if ((arg == "-s" || arg == "--screenshot") && i + 1 < argc) {
-            runOptions.screenshotPath = argv[++i];
-        } else if ((arg == "-f" || arg == "--frame") && i + 1 < argc) {
-            runOptions.screenshotFrame = std::atoi(argv[++i]);
-        } else if ((arg == "-q" || arg == "--quality") && i + 1 < argc) {
-            runOptions.jpegQuality = std::atoi(argv[++i]);
-        } else if ((arg == "-w" || arg == "--width") && i + 1 < argc) {
-            windowWidth = std::atoi(argv[++i]);
-        } else if ((arg == "-h" || arg == "--height") && i + 1 < argc) {
-            windowHeight = std::atoi(argv[++i]);
-        } else if (arg[0] != '-') {
-            scriptPath = arg;
-        } else {
-            std::cerr << "Unknown option: " << arg << "\n";
-            printUsage(argv[0]);
-            return 1;
+    if (!args.parse(argc, argv)) {
+        if (args.help()) {
+            printJsCanvasUsage(argv[0]);
         }
+        return args.help() ? 0 : 1;
+    }
+
+    // Get script path from positional args
+    std::filesystem::path scriptPath;
+    if (!args.positionalArgs().empty()) {
+        scriptPath = args.positionalArgs()[0];
+    }
+
+    // Build RunOptions with js_canvas-specific quality default
+    mgfx::RunOptions runOptions = args.toRunOptions();
+    if (!args.wasProvided("quality")) {
+        runOptions.jpegQuality = 90;  // Higher default for js_canvas
     }
 
     // Auto-exit after screenshot
@@ -188,12 +171,13 @@ int main(int argc, char* argv[]) {
     // Create MGFX context and window
     mgfx::Config config;
     config.title = "MGFX JS Canvas Demo";
-    config.width = windowWidth;
-    config.height = windowHeight;
+    config.width = 800;   // Default width
+    config.height = 600;  // Default height
     config.resizable = true;
 #ifdef MGFX_HAS_IMGUI
     config.enableImGui = true;
 #endif
+    args.applyToConfig(config);
 
     mgfx::Context ctx(config);
     auto* window = ctx.windows()[0];

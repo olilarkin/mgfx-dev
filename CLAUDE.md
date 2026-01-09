@@ -371,6 +371,67 @@ The camera module automatically converts these formats to BGRA for WebGPU:
 - For Emscripten builds, emdawnwebgpu is used from WebGPU-distribution
 - Ganesh backend uses Metal on macOS/iOS, OpenGL on Windows/Linux/Emscripten
 
+## Command-Line Arguments (ArgParser)
+
+All examples use `mgfx::ArgParser` for consistent CLI handling. Standard arguments (help, screenshot, width, height, frames, quality) are built-in; custom arguments can be added per-example.
+
+**Basic example:**
+
+```cpp
+#include "example_app.h"
+
+int main(int argc, char* argv[]) {
+    mgfx::ArgParser args("my_demo", "Demo description");
+    if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
+
+    mgfx::Config config;
+    config.title = "My Demo";
+    config.width = 800;
+    config.height = 600;
+    args.applyToConfig(config);  // Apply --width/--height if provided
+
+    mgfx::Context ctx(config);
+    // ... set up callbacks ...
+    ctx.run(args.toRunOptions());  // Handles --frames, --screenshot
+    return 0;
+}
+```
+
+**Adding custom arguments:**
+
+```cpp
+mgfx::ArgParser args("wgpu_demo", "WebGPU example browser");
+std::string exampleName;
+bool verbose = false;
+
+args.addString("example", 'e', "Select example by name", &exampleName);
+args.addFlag("verbose", 'v', "Enable verbose output", &verbose);
+
+if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
+// exampleName and verbose are now populated
+```
+
+**Standard accessors:**
+
+| Method | Description |
+|--------|-------------|
+| `args.width()` | Window width (0 if not set) |
+| `args.height()` | Window height (0 if not set) |
+| `args.frames()` | Max frames (0 = unlimited) |
+| `args.quality()` | JPEG quality (default 70) |
+| `args.screenshot()` | Screenshot output path |
+| `args.help()` | True if --help was passed |
+| `args.positionalArgs()` | Non-flag arguments |
+| `args.wasProvided("name")` | Check if arg was on command line |
+
+**Convenience methods:**
+
+| Method | Description |
+|--------|-------------|
+| `args.applyToConfig(config)` | Set config.width/height if provided |
+| `args.toRunOptions()` | Convert to RunOptions for ctx.run() |
+| `args.addWidgetArgs(...)` | Add widget screenshot args (opt-in) |
+
 ## Screenshots (IMPORTANT)
 
 **DO NOT use OS-level screenshot APIs** (screencapture, AppleScript, etc.) for capturing MGFX examples. They are unreliable and capture wrong windows.
@@ -392,11 +453,12 @@ The camera module automatically converts these formats to BGRA for WebGPU:
 
 | Option | Description |
 |--------|-------------|
-| `--screenshot <path>` | Output file (.jpg or .png) |
+| `-h, --help` | Show help message |
+| `-s, --screenshot <path>` | Output file (.jpg or .png) |
 | `-q, --quality <1-100>` | JPEG quality (default 70) |
-| `--frames <n>` | Exit after N frames (use 2-3) |
-| `--width <w>` | Window width |
-| `--height <h>` | Window height |
+| `-f, --frames <n>` | Exit after N frames (use 2-3) |
+| `-w, --width <w>` | Window width |
+| `--height <h>` | Window height (no short flag to avoid `-h` conflict)
 
 ### Widget and Region Screenshots
 
@@ -413,34 +475,45 @@ For applications with widgets, additional CLI options enable targeted screenshot
 
 ```bash
 # List available widgets (for agent discovery)
-./build/release/widget_demo --list-widgets --frames 1
+./build/release/widget_demo --list-widgets
 # Output format: WIDGET:<tag>|<name>|<x>,<y>,<w>,<h>|<depth>
 
-# Screenshot a specific widget by tag
-./build/release/widget_demo --screenshot /tmp/knob.jpg --widget-tag 42 --frames 2
+# Screenshot a specific widget by tag (auto-exits after capture)
+./build/release/widget_demo -s /tmp/knob.jpg --widget-tag 42
 
-# Screenshot a widget by name
-./build/release/widget_demo --screenshot /tmp/gain.jpg --widget-name "gain-knob" --frames 2
+# Screenshot a widget by name (auto-exits after capture)
+./build/release/widget_demo -s /tmp/gain.jpg --widget-name "gain-knob"
 
-# Screenshot a rectangular region (x,y,w,h)
-./build/release/widget_demo --screenshot /tmp/region.jpg --region 100,50,200,150 --frames 2
+# Screenshot a rectangular region (auto-exits after capture)
+./build/release/widget_demo -s /tmp/region.jpg --region 100,50,200,150
 ```
+
+Note: Widget screenshots with visual feedback auto-exit after capture - don't use `--frames`.
 
 **For widget apps to support these features:**
 
 ```cpp
-// In your app, after creating widgets:
-if (args.listWidgets) {
+// Set up widget args with ArgParser
+int widgetTag = -1;
+std::string widgetName;
+mgfx::ScreenshotRegion region;
+bool listWidgets = false;
+
+mgfx::ArgParser args("widget_demo", "Widget system demo");
+args.addWidgetArgs(&widgetTag, &widgetName, &region, &listWidgets);
+if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
+
+// After creating widgets, handle --list-widgets:
+if (listWidgets) {
     mgfx::listWidgets(widgetContext.get());
     return 0;
 }
 
 // For widget screenshots, resolve widget bounds to region:
-auto region = args.region;
-if (args.widgetTag >= 0 || !args.widgetName.empty()) {
-    region = mgfx::getWidgetRegion(widgetContext.get(), args.widgetTag, args.widgetName);
+if (widgetTag >= 0 || !widgetName.empty()) {
+    region = mgfx::getWidgetRegion(widgetContext.get(), widgetTag, widgetName);
 }
-screenshot.captureToFile(args.screenshot, args.quality, region);
+screenshot.captureToFile(args.screenshot(), args.quality(), region);
 ```
 
 **Widget naming for agentic use:**

@@ -26,145 +26,311 @@
 namespace mgfx {
 
 // -----------------------------------------------------------------------------
-// Argument Parsing
+// ArgParser Implementation
 // -----------------------------------------------------------------------------
 
-void printUsage(const char* appName) {
-    const char* name = appName ? appName : "example";
-    fprintf(stderr, "Usage: %s [options]\n", name);
-    fprintf(stderr, "\nOptions:\n");
-    fprintf(stderr, "  --help, -h              Show this help message\n");
-    fprintf(stderr, "  --screenshot <path>     Capture screenshot and save to file (.jpg, .png)\n");
-    fprintf(stderr, "  --screenshot-frame <n>  Frame to capture (default: 1)\n");
-    fprintf(stderr, "  --quality, -q <n>       JPEG quality 1-100 (default: 70)\n");
-    fprintf(stderr, "  --width <w>             Window width\n");
-    fprintf(stderr, "  --height <h>            Window height\n");
-    fprintf(stderr, "  --frames <n>            Exit after N frames\n");
-    fprintf(stderr, "\nWidget Screenshot Options:\n");
-    fprintf(stderr, "  --widget-tag <n>        Screenshot widget with tag N\n");
-    fprintf(stderr, "  --widget-name <name>    Screenshot widget with name\n");
-    fprintf(stderr, "  --region <x,y,w,h>      Screenshot rectangular region\n");
-    fprintf(stderr, "  --list-widgets          List all widgets with tags/names/bounds and exit\n");
+ArgParser::ArgParser(const char* appName, const char* description)
+    : appName_(appName ? appName : "example")
+    , description_(description ? description : "") {
+    // Register standard arguments
+    addFlag("help", 'h', "Show this help message", &help_);
+    addString("screenshot", 's', "Screenshot output path (.jpg, .png)", &screenshot_);
+    addInt("screenshot-frame", '\0', "Frame to capture (default: 1)", &screenshotFrame_);
+    addInt("quality", 'q', "JPEG quality 1-100 (default: 70)", &quality_);
+    addInt("width", 'w', "Window width", &width_);
+    addInt("height", '\0', "Window height", &height_);  // No short flag to avoid -h conflict
+    addInt("frames", 'f', "Exit after N frames", &frames_);
 }
 
-bool parseArgs(int argc, char* argv[], ExampleArgs& args, const char* appName) {
-    args = ExampleArgs{};  // Reset to defaults
+void ArgParser::addWidgetArgs(int* widgetTag, std::string* widgetName,
+                               ScreenshotRegion* region, bool* listWidgets) {
+    if (widgetTag) {
+        addInt("widget-tag", '\0', "Screenshot widget with tag N", widgetTag);
+    }
+    if (widgetName) {
+        addString("widget-name", '\0', "Screenshot widget by name", widgetName);
+    }
+    if (region) {
+        regionPtr_ = region;  // Store for special handling in parse()
+    }
+    if (listWidgets) {
+        addFlag("list-widgets", '\0', "List all widgets and exit", listWidgets);
+    }
+}
+
+ArgParser& ArgParser::addFlag(const char* longName, char shortName, const char* description, bool* target) {
+    ArgDef def;
+    def.longName = longName;
+    def.shortName = shortName;
+    def.description = description;
+    def.target = target;
+    def.isFlag = true;
+    args_.push_back(std::move(def));
+    return *this;
+}
+
+ArgParser& ArgParser::addInt(const char* longName, char shortName, const char* description, int* target) {
+    ArgDef def;
+    def.longName = longName;
+    def.shortName = shortName;
+    def.description = description;
+    def.target = target;
+    def.isFlag = false;
+    args_.push_back(std::move(def));
+    return *this;
+}
+
+ArgParser& ArgParser::addFloat(const char* longName, char shortName, const char* description, float* target) {
+    ArgDef def;
+    def.longName = longName;
+    def.shortName = shortName;
+    def.description = description;
+    def.target = target;
+    def.isFlag = false;
+    args_.push_back(std::move(def));
+    return *this;
+}
+
+ArgParser& ArgParser::addString(const char* longName, char shortName, const char* description, std::string* target) {
+    ArgDef def;
+    def.longName = longName;
+    def.shortName = shortName;
+    def.description = description;
+    def.target = target;
+    def.isFlag = false;
+    args_.push_back(std::move(def));
+    return *this;
+}
+
+ArgParser::ArgDef* ArgParser::findArg(const std::string& name) {
+    for (auto& arg : args_) {
+        if (arg.longName == name) {
+            return &arg;
+        }
+    }
+    return nullptr;
+}
+
+ArgParser::ArgDef* ArgParser::findArgByShort(char shortName) {
+    if (shortName == '\0') return nullptr;
+    for (auto& arg : args_) {
+        if (arg.shortName == shortName) {
+            return &arg;
+        }
+    }
+    return nullptr;
+}
+
+bool ArgParser::setValue(ArgDef& arg, const char* value) {
+    if (std::holds_alternative<bool*>(arg.target)) {
+        *std::get<bool*>(arg.target) = true;
+        return true;
+    }
+    else if (std::holds_alternative<int*>(arg.target)) {
+        *std::get<int*>(arg.target) = std::atoi(value);
+        return true;
+    }
+    else if (std::holds_alternative<float*>(arg.target)) {
+        *std::get<float*>(arg.target) = std::strtof(value, nullptr);
+        return true;
+    }
+    else if (std::holds_alternative<std::string*>(arg.target)) {
+        *std::get<std::string*>(arg.target) = value;
+        return true;
+    }
+    return false;
+}
+
+bool ArgParser::wasProvided(const std::string& longName) const {
+    for (const auto& name : providedArgs_) {
+        if (name == longName) return true;
+    }
+    return false;
+}
+
+bool ArgParser::parse(int argc, char* argv[]) {
+    positionalArgs_.clear();
+    providedArgs_.clear();
 
     for (int i = 1; i < argc; ++i) {
-        const char* arg = argv[i];
+        const char* argStr = argv[i];
 
-        if (strcmp(arg, "--help") == 0 || strcmp(arg, "-h") == 0) {
-            args.help = true;
-            printUsage(appName ? appName : (argc > 0 ? argv[0] : "example"));
-            return false;
-        }
-        else if (strcmp(arg, "--screenshot") == 0) {
-            if (i + 1 < argc) {
-                args.screenshot = argv[++i];
-                if (args.screenshotFrame == 0) {
-                    args.screenshotFrame = 1;  // Default to first frame
+        // Check for long option (--name or --name=value)
+        if (strncmp(argStr, "--", 2) == 0) {
+            std::string name = argStr + 2;
+            const char* valueStr = nullptr;
+
+            // Check for --name=value format
+            auto eqPos = name.find('=');
+            if (eqPos != std::string::npos) {
+                valueStr = argStr + 2 + eqPos + 1;
+                name = name.substr(0, eqPos);
+            }
+
+            // Special handling for --region (x,y,w,h format)
+            if (name == "region" && regionPtr_) {
+                if (valueStr == nullptr) {
+                    if (i + 1 < argc) {
+                        valueStr = argv[++i];
+                    } else {
+                        fprintf(stderr, "Error: --region requires x,y,w,h argument\n");
+                        return false;
+                    }
                 }
-            } else {
-                fprintf(stderr, "Error: --screenshot requires a path argument\n");
-                return false;
-            }
-        }
-        else if (strcmp(arg, "--screenshot-frame") == 0) {
-            if (i + 1 < argc) {
-                args.screenshotFrame = std::atoi(argv[++i]);
-            } else {
-                fprintf(stderr, "Error: --screenshot-frame requires a number\n");
-                return false;
-            }
-        }
-        else if (strcmp(arg, "--width") == 0) {
-            if (i + 1 < argc) {
-                args.width = std::atoi(argv[++i]);
-            } else {
-                fprintf(stderr, "Error: --width requires a number\n");
-                return false;
-            }
-        }
-        else if (strcmp(arg, "--height") == 0) {
-            if (i + 1 < argc) {
-                args.height = std::atoi(argv[++i]);
-            } else {
-                fprintf(stderr, "Error: --height requires a number\n");
-                return false;
-            }
-        }
-        else if (strcmp(arg, "--frames") == 0) {
-            if (i + 1 < argc) {
-                args.frames = std::atoi(argv[++i]);
-            } else {
-                fprintf(stderr, "Error: --frames requires a number\n");
-                return false;
-            }
-        }
-        else if (strcmp(arg, "--quality") == 0 || strcmp(arg, "-q") == 0) {
-            if (i + 1 < argc) {
-                args.quality = std::atoi(argv[++i]);
-            } else {
-                fprintf(stderr, "Error: --quality requires a number\n");
-                return false;
-            }
-        }
-        else if (strcmp(arg, "--widget-tag") == 0) {
-            if (i + 1 < argc) {
-                args.widgetTag = std::atoi(argv[++i]);
-            } else {
-                fprintf(stderr, "Error: --widget-tag requires a number\n");
-                return false;
-            }
-        }
-        else if (strcmp(arg, "--widget-name") == 0) {
-            if (i + 1 < argc) {
-                args.widgetName = argv[++i];
-            } else {
-                fprintf(stderr, "Error: --widget-name requires a name\n");
-                return false;
-            }
-        }
-        else if (strcmp(arg, "--region") == 0) {
-            if (i + 1 < argc) {
-                // Parse x,y,w,h format
                 int x, y, w, h;
-                if (sscanf(argv[++i], "%d,%d,%d,%d", &x, &y, &w, &h) == 4) {
-                    args.region.x = x;
-                    args.region.y = y;
-                    args.region.w = w;
-                    args.region.h = h;
-                    args.region.valid = true;
+                if (sscanf(valueStr, "%d,%d,%d,%d", &x, &y, &w, &h) == 4) {
+                    regionPtr_->x = x;
+                    regionPtr_->y = y;
+                    regionPtr_->w = w;
+                    regionPtr_->h = h;
+                    regionPtr_->valid = true;
+                    providedArgs_.push_back("region");
                 } else {
                     fprintf(stderr, "Error: --region requires x,y,w,h format\n");
                     return false;
                 }
+                continue;
+            }
+
+            ArgDef* arg = findArg(name);
+            if (!arg) {
+                fprintf(stderr, "Warning: Unknown option '--%s'\n", name.c_str());
+                continue;
+            }
+
+            providedArgs_.push_back(name);
+
+            if (arg->isFlag) {
+                *std::get<bool*>(arg->target) = true;
+                // Check if --help was requested
+                if (name == "help") {
+                    printHelp();
+                    return false;
+                }
             } else {
-                fprintf(stderr, "Error: --region requires x,y,w,h argument\n");
-                return false;
+                // Need a value
+                if (valueStr == nullptr) {
+                    if (i + 1 < argc) {
+                        valueStr = argv[++i];
+                    } else {
+                        fprintf(stderr, "Error: --%s requires a value\n", name.c_str());
+                        return false;
+                    }
+                }
+                if (!setValue(*arg, valueStr)) {
+                    fprintf(stderr, "Error: Invalid value for --%s\n", name.c_str());
+                    return false;
+                }
             }
         }
-        else if (strcmp(arg, "--list-widgets") == 0) {
-            args.listWidgets = true;
+        // Check for short option (-x or -xvalue)
+        else if (argStr[0] == '-' && argStr[1] != '\0') {
+            char shortName = argStr[1];
+            ArgDef* arg = findArgByShort(shortName);
+
+            if (!arg) {
+                fprintf(stderr, "Warning: Unknown option '-%c'\n", shortName);
+                continue;
+            }
+
+            providedArgs_.push_back(arg->longName);
+
+            if (arg->isFlag) {
+                *std::get<bool*>(arg->target) = true;
+                // Check if -h (help) was requested
+                if (arg->longName == "help") {
+                    printHelp();
+                    return false;
+                }
+            } else {
+                // Need a value - could be attached (-xvalue) or separate (-x value)
+                const char* valueStr = nullptr;
+                if (argStr[2] != '\0') {
+                    valueStr = argStr + 2;
+                } else if (i + 1 < argc) {
+                    valueStr = argv[++i];
+                } else {
+                    fprintf(stderr, "Error: -%c requires a value\n", shortName);
+                    return false;
+                }
+                if (!setValue(*arg, valueStr)) {
+                    fprintf(stderr, "Error: Invalid value for -%c\n", shortName);
+                    return false;
+                }
+            }
         }
-        else if (strcmp(arg, "--example") == 0 || strcmp(arg, "-e") == 0) {
-            // Skip --example and its value (handled by wgpu_demo)
-            if (i + 1 < argc) ++i;
-        }
-        else if (arg[0] == '-') {
-            fprintf(stderr, "Warning: Unknown option '%s'\n", arg);
-        }
+        // Positional argument
         else {
-            args.positionalArgs.push_back(arg);
+            positionalArgs_.push_back(argStr);
         }
+    }
+
+    // Auto-set screenshotFrame to 1 if screenshot specified but frame is 0
+    if (!screenshot_.empty() && screenshotFrame_ == 0) {
+        screenshotFrame_ = 1;
     }
 
     return true;
 }
 
-void applyArgsToConfig(const ExampleArgs& args, Config& config) {
-    if (args.width > 0) config.width = args.width;
-    if (args.height > 0) config.height = args.height;
+void ArgParser::printHelp(FILE* out) const {
+    fprintf(out, "Usage: %s [options]", appName_.c_str());
+    if (!description_.empty()) {
+        fprintf(out, " - %s", description_.c_str());
+    }
+    fprintf(out, "\n\nOptions:\n");
+
+    // Calculate max option width for alignment
+    size_t maxWidth = 0;
+    for (const auto& arg : args_) {
+        size_t width = arg.longName.length() + 2;  // --name
+        if (arg.shortName != '\0') {
+            width += 4;  // , -x
+        }
+        if (!arg.isFlag) {
+            width += 8;  // <value>
+        }
+        maxWidth = std::max(maxWidth, width);
+    }
+
+    // Print arguments
+    for (const auto& arg : args_) {
+        std::string optStr;
+        if (arg.shortName != '\0') {
+            optStr = std::string("-") + arg.shortName + ", --" + arg.longName;
+        } else {
+            optStr = "    --" + arg.longName;
+        }
+        if (!arg.isFlag) {
+            optStr += " <value>";
+        }
+
+        fprintf(out, "  %-*s  %s\n", static_cast<int>(maxWidth + 6), optStr.c_str(), arg.description.c_str());
+    }
+
+    // Print --region if widget args were added
+    if (regionPtr_) {
+        fprintf(out, "      --region <x,y,w,h>        Screenshot rectangular region\n");
+    }
+}
+
+void ArgParser::applyToConfig(Config& config) const {
+    if (width_ > 0) config.width = width_;
+    if (height_ > 0) config.height = height_;
+}
+
+RunOptions ArgParser::toRunOptions() const {
+    RunOptions opts;
+    opts.maxFrames = frames_;
+    opts.screenshotPath = screenshot_;
+    // When --frames is specified with --screenshot, capture the last frame
+    if (!screenshot_.empty() && frames_ > 1 && screenshotFrame_ == 1) {
+        opts.screenshotFrame = frames_ - 1;
+    } else {
+        opts.screenshotFrame = screenshotFrame_;
+    }
+    opts.jpegQuality = quality_;
+    return opts;
 }
 
 // -----------------------------------------------------------------------------
@@ -644,73 +810,6 @@ bool Screenshot::drawOverlay(SkCanvas* canvas) {
     // Restore canvas state (undo scale)
     canvas->restore();
     return true;
-}
-
-// -----------------------------------------------------------------------------
-// ExampleApp Implementation
-// -----------------------------------------------------------------------------
-
-ExampleApp::ExampleApp(int argc, char* argv[], const char* title, int defaultWidth, int defaultHeight) {
-    // Parse command-line arguments
-    parseArgs(argc, argv, args_, title);
-
-    if (args_.help) {
-        return;  // Will exit early
-    }
-
-    // Set up config
-    config_.title = title;
-    config_.width = defaultWidth;
-    config_.height = defaultHeight;
-#ifdef MGFX_HAS_IMGUI
-    config_.enableImGui = true;
-#endif
-
-    // Apply CLI overrides
-    applyArgsToConfig(args_, config_);
-
-    // Create context with primary window
-    ctx_ = Context(config_);
-    window_ = ctx_.windows().empty() ? nullptr : ctx_.windows()[0];
-}
-
-ExampleApp::~ExampleApp() = default;
-
-int ExampleApp::run() {
-    if (args_.help) {
-        return 0;
-    }
-
-    if (!window_) {
-        fprintf(stderr, "Failed to create window\n");
-        return 1;
-    }
-
-    // Set up callbacks
-    window_->setRenderCallback([this](WGPURenderPassEncoder encoder) {
-        onRender(encoder);
-    });
-
-    window_->setEventCallback([this](const mgfx::Event& event) {
-        onEvent(event);
-    });
-
-#ifdef MGFX_HAS_IMGUI
-    window_->setImGuiCallback([this]() {
-        onImGui();
-    });
-#endif
-
-#ifdef MGFX_HAS_GRAPHITE
-    window_->setSkiaRenderCallback([this](SkCanvas* canvas) {
-        onSkiaRender(canvas);
-    });
-#endif
-
-    // Run with options (handles frame limits and screenshots internally)
-    ctx_.run(toRunOptions(args_));
-
-    return 0;
 }
 
 // -----------------------------------------------------------------------------

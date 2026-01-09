@@ -1,23 +1,14 @@
 #include "wgpu_demo.h"
 #include "example_app.h"
 #include <cstdio>
-#include <cstring>
 
 int main(int argc, char* argv[]) {
-    // Parse command-line arguments
-    mgfx::ExampleArgs args;
     std::string exampleName;
 
-    // Custom parsing for --example argument
-    for (int i = 1; i < argc; ++i) {
-        if ((strcmp(argv[i], "--example") == 0 || strcmp(argv[i], "-e") == 0) && i + 1 < argc) {
-            exampleName = argv[++i];
-        }
-    }
+    mgfx::ArgParser args("wgpu_demo", "WebGPU example browser");
+    args.addString("example", 'e', "Select example by name", &exampleName);
 
-    if (!mgfx::parseArgs(argc, argv, args, "wgpu_demo")) {
-        return args.help ? 0 : 1;
-    }
+    if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
 
     mgfx::Config config;
     config.title = "WebGPU Demo";
@@ -26,9 +17,7 @@ int main(int argc, char* argv[]) {
 #ifdef MGFX_HAS_IMGUI
     config.enableImGui = true;
 #endif
-
-    // Apply CLI overrides
-    mgfx::applyArgsToConfig(args, config);
+    args.applyToConfig(config);
 
     mgfx::Context ctx(config);
     auto* window = ctx.windows()[0];
@@ -55,7 +44,7 @@ int main(int argc, char* argv[]) {
     });
 #endif
 
-    ctx.run(mgfx::toRunOptions(args));
+    ctx.run(args.toRunOptions());
 
     return 0;
 }

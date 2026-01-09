@@ -6,11 +6,16 @@
 #endif
 
 int main(int argc, char* argv[]) {
-    // Parse command-line arguments
-    mgfx::ExampleArgs args;
-    if (!mgfx::parseArgs(argc, argv, args, "widget_demo")) {
-        return args.help ? 0 : 1;
-    }
+    // Widget-specific args
+    int widgetTag = -1;
+    std::string widgetName;
+    mgfx::ScreenshotRegion region;
+    bool listWidgets = false;
+
+    mgfx::ArgParser args("widget_demo", "Widget system demo");
+    args.addWidgetArgs(&widgetTag, &widgetName, &region, &listWidgets);
+
+    if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
 
     mgfx::Config config;
     config.title = "MGFX Widget Demo";
@@ -20,9 +25,7 @@ int main(int argc, char* argv[]) {
 #ifdef MGFX_HAS_IMGUI
     config.enableImGui = true;
 #endif
-
-    // Apply CLI overrides
-    mgfx::applyArgsToConfig(args, config);
+    args.applyToConfig(config);
 
     mgfx::Context ctx(config);
     auto* window = ctx.windows()[0];
@@ -31,7 +34,7 @@ int main(int argc, char* argv[]) {
     WidgetDemo demo(ctx);
 
     // Handle --list-widgets: print all widgets and exit
-    if (args.listWidgets) {
+    if (listWidgets) {
         mgfx::listWidgets(demo.widgetContext());
         return 0;
     }
@@ -49,9 +52,8 @@ int main(int argc, char* argv[]) {
     screenshot.setFeedback(feedback);
 
     // Resolve widget tag/name to region if specified
-    mgfx::ScreenshotRegion region = args.region;
-    if (args.widgetTag >= 0 || !args.widgetName.empty()) {
-        region = mgfx::getWidgetRegion(demo.widgetContext(), args.widgetTag, args.widgetName);
+    if (widgetTag >= 0 || !widgetName.empty()) {
+        region = mgfx::getWidgetRegion(demo.widgetContext(), widgetTag, widgetName);
     }
 
     // Store original Skia callback and wrap it to add overlay
@@ -85,23 +87,23 @@ int main(int argc, char* argv[]) {
 #endif
 
     // Trigger screenshot capture if requested
-    if (!args.screenshot.empty() && region.valid) {
+    if (!args.screenshot().empty() && region.valid) {
         // Set completion callback to close window when capture is done
         screenshot.setCompletionCallback([window]() {
             window->close();
         });
 
         // Use Screenshot class with visual feedback for region captures
-        screenshot.captureToFile(args.screenshot, args.quality, region);
+        screenshot.captureToFile(args.screenshot(), args.quality(), region);
 
         // Run until window is closed by completion callback
         // The animation is time-based so we need real-time to pass
-        mgfx::RunOptions opts = mgfx::toRunOptions(args);
+        mgfx::RunOptions opts = args.toRunOptions();
         opts.screenshotPath.clear();  // Don't use Context's built-in screenshot
         opts.maxFrames = 0;  // Run until window closes
         ctx.run(opts);
     } else {
-        ctx.run(mgfx::toRunOptions(args));
+        ctx.run(args.toRunOptions());
     }
 
     return 0;

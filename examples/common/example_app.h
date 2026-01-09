@@ -6,6 +6,7 @@
 #include <vector>
 #include <functional>
 #include <chrono>
+#include <variant>
 
 // Forward declaration for Skia canvas (must be in global namespace)
 class SkCanvas;
@@ -24,28 +25,106 @@ struct ScreenshotFeedback {
     float crosshairThickness = 2.0f;       // Line thickness in pixels
 };
 
-// Command-line argument configuration for examples
-struct ExampleArgs {
-    std::string screenshot;  // Output path for screenshot (empty = disabled)
-    int screenshotFrame = 1; // Frame number to capture (1-indexed, 0 = disabled)
-    int width = 0;           // Window width override (0 = use default)
-    int height = 0;          // Window height override (0 = use default)
-    int frames = 0;          // Exit after N frames (0 = run indefinitely)
-    int quality = 70;        // JPEG quality 1-100 (default 70 for smaller files)
-    bool help = false;       // Show help and exit
-    bool listWidgets = false; // List all widgets and exit
-    int widgetTag = -1;      // Widget tag to screenshot (-1 = disabled)
-    std::string widgetName;  // Widget name to screenshot (empty = disabled)
-    ScreenshotRegion region; // Screenshot region (x,y,w,h)
-    std::vector<std::string> positionalArgs;  // Non-flag arguments
+// Extensible command-line argument parser
+// Provides standard MGFX arguments and allows examples to add custom options.
+//
+// Standard arguments (always available):
+//   -h, --help              Show help message
+//   -s, --screenshot PATH   Output file (.jpg or .png)
+//   -q, --quality N         JPEG quality 1-100 (default: 70)
+//   -w, --width N           Window width
+//       --height N          Window height (no short flag to avoid -h conflict)
+//   -f, --frames N          Exit after N frames
+//       --screenshot-frame  Frame to capture (default: 1)
+//
+// Usage:
+//   mgfx::ArgParser args("my_demo", "Description");
+//   args.addString("custom", 'c', "Custom option", &customVar);
+//   if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
+//   args.applyToConfig(config);
+//   ctx.run(args.toRunOptions());
+//
+class ArgParser {
+public:
+    // Value target for argument storage
+    using ValueTarget = std::variant<bool*, int*, float*, std::string*, ScreenshotRegion*>;
+
+    // Argument definition
+    struct ArgDef {
+        std::string longName;      // e.g., "widget-name"
+        char shortName = '\0';     // e.g., 'w' or '\0' for none
+        std::string description;   // For help text
+        ValueTarget target;        // Pointer to value storage
+        bool isFlag = false;       // True for boolean flags (no value needed)
+    };
+
+    explicit ArgParser(const char* appName, const char* description = "");
+
+    // ----- Standard args (always available after parse) -----
+    int width() const { return width_; }
+    int height() const { return height_; }
+    int frames() const { return frames_; }
+    int quality() const { return quality_; }
+    int screenshotFrame() const { return screenshotFrame_; }
+    const std::string& screenshot() const { return screenshot_; }
+    bool help() const { return help_; }
+    const std::vector<std::string>& positionalArgs() const { return positionalArgs_; }
+
+    // ----- Add custom arguments - returns *this for chaining -----
+    ArgParser& addFlag(const char* longName, char shortName, const char* description, bool* target);
+    ArgParser& addInt(const char* longName, char shortName, const char* description, int* target);
+    ArgParser& addFloat(const char* longName, char shortName, const char* description, float* target);
+    ArgParser& addString(const char* longName, char shortName, const char* description, std::string* target);
+
+    // Add widget screenshot args (--widget-tag, --widget-name, --region, --list-widgets)
+    // Only call this if your example needs widget screenshot functionality
+    void addWidgetArgs(int* widgetTag, std::string* widgetName,
+                       ScreenshotRegion* region, bool* listWidgets);
+
+    // ----- Parse and helpers -----
+
+    // Parse command-line arguments
+    // Returns true if program should continue, false if it should exit (--help or error)
+    bool parse(int argc, char* argv[]);
+
+    // Print formatted help message
+    void printHelp(FILE* out = stderr) const;
+
+    // Apply width/height to config (if non-zero)
+    void applyToConfig(Config& config) const;
+
+    // Convert to RunOptions for Context::run()
+    RunOptions toRunOptions() const;
+
+    // Check if a specific argument was provided on command line
+    bool wasProvided(const std::string& longName) const;
+
+private:
+    std::string appName_;
+    std::string description_;
+    std::vector<ArgDef> args_;
+    std::vector<std::string> positionalArgs_;
+    std::vector<std::string> providedArgs_;
+
+    // Standard argument storage
+    int width_ = 0;
+    int height_ = 0;
+    int frames_ = 0;
+    int quality_ = 70;
+    int screenshotFrame_ = 1;
+    std::string screenshot_;
+    bool help_ = false;
+
+    // Optional widget args (set via addWidgetArgs)
+    ScreenshotRegion* regionPtr_ = nullptr;
+
+    // Find argument by long or short name
+    ArgDef* findArg(const std::string& name);
+    ArgDef* findArgByShort(char shortName);
+
+    // Set argument value from string
+    bool setValue(ArgDef& arg, const char* value);
 };
-
-// Parse command-line arguments for examples
-// Returns true if the program should continue, false if it should exit (e.g., --help)
-bool parseArgs(int argc, char* argv[], ExampleArgs& args, const char* appName = nullptr);
-
-// Print usage information
-void printUsage(const char* appName);
 
 // Screenshot callback - called with pixel data (RGBA, 4 bytes per pixel)
 using ScreenshotCallback = std::function<void(const uint8_t* data, int width, int height, bool success)>;
@@ -149,9 +228,6 @@ private:
     void advanceOverlayState();
 };
 
-// Helper to apply ExampleArgs to a Config
-void applyArgsToConfig(const ExampleArgs& args, Config& config);
-
 // Forward declaration
 class WidgetContext;
 
@@ -162,53 +238,5 @@ void listWidgets(WidgetContext* ctx);
 // Get screenshot region from widget tag or name
 // Returns a valid ScreenshotRegion if widget found, invalid otherwise
 ScreenshotRegion getWidgetRegion(WidgetContext* ctx, int tag, const std::string& name);
-
-// Convert ExampleArgs to RunOptions for Context::run()
-inline RunOptions toRunOptions(const ExampleArgs& args) {
-    RunOptions opts;
-    opts.maxFrames = args.frames;
-    opts.screenshotPath = args.screenshot;
-    // When --frames is specified with --screenshot, capture the last frame
-    if (!args.screenshot.empty() && args.frames > 1 && args.screenshotFrame == 1) {
-        opts.screenshotFrame = args.frames - 1;
-    } else {
-        opts.screenshotFrame = args.screenshotFrame;
-    }
-    opts.jpegQuality = args.quality;
-    opts.screenshotRegion = args.region;
-    return opts;
-}
-
-// Convenience base class that integrates CLI parsing and screenshot support
-class ExampleApp {
-public:
-    ExampleApp(int argc, char* argv[], const char* title, int defaultWidth = 640, int defaultHeight = 480);
-    virtual ~ExampleApp();
-
-    // Run the application - returns exit code
-    int run();
-
-    // Access the context and primary window
-    Context& context() { return ctx_; }
-    Window* window() { return window_; }
-
-    // Check if we should exit (--help was passed)
-    bool shouldExit() const { return args_.help; }
-
-protected:
-    // Override these in your demo
-    virtual void onRender(WGPURenderPassEncoder encoder) { (void)encoder; }
-    virtual void onEvent(const mgfx::Event& event) { (void)event; }
-    virtual void onImGui() {}
-    virtual void onSkiaRender(class SkCanvas* canvas) { (void)canvas; }
-
-    // Access parsed arguments
-    const ExampleArgs& args() const { return args_; }
-
-    ExampleArgs args_;
-    Config config_;
-    Context ctx_;
-    Window* window_ = nullptr;
-};
 
 } // namespace mgfx

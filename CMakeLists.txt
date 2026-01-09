@@ -798,7 +798,7 @@ if(MGFX_ENABLE_JS)
   add_executable(js_canvas_demo
       examples/js_canvas/main.cpp
   )
-  target_link_libraries(js_canvas_demo PRIVATE mgfx)
+  target_link_libraries(js_canvas_demo PRIVATE mgfx example_common)
   set_target_properties(js_canvas_demo PROPERTIES CXX_STANDARD 20)
   target_treat_all_warnings_as_errors(js_canvas_demo)
   target_copy_webgpu_binaries(js_canvas_demo)

@@ -1,6 +1,12 @@
 cmake_minimum_required(VERSION 3.11.0...3.25.0)
 project(mygraphics-examples VERSION 1.0.0 LANGUAGES C CXX)
 
+
+# Use static CRT on Windows to match prebuilt Skia libraries
+if(WIN32 AND MSVC)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
 include(FetchContent)
 include(cmake/utils.cmake)
 list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
@@ -19,6 +25,7 @@ option(MGFX_ENABLE_CAMERA "Enable camera capture support via SDL3" ON)
 
 # Skia backend selection: auto, graphite, ganesh
 set(MGFX_SKIA_BACKEND "auto" CACHE STRING "Skia GPU backend: auto, graphite, ganesh")
+
 
 # Determine which backend to use based on platform and options
 if(MGFX_SKIA_BACKEND STREQUAL "auto")
@@ -969,6 +976,35 @@ elseif(MSVC)
     set_source_files_properties(modules/nanovg/src/nanovg.c examples/nanovg/demo.c PROPERTIES
         COMPILE_FLAGS "/W0"
     )
+# Copy ICU data file for SkParagraph support on Windows (from Skia bundle)
+if(WIN32 AND SKIA_ICU_DATA_FILE AND EXISTS "${SKIA_ICU_DATA_FILE}")
+  message(STATUS "Using bundled ICU data: ${SKIA_ICU_DATA_FILE}")
+  # Copy to each example's output directory
+  foreach(TARGET triangle_demo skia_demo canvas_demo shader_demo lygia_demo
+                 paragraph_demo widget_demo wgpu_demo multiwindow_demo
+                 dialogs_test event_viewer transparent_demo)
+    if(TARGET ${TARGET})
+      add_custom_command(TARGET ${TARGET} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+          "${SKIA_ICU_DATA_FILE}"
+          "$<TARGET_FILE_DIR:${TARGET}>/icudtl.dat"
+        COMMENT "Copying ICU data file for ${TARGET}"
+      )
+    endif()
+  endforeach()
+  # Also copy for optional targets
+  foreach(TARGET offscreen3d_demo js_canvas_demo camera_demo)
+    if(TARGET ${TARGET})
+      add_custom_command(TARGET ${TARGET} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+          "${SKIA_ICU_DATA_FILE}"
+          "$<TARGET_FILE_DIR:${TARGET}>/icudtl.dat"
+        COMMENT "Copying ICU data file for ${TARGET}"
+      )
+    endif()
+  endforeach()
+elseif(WIN32 AND MGFX_ENABLE_SKPARAGRAPH)
+  message(WARNING "ICU data file not found in Skia bundle. SkParagraph text support may not work.")
 endif()
 
 # MGFX Web Module (Emscripten-only, for browser-based editor)

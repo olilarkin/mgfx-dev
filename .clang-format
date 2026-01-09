@@ -2,7 +2,7 @@
 # Based on existing codebase style
 
 Language: Cpp
-Standard: c++17
+Standard: c++20
 
 # Indentation
 IndentWidth: 4

@@ -4,8 +4,7 @@ This document describes the coding conventions used in the MGFX codebase.
 
 ## C++ Standard
 
-- **C++17** is the baseline standard for all code
-- **C++20** is used only for the Clay UI module (`mgfx_clay.cpp`)
+- **C++20**
 
 ## Formatting
 

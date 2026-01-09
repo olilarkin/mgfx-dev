@@ -1,24 +1,30 @@
 #pragma once
 
-// MGFX Widget Context
-//
-// Manages the widget tree for a window, including focus, capture, dirty
-// rectangles, and event dispatch. Each window has one WidgetContext.
-//
-// Example usage:
-//   // Get the context from a window
-//   auto* ctx = window->widgetContext();
-//
-//   // Create widgets
-//   auto* knob = ctx->root()->createChild<VectorKnob>(bounds, kGainParam);
-//
-//   // Focus management
-//   ctx->setFocus(knob);           // Set focus to a widget
-//   ctx->focusNext();              // Tab to next focusable widget
-//   ctx->focusPrevious();          // Shift+Tab to previous
-//
-//   // Parameter sync from host
-//   ctx->setParameter(kGainParam, 0.75);
+/**
+ * @ingroup Widgets
+ * @file mgfx_widget_context.h
+ * @brief WidgetContext class for managing the widget tree
+ *
+ * Manages the widget tree for a window, including focus, capture, dirty
+ * rectangles, and event dispatch. Each window has one WidgetContext.
+ *
+ * Example usage:
+ * @code
+ * // Get the context from a window
+ * auto* ctx = window->widgetContext();
+ *
+ * // Create widgets
+ * auto* knob = ctx->root()->createChild<VectorKnob>(bounds, kGainParam);
+ *
+ * // Focus management
+ * ctx->setFocus(knob);           // Set focus to a widget
+ * ctx->focusNext();              // Tab to next focusable widget
+ * ctx->focusPrevious();          // Shift+Tab to previous
+ *
+ * // Parameter sync from host
+ * ctx->setParameter(kGainParam, 0.75);
+ * @endcode
+ */
 
 #include "mgfx_widget.h"
 

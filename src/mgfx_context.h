@@ -5,6 +5,12 @@
 #include <memory>
 #include <vector>
 
+/**
+ * @ingroup Core
+ * @file mgfx_context.h
+ * @brief Context class for managing WebGPU resources and windows
+ */
+
 namespace mgfx {
 
 class MGFX_API Context {

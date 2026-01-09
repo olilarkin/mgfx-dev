@@ -4,6 +4,12 @@
 #include "mgfx_events.h"
 #include <memory>
 
+/**
+ * @ingroup Core
+ * @file mgfx_window.h
+ * @brief Window class for individual window management
+ */
+
 struct SDL_Window;
 union SDL_Event;
 

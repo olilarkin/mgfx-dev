@@ -1,5 +1,11 @@
 #pragma once
 
+/**
+ * @ingroup Text
+ * @file mgfx_fonts.h
+ * @brief System font enumeration and style information
+ */
+
 #include "mgfx_types.h"  // for MGFX_API
 #include <string>
 #include <vector>

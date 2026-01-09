@@ -1,0 +1,96 @@
+/* MGFX Documentation Custom Styles */
+
+/* Code snippet readability */
+div.line {
+    line-height: 1.5;
+}
+
+/* Improve code block styling */
+div.fragment {
+    background-color: #f8f9fa;
+    border: 1px solid #e9ecef;
+    border-radius: 4px;
+    padding: 12px;
+}
+
+/* Dark mode code blocks */
+html.dark-mode div.fragment {
+    background-color: #2d2d2d;
+    border-color: #404040;
+}
+
+/* Table styling improvements */
+table.markdownTable {
+    border-collapse: collapse;
+    width: 100%;
+}
+
+table.markdownTable th {
+    background-color: #f1f3f5;
+    font-weight: 600;
+}
+
+html.dark-mode table.markdownTable th {
+    background-color: #3d3d3d;
+}
+
+/* Navigation improvements */
+#nav-tree {
+    background-color: #fafafa;
+}
+
+html.dark-mode #nav-tree {
+    background-color: #252525;
+}
+
+/* Class diagram SVG improvements */
+.center {
+    text-align: center;
+}
+
+/* Inheritance diagram styling */
+div.center > div.zoom {
+    display: inline-block;
+}
+
+/* Search box styling */
+#MSearchBox {
+    border-radius: 4px;
+}
+
+/* Module/group page styling */
+div.groupHeader {
+    font-size: 1.2em;
+    font-weight: 600;
+    margin-top: 1.5em;
+}
+
+/* Brief description emphasis */
+.mdescLeft, .mdescRight {
+    background-color: #fafbfc;
+}
+
+html.dark-mode .mdescLeft,
+html.dark-mode .mdescRight {
+    background-color: #2a2a2a;
+}
+
+/* Member documentation styling */
+.memtitle {
+    border-radius: 4px 4px 0 0;
+}
+
+.memproto {
+    border-radius: 0 0 4px 4px;
+}
+
+/* Responsive improvements */
+@media (max-width: 768px) {
+    div.contents {
+        padding: 10px;
+    }
+
+    table.markdownTable {
+        font-size: 0.9em;
+    }
+}

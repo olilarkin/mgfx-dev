@@ -1,5 +1,11 @@
 #pragma once
 
+/**
+ * @ingroup Graphics
+ * @file mgfx_shader.h
+ * @brief Runtime shader support via SkSL (Skia Shading Language)
+ */
+
 #include "mgfx_types.h"  // for MGFX_API
 
 #include <cstddef>

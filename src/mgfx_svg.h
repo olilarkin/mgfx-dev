@@ -1,5 +1,11 @@
 #pragma once
 
+/**
+ * @ingroup Resources
+ * @file mgfx_svg.h
+ * @brief SVG document loading and rendering
+ */
+
 #include "mgfx_types.h"
 
 #include "include/core/SkRefCnt.h"

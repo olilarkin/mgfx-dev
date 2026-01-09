@@ -1,5 +1,16 @@
 #pragma once
 
+/**
+ * @ingroup Optional
+ * @file mgfx_camera.h
+ * @brief Camera capture via SDL3 with WebGPU texture output
+ *
+ * Camera capture wrapper using SDL3's camera API.
+ * Provides WebGPU texture output for easy rendering.
+ *
+ * Enable with CMake option: `-DMGFX_ENABLE_CAMERA=ON`
+ */
+
 #include "mgfx_types.h"
 #include <SDL3/SDL_camera.h>
 #include <webgpu/webgpu.h>
@@ -7,9 +18,6 @@
 #include <vector>
 
 namespace mgfx {
-
-// Camera capture wrapper using SDL3's camera API
-// Provides WebGPU texture output for easy rendering
 class MGFX_API Camera {
 public:
     // Camera device information

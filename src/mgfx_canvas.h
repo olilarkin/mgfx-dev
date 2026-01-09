@@ -1,5 +1,19 @@
 #pragma once
 
+/**
+ * @defgroup Graphics Graphics and Rendering
+ * @brief 2D graphics with Canvas2D API and runtime shaders
+ *
+ * The Graphics module provides HTML5 Canvas-like 2D rendering capabilities
+ * including paths, gradients, text, images, and compositing operations.
+ * Also includes runtime shader support via SkSL.
+ *
+ * @see mgfx::Canvas2D
+ * @see mgfx::Path2D
+ * @see mgfx::CanvasGradient
+ * @see mgfx::RuntimeShader
+ */
+
 #include "mgfx_types.h"  // for MGFX_API
 
 #include <cstdint>

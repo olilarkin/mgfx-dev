@@ -1,25 +1,44 @@
 #pragma once
 
-// MGFX JavaScript Support
-//
-// Provides QuickJS JavaScript integration for scripting MGFX applications.
-// Enable with CMake option: -DMGFX_ENABLE_JS=ON
-//
-// Usage:
-//   // Create graphics context and window
-//   mgfx::Context ctx;
-//   auto* window = ctx.createWindow({.title = "JS Canvas", .width = 800, .height = 600});
-//
-//   // Create JavaScript context for window
-//   auto jsCtx = std::make_unique<mgfx::JsContext>(window);
-//   jsCtx->loadModule("scripts/main.js");
-//
-//   // In render callback:
-//   jsCtx->processTimers();
-//   jsCtx->processAnimationFrame(timestamp);
-//
-//   // Run
-//   ctx.run();
+/**
+ * @defgroup Optional Optional Modules
+ * @brief Optional features that can be enabled via build options
+ *
+ * Optional modules provide additional functionality that may not be needed
+ * for all applications:
+ * - **JavaScript scripting** - QuickJS integration (`MGFX_ENABLE_JS=ON`)
+ * - **Camera capture** - SDL3 camera support (`MGFX_ENABLE_CAMERA=ON`)
+ * - **Clay UI** - Clay layout library (`MGFX_ENABLE_CLAY=ON`)
+ *
+ * @see mgfx::JsContext
+ * @see mgfx::Camera
+ */
+
+/**
+ * @ingroup Optional
+ * @file mgfx_js.h
+ * @brief QuickJS JavaScript integration for scripting MGFX applications
+ *
+ * Enable with CMake option: `-DMGFX_ENABLE_JS=ON`
+ *
+ * Usage:
+ * @code
+ * // Create graphics context and window
+ * mgfx::Context ctx;
+ * auto* window = ctx.createWindow({.title = "JS Canvas", .width = 800, .height = 600});
+ *
+ * // Create JavaScript context for window
+ * auto jsCtx = std::make_unique<mgfx::JsContext>(window);
+ * jsCtx->loadModule("scripts/main.js");
+ *
+ * // In render callback:
+ * jsCtx->processTimers();
+ * jsCtx->processAnimationFrame(timestamp);
+ *
+ * // Run
+ * ctx.run();
+ * @endcode
+ */
 
 #ifdef MGFX_HAS_JS
 

@@ -1,5 +1,22 @@
 #pragma once
 
+/**
+ * @defgroup Dialogs Native Dialogs
+ * @brief Native file dialogs, message boxes, menus, and clipboard
+ *
+ * The Dialogs module provides cross-platform access to native OS dialogs
+ * and system features including:
+ * - File open/save dialogs
+ * - Message boxes
+ * - Color picker
+ * - Popup/context menus
+ * - Clipboard operations
+ * - URL opening
+ *
+ * @see mgfx::dialogs::DialogContext
+ * @see mgfx::dialogs::PopupMenu
+ */
+
 #include "mgfx_dialogs_types.h"
 #include "mgfx_popup_menu.h"
 #include "mgfx_types.h"  // for MGFX_API

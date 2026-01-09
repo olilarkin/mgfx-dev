@@ -1,5 +1,17 @@
 #pragma once
 
+/**
+ * @defgroup Events Event System
+ * @brief Unified event system for input and window events
+ *
+ * The Events module provides a unified Event type that handles all input
+ * and window events including mouse, keyboard, touch, pen, gamepad,
+ * window resize, focus changes, and more.
+ *
+ * @see mgfx::Event
+ * @see mgfx::EventType
+ */
+
 #include <cstdint>
 
 // Disable warning for anonymous structs in anonymous union (common pattern for event unions)

@@ -30,6 +30,19 @@ struct ImGuiContext;
 class SkCanvas;
 #endif
 
+/**
+ * @defgroup Core Core Framework
+ * @brief Core classes for window management and WebGPU context
+ *
+ * The Core module provides the fundamental classes for creating windows,
+ * managing WebGPU resources, and running the main event loop.
+ *
+ * Key classes:
+ * - mgfx::Context - Manages WebGPU instance, adapter, device and windows
+ * - mgfx::Window - Individual window with rendering and event callbacks
+ * - mgfx::Config - Configuration options for window creation
+ */
+
 namespace mgfx {
 
 using WindowID = uint32_t;

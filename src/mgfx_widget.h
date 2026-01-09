@@ -1,26 +1,35 @@
 #pragma once
 
-// MGFX Widget System
-//
-// A retained-mode widget library for building plugin UIs with MGFX.
-// Inspired by iPlug2's IControl system, modernized with proper focus
-// management and accessibility support.
-//
-// Example usage:
-//   auto* ctx = window->widgetContext();
-//   auto* root = ctx->root();
-//
-//   // Create a knob
-//   auto* knob = root->createChild<VectorKnob>(
-//       bounds.gridCell(2, 2, 0, 0).padded(10),
-//       kGainParam
-//   );
-//   knob->setActionFunc([](Widget* w) {
-//       printf("Gain changed: %f\n", w->asParameter()->value());
-//   });
-//
-//   // Later, in the host's parameter callback:
-//   ctx->setParameter(kGainParam, newValue);
+/**
+ * @defgroup Widgets Widget System
+ * @brief Retained-mode widget library for building plugin UIs
+ *
+ * A retained-mode widget library for building plugin UIs with MGFX.
+ * Inspired by iPlug2's IControl system, modernized with proper focus
+ * management and accessibility support.
+ *
+ * Example usage:
+ * @code
+ * auto* ctx = window->widgetContext();
+ * auto* root = ctx->root();
+ *
+ * // Create a knob
+ * auto* knob = root->createChild<VectorKnob>(
+ *     bounds.gridCell(2, 2, 0, 0).padded(10),
+ *     kGainParam
+ * );
+ * knob->setActionFunc([](Widget* w) {
+ *     printf("Gain changed: %f\n", w->asParameter()->value());
+ * });
+ *
+ * // Later, in the host's parameter callback:
+ * ctx->setParameter(kGainParam, newValue);
+ * @endcode
+ *
+ * @see mgfx::Widget
+ * @see mgfx::WidgetContext
+ * @see mgfx::Container
+ */
 
 #include "mgfx_events.h"  // For MouseButton, Event
 #include "mgfx_rect.h"

@@ -1,5 +1,11 @@
 #pragma once
 
+/**
+ * @ingroup Dialogs
+ * @file mgfx_popup_menu.h
+ * @brief Native popup/context menu support
+ */
+
 #include "mgfx_dialogs_types.h"
 #include "mgfx_types.h"  // for MGFX_API
 #include <memory>

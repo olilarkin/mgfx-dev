@@ -1,5 +1,18 @@
 #pragma once
 
+/**
+ * @defgroup Text Text Rendering
+ * @brief Text rendering, paragraph layout, and text input
+ *
+ * The Text module provides rich text rendering capabilities using
+ * Skia's SkParagraph library, including styled text, paragraph layout,
+ * BiDi support, and text input widgets.
+ *
+ * @see mgfx::ParagraphBuilder
+ * @see mgfx::TextStyle
+ * @see mgfx::TextInput
+ */
+
 #ifdef MGFX_HAS_SKPARAGRAPH
 
 #include "mgfx_types.h"

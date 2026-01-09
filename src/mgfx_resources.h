@@ -1,5 +1,20 @@
 #pragma once
 
+/**
+ * @defgroup Resources Resource Management
+ * @brief Loading and caching of images, fonts, and SVG documents
+ *
+ * The Resources module provides a unified resource loading system with:
+ * - Virtual path support (`res://` scheme)
+ * - Automatic HiDPI image variants (@2x)
+ * - Image caching
+ * - Font registration
+ * - SVG document loading
+ *
+ * @see mgfx::ResourceManager
+ * @see mgfx::ScaledImage
+ */
+
 #include "mgfx_types.h"
 #include "include/core/SkRefCnt.h"
 #include "include/core/SkImage.h"  // Full include needed for sk_sp<SkImage>

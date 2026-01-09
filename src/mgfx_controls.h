@@ -1,17 +1,21 @@
 #pragma once
 
-// MGFX Control Base Classes
-//
-// Base classes for parameter-bound UI controls, modeled after iPlug2's control system
-// but with a cleaner C++17 API.
-//
-// Class hierarchy:
-//   Widget
-//     ParameterWidget      - Base for parameter-bound controls
-//       KnobBase           - Rotary/linear knob input
-//       SliderBase         - Linear slider input
-//       SwitchBase         - Toggle/multi-state switch
-//     ButtonBase           - Momentary button (not parameter-bound)
+/**
+ * @ingroup Widgets
+ * @file mgfx_controls.h
+ * @brief Base classes for parameter-bound UI controls
+ *
+ * Base classes for parameter-bound UI controls, modeled after iPlug2's control system
+ * but with a cleaner C++17 API.
+ *
+ * Class hierarchy:
+ * - Widget
+ *   - ParameterWidget - Base for parameter-bound controls
+ *     - KnobBase - Rotary/linear knob input
+ *     - SliderBase - Linear slider input
+ *     - SwitchBase - Toggle/multi-state switch
+ *   - ButtonBase - Momentary button (not parameter-bound)
+ */
 
 #include "mgfx_param.h"
 #include "mgfx_widget.h"

@@ -1,5 +1,11 @@
 #pragma once
 
+/**
+ * @ingroup Text
+ * @file mgfx_textinput.h
+ * @brief Text input widget with selection and keyboard handling
+ */
+
 #include <string>
 #include <memory>
 #include <functional>

@@ -9,12 +9,32 @@
 # Options:
 #   SKIA_USE_GRAPHITE - Use Graphite GPU backend (requires Dawn)
 #   SKIA_LOCAL_DIR - Path to local Skia build (skips download if set)
+#
+# Sharing cached downloads across git worktrees:
+#   To avoid re-downloading Skia for each worktree, extract the archive once
+#   and point to it with FETCHCONTENT_SOURCE_DIR_SKIA_PREBUILT:
+#
+#     # Download and extract once:
+#     curl -L -o skia.zip https://github.com/olilarkin/skia-builder/releases/download/chrome/m144/skia-build-mac-universal-gpu.zip
+#     unzip skia.zip -d /path/to/cache && mv /path/to/cache/build /path/to/cache/skia
+#
+#     # Then configure with:
+#     cmake -B build -DFETCHCONTENT_SOURCE_DIR_SKIA_PREBUILT=/path/to/cache/skia ...
 
 include(FetchContent)
 
 set(SKIA_VERSION "chrome/m144" CACHE STRING "Skia version tag to download")
 set(SKIA_REPO "olilarkin/skia-builder" CACHE STRING "GitHub repo for Skia builds")
 set(SKIA_LOCAL_DIR "" CACHE PATH "Path to local Skia build directory (skips download if set)")
+
+# SHA256 hashes for prebuilt archives (prevents unnecessary re-downloads)
+# Update these when SKIA_VERSION changes
+set(SKIA_HASH_mac-universal-gpu "b263af537b969ac5eadde389d222ee20bc1097d6b97fc47bf960fa881528c1bb")
+# Add other platform hashes as needed:
+# set(SKIA_HASH_win-x64-gpu "...")
+# set(SKIA_HASH_win-arm64-gpu "...")
+# set(SKIA_HASH_linux-x64-gpu "...")
+# set(SKIA_HASH_wasm-wasm32-gpu "...")
 option(SKIA_USE_GRAPHITE "Use Skia Graphite GPU backend with Dawn" ON)
 
 # Determine platform and architecture
@@ -73,11 +93,24 @@ else()
 
     message(STATUS "Fetching Skia from: ${SKIA_DOWNLOAD_URL}")
 
-    FetchContent_Declare(
-        skia_prebuilt
-        URL ${SKIA_DOWNLOAD_URL}
-        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-    )
+    # Look up hash for this platform/arch/variant
+    set(SKIA_HASH_KEY "${SKIA_PLATFORM}-${SKIA_ARCH}-${SKIA_VARIANT}")
+    if(DEFINED SKIA_HASH_${SKIA_HASH_KEY})
+        message(STATUS "Skia hash: SHA256=${SKIA_HASH_${SKIA_HASH_KEY}}")
+        FetchContent_Declare(
+            skia_prebuilt
+            URL ${SKIA_DOWNLOAD_URL}
+            URL_HASH SHA256=${SKIA_HASH_${SKIA_HASH_KEY}}
+            DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+        )
+    else()
+        message(STATUS "Skia: No hash defined for ${SKIA_HASH_KEY}, may re-download if cached")
+        FetchContent_Declare(
+            skia_prebuilt
+            URL ${SKIA_DOWNLOAD_URL}
+            DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+        )
+    endif()
 
     FetchContent_MakeAvailable(skia_prebuilt)
 

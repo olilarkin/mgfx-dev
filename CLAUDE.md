@@ -60,7 +60,7 @@ All presets use Ninja generator and ccache for fast rebuilds.
 
 ## Architecture
 
-MGFX is a multi-window WebGPU graphics framework using SDL3 for window management, designed for VST/AU plugins and standalone apps.
+MGFX is a multi-window WebGPU graphics framework using SDL3 for window management, designed for plugins and standalone apps.
 
 **Core Library (`src/`):**
 - `mgfx.h` - Convenience header (conditionally includes Graphite-dependent headers)
@@ -148,7 +148,7 @@ win1->setEventCallback([](const mgfx::Event& e) { /* handle */ });
 ctx.run();
 ```
 
-## VST Plugin Integration
+## Plugin Integration
 
 ```cpp
 // Attach to existing NSView (macOS) or HWND (Windows)
@@ -353,7 +353,7 @@ The camera module automatically converts these formats to BGRA for WebGPU:
 
 ## Build Options
 
-- `MGFX_STATIC` - Static linking for VST distribution (default: OFF)
+- `MGFX_STATIC` - Static linking for plugin distribution (default: OFF)
 - `MGFX_ENABLE_IMGUI` - Enable Dear ImGui integration (default: ON)
 - `SKIA_USE_GRAPHITE` - Use Skia Graphite GPU backend with Dawn (default: ON)
 - `MGFX_ENABLE_SVG` - Enable SVG support (default: ON)

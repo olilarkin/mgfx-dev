@@ -3,14 +3,14 @@
 // MGFX Parameter Interface
 //
 // Abstract interface for audio plugin parameters, decoupling widgets from
-// specific plugin formats (VST3, AU, CLAP, etc.).
+// specific plugin formats.
 //
 // Usage:
-//   class MyVST3Parameter : public mgfx::IParameter {
-//       // Implement virtual methods wrapping VST3 parameter
+//   class MyPluginParameter : public mgfx::IParameter {
+//       // Implement virtual methods wrapping plugin parameter
 //   };
 //
-//   knob->setParameter(myVST3Parameter);
+//   knob->setParameter(myPluginParameter);
 
 #include "mgfx_types.h"
 
@@ -24,7 +24,7 @@ namespace mgfx {
 /// Abstract interface for audio plugin parameters.
 ///
 /// This interface abstracts the underlying parameter implementation,
-/// allowing widgets to work with VST3, AU, CLAP, or any other format.
+/// allowing widgets to work with any plugin format.
 ///
 /// All values use the normalized range [0, 1] for internal representation,
 /// with display values converted using the parameter's value mapping.

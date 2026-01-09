@@ -1,6 +1,6 @@
 # MGFX
 
-A multi-window WebGPU graphics framework using SDL3 for window management, designed for VST/AU plugins and standalone apps.
+A multi-window WebGPU graphics framework using SDL3 for window management, designed for plugins and standalone apps.
 
 ## Feature Overview
 
@@ -100,7 +100,7 @@ A multi-window WebGPU graphics framework using SDL3 for window management, desig
 - **Font enumeration** - List all available font families
 - **Style querying** - Get available weights, widths, italic variants
 
-### Plugin Embedding (VST/AU)
+### Plugin Embedding
 - **Native view attachment** - Embed in NSView (macOS) or HWND (Windows)
 - **Non-blocking mode** - Vsync-driven render thread via `start()`/`stop()`
 - **Static linking** - `MGFX_STATIC` option for self-contained plugins
@@ -137,7 +137,7 @@ brew install ninja ccache
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `MGFX_STATIC` | OFF | Static linking for VST distribution |
+| `MGFX_STATIC` | OFF | Static linking for plugin distribution |
 | `MGFX_ENABLE_IMGUI` | ON | Enable Dear ImGui integration |
 | `SKIA_USE_GRAPHITE` | ON | Use Skia Graphite GPU backend with Dawn |
 
@@ -170,7 +170,7 @@ int main() {
 }
 ```
 
-### VST Plugin Integration
+### Plugin Integration
 
 ```cpp
 // Attach to existing NSView (macOS) or HWND (Windows)

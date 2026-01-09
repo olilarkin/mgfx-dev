@@ -7,7 +7,7 @@ list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
 include(MgfxResources)
 
 # Options
-option(MGFX_STATIC "Build with static linking (for VST distribution)" OFF)
+option(MGFX_STATIC "Build with static linking (for plugin distribution)" OFF)
 option(MGFX_ENABLE_IMGUI "Enable Dear ImGui integration" ON)
 option(SKIA_USE_GRAPHITE "Use Skia Graphite GPU backend with Dawn" ON)
 option(MGFX_ENABLE_SVG "Enable SVG support (requires libsvg.a from Skia)" ON)

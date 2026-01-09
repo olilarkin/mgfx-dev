@@ -231,7 +231,7 @@ knob->setNumFrames(128);  // Frames in vertical filmstrip
 
 ### IParameter Interface
 
-Abstract interface for host parameters (VST3, AU, CLAP):
+Abstract interface for host parameters:
 
 ```cpp
 class IParameter {

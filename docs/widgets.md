@@ -2,6 +2,8 @@
 
 A retained-mode widget library for building plugin UIs, inspired by iPlug2's IGraphics but with modern C++17 design, proper focus management, and accessibility support.
 
+> **See also:** [widget_controls.md](widget_controls.md) for a comprehensive reference of all 36+ built-in controls including meters, text input, keyboards, and more.
+
 ## Quick Start
 
 ```cpp

@@ -44,7 +44,9 @@ public:
                                                      WGPUTextureFormat format);
 
     // Snap a recording from this recorder and submit to the Graphite context
-    void snapAndSubmit();
+    // Set syncToCpu=true if there are subsequent render passes (like ImGui) that
+    // need to read from this texture - this ensures Skia work completes first
+    void snapAndSubmit(bool syncToCpu = false);
 
 private:
     friend class GraphiteContext;

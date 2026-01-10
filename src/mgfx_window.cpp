@@ -428,9 +428,17 @@ struct Window::Impl {
         }
         if (surfaceTexture.status == WGPUSurfaceGetCurrentTextureStatus_Outdated ||
             surfaceTexture.status == WGPUSurfaceGetCurrentTextureStatus_Lost) {
-            // Surface needs reconfiguration
+            // Surface needs reconfiguration - reconfigure and retry immediately
+            // This is critical for macOS fullscreen transitions where the surface
+            // becomes outdated during the animation but we need to keep rendering
             configureSurface();
-            return;
+            wgpuSurfaceGetCurrentTexture(surface, &surfaceTexture);
+            // If retry also fails, skip this frame
+            if (surfaceTexture.status != WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal &&
+                surfaceTexture.status != WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal) {
+                if (surfaceTexture.texture) wgpuTextureRelease(surfaceTexture.texture);
+                return;
+            }
         }
         if (surfaceTexture.status != WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal &&
             surfaceTexture.status != WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal) {
@@ -469,6 +477,17 @@ struct Window::Impl {
             ImGui::SetCurrentContext(imguiContext);
             ImGui_ImplWGPU_NewFrame();
             ImGui_ImplSDL3_NewFrame();
+
+            // Override ImGui's display size with actual texture dimensions
+            // This is critical during fullscreen transitions when SDL may report
+            // stale dimensions but the swapchain texture has already resized
+            ImGuiIO& io = ImGui::GetIO();
+            float scale = SDL_GetWindowDisplayScale(window);
+            if (scale <= 0.0f) scale = 1.0f;
+            io.DisplaySize = ImVec2(static_cast<float>(textureWidth) / scale,
+                                    static_cast<float>(textureHeight) / scale);
+            io.DisplayFramebufferScale = ImVec2(scale, scale);
+
             ImGui::NewFrame();
             if (imguiCallback) {
                 imguiCallback();
@@ -492,17 +511,26 @@ struct Window::Impl {
                 // Call user's Skia render callback
                 SkCanvas* canvas = skSurface->getCanvas();
                 skiaRenderCallback(canvas);
+
+                // Snap and submit the recording to the GPU
+                // NOTE: Keep skSurface alive until after snap - the surface destructor will
+                // flush pending work, but snap() needs the device to still be tracked
+                // Sync to CPU if there are subsequent render passes (ImGui, raw callbacks)
+                // to ensure Skia work completes before they begin
+                bool needsSync = false;
+#ifdef MGFX_HAS_IMGUI
+                needsSync = imguiEnabled;
+#endif
+                needsSync = needsSync || static_cast<bool>(renderCallback) || static_cast<bool>(rawWgpuRenderCallback);
+                graphiteRecorder->snapAndSubmit(needsSync);
+
+                // Now we can destroy the surface
+                skSurface.reset();
+            } else {
+                log::warn("MGFX: makeSwapchainSurface failed (texture: {}x{})",
+                          textureWidth, textureHeight);
             }
-
-            // Snap and submit the recording to the GPU
-            // NOTE: Keep skSurface alive until after snap - the surface destructor will
-            // flush pending work, but snap() needs the device to still be tracked
-            graphiteRecorder->snapAndSubmit();
-
-            // Now we can destroy the surface
-            skSurface.reset();
         }
-        // skSurface can now be destroyed after recording is submitted
 #endif
 
         // Raw WebGPU rendering path (and ImGui overlay)

@@ -95,7 +95,7 @@ std::unique_ptr<SkSurface> GraphiteRecorder::makeSwapchainSurface(
     return std::unique_ptr<SkSurface>(surface.release());
 }
 
-void GraphiteRecorder::snapAndSubmit() {
+void GraphiteRecorder::snapAndSubmit(bool syncToCpu) {
     if (!impl_->recorder || !impl_->graphiteContext) {
         return;
     }
@@ -107,10 +107,13 @@ void GraphiteRecorder::snapAndSubmit() {
     }
 
     // Submit to the Graphite context
+    // Use SyncToCpu::kYes when there are subsequent render passes (like ImGui)
+    // to ensure Skia work completes before they begin
     skgpu::graphite::InsertRecordingInfo insertInfo;
     insertInfo.fRecording = recording.get();
     impl_->graphiteContext->insertRecording(insertInfo);
-    impl_->graphiteContext->submit(skgpu::graphite::SyncToCpu::kNo);
+    impl_->graphiteContext->submit(syncToCpu ? skgpu::graphite::SyncToCpu::kYes
+                                             : skgpu::graphite::SyncToCpu::kNo);
 }
 
 // =============================================================================

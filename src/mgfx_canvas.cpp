@@ -1072,7 +1072,24 @@ inline sk_sp<SkFontMgr> getFontManager() {
 
 // Helper to create a default typeface using the system font manager
 inline sk_sp<SkTypeface> makeDefaultTypeface() {
-    return getFontManager()->matchFamilyStyle(nullptr, SkFontStyle::Normal());
+    auto fontMgr = getFontManager();
+    // Try common font families - Fontconfig on Linux crashes with nullptr
+    static const char* fallbackFamilies[] = {
+        "sans-serif", "DejaVu Sans", "Liberation Sans", "Arial", "Helvetica"
+    };
+    for (const char* family : fallbackFamilies) {
+        auto typeface = fontMgr->matchFamilyStyle(family, SkFontStyle::Normal());
+        if (typeface) {
+            return typeface;
+        }
+    }
+    // Last resort: get first available font family
+    if (fontMgr->countFamilies() > 0) {
+        SkString familyName;
+        fontMgr->getFamilyName(0, &familyName);
+        return fontMgr->matchFamilyStyle(familyName.c_str(), SkFontStyle::Normal());
+    }
+    return nullptr;
 }
 
 struct Canvas2D::Impl {

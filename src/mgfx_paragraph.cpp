@@ -31,9 +31,7 @@
 #elif defined(_WIN32)
 #include "include/ports/SkTypeface_win.h"
 #elif defined(__linux__)
-#include "include/ports/SkFontMgr_fontconfig.h"
-#include "include/core/SkFontScanner.h"
-#include <fontconfig/fontconfig.h>
+// Linux: Use empty font manager to avoid Fontconfig ABI compatibility issues
 #endif
 #include "include/ports/SkFontMgr_empty.h"  // Fallback
 
@@ -94,19 +92,8 @@ private:
         auto defaultFontMgr = SkFontMgr_New_CoreText(nullptr);
 #elif defined(_WIN32)
         auto defaultFontMgr = SkFontMgr_New_DirectWrite();
-#elif defined(__linux__)
-        sk_sp<SkFontMgr> defaultFontMgr;
-        // Initialize Fontconfig explicitly to avoid crashes
-        if (FcInit()) {
-            FcConfig* config = FcConfigGetCurrent();
-            if (config) {
-                defaultFontMgr = SkFontMgr_New_FontConfig(config, nullptr);
-            }
-        }
-        if (!defaultFontMgr) {
-            defaultFontMgr = SkFontMgr_New_Custom_Empty();
-        }
 #else
+        // Linux and other platforms: Use empty font manager
         auto defaultFontMgr = SkFontMgr_New_Custom_Empty();
 #endif
         collection_->setDefaultFontManager(defaultFontMgr);

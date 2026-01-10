@@ -35,8 +35,8 @@
 #elif defined(_WIN32)
 #include "include/ports/SkTypeface_win.h"
 #elif defined(__linux__)
-#include "include/ports/SkFontMgr_fontconfig.h"
-#include "include/core/SkFontScanner.h"
+// Linux: Use empty font manager to avoid Fontconfig ABI compatibility issues
+// Applications should bundle fonts and register them via ResourceManager
 #endif
 #include "include/ports/SkFontMgr_empty.h"
 #include "include/effects/SkDashPathEffect.h"
@@ -1061,9 +1061,9 @@ inline sk_sp<SkFontMgr> getFontManager() {
         return SkFontMgr_New_CoreText(nullptr);
 #elif defined(_WIN32)
         return SkFontMgr_New_DirectWrite();
-#elif defined(__linux__)
-        return SkFontMgr_New_FontConfig(nullptr, nullptr);
 #else
+        // Linux and other platforms: Use empty font manager
+        // Applications should bundle fonts and register them via ResourceManager
         return SkFontMgr_New_Custom_Empty();
 #endif
     }();

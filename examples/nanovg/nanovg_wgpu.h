@@ -1083,11 +1083,9 @@ static void wgpunvg__renderDelete(void* uptr) {
 
 // Public API
 NVGcontext* nvgCreateWGPU(WGPUDevice device, WGPUQueue queue, int flags) {
-    NVGparams params;
-    memset(&params, 0, sizeof(params));
+    NVGparams params = {};
 
     WGPUNVGcontext* wgpu = new WGPUNVGcontext();
-    memset(wgpu, 0, sizeof(*wgpu));
     wgpu->device = device;
     wgpu->queue = queue;
     wgpu->flags = flags;

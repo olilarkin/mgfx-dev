@@ -44,7 +44,10 @@ option(SKIA_USE_GRAPHITE "Use Skia Graphite GPU backend with Dawn" ON)
 # Platform and Architecture Detection
 # =============================================================================
 # skia-builder naming conventions:
-#   Archive name: skia-build-{platform}-{variant}.zip (no arch for any platform)
+#   Archive name: skia-build-{platform}[-{arch}]-{variant}.zip
+#     - mac: no arch (universal binary): skia-build-mac-gpu.zip
+#     - wasm: no arch: skia-build-wasm-gpu.zip
+#     - win/linux/ios: with arch: skia-build-win-x64-gpu.zip, skia-build-linux-x64-gpu.zip
 #
 #   Library path has arch subdir: win, linux, ios
 #   Library path no arch subdir:  mac (universal binary), wasm
@@ -52,27 +55,34 @@ option(SKIA_USE_GRAPHITE "Use Skia Graphite GPU backend with Dawn" ON)
 if(EMSCRIPTEN)
     set(SKIA_PLATFORM "wasm")
     set(SKIA_ARCH_FOR_PATH "")      # No arch subdir in lib path
+    set(SKIA_ARCH_FOR_NAME "")      # No arch in archive name
 elseif(APPLE)
     if(IOS)
         set(SKIA_PLATFORM "ios")
         set(SKIA_ARCH_FOR_PATH "arm64") # Has arch subdir (arm64 or x86_64 for sim)
+        set(SKIA_ARCH_FOR_NAME "arm64") # Has arch in archive name
     else()
         set(SKIA_PLATFORM "mac")
         set(SKIA_ARCH_FOR_PATH "")      # No arch subdir (universal binary)
+        set(SKIA_ARCH_FOR_NAME "")      # No arch in archive name (universal)
     endif()
 elseif(WIN32)
     set(SKIA_PLATFORM "win")
     if(CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64|aarch64")
         set(SKIA_ARCH_FOR_PATH "arm64")
+        set(SKIA_ARCH_FOR_NAME "arm64")
     else()
         set(SKIA_ARCH_FOR_PATH "x64")
+        set(SKIA_ARCH_FOR_NAME "x64")
     endif()
 elseif(UNIX)
     set(SKIA_PLATFORM "linux")
     if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
         set(SKIA_ARCH_FOR_PATH "arm64")
+        set(SKIA_ARCH_FOR_NAME "arm64")
     else()
         set(SKIA_ARCH_FOR_PATH "x64")
+        set(SKIA_ARCH_FOR_NAME "x64")
     endif()
 else()
     message(FATAL_ERROR "Unsupported platform for Skia")
@@ -100,8 +110,12 @@ if(SKIA_LOCAL_DIR)
     message(STATUS "Using local Skia build: ${SKIA_LOCAL_DIR}")
     set(SKIA_SOURCE_DIR "${SKIA_LOCAL_DIR}")
 else()
-    # Build archive name (no arch in name for any platform)
-    set(SKIA_ARCHIVE_NAME "skia-build-${SKIA_PLATFORM}-${SKIA_VARIANT}.zip")
+    # Build archive name: skia-build-{platform}[-{arch}]-{variant}.zip
+    if(SKIA_ARCH_FOR_NAME STREQUAL "")
+        set(SKIA_ARCHIVE_NAME "skia-build-${SKIA_PLATFORM}-${SKIA_VARIANT}.zip")
+    else()
+        set(SKIA_ARCHIVE_NAME "skia-build-${SKIA_PLATFORM}-${SKIA_ARCH_FOR_NAME}-${SKIA_VARIANT}.zip")
+    endif()
 
     set(SKIA_DOWNLOAD_URL "https://github.com/${SKIA_REPO}/releases/download/${SKIA_VERSION}/${SKIA_ARCHIVE_NAME}")
     message(STATUS "Fetching Skia from: ${SKIA_DOWNLOAD_URL}")

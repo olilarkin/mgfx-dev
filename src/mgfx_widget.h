@@ -571,7 +571,7 @@ class JsContext;
 /// Call this after creating both the JsContext and WidgetContext.
 /// @param js The JavaScript context to register bindings with
 /// @param ctx The widget context to expose to JavaScript
-void registerWidgetBindings(JsContext& js, WidgetContext& ctx);
+MGFX_API void registerWidgetBindings(JsContext& js, WidgetContext& ctx);
 #endif
 
 } // namespace mgfx

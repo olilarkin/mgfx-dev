@@ -250,7 +250,7 @@ struct Window::Impl {
             // Try alpha modes in order of preference for transparency
             const WGPUCompositeAlphaMode preferredModes[] = {
                 WGPUCompositeAlphaMode_Premultiplied,
-                WGPUCompositeAlphaMode_PostMultiplied,
+                WGPUCompositeAlphaMode_Unpremultiplied,
                 WGPUCompositeAlphaMode_Inherit,
             };
             for (auto mode : preferredModes) {
@@ -262,7 +262,7 @@ struct Window::Impl {
                     }
                 }
             }
-            log::warning("MGFX: No suitable alpha mode for transparency, window may not be transparent");
+            log::warn("MGFX: No suitable alpha mode for transparency, window may not be transparent");
         }
         alphaModeDone:
 

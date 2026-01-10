@@ -1,9 +1,16 @@
 cmake_minimum_required(VERSION 3.11.0...3.25.0)
+
+# Enable new MSVC runtime library handling (required for CMAKE_MSVC_RUNTIME_LIBRARY)
+if(POLICY CMP0091)
+    cmake_policy(SET CMP0091 NEW)
+endif()
+
 project(mygraphics-examples VERSION 1.0.0 LANGUAGES C CXX)
 
 
 # Use static CRT on Windows to match prebuilt Skia libraries
-if(WIN32 AND MSVC)
+# This applies to MSVC, clang-cl, and Clang targeting MSVC runtime
+if(WIN32)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
@@ -970,12 +977,14 @@ configure_emscripten_target(nanovg_demo)
 # Suppress warnings from nanovg.c and demo.c (third-party code)
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
     set_source_files_properties(modules/nanovg/src/nanovg.c examples/nanovg/demo.c PROPERTIES
-        COMPILE_FLAGS "-Wno-sign-compare -Wno-unused-parameter -Wno-float-conversion -Wno-implicit-float-conversion -Wno-double-promotion -Wno-newline-eof -Wno-missing-field-initializers -Wno-misleading-indentation -Wno-shift-negative-value -Wno-implicit-fallthrough"
+        COMPILE_FLAGS "-Wno-sign-compare -Wno-unused-parameter -Wno-float-conversion -Wno-implicit-float-conversion -Wno-double-promotion -Wno-newline-eof -Wno-missing-field-initializers -Wno-misleading-indentation -Wno-shift-negative-value -Wno-implicit-fallthrough -Wno-deprecated-declarations"
     )
 elseif(MSVC)
     set_source_files_properties(modules/nanovg/src/nanovg.c examples/nanovg/demo.c PROPERTIES
         COMPILE_FLAGS "/W0"
     )
+endif()
+
 # Copy ICU data file for SkParagraph support on Windows (from Skia bundle)
 if(WIN32 AND SKIA_ICU_DATA_FILE AND EXISTS "${SKIA_ICU_DATA_FILE}")
   message(STATUS "Using bundled ICU data: ${SKIA_ICU_DATA_FILE}")

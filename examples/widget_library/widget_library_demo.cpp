@@ -243,12 +243,14 @@ void WidgetLibraryDemo::createPage0Widgets() {
     // ─────────────────────────────────────────────────────────────────────────
     titleLabel_ = page0Container_->createChild<mgfx::VectorLabel>(cellBounds(0, 0, 2, 1), "MGFX Widget Library");
     titleLabel_->setFont("bold 18px sans-serif");
+    titleLabel_->setName("title-label");
     greenStyle.textColor = 0xFFFFFFFF;
     titleLabel_->setStyle(greenStyle);
     greenStyle.textColor = 0xFFFFFFFF;  // Reset for other uses
 
     button_ = page0Container_->createChild<mgfx::VectorButton>(cellBounds(2, 0));
     button_->setStyle(blueStyle);
+    button_->setName("button");
     button_->setActionFunc([this](mgfx::Widget*) {
         if (led_) led_->toggle();
         std::cout << "Button pressed!\n";
@@ -256,10 +258,12 @@ void WidgetLibraryDemo::createPage0Widgets() {
 
     toggle_ = page0Container_->createChild<mgfx::VectorToggle>(cellBounds(3, 0), mgfx::ParameterWidget::kNoParameter, "OFF", "ON");
     toggle_->setStyle(greenStyle);
+    toggle_->setName("toggle");
 
     led_ = page0Container_->createChild<mgfx::VectorLED>(cellBounds(4, 0));
     led_->setOnColor(0xFF2ECC71);
     led_->setOn(true);
+    led_->setName("led");
 
     // ─────────────────────────────────────────────────────────────────────────
     // Row 1: Knobs (5 different styles)
@@ -267,22 +271,27 @@ void WidgetLibraryDemo::createPage0Widgets() {
     knob1_ = page0Container_->createChild<mgfx::VectorKnob>(cellBounds(0, 1));
     knob1_->setStyle(greenStyle);
     knob1_->setValue(0.75);
+    knob1_->setName("knob-green");
 
     knob2_ = page0Container_->createChild<mgfx::VectorKnob>(cellBounds(1, 1));
     knob2_->setStyle(blueStyle);
     knob2_->setValue(0.5);
+    knob2_->setName("knob-blue");
 
     knob3_ = page0Container_->createChild<mgfx::VectorKnob>(cellBounds(2, 1));
     knob3_->setStyle(redStyle);
     knob3_->setValue(0.25);
+    knob3_->setName("knob-red");
 
     knob4_ = page0Container_->createChild<mgfx::VectorKnob>(cellBounds(3, 1));
     knob4_->setStyle(purpleStyle);
     knob4_->setValue(0.6);
+    knob4_->setName("knob-purple");
 
     knob5_ = page0Container_->createChild<mgfx::VectorKnob>(cellBounds(4, 1));
     knob5_->setStyle(yellowStyle);
     knob5_->setValue(0.9);
+    knob5_->setName("knob-yellow");
 
     // ─────────────────────────────────────────────────────────────────────────
     // Row 2: Sliders (vertical, horizontal, range)
@@ -290,46 +299,56 @@ void WidgetLibraryDemo::createPage0Widgets() {
     vSlider1_ = page0Container_->createChild<mgfx::VectorSlider>(cellBounds(0, 2));
     vSlider1_->setStyle(greenStyle);
     vSlider1_->setValue(0.7);
+    vSlider1_->setName("slider-vertical-1");
 
     hSlider1_ = page0Container_->createChild<mgfx::VectorSlider>(cellBounds(1, 2));
     hSlider1_->setStyle(blueStyle);
     hSlider1_->setDirection(mgfx::SliderBase::Direction::Horizontal);
     hSlider1_->setValue(0.5);
+    hSlider1_->setName("slider-horizontal");
 
     rangeSlider_ = page0Container_->createChild<mgfx::VectorRangeSlider>(cellBounds(2, 2));
     rangeSlider_->setStyle(redStyle);
     rangeSlider_->setLowValue(0.2);
     rangeSlider_->setHighValue(0.8);
+    rangeSlider_->setName("slider-range");
 
     vSlider2_ = page0Container_->createChild<mgfx::VectorSlider>(cellBounds(3, 2));
     vSlider2_->setStyle(purpleStyle);
     vSlider2_->setValue(0.4);
+    vSlider2_->setName("slider-vertical-2");
 
     vSlider3_ = page0Container_->createChild<mgfx::VectorSlider>(cellBounds(4, 2));
     vSlider3_->setStyle(tealStyle);
     vSlider3_->setValue(0.6);
+    vSlider3_->setName("slider-vertical-3");
 
     // ─────────────────────────────────────────────────────────────────────────
     // Row 3: Switches (basic, tabs, radio)
     // ─────────────────────────────────────────────────────────────────────────
     switch1_ = page0Container_->createChild<mgfx::VectorSwitch>(cellBounds(0, 3), mgfx::ParameterWidget::kNoParameter, 3);
     switch1_->setStyle(greenStyle);
+    switch1_->setName("switch-3way");
 
     tabSwitchH_ = page0Container_->createChild<mgfx::VectorTabSwitch>(cellBounds(1, 3));
     tabSwitchH_->setStyle(blueStyle);
     tabSwitchH_->setLabels({"A", "B", "C"});
+    tabSwitchH_->setName("tab-switch-h");
 
     radioButtons_ = page0Container_->createChild<mgfx::VectorRadioButton>(cellBounds(2, 3));
     radioButtons_->setStyle(redStyle);
     radioButtons_->setLabels({"1", "2", "3"});
+    radioButtons_->setName("radio-buttons");
 
     tabSwitchV_ = page0Container_->createChild<mgfx::VectorTabSwitch>(cellBounds(3, 3));
     tabSwitchV_->setStyle(purpleStyle);
     tabSwitchV_->setLabels({"X", "Y"});
     tabSwitchV_->setLayout(mgfx::VectorTabSwitch::Layout::Vertical);
+    tabSwitchV_->setName("tab-switch-v");
 
     switch2_ = page0Container_->createChild<mgfx::VectorSwitch>(cellBounds(4, 3), mgfx::ParameterWidget::kNoParameter, 2);
     switch2_->setStyle(yellowStyle);
+    switch2_->setName("switch-2way");
 
     // ─────────────────────────────────────────────────────────────────────────
     // Row 4: 2D Controls & Input (XY Pad, Color Swatch, Number Box, Caption)
@@ -338,53 +357,66 @@ void WidgetLibraryDemo::createPage0Widgets() {
     xyPad_->setStyle(blueStyle);
     xyPad_->setValueX(0.5);
     xyPad_->setValueY(0.5);
+    xyPad_->setName("xy-pad");
 
     colorSwatch_ = page0Container_->createChild<mgfx::VectorColorSwatch>(cellBounds(2, 4));
     colorSwatch_->setColumns(4);
+    colorSwatch_->setName("color-swatch");
 
     numberBox_ = page0Container_->createChild<mgfx::VectorNumberBox>(cellBounds(3, 4));
     numberBox_->setStyle(greenStyle);
     numberBox_->setValue(0.5);
     numberBox_->setUnit("%");
+    numberBox_->setName("number-box");
 
     caption_ = page0Container_->createChild<mgfx::VectorCaption>(cellBounds(4, 4));
     caption_->setStyle(tealStyle);
     caption_->setValue(0.75);
+    caption_->setName("caption");
 
     // ─────────────────────────────────────────────────────────────────────────
     // Row 5: Meters
     // ─────────────────────────────────────────────────────────────────────────
     meter1_ = page0Container_->createChild<mgfx::VectorMeter>(cellBounds(0, 5));
     meter1_->setStyle(greenStyle);
+    meter1_->setName("meter-1");
 
     ledMeter_ = page0Container_->createChild<mgfx::VectorLEDMeter>(cellBounds(1, 5), 10);
     ledMeter_->setStyle(blueStyle);
+    ledMeter_->setName("led-meter");
 
     peakAvgMeter_ = page0Container_->createChild<mgfx::VectorPeakAvgMeter>(cellBounds(2, 5));
     peakAvgMeter_->setStyle(redStyle);
+    peakAvgMeter_->setName("peak-avg-meter");
 
     meter2_ = page0Container_->createChild<mgfx::VectorMeter>(cellBounds(3, 5));
     meter2_->setStyle(purpleStyle);
+    meter2_->setName("meter-2");
 
     meter3_ = page0Container_->createChild<mgfx::VectorMeter>(cellBounds(4, 5));
     meter3_->setStyle(yellowStyle);
+    meter3_->setName("meter-3");
 
     // ─────────────────────────────────────────────────────────────────────────
     // Row 6: Visualization (Scope, Spectrum, Display)
     // ─────────────────────────────────────────────────────────────────────────
     scope_ = page0Container_->createChild<mgfx::VectorScope>(cellBounds(0, 6, 2, 1));
     scope_->setStyle(greenStyle);
+    scope_->setName("scope");
 
     spectrum_ = page0Container_->createChild<mgfx::VectorSpectrum>(cellBounds(2, 6, 2, 1), 64);
     spectrum_->setStyle(blueStyle);
+    spectrum_->setName("spectrum");
 
     display_ = page0Container_->createChild<mgfx::VectorDisplay>(cellBounds(4, 6));
     display_->setStyle(tealStyle);
+    display_->setName("display");
 
     // ─────────────────────────────────────────────────────────────────────────
     // Row 7: Keyboard (full width)
     // ─────────────────────────────────────────────────────────────────────────
     keyboard_ = page0Container_->createChild<mgfx::VectorKeyboard>(cellBounds(0, 7, 5, 1), 48, 25);
+    keyboard_->setName("keyboard");
     keyboard_->setOnNoteOn([](int note, float vel) {
         std::cout << "Note On: " << note << " vel=" << vel << "\n";
     });

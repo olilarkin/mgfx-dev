@@ -93,6 +93,9 @@ public:
 
     // Rebuild ImGui fonts for current display scale (call on display scale change)
     void rebuildImGuiFonts();
+
+    // Skip ImGui rendering for screenshot capture (used by Screenshot class)
+    void setSkipImGuiForScreenshot(bool skip);
 #endif
 
 #ifdef MGFX_HAS_GRAPHITE

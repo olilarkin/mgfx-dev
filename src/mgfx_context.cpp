@@ -1314,7 +1314,23 @@ void Context::run(const RunOptions& options) {
     while (!impl_->shouldStop) {
         impl_->processUpdates();
         impl_->processEvents();
+
+#ifdef MGFX_HAS_IMGUI
+        // Skip ImGui on the screenshot frame for clean captures
+        if (screenshotPending && !screenshotTaken && frameCount == options.screenshotFrame && win) {
+            win->setSkipImGuiForScreenshot(true);
+        }
+#endif
+
         impl_->renderAllWindows();
+
+#ifdef MGFX_HAS_IMGUI
+        // Reset skip flag after screenshot frame
+        if (screenshotTaken && win) {
+            win->setSkipImGuiForScreenshot(false);
+        }
+#endif
+
         impl_->processPendingDestructions();
         frameCount++;
 

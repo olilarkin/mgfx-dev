@@ -120,6 +120,7 @@ struct Window::Impl {
     ImGuiContext* imguiContext = nullptr;
     ImGuiCallback imguiCallback;
     float imguiFontScale = 1.0f;  // Current font scale (for HiDPI rebuild detection)
+    bool skipImGuiForScreenshot = false;  // Skip ImGui rendering for clean screenshot capture
 #endif
 
     Impl(Context& ctx, const Config& cfg) : context(ctx), config(cfg) {
@@ -528,8 +529,8 @@ struct Window::Impl {
             }
 
 #ifdef MGFX_HAS_IMGUI
-            // ImGui overlay on top
-            if (imguiEnabled) {
+            // ImGui overlay on top (skip for clean screenshot capture)
+            if (imguiEnabled && !skipImGuiForScreenshot) {
                 ImGui::SetCurrentContext(imguiContext);
                 ImGui_ImplWGPU_RenderDrawData(ImGui::GetDrawData(), renderPass);
             }
@@ -750,6 +751,10 @@ void Window::rebuildImGuiFonts() {
     if (!impl_->imguiEnabled) return;
     ImGui::SetCurrentContext(impl_->imguiContext);
     impl_->rebuildImGuiFonts();
+}
+
+void Window::setSkipImGuiForScreenshot(bool skip) {
+    impl_->skipImGuiForScreenshot = skip;
 }
 #endif
 

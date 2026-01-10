@@ -279,7 +279,7 @@ private:
 
             // Colors cycle through hue
             float hue = static_cast<float>(i) / static_cast<float>(quadCount_);
-            float rgb[3];
+            float rgb[3] = {0.0f, 0.0f, 0.0f};
             hsvToRgb(hue, 0.8f, 1.0f, rgb);
 
             Uniforms uniforms;

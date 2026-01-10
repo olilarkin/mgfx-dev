@@ -357,8 +357,7 @@ void MultiWindowDemo::createCubePipeline() {
     fragmentState.targetCount = 1;
     fragmentState.targets = &colorTarget;
 
-    WGPUDepthStencilState depthStencil = {};
-    depthStencil.format = WGPUTextureFormat_Undefined; // No depth buffer for simplicity
+    // No depth buffer for simplicity
 
     WGPURenderPipelineDescriptor pipelineDesc = {};
     pipelineDesc.label = toStringView("Cube Pipeline");

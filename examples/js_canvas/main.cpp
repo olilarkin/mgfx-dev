@@ -25,6 +25,7 @@
 #include <include/ports/SkTypeface_win.h>
 #elif defined(__linux__)
 #include <include/ports/SkFontMgr_fontconfig.h>
+#include <include/core/SkFontScanner.h>
 #else
 #include <include/ports/SkFontMgr_empty.h>
 #endif
@@ -323,7 +324,7 @@ int main(int argc, char* argv[]) {
 #else
             cmd = "xdg-open \"" + currentScriptPath.string() + "\"";
 #endif
-            std::system(cmd.c_str());
+            [[maybe_unused]] int result = std::system(cmd.c_str());
         }
 
         ImGui::Separator();

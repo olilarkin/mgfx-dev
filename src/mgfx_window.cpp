@@ -145,14 +145,12 @@ struct Window::Impl {
 
     void initSDL() {
         if (config.nativeView) {
-            // Attach to existing native view
+            // Plugin embedding mode - attach as subview of parent view
             SDL_PropertiesID props = SDL_CreateProperties();
 
 #ifdef __APPLE__
-            SDL_SetPointerProperty(props, SDL_PROP_WINDOW_CREATE_COCOA_VIEW_POINTER, config.nativeView);
-            if (config.nativeWindow) {
-                SDL_SetPointerProperty(props, SDL_PROP_WINDOW_CREATE_COCOA_WINDOW_POINTER, config.nativeWindow);
-            }
+            // Use parent view embedding - SDL creates SDL3View as subview
+            SDL_SetPointerProperty(props, SDL_PROP_WINDOW_CREATE_COCOA_PARENT_VIEW_POINTER, config.nativeView);
 #elif defined(_WIN32)
             SDL_SetPointerProperty(props, SDL_PROP_WINDOW_CREATE_WIN32_HWND_POINTER, config.nativeView);
 #endif

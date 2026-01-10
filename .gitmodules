@@ -1,6 +1,6 @@
 [submodule "modules/SDL"]
 	path = modules/SDL
-	url = git@github.com:libsdl-org/SDL.git
+	url = git@github.com:olilarkin/SDL.git
 [submodule "modules/sdl3webgpu"]
 	path = modules/sdl3webgpu
 	url = git@github.com:olilarkin/sdl3webgpu.git

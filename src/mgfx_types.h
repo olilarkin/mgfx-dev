@@ -72,8 +72,9 @@ struct Config {
     bool transparent = false;  // Enable window transparency (see-through background)
 
     // Native view attachment (optional - nullptr creates standalone window)
-    void* nativeView = nullptr;     // NSView* on macOS, HWND on Windows
-    void* nativeWindow = nullptr;   // NSWindow* on macOS (optional)
+    // On macOS: NSView* to embed into (SDL creates subview for rendering)
+    // On Windows: HWND to attach to
+    void* nativeView = nullptr;
 
 #ifdef __EMSCRIPTEN__
     // Canvas selector for Emscripten (CSS selector, e.g., "#canvas" or "#my-canvas")

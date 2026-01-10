@@ -5,7 +5,11 @@ function(target_treat_all_warnings_as_errors Target)
 	# Turn all warnings on
 	if (MSVC)
 		target_compile_options(${Target} PRIVATE /W4)
+	elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|AppleClang")
+		# Clang: use pedantic but allow anonymous structs (common in graphics code)
+		target_compile_options(${Target} PRIVATE -Wall -Wextra -Wpedantic -Wno-gnu-anonymous-struct -Wno-nested-anon-types)
 	else()
-		target_compile_options(${Target} PRIVATE -Wall -Wextra -pedantic)
+		# GCC: skip -pedantic as it prohibits anonymous structs with no granular disable
+		target_compile_options(${Target} PRIVATE -Wall -Wextra)
 	endif()
 endfunction()

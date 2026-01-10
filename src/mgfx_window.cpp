@@ -92,6 +92,7 @@ struct Window::Impl {
     // WebGPU surface (only for Graphite builds)
     WGPUSurface surface = nullptr;
     WGPUTextureFormat surfaceFormat = WGPUTextureFormat_Undefined;
+    WGPUCompositeAlphaMode preferredAlphaMode = WGPUCompositeAlphaMode_Auto;
     WGPUSurfaceConfiguration surfaceConfig = {};
 #endif
 
@@ -226,7 +227,7 @@ struct Window::Impl {
             return;
         }
 
-        // Determine surface format
+        // Determine surface format and alpha mode from capabilities
         WGPUSurfaceCapabilities caps = {};
         wgpuSurfaceGetCapabilities(surface, context.adapter(), &caps);
 
@@ -242,6 +243,28 @@ struct Window::Impl {
         if (surfaceFormat == WGPUTextureFormat_Undefined && caps.formatCount > 0) {
             surfaceFormat = caps.formats[0];
         }
+
+        // Determine alpha mode based on transparency request and capabilities
+        preferredAlphaMode = WGPUCompositeAlphaMode_Auto;
+        if (config.transparent && caps.alphaModeCount > 0) {
+            // Try alpha modes in order of preference for transparency
+            const WGPUCompositeAlphaMode preferredModes[] = {
+                WGPUCompositeAlphaMode_Premultiplied,
+                WGPUCompositeAlphaMode_PostMultiplied,
+                WGPUCompositeAlphaMode_Inherit,
+            };
+            for (auto mode : preferredModes) {
+                for (size_t i = 0; i < caps.alphaModeCount; i++) {
+                    if (caps.alphaModes[i] == mode) {
+                        preferredAlphaMode = mode;
+                        log::info("MGFX: Using alpha mode {} for transparency", static_cast<int>(mode));
+                        goto alphaModeDone;
+                    }
+                }
+            }
+            log::warning("MGFX: No suitable alpha mode for transparency, window may not be transparent");
+        }
+        alphaModeDone:
 
         configureSurface();
     }
@@ -283,9 +306,7 @@ struct Window::Impl {
         surfaceConfig.width = w;
         surfaceConfig.height = h;
         surfaceConfig.presentMode = WGPUPresentMode_Fifo;  // Vsync
-        surfaceConfig.alphaMode = config.transparent
-            ? WGPUCompositeAlphaMode_Premultiplied
-            : WGPUCompositeAlphaMode_Auto;
+        surfaceConfig.alphaMode = preferredAlphaMode;
         wgpuSurfaceConfigure(surface, &surfaceConfig);
     }
 #endif  // MGFX_HAS_GRAPHITE

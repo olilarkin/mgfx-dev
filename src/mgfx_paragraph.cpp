@@ -32,6 +32,7 @@
 #include "include/ports/SkTypeface_win.h"
 #elif defined(__linux__)
 #include "include/ports/SkFontMgr_fontconfig.h"
+#include "include/core/SkFontScanner.h"
 #endif
 #include "include/ports/SkFontMgr_empty.h"  // Fallback
 

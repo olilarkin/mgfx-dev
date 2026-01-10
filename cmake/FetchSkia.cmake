@@ -180,8 +180,8 @@ if(SKIA_USE_GRAPHITE AND EXISTS "${SKIA_DAWN_INCLUDE_DIR}" AND NOT EMSCRIPTEN)
     message(STATUS "Skia Dawn include dir: ${SKIA_DAWN_INCLUDE_DIR}")
 endif()
 
-# Link main Skia library
-target_link_libraries(skia INTERFACE skia_lib)
+# Collect all Skia libraries for linking
+set(SKIA_ALL_LIBS skia_lib)
 
 # Add optional Skia modules if they exist
 foreach(MODULE skshaper skparagraph skunicode_core skunicode_icu sksg skottie svg)
@@ -191,9 +191,25 @@ foreach(MODULE skshaper skparagraph skunicode_core skunicode_icu sksg skottie sv
         set_target_properties(skia_${MODULE} PROPERTIES
             IMPORTED_LOCATION "${MODULE_LIB}"
         )
-        target_link_libraries(skia INTERFACE skia_${MODULE})
+        list(APPEND SKIA_ALL_LIBS skia_${MODULE})
     endif()
 endforeach()
+
+# Linux: Use --start-group/--end-group to handle circular dependencies between static libs
+# Also link skia_lib at end to resolve symbols needed by modules
+if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
+    target_link_libraries(skia INTERFACE
+        -Wl,--start-group
+        ${SKIA_ALL_LIBS}
+        skia_lib  # Link again at end - modules depend on main lib
+        -Wl,--end-group
+    )
+else()
+    # Other platforms: simple link order (modules before main lib)
+    foreach(LIB ${SKIA_ALL_LIBS})
+        target_link_libraries(skia INTERFACE ${LIB})
+    endforeach()
+endif()
 
 # Add Dawn libraries for Graphite builds (bundled with Skia GPU build)
 if(SKIA_USE_GRAPHITE)

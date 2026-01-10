@@ -963,7 +963,7 @@ configure_emscripten_target(nanovg_demo)
 # Suppress warnings from nanovg.c and demo.c (third-party code)
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
     set_source_files_properties(modules/nanovg/src/nanovg.c examples/nanovg/demo.c PROPERTIES
-        COMPILE_FLAGS "-Wno-sign-compare -Wno-unused-parameter -Wno-float-conversion -Wno-implicit-float-conversion -Wno-double-promotion -Wno-newline-eof -Wno-missing-field-initializers -Wno-misleading-indentation"
+        COMPILE_FLAGS "-Wno-sign-compare -Wno-unused-parameter -Wno-float-conversion -Wno-implicit-float-conversion -Wno-double-promotion -Wno-newline-eof -Wno-missing-field-initializers -Wno-misleading-indentation -Wno-shift-negative-value -Wno-implicit-fallthrough"
     )
 elseif(MSVC)
     set_source_files_properties(modules/nanovg/src/nanovg.c examples/nanovg/demo.c PROPERTIES

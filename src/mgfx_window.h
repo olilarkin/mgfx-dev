@@ -34,6 +34,7 @@ public:
 
     // Callbacks
     void setRenderCallback(RenderCallback callback);
+    void setRawWgpuRenderCallback(RawWgpuRenderCallback callback);  // For stencil-based rendering
     void setEventCallback(EventCallback callback);
     void setPostRenderCallback(PostRenderCallback callback);
 

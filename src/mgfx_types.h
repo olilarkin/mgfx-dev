@@ -96,6 +96,10 @@ using RenderCallback = std::function<void(WGPURenderPassEncoder)>;
 using EventCallback = std::function<void(const Event&)>;
 using GlobalEventCallback = std::function<void(const Event&)>;
 
+// Raw WebGPU render callback - provides color target and command encoder
+// for creating custom render passes (e.g., with stencil attachment)
+using RawWgpuRenderCallback = std::function<void(WGPUTextureView colorTarget, WGPUCommandEncoder encoder)>;
+
 // Post-render callback for screenshot/capture - called after rendering, before present
 using PostRenderCallback = std::function<void(WGPUTexture texture, int width, int height)>;
 

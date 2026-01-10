@@ -19,8 +19,8 @@ int main(int argc, char* argv[]) {
     auto* window = ctx.windows()[0];
     NanoVGDemo demo(ctx);
 
-    window->setRenderCallback([&](WGPURenderPassEncoder encoder) {
-        demo.onRender(encoder);
+    window->setRawWgpuRenderCallback([&](WGPUTextureView colorTarget, WGPUCommandEncoder encoder) {
+        demo.onRawRender(colorTarget, encoder);
     });
 
     window->setEventCallback([&](const mgfx::Event& event) {

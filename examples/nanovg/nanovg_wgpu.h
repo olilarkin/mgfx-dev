@@ -31,8 +31,12 @@ void nvgDeleteWGPU(NVGcontext* ctx);
 // Sets the surface format (call before first render if not BGRA8Unorm)
 void nvgSetSurfaceFormat(NVGcontext* ctx, WGPUTextureFormat format);
 
-// Begins rendering to the specified render pass encoder
+// Begins rendering to the specified render pass encoder (no stencil support)
 void nvgBindRenderPass(NVGcontext* ctx, WGPURenderPassEncoder encoder);
+
+// Binds color target and command encoder for internal render pass with stencil
+// Use this instead of nvgBindRenderPass when non-convex fills are needed
+void nvgBindColorTarget(NVGcontext* ctx, WGPUTextureView colorTarget, WGPUCommandEncoder encoder);
 
 #ifdef __cplusplus
 }
@@ -87,6 +91,15 @@ struct WGPUNVGtexture {
     int flags;
 };
 
+// Draw call types
+enum WGPUNVGcallType {
+    WGPUNVG_NONE = 0,
+    WGPUNVG_FILL = 1,           // Non-convex fill (requires stencil)
+    WGPUNVG_CONVEXFILL = 2,     // Convex fill (simple triangle list)
+    WGPUNVG_STROKE = 3,
+    WGPUNVG_TRIANGLES = 4,
+};
+
 // Draw call
 struct WGPUNVGcall {
     int type;
@@ -101,6 +114,8 @@ struct WGPUNVGcall {
     WGPUBlendFactor blendDstRGB;
     WGPUBlendFactor blendSrcAlpha;
     WGPUBlendFactor blendDstAlpha;
+    // Bounding box for stencil fill quad (used when type == WGPUNVG_FILL)
+    float bounds[4];  // minx, miny, maxx, maxy
 };
 
 // Path data
@@ -118,13 +133,30 @@ struct WGPUNVGcontext {
     WGPURenderPassEncoder renderPass;
     WGPUTextureFormat surfaceFormat;
 
-    // Pipelines
+    // Stencil texture for non-convex fills
+    WGPUTexture stencilTexture;
+    WGPUTextureView stencilView;
+    uint32_t stencilWidth;
+    uint32_t stencilHeight;
+
+    // For internal render pass creation
+    WGPUCommandEncoder commandEncoder;
+    WGPUTextureView colorTargetView;
+
+    // Pipelines (without stencil - for external render passes)
     WGPURenderPipeline fillPipeline;
     WGPURenderPipeline strokePipeline;
     WGPURenderPipeline trianglesPipeline;
-    WGPURenderPipeline stencilFillPipeline;
-    WGPURenderPipeline stencilStrokePipeline;
-    WGPURenderPipeline stencilAAFillPipeline;
+
+    // Pipelines with stencil format but ignoring stencil (for mixed render passes)
+    WGPURenderPipeline fillPipelineStencil;
+    WGPURenderPipeline strokePipelineStencil;
+    WGPURenderPipeline trianglesPipelineStencil;
+
+    // Stencil-based pipelines for non-convex fills
+    WGPURenderPipeline stencilFillPipeline;      // Writes to stencil, no color output
+    WGPURenderPipeline stencilAAFillPipeline;    // Anti-aliased fringe with stencil test
+    WGPURenderPipeline fillFromStencilPipeline;  // Fills where stencil != 0
 
     // Shader module
     WGPUShaderModule shaderModule;
@@ -488,6 +520,54 @@ static int wgpunvg__convertPaint(WGPUNVGcontext* wgpu, WGPUNVGfragUniforms* frag
     return 1;
 }
 
+// Update stencil texture to match viewport size (creates or resizes as needed)
+static void wgpunvg__updateStencilTexture(WGPUNVGcontext* wgpu, uint32_t width, uint32_t height) {
+    // Check if existing texture matches exactly (WebGPU requires exact size match)
+    if (wgpu->stencilTexture && wgpu->stencilWidth == width && wgpu->stencilHeight == height) {
+        return;
+    }
+
+    // Destroy old texture if it exists
+    if (wgpu->stencilView) {
+        wgpuTextureViewRelease(wgpu->stencilView);
+        wgpu->stencilView = nullptr;
+    }
+    if (wgpu->stencilTexture) {
+        wgpuTextureRelease(wgpu->stencilTexture);
+        wgpu->stencilTexture = nullptr;
+    }
+
+    // Create new stencil texture
+    WGPUTextureDescriptor desc = {};
+    desc.label = toStringView("NanoVG Stencil Texture");
+    desc.size = { width, height, 1 };
+    desc.format = WGPUTextureFormat_Stencil8;
+    desc.usage = WGPUTextureUsage_RenderAttachment;
+    desc.dimension = WGPUTextureDimension_2D;
+    desc.mipLevelCount = 1;
+    desc.sampleCount = 1;
+
+    wgpu->stencilTexture = wgpuDeviceCreateTexture(wgpu->device, &desc);
+    if (!wgpu->stencilTexture) {
+        printf("Failed to create stencil texture\n");
+        return;
+    }
+
+    // Create texture view
+    WGPUTextureViewDescriptor viewDesc = {};
+    viewDesc.format = WGPUTextureFormat_Stencil8;
+    viewDesc.dimension = WGPUTextureViewDimension_2D;
+    viewDesc.baseMipLevel = 0;
+    viewDesc.mipLevelCount = 1;
+    viewDesc.baseArrayLayer = 0;
+    viewDesc.arrayLayerCount = 1;
+    viewDesc.aspect = WGPUTextureAspect_StencilOnly;
+
+    wgpu->stencilView = wgpuTextureCreateView(wgpu->stencilTexture, &viewDesc);
+    wgpu->stencilWidth = width;
+    wgpu->stencilHeight = height;
+}
+
 // Create render resources
 static int wgpunvg__renderCreate(void* uptr) {
     WGPUNVGcontext* wgpu = (WGPUNVGcontext*)uptr;
@@ -654,6 +734,147 @@ static int wgpunvg__renderCreate(void* uptr) {
     pipelineDesc.fragment = &fragmentState;  // Use fs_main, not fs_aa
     pipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
     wgpu->trianglesPipeline = wgpuDeviceCreateRenderPipeline(wgpu->device, &pipelineDesc);
+
+    // ============================================
+    // Stencil-compatible pipelines (for mixed render passes)
+    // These have stencil format but ignore stencil operations
+    // ============================================
+
+    WGPUDepthStencilState stencilIgnoreState = {};
+    stencilIgnoreState.format = WGPUTextureFormat_Stencil8;
+    stencilIgnoreState.depthWriteEnabled = WGPUOptionalBool_False;
+    stencilIgnoreState.depthCompare = WGPUCompareFunction_Always;
+    stencilIgnoreState.stencilFront.compare = WGPUCompareFunction_Always;
+    stencilIgnoreState.stencilFront.passOp = WGPUStencilOperation_Keep;
+    stencilIgnoreState.stencilFront.failOp = WGPUStencilOperation_Keep;
+    stencilIgnoreState.stencilFront.depthFailOp = WGPUStencilOperation_Keep;
+    stencilIgnoreState.stencilBack = stencilIgnoreState.stencilFront;
+    stencilIgnoreState.stencilReadMask = 0xFF;
+    stencilIgnoreState.stencilWriteMask = 0xFF;
+
+    // Fill pipeline with stencil format (ignores stencil)
+    pipelineDesc.fragment = &fragmentState;
+    pipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+    pipelineDesc.depthStencil = &stencilIgnoreState;
+    wgpu->fillPipelineStencil = wgpuDeviceCreateRenderPipeline(wgpu->device, &pipelineDesc);
+
+    // Stroke pipeline with stencil format (ignores stencil)
+    pipelineDesc.fragment = &strokeFragmentState;
+    pipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleStrip;
+    wgpu->strokePipelineStencil = wgpuDeviceCreateRenderPipeline(wgpu->device, &pipelineDesc);
+
+    // Triangles pipeline with stencil format (ignores stencil)
+    pipelineDesc.fragment = &fragmentState;
+    pipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+    wgpu->trianglesPipelineStencil = wgpuDeviceCreateRenderPipeline(wgpu->device, &pipelineDesc);
+
+    // Reset depthStencil for subsequent non-stencil pipeline creation
+    pipelineDesc.depthStencil = nullptr;
+
+    // ============================================
+    // Stencil-based pipelines for non-convex fills
+    // ============================================
+
+    // Stencil state for writing to stencil buffer (pass 1)
+    // Front faces increment, back faces decrement (non-zero winding rule)
+    WGPUDepthStencilState stencilWriteState = {};
+    stencilWriteState.format = WGPUTextureFormat_Stencil8;
+    stencilWriteState.depthWriteEnabled = WGPUOptionalBool_False;
+    stencilWriteState.depthCompare = WGPUCompareFunction_Always;
+    stencilWriteState.stencilFront.compare = WGPUCompareFunction_Always;
+    stencilWriteState.stencilFront.passOp = WGPUStencilOperation_IncrementWrap;
+    stencilWriteState.stencilFront.failOp = WGPUStencilOperation_Keep;
+    stencilWriteState.stencilFront.depthFailOp = WGPUStencilOperation_Keep;
+    stencilWriteState.stencilBack.compare = WGPUCompareFunction_Always;
+    stencilWriteState.stencilBack.passOp = WGPUStencilOperation_DecrementWrap;
+    stencilWriteState.stencilBack.failOp = WGPUStencilOperation_Keep;
+    stencilWriteState.stencilBack.depthFailOp = WGPUStencilOperation_Keep;
+    stencilWriteState.stencilReadMask = 0xFF;
+    stencilWriteState.stencilWriteMask = 0xFF;
+
+    // Stencil-only pipeline: writes to stencil, no color output
+    // Uses fs_stencil which outputs vec4(0.0), but we need a color target for compatibility
+    // with render passes that have both color and stencil attachments
+    WGPUColorTargetState stencilOnlyColorTarget = {};
+    stencilOnlyColorTarget.format = wgpu->surfaceFormat;
+    stencilOnlyColorTarget.writeMask = WGPUColorWriteMask_None;  // No color writes
+
+    WGPUFragmentState stencilFragmentState = {};
+    stencilFragmentState.module = wgpu->shaderModule;
+    stencilFragmentState.entryPoint = toStringView("fs_stencil");
+    stencilFragmentState.targetCount = 1;
+    stencilFragmentState.targets = &stencilOnlyColorTarget;
+
+    WGPURenderPipelineDescriptor stencilPipelineDesc = {};
+    stencilPipelineDesc.layout = wgpu->pipelineLayout;
+    stencilPipelineDesc.vertex.module = wgpu->shaderModule;
+    stencilPipelineDesc.vertex.entryPoint = toStringView("vs_main");
+    stencilPipelineDesc.vertex.bufferCount = 1;
+    stencilPipelineDesc.vertex.buffers = &vertexLayout;
+    stencilPipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+    stencilPipelineDesc.primitive.frontFace = WGPUFrontFace_CCW;
+    stencilPipelineDesc.primitive.cullMode = WGPUCullMode_None;
+    stencilPipelineDesc.fragment = &stencilFragmentState;
+    stencilPipelineDesc.depthStencil = &stencilWriteState;
+    stencilPipelineDesc.multisample.count = 1;
+    stencilPipelineDesc.multisample.mask = ~0u;
+
+    wgpu->stencilFillPipeline = wgpuDeviceCreateRenderPipeline(wgpu->device, &stencilPipelineDesc);
+
+    // Stencil state for anti-aliased fringe (pass 2)
+    // Draw where stencil == 0 (outside the filled area), zero out stencil
+    WGPUDepthStencilState stencilAAState = {};
+    stencilAAState.format = WGPUTextureFormat_Stencil8;
+    stencilAAState.depthWriteEnabled = WGPUOptionalBool_False;
+    stencilAAState.depthCompare = WGPUCompareFunction_Always;
+    stencilAAState.stencilFront.compare = WGPUCompareFunction_Equal;  // Pass when == 0
+    stencilAAState.stencilFront.passOp = WGPUStencilOperation_Keep;
+    stencilAAState.stencilFront.failOp = WGPUStencilOperation_Keep;
+    stencilAAState.stencilFront.depthFailOp = WGPUStencilOperation_Keep;
+    stencilAAState.stencilBack = stencilAAState.stencilFront;
+    stencilAAState.stencilReadMask = 0xFF;
+    stencilAAState.stencilWriteMask = 0xFF;
+
+    // AA fringe pipeline with stencil test
+    WGPUColorTargetState stencilColorTarget = colorTarget;  // Copy blend state
+    WGPUFragmentState stencilAAFragState = {};
+    stencilAAFragState.module = wgpu->shaderModule;
+    stencilAAFragState.entryPoint = toStringView("fs_aa");
+    stencilAAFragState.targetCount = 1;
+    stencilAAFragState.targets = &stencilColorTarget;
+
+    stencilPipelineDesc.fragment = &stencilAAFragState;
+    stencilPipelineDesc.depthStencil = &stencilAAState;
+    stencilPipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleStrip;
+
+    wgpu->stencilAAFillPipeline = wgpuDeviceCreateRenderPipeline(wgpu->device, &stencilPipelineDesc);
+
+    // Stencil state for fill from stencil (pass 3)
+    // Draw where stencil != 0 (inside the filled area), then zero out stencil
+    WGPUDepthStencilState stencilFillState = {};
+    stencilFillState.format = WGPUTextureFormat_Stencil8;
+    stencilFillState.depthWriteEnabled = WGPUOptionalBool_False;
+    stencilFillState.depthCompare = WGPUCompareFunction_Always;
+    stencilFillState.stencilFront.compare = WGPUCompareFunction_NotEqual;  // Pass when != 0
+    stencilFillState.stencilFront.passOp = WGPUStencilOperation_Zero;  // Clear stencil
+    stencilFillState.stencilFront.failOp = WGPUStencilOperation_Keep;
+    stencilFillState.stencilFront.depthFailOp = WGPUStencilOperation_Keep;
+    stencilFillState.stencilBack = stencilFillState.stencilFront;
+    stencilFillState.stencilReadMask = 0xFF;
+    stencilFillState.stencilWriteMask = 0xFF;
+
+    // Fill-from-stencil pipeline: fills where stencil != 0
+    WGPUFragmentState fillFromStencilFragState = {};
+    fillFromStencilFragState.module = wgpu->shaderModule;
+    fillFromStencilFragState.entryPoint = toStringView("fs_main");
+    fillFromStencilFragState.targetCount = 1;
+    fillFromStencilFragState.targets = &stencilColorTarget;
+
+    stencilPipelineDesc.fragment = &fillFromStencilFragState;
+    stencilPipelineDesc.depthStencil = &stencilFillState;
+    stencilPipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+
+    wgpu->fillFromStencilPipeline = wgpuDeviceCreateRenderPipeline(wgpu->device, &stencilPipelineDesc);
 
     // Create uniform buffer (will be resized as needed)
     wgpu->uniformBufferSize = 1024 * 1024;  // 1MB initial
@@ -838,21 +1059,142 @@ static void wgpunvg__renderCancel(void* uptr) {
     wgpu->uniforms.clear();
 }
 
+// Helper to execute a single draw call
+static void wgpunvg__executeCall(WGPUNVGcontext* wgpu, WGPURenderPassEncoder pass, const WGPUNVGcall& call, bool useStencil) {
+    WGPUBindGroup texBindGroup = wgpu->dummyTextureBindGroup;
+    if (call.image != 0) {
+        WGPUNVGtexture* tex = wgpunvg__findTexture(wgpu, call.image);
+        if (tex && tex->bindGroup) {
+            texBindGroup = tex->bindGroup;
+        }
+    }
+
+    // Calculate dynamic offset for fragment uniforms
+    uint32_t uniformOffset = call.uniformOffset * sizeof(WGPUNVGfragUniforms);
+
+    wgpuRenderPassEncoderSetBindGroup(pass, 0, wgpu->uniformBindGroup, 1, &uniformOffset);
+    wgpuRenderPassEncoderSetBindGroup(pass, 1, texBindGroup, 0, nullptr);
+
+    if (call.type == WGPUNVG_FILL) {
+        if (useStencil) {
+            // Three-pass stencil-based fill for non-convex shapes
+
+            // Pass 1: Draw fill triangles to stencil (incr front, decr back)
+            wgpuRenderPassEncoderSetPipeline(pass, wgpu->stencilFillPipeline);
+            wgpuRenderPassEncoderSetStencilReference(pass, 0);
+            for (int i = 0; i < call.pathCount; i++) {
+                const WGPUNVGpath& path = wgpu->paths[call.pathOffset + i];
+                if (path.fillCount > 0) {
+                    wgpuRenderPassEncoderSetVertexBuffer(pass, 0, wgpu->vertexBuffer,
+                                                         path.fillOffset * sizeof(NVGvertex),
+                                                         path.fillCount * sizeof(NVGvertex));
+                    wgpuRenderPassEncoderDraw(pass, path.fillCount, 1, 0, 0);
+                }
+            }
+
+            // Pass 2: Draw anti-aliased fringe where stencil == 0
+            if (wgpu->edgeAntiAlias) {
+                wgpuRenderPassEncoderSetPipeline(pass, wgpu->stencilAAFillPipeline);
+                wgpuRenderPassEncoderSetStencilReference(pass, 0);
+                for (int i = 0; i < call.pathCount; i++) {
+                    const WGPUNVGpath& path = wgpu->paths[call.pathOffset + i];
+                    if (path.strokeCount > 0) {
+                        wgpuRenderPassEncoderSetVertexBuffer(pass, 0, wgpu->vertexBuffer,
+                                                             path.strokeOffset * sizeof(NVGvertex),
+                                                             path.strokeCount * sizeof(NVGvertex));
+                        wgpuRenderPassEncoderDraw(pass, path.strokeCount, 1, 0, 0);
+                    }
+                }
+            }
+
+            // Pass 3: Fill where stencil != 0, using pre-stored bounding quad
+            wgpuRenderPassEncoderSetPipeline(pass, wgpu->fillFromStencilPipeline);
+            wgpuRenderPassEncoderSetStencilReference(pass, 0);
+            // Use quad vertices stored during renderFill
+            wgpuRenderPassEncoderSetVertexBuffer(pass, 0, wgpu->vertexBuffer,
+                                                 call.triangleOffset * sizeof(NVGvertex),
+                                                 call.triangleCount * sizeof(NVGvertex));
+            wgpuRenderPassEncoderDraw(pass, call.triangleCount, 1, 0, 0);
+        } else {
+            // Fallback: simple triangle list rendering (incorrect for non-convex)
+            wgpuRenderPassEncoderSetPipeline(pass, useStencil ? wgpu->fillPipelineStencil : wgpu->fillPipeline);
+            for (int i = 0; i < call.pathCount; i++) {
+                const WGPUNVGpath& path = wgpu->paths[call.pathOffset + i];
+                if (path.fillCount > 0) {
+                    wgpuRenderPassEncoderSetVertexBuffer(pass, 0, wgpu->vertexBuffer,
+                                                         path.fillOffset * sizeof(NVGvertex),
+                                                         path.fillCount * sizeof(NVGvertex));
+                    wgpuRenderPassEncoderDraw(pass, path.fillCount, 1, 0, 0);
+                }
+            }
+        }
+    } else if (call.type == WGPUNVG_CONVEXFILL) {
+        // Convex fill - simple triangle list
+        wgpuRenderPassEncoderSetPipeline(pass, useStencil ? wgpu->fillPipelineStencil : wgpu->fillPipeline);
+        for (int i = 0; i < call.pathCount; i++) {
+            const WGPUNVGpath& path = wgpu->paths[call.pathOffset + i];
+            if (path.fillCount > 0) {
+                wgpuRenderPassEncoderSetVertexBuffer(pass, 0, wgpu->vertexBuffer,
+                                                     path.fillOffset * sizeof(NVGvertex),
+                                                     path.fillCount * sizeof(NVGvertex));
+                wgpuRenderPassEncoderDraw(pass, path.fillCount, 1, 0, 0);
+            }
+        }
+    } else if (call.type == WGPUNVG_STROKE) {
+        wgpuRenderPassEncoderSetPipeline(pass, useStencil ? wgpu->strokePipelineStencil : wgpu->strokePipeline);
+        for (int i = 0; i < call.pathCount; i++) {
+            const WGPUNVGpath& path = wgpu->paths[call.pathOffset + i];
+            if (path.strokeCount > 0) {
+                wgpuRenderPassEncoderSetVertexBuffer(pass, 0, wgpu->vertexBuffer,
+                                                     path.strokeOffset * sizeof(NVGvertex),
+                                                     path.strokeCount * sizeof(NVGvertex));
+                wgpuRenderPassEncoderDraw(pass, path.strokeCount, 1, 0, 0);
+            }
+        }
+    } else if (call.type == WGPUNVG_TRIANGLES) {
+        wgpuRenderPassEncoderSetPipeline(pass, useStencil ? wgpu->trianglesPipelineStencil : wgpu->trianglesPipeline);
+        wgpuRenderPassEncoderSetVertexBuffer(pass, 0, wgpu->vertexBuffer,
+                                             call.triangleOffset * sizeof(NVGvertex),
+                                             call.triangleCount * sizeof(NVGvertex));
+        wgpuRenderPassEncoderDraw(pass, call.triangleCount, 1, 0, 0);
+    }
+}
+
 static void wgpunvg__renderFlush(void* uptr) {
     WGPUNVGcontext* wgpu = (WGPUNVGcontext*)uptr;
 
-    if (wgpu->calls.empty() || wgpu->renderPass == nullptr) {
+    if (wgpu->calls.empty()) {
         wgpunvg__renderCancel(uptr);
         return;
     }
 
-    // Upload vertices
+    // Check if we have an external render pass or need to create internal one
+    bool hasExternalPass = (wgpu->renderPass != nullptr);
+    bool hasColorTarget = (wgpu->colorTargetView != nullptr && wgpu->commandEncoder != nullptr);
+
+    if (!hasExternalPass && !hasColorTarget) {
+        wgpunvg__renderCancel(uptr);
+        return;
+    }
+
+    // Check if any calls require stencil
+    bool needsStencil = false;
+    for (const auto& call : wgpu->calls) {
+        if (call.type == WGPUNVG_FILL) {
+            needsStencil = true;
+            break;
+        }
+    }
+
+    // Upload vertices (add space for bounding quads)
     if (!wgpu->verts.empty()) {
         size_t vertSize = wgpu->verts.size() * sizeof(NVGvertex);
-        if (vertSize > wgpu->vertexBufferSize) {
-            // Resize buffer
+        // Add extra space for bounding quads (6 vertices each, up to 100 fills)
+        size_t extraSpace = 100 * 6 * sizeof(NVGvertex);
+        size_t neededSize = vertSize + extraSpace;
+        if (neededSize > wgpu->vertexBufferSize) {
             if (wgpu->vertexBuffer) wgpuBufferRelease(wgpu->vertexBuffer);
-            wgpu->vertexBufferSize = vertSize * 2;
+            wgpu->vertexBufferSize = neededSize * 2;
             WGPUBufferDescriptor bufDesc = {};
             bufDesc.size = wgpu->vertexBufferSize;
             bufDesc.usage = WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst;
@@ -862,66 +1204,57 @@ static void wgpunvg__renderFlush(void* uptr) {
     }
 
     // Upload uniforms
-    // First 16 bytes: viewSize
     float viewUniforms[4] = { wgpu->viewWidth, wgpu->viewHeight, 0.0f, 0.0f };
     wgpuQueueWriteBuffer(wgpu->queue, wgpu->uniformBuffer, 0, viewUniforms, 16);
 
-    // Fragment uniforms start at offset 256 (aligned)
     if (!wgpu->uniforms.empty()) {
         wgpuQueueWriteBuffer(wgpu->queue, wgpu->uniformBuffer, 256,
                              wgpu->uniforms.data(),
                              wgpu->uniforms.size() * sizeof(WGPUNVGfragUniforms));
     }
 
+    WGPURenderPassEncoder pass = wgpu->renderPass;
+    bool createdInternalPass = false;
+
+    // If we need stencil and have color target, create internal render pass
+    if (needsStencil && hasColorTarget) {
+        // Update stencil texture - use pixel size (accounting for device pixel ratio)
+        uint32_t width = (uint32_t)(wgpu->viewWidth * wgpu->devicePixelRatio);
+        uint32_t height = (uint32_t)(wgpu->viewHeight * wgpu->devicePixelRatio);
+        wgpunvg__updateStencilTexture(wgpu, width, height);
+
+        // Create render pass with color and stencil attachments
+        WGPURenderPassColorAttachment colorAttachment = {};
+        colorAttachment.view = wgpu->colorTargetView;
+        colorAttachment.loadOp = WGPULoadOp_Load;
+        colorAttachment.storeOp = WGPUStoreOp_Store;
+        colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+
+        WGPURenderPassDepthStencilAttachment stencilAttachment = {};
+        stencilAttachment.view = wgpu->stencilView;
+        stencilAttachment.stencilLoadOp = WGPULoadOp_Clear;
+        stencilAttachment.stencilStoreOp = WGPUStoreOp_Discard;
+        stencilAttachment.stencilClearValue = 0;
+        stencilAttachment.stencilReadOnly = false;
+
+        WGPURenderPassDescriptor passDesc = {};
+        passDesc.colorAttachmentCount = 1;
+        passDesc.colorAttachments = &colorAttachment;
+        passDesc.depthStencilAttachment = &stencilAttachment;
+
+        pass = wgpuCommandEncoderBeginRenderPass(wgpu->commandEncoder, &passDesc);
+        createdInternalPass = true;
+    }
+
     // Execute draw calls
     for (const auto& call : wgpu->calls) {
-        WGPUBindGroup texBindGroup = wgpu->dummyTextureBindGroup;
-        if (call.image != 0) {
-            WGPUNVGtexture* tex = wgpunvg__findTexture(wgpu, call.image);
-            if (tex && tex->bindGroup) {
-                texBindGroup = tex->bindGroup;
-            }
-        }
+        wgpunvg__executeCall(wgpu, pass, call, needsStencil && hasColorTarget);
+    }
 
-        // Calculate dynamic offset for fragment uniforms
-        // Base offset (256) is already in bind group entry, so only add per-call offset
-        uint32_t uniformOffset = call.uniformOffset * sizeof(WGPUNVGfragUniforms);
-
-        wgpuRenderPassEncoderSetBindGroup(wgpu->renderPass, 0, wgpu->uniformBindGroup, 1, &uniformOffset);
-        wgpuRenderPassEncoderSetBindGroup(wgpu->renderPass, 1, texBindGroup, 0, nullptr);
-
-        if (call.type == 0) {
-            // Fill
-            wgpuRenderPassEncoderSetPipeline(wgpu->renderPass, wgpu->fillPipeline);
-            for (int i = 0; i < call.pathCount; i++) {
-                const WGPUNVGpath& path = wgpu->paths[call.pathOffset + i];
-                if (path.fillCount > 0) {
-                    wgpuRenderPassEncoderSetVertexBuffer(wgpu->renderPass, 0, wgpu->vertexBuffer,
-                                                         path.fillOffset * sizeof(NVGvertex),
-                                                         path.fillCount * sizeof(NVGvertex));
-                    wgpuRenderPassEncoderDraw(wgpu->renderPass, path.fillCount, 1, 0, 0);
-                }
-            }
-        } else if (call.type == 1) {
-            // Stroke
-            wgpuRenderPassEncoderSetPipeline(wgpu->renderPass, wgpu->strokePipeline);
-            for (int i = 0; i < call.pathCount; i++) {
-                const WGPUNVGpath& path = wgpu->paths[call.pathOffset + i];
-                if (path.strokeCount > 0) {
-                    wgpuRenderPassEncoderSetVertexBuffer(wgpu->renderPass, 0, wgpu->vertexBuffer,
-                                                         path.strokeOffset * sizeof(NVGvertex),
-                                                         path.strokeCount * sizeof(NVGvertex));
-                    wgpuRenderPassEncoderDraw(wgpu->renderPass, path.strokeCount, 1, 0, 0);
-                }
-            }
-        } else if (call.type == 2) {
-            // Triangles
-            wgpuRenderPassEncoderSetPipeline(wgpu->renderPass, wgpu->trianglesPipeline);
-            wgpuRenderPassEncoderSetVertexBuffer(wgpu->renderPass, 0, wgpu->vertexBuffer,
-                                                 call.triangleOffset * sizeof(NVGvertex),
-                                                 call.triangleCount * sizeof(NVGvertex));
-            wgpuRenderPassEncoderDraw(wgpu->renderPass, call.triangleCount, 1, 0, 0);
-        }
+    // End internal render pass if we created one
+    if (createdInternalPass) {
+        wgpuRenderPassEncoderEnd(pass);
+        wgpuRenderPassEncoderRelease(pass);
     }
 
     wgpunvg__renderCancel(uptr);
@@ -930,10 +1263,18 @@ static void wgpunvg__renderFlush(void* uptr) {
 static void wgpunvg__renderFill(void* uptr, NVGpaint* paint, NVGcompositeOperationState compositeOperation,
                                  NVGscissor* scissor, float fringe, const float* bounds, const NVGpath* paths, int npaths) {
     WGPUNVGcontext* wgpu = (WGPUNVGcontext*)uptr;
-    (void)bounds;
+
+    // Check if any paths are non-convex
+    bool allConvex = true;
+    for (int i = 0; i < npaths; i++) {
+        if (!paths[i].convex) {
+            allConvex = false;
+            break;
+        }
+    }
 
     WGPUNVGcall call = {};
-    call.type = 0;  // Fill
+    call.type = allConvex ? WGPUNVG_CONVEXFILL : WGPUNVG_FILL;
     call.image = paint->image;
     call.pathOffset = (int)wgpu->paths.size();
     call.pathCount = npaths;
@@ -941,6 +1282,14 @@ static void wgpunvg__renderFill(void* uptr, NVGpaint* paint, NVGcompositeOperati
     call.blendDstRGB = wgpunvg__blendFactor(compositeOperation.dstRGB);
     call.blendSrcAlpha = wgpunvg__blendFactor(compositeOperation.srcAlpha);
     call.blendDstAlpha = wgpunvg__blendFactor(compositeOperation.dstAlpha);
+
+    // Store bounds for stencil fill (used for bounding quad)
+    if (!allConvex && bounds) {
+        call.bounds[0] = bounds[0];
+        call.bounds[1] = bounds[1];
+        call.bounds[2] = bounds[2];
+        call.bounds[3] = bounds[3];
+    }
 
     // Add paths - convert triangle fans to triangle lists for fills
     for (int i = 0; i < npaths; i++) {
@@ -968,6 +1317,25 @@ static void wgpunvg__renderFill(void* uptr, NVGpaint* paint, NVGcompositeOperati
         wgpu->paths.push_back(p);
     }
 
+    // For non-convex fills, add bounding quad vertices for pass 3
+    if (!allConvex && bounds) {
+        call.triangleOffset = (int)wgpu->verts.size();
+        call.triangleCount = 6;
+        float x0 = bounds[0];
+        float y0 = bounds[1];
+        float x1 = bounds[2];
+        float y1 = bounds[3];
+        // Two triangles forming a quad
+        NVGvertex quad[6];
+        quad[0] = { x0, y0, 0.5f, 1.0f };
+        quad[1] = { x1, y0, 0.5f, 1.0f };
+        quad[2] = { x1, y1, 0.5f, 1.0f };
+        quad[3] = { x0, y0, 0.5f, 1.0f };
+        quad[4] = { x1, y1, 0.5f, 1.0f };
+        quad[5] = { x0, y1, 0.5f, 1.0f };
+        wgpu->verts.insert(wgpu->verts.end(), quad, quad + 6);
+    }
+
     // Add uniforms
     call.uniformOffset = (int)wgpu->uniforms.size();
     WGPUNVGfragUniforms uniforms;
@@ -982,7 +1350,7 @@ static void wgpunvg__renderStroke(void* uptr, NVGpaint* paint, NVGcompositeOpera
     WGPUNVGcontext* wgpu = (WGPUNVGcontext*)uptr;
 
     WGPUNVGcall call = {};
-    call.type = 1;  // Stroke
+    call.type = WGPUNVG_STROKE;
     call.image = paint->image;
     call.pathOffset = (int)wgpu->paths.size();
     call.pathCount = npaths;
@@ -1019,7 +1387,7 @@ static void wgpunvg__renderTriangles(void* uptr, NVGpaint* paint, NVGcompositeOp
     WGPUNVGcontext* wgpu = (WGPUNVGcontext*)uptr;
 
     WGPUNVGcall call = {};
-    call.type = 2;  // Triangles
+    call.type = WGPUNVG_TRIANGLES;
     call.image = paint->image;
     call.triangleOffset = (int)wgpu->verts.size();
     call.triangleCount = nverts;
@@ -1131,6 +1499,21 @@ void nvgBindRenderPass(NVGcontext* ctx, WGPURenderPassEncoder encoder) {
     NVGparams* params = nvgInternalParams(ctx);
     WGPUNVGcontext* wgpu = (WGPUNVGcontext*)params->userPtr;
     wgpu->renderPass = encoder;
+    // Clear the color target when using external render pass
+    wgpu->colorTargetView = nullptr;
+    wgpu->commandEncoder = nullptr;
+}
+
+// Bind color target and command encoder for internal render pass creation
+// Use this instead of nvgBindRenderPass when non-convex fills are needed
+// NanoVG will create its own render pass with stencil attachment
+void nvgBindColorTarget(NVGcontext* ctx, WGPUTextureView colorTarget, WGPUCommandEncoder encoder) {
+    NVGparams* params = nvgInternalParams(ctx);
+    WGPUNVGcontext* wgpu = (WGPUNVGcontext*)params->userPtr;
+    wgpu->colorTargetView = colorTarget;
+    wgpu->commandEncoder = encoder;
+    // Clear the external render pass
+    wgpu->renderPass = nullptr;
 }
 
 #endif // NANOVG_WGPU_IMPLEMENTATION

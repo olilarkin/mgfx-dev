@@ -108,6 +108,7 @@ struct Window::Impl {
 
     // Callbacks
     RenderCallback renderCallback;
+    RawWgpuRenderCallback rawWgpuRenderCallback;
     EventCallback eventCallback;
     PostRenderCallback postRenderCallback;
 
@@ -250,7 +251,7 @@ struct Window::Impl {
             // Try alpha modes in order of preference for transparency
             const WGPUCompositeAlphaMode preferredModes[] = {
                 WGPUCompositeAlphaMode_Premultiplied,
-                WGPUCompositeAlphaMode_PostMultiplied,
+                WGPUCompositeAlphaMode_Unpremultiplied,
                 WGPUCompositeAlphaMode_Inherit,
             };
             for (auto mode : preferredModes) {
@@ -262,7 +263,7 @@ struct Window::Impl {
                     }
                 }
             }
-            log::warning("MGFX: No suitable alpha mode for transparency, window may not be transparent");
+            log::warn("MGFX: No suitable alpha mode for transparency, window may not be transparent");
         }
         alphaModeDone:
 
@@ -505,7 +506,7 @@ struct Window::Impl {
 #endif
 
         // Raw WebGPU rendering path (and ImGui overlay)
-        bool needsWebGPUPass = static_cast<bool>(renderCallback);
+        bool needsWebGPUPass = static_cast<bool>(renderCallback) || static_cast<bool>(rawWgpuRenderCallback);
 #ifdef MGFX_HAS_IMGUI
         needsWebGPUPass = needsWebGPUPass || imguiEnabled;
 #endif
@@ -523,40 +524,53 @@ struct Window::Impl {
             WGPUCommandEncoderDescriptor encoderDesc = {};
             WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(context.device(), &encoderDesc);
 
-            // Begin render pass
-            WGPURenderPassColorAttachment colorAttachment = {};
-            colorAttachment.view = targetView;
-            colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
-#ifdef MGFX_HAS_GRAPHITE
-            // If Skia already rendered, load the content instead of clearing
-            colorAttachment.loadOp = (skiaRenderCallback && graphiteRecorder) ? WGPULoadOp_Load : WGPULoadOp_Clear;
-#else
-            colorAttachment.loadOp = WGPULoadOp_Clear;
-#endif
-            colorAttachment.storeOp = WGPUStoreOp_Store;
-            colorAttachment.clearValue = {0.05, 0.05, 0.05, 1.0};
-
-            WGPURenderPassDescriptor renderPassDesc = {};
-            renderPassDesc.colorAttachmentCount = 1;
-            renderPassDesc.colorAttachments = &colorAttachment;
-
-            WGPURenderPassEncoder renderPass = wgpuCommandEncoderBeginRenderPass(encoder, &renderPassDesc);
-
-            // Call user's render callback
-            if (renderCallback) {
-                renderCallback(renderPass);
+            // Call raw WebGPU callback first (it creates its own render pass for stencil support)
+            if (rawWgpuRenderCallback) {
+                rawWgpuRenderCallback(targetView, encoder);
             }
+
+            // Begin render pass for regular callback and/or ImGui
+            bool needsRenderPass = static_cast<bool>(renderCallback);
+#ifdef MGFX_HAS_IMGUI
+            needsRenderPass = needsRenderPass || imguiEnabled;
+#endif
+            WGPURenderPassEncoder renderPass = nullptr;
+            if (needsRenderPass) {
+                WGPURenderPassColorAttachment colorAttachment = {};
+                colorAttachment.view = targetView;
+                colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+#ifdef MGFX_HAS_GRAPHITE
+                // If Skia already rendered, or raw callback ran, load the content instead of clearing
+                colorAttachment.loadOp = ((skiaRenderCallback && graphiteRecorder) || rawWgpuRenderCallback)
+                    ? WGPULoadOp_Load : WGPULoadOp_Clear;
+#else
+                colorAttachment.loadOp = rawWgpuRenderCallback ? WGPULoadOp_Load : WGPULoadOp_Clear;
+#endif
+                colorAttachment.storeOp = WGPUStoreOp_Store;
+                colorAttachment.clearValue = {0.05, 0.05, 0.05, 1.0};
+
+                WGPURenderPassDescriptor renderPassDesc = {};
+                renderPassDesc.colorAttachmentCount = 1;
+                renderPassDesc.colorAttachments = &colorAttachment;
+
+                renderPass = wgpuCommandEncoderBeginRenderPass(encoder, &renderPassDesc);
+
+                // Call user's render callback
+                if (renderCallback) {
+                    renderCallback(renderPass);
+                }
 
 #ifdef MGFX_HAS_IMGUI
-            // ImGui overlay on top (skip for clean screenshot capture)
-            if (imguiEnabled && !skipImGuiForScreenshot) {
-                ImGui::SetCurrentContext(imguiContext);
-                ImGui_ImplWGPU_RenderDrawData(ImGui::GetDrawData(), renderPass);
-            }
+                // ImGui overlay on top (skip for clean screenshot capture)
+                if (imguiEnabled && !skipImGuiForScreenshot) {
+                    ImGui::SetCurrentContext(imguiContext);
+                    ImGui_ImplWGPU_RenderDrawData(ImGui::GetDrawData(), renderPass);
+                }
 #endif
 
-            wgpuRenderPassEncoderEnd(renderPass);
-            wgpuRenderPassEncoderRelease(renderPass);
+                wgpuRenderPassEncoderEnd(renderPass);
+                wgpuRenderPassEncoderRelease(renderPass);
+            }
 
             // Submit
             WGPUCommandBufferDescriptor cmdBufferDesc = {};
@@ -603,6 +617,10 @@ WindowID Window::id() const {
 
 void Window::setRenderCallback(RenderCallback callback) {
     impl_->renderCallback = std::move(callback);
+}
+
+void Window::setRawWgpuRenderCallback(RawWgpuRenderCallback callback) {
+    impl_->rawWgpuRenderCallback = std::move(callback);
 }
 
 void Window::setEventCallback(EventCallback callback) {

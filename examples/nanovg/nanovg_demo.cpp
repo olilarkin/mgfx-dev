@@ -31,6 +31,10 @@ NanoVGDemo::NanoVGDemo(mgfx::Context& ctx)
     if (loadAssets() != 0) {
         fprintf(stderr, "Warning: Failed to load some demo assets, demo may be incomplete\n");
     }
+
+    // Initialize FPS graph
+    initGraph(&fpsGraph_, GRAPH_RENDER_FPS, "Frame Time");
+    prevTime_ = std::chrono::high_resolution_clock::now();
 }
 
 NanoVGDemo::~NanoVGDemo() {
@@ -112,18 +116,24 @@ void NanoVGDemo::freeAssets() {
     }
 }
 
-void NanoVGDemo::onRender(WGPURenderPassEncoder encoder) {
+void NanoVGDemo::onRawRender(WGPUTextureView colorTarget, WGPUCommandEncoder encoder) {
     if (!vg_ || !demoData_) return;
 
-    // Update time
-    time_ += 1.0f / 60.0f;
+    // Calculate frame time
+    auto now = std::chrono::high_resolution_clock::now();
+    float dt = std::chrono::duration<float>(now - prevTime_).count();
+    prevTime_ = now;
+    updateGraph(&fpsGraph_, dt);
+
+    // Update animation time
+    time_ += dt;
 
     float width = static_cast<float>(window_->width());
     float height = static_cast<float>(window_->height());
     float pixelRatio = static_cast<float>(window_->pixelWidth()) / width;
 
-    // Bind render pass
-    nvgBindRenderPass(vg_, encoder);
+    // Bind color target for stencil-based rendering
+    nvgBindColorTarget(vg_, colorTarget, encoder);
 
     // Begin frame
     nvgBeginFrame(vg_, width, height, pixelRatio);
@@ -136,6 +146,9 @@ void NanoVGDemo::onRender(WGPURenderPassEncoder encoder) {
 
     // Render the full NanoVG demo
     renderDemo(vg_, mx_, my_, width, height, time_, blowup_ ? 1 : 0, demoData_);
+
+    // Render FPS graph
+    renderGraph(5, 5, &fpsGraph_);
 
     // End frame and flush
     nvgEndFrame(vg_);
@@ -164,6 +177,105 @@ void NanoVGDemo::onImGui() {
     ImGui::Separator();
     ImGui::Text("Mouse: %.1f, %.1f", mx_, my_);
     ImGui::Text("Time: %.2f", time_);
+    ImGui::Text("FPS: %.1f", 1.0f / getGraphAverage(&fpsGraph_));
     ImGui::End();
 #endif
+}
+
+// Performance graph helper functions (from original nanovg demo)
+void NanoVGDemo::initGraph(PerfGraph* graph, int style, const char* name) {
+    memset(graph, 0, sizeof(PerfGraph));
+    graph->style = style;
+    strncpy(graph->name, name, sizeof(graph->name) - 1);
+}
+
+void NanoVGDemo::updateGraph(PerfGraph* graph, float frameTime) {
+    graph->head = (graph->head + 1) % GRAPH_HISTORY_COUNT;
+    graph->values[graph->head] = frameTime;
+}
+
+float NanoVGDemo::getGraphAverage(PerfGraph* graph) {
+    float avg = 0;
+    for (int i = 0; i < GRAPH_HISTORY_COUNT; i++) {
+        avg += graph->values[i];
+    }
+    return avg / (float)GRAPH_HISTORY_COUNT;
+}
+
+void NanoVGDemo::renderGraph(float x, float y, PerfGraph* graph) {
+    float avg = getGraphAverage(graph);
+    float w = 200;
+    float h = 35;
+    char str[64];
+
+    nvgBeginPath(vg_);
+    nvgRect(vg_, x, y, w, h);
+    nvgFillColor(vg_, nvgRGBA(0, 0, 0, 128));
+    nvgFill(vg_);
+
+    nvgBeginPath(vg_);
+    nvgMoveTo(vg_, x, y + h);
+    if (graph->style == GRAPH_RENDER_FPS) {
+        for (int i = 0; i < GRAPH_HISTORY_COUNT; i++) {
+            float v = 1.0f / (0.00001f + graph->values[(graph->head + i) % GRAPH_HISTORY_COUNT]);
+            if (v > 80.0f) v = 80.0f;
+            float vx = x + ((float)i / (GRAPH_HISTORY_COUNT - 1)) * w;
+            float vy = y + h - ((v / 80.0f) * h);
+            nvgLineTo(vg_, vx, vy);
+        }
+    } else if (graph->style == GRAPH_RENDER_PERCENT) {
+        for (int i = 0; i < GRAPH_HISTORY_COUNT; i++) {
+            float v = graph->values[(graph->head + i) % GRAPH_HISTORY_COUNT] * 1.0f;
+            if (v > 100.0f) v = 100.0f;
+            float vx = x + ((float)i / (GRAPH_HISTORY_COUNT - 1)) * w;
+            float vy = y + h - ((v / 100.0f) * h);
+            nvgLineTo(vg_, vx, vy);
+        }
+    } else {
+        for (int i = 0; i < GRAPH_HISTORY_COUNT; i++) {
+            float v = graph->values[(graph->head + i) % GRAPH_HISTORY_COUNT] * 1000.0f;
+            if (v > 20.0f) v = 20.0f;
+            float vx = x + ((float)i / (GRAPH_HISTORY_COUNT - 1)) * w;
+            float vy = y + h - ((v / 20.0f) * h);
+            nvgLineTo(vg_, vx, vy);
+        }
+    }
+    nvgLineTo(vg_, x + w, y + h);
+    nvgFillColor(vg_, nvgRGBA(255, 192, 0, 128));
+    nvgFill(vg_);
+
+    nvgFontFace(vg_, "sans");
+
+    if (graph->name[0] != '\0') {
+        nvgFontSize(vg_, 12.0f);
+        nvgTextAlign(vg_, NVG_ALIGN_LEFT | NVG_ALIGN_TOP);
+        nvgFillColor(vg_, nvgRGBA(240, 240, 240, 192));
+        nvgText(vg_, x + 3, y + 3, graph->name, nullptr);
+    }
+
+    if (graph->style == GRAPH_RENDER_FPS) {
+        nvgFontSize(vg_, 15.0f);
+        nvgTextAlign(vg_, NVG_ALIGN_RIGHT | NVG_ALIGN_TOP);
+        nvgFillColor(vg_, nvgRGBA(240, 240, 240, 255));
+        snprintf(str, sizeof(str), "%.2f FPS", 1.0f / avg);
+        nvgText(vg_, x + w - 3, y + 3, str, nullptr);
+
+        nvgFontSize(vg_, 13.0f);
+        nvgTextAlign(vg_, NVG_ALIGN_RIGHT | NVG_ALIGN_BASELINE);
+        nvgFillColor(vg_, nvgRGBA(240, 240, 240, 160));
+        snprintf(str, sizeof(str), "%.2f ms", avg * 1000.0f);
+        nvgText(vg_, x + w - 3, y + h - 3, str, nullptr);
+    } else if (graph->style == GRAPH_RENDER_PERCENT) {
+        nvgFontSize(vg_, 15.0f);
+        nvgTextAlign(vg_, NVG_ALIGN_RIGHT | NVG_ALIGN_TOP);
+        nvgFillColor(vg_, nvgRGBA(240, 240, 240, 255));
+        snprintf(str, sizeof(str), "%.1f %%", avg * 1.0f);
+        nvgText(vg_, x + w - 3, y + 3, str, nullptr);
+    } else {
+        nvgFontSize(vg_, 15.0f);
+        nvgTextAlign(vg_, NVG_ALIGN_RIGHT | NVG_ALIGN_TOP);
+        nvgFillColor(vg_, nvgRGBA(240, 240, 240, 255));
+        snprintf(str, sizeof(str), "%.2f ms", avg * 1000.0f);
+        nvgText(vg_, x + w - 3, y + 3, str, nullptr);
+    }
 }

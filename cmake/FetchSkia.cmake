@@ -29,7 +29,7 @@ set(SKIA_LOCAL_DIR "" CACHE PATH "Path to local Skia build directory (skips down
 
 # SHA256 hashes for prebuilt archives (prevents unnecessary re-downloads)
 # Update these when SKIA_VERSION changes
-set(SKIA_HASH_mac-universal-gpu "b263af537b969ac5eadde389d222ee20bc1097d6b97fc47bf960fa881528c1bb")
+set(SKIA_HASH_mac-universal-gpu "82d5e2a2db3a70a45a8a9626a66bcb69f9be0b66fdf5864e6e945c0c3414096f")
 # Add other platform hashes as needed:
 # set(SKIA_HASH_win-x64-gpu "...")
 # set(SKIA_HASH_win-arm64-gpu "...")

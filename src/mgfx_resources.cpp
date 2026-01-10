@@ -28,6 +28,7 @@
 #elif defined(__linux__)
 #include "include/ports/SkFontMgr_fontconfig.h"
 #include "include/core/SkFontScanner.h"
+#include <fontconfig/fontconfig.h>
 #endif
 #include "include/ports/SkFontMgr_empty.h"
 
@@ -207,7 +208,17 @@ struct ResourceManager::Impl {
 #elif defined(_WIN32)
         auto fontMgr = SkFontMgr_New_DirectWrite();
 #elif defined(__linux__)
-        auto fontMgr = SkFontMgr_New_FontConfig(nullptr, nullptr);
+        sk_sp<SkFontMgr> fontMgr;
+        // Initialize Fontconfig explicitly to avoid crashes
+        if (FcInit()) {
+            FcConfig* config = FcConfigGetCurrent();
+            if (config) {
+                fontMgr = SkFontMgr_New_FontConfig(config, nullptr);
+            }
+        }
+        if (!fontMgr) {
+            fontMgr = SkFontMgr_New_Custom_Empty();
+        }
 #else
         auto fontMgr = SkFontMgr_New_Custom_Empty();
 #endif

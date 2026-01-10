@@ -33,6 +33,7 @@
 #elif defined(__linux__)
 #include "include/ports/SkFontMgr_fontconfig.h"
 #include "include/core/SkFontScanner.h"
+#include <fontconfig/fontconfig.h>
 #endif
 #include "include/ports/SkFontMgr_empty.h"  // Fallback
 
@@ -94,7 +95,17 @@ private:
 #elif defined(_WIN32)
         auto defaultFontMgr = SkFontMgr_New_DirectWrite();
 #elif defined(__linux__)
-        auto defaultFontMgr = SkFontMgr_New_FontConfig(nullptr, nullptr);
+        sk_sp<SkFontMgr> defaultFontMgr;
+        // Initialize Fontconfig explicitly to avoid crashes
+        if (FcInit()) {
+            FcConfig* config = FcConfigGetCurrent();
+            if (config) {
+                defaultFontMgr = SkFontMgr_New_FontConfig(config, nullptr);
+            }
+        }
+        if (!defaultFontMgr) {
+            defaultFontMgr = SkFontMgr_New_Custom_Empty();
+        }
 #else
         auto defaultFontMgr = SkFontMgr_New_Custom_Empty();
 #endif

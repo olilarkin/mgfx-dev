@@ -37,6 +37,7 @@
 #elif defined(__linux__)
 #include "include/ports/SkFontMgr_fontconfig.h"
 #include "include/core/SkFontScanner.h"
+#include <fontconfig/fontconfig.h>
 #endif
 #include "include/ports/SkFontMgr_empty.h"
 #include "include/effects/SkDashPathEffect.h"
@@ -1062,7 +1063,16 @@ inline sk_sp<SkFontMgr> getFontManager() {
 #elif defined(_WIN32)
         return SkFontMgr_New_DirectWrite();
 #elif defined(__linux__)
-        return SkFontMgr_New_FontConfig(nullptr, nullptr);
+        // Initialize Fontconfig explicitly to avoid crashes
+        if (!FcInit()) {
+            // Fontconfig initialization failed, use empty font manager
+            return SkFontMgr_New_Custom_Empty();
+        }
+        FcConfig* config = FcConfigGetCurrent();
+        if (!config) {
+            return SkFontMgr_New_Custom_Empty();
+        }
+        return SkFontMgr_New_FontConfig(config, nullptr);
 #else
         return SkFontMgr_New_Custom_Empty();
 #endif

@@ -105,6 +105,8 @@ struct Window::Impl {
     // State
     bool shouldClose_ = false;
     CursorType currentCursor_ = CursorType::Arrow;
+    std::atomic<bool> isDirty_{true};  // Start dirty for initial draw
+    std::atomic<bool> redrawRequested_{false};  // Set by invalidate() during render
 
     // Callbacks
     RenderCallback renderCallback;
@@ -415,7 +417,9 @@ struct Window::Impl {
 
     void renderFrame() {
 #ifdef MGFX_HAS_GRAPHITE
-        if (shouldClose_ || !surface) return;
+        if (shouldClose_ || !surface) {
+            return;
+        }
 
         // Get current texture
         WGPUSurfaceTexture surfaceTexture;
@@ -750,10 +754,53 @@ bool Window::shouldClose() const {
     return impl_->shouldClose_;
 }
 
+void Window::invalidate() {
+    impl_->redrawRequested_.store(true, std::memory_order_release);
+    bool wasClean = !impl_->isDirty_.exchange(true, std::memory_order_acq_rel);
+    if (wasClean) {
+        // Notify context that a window needs redraw
+        impl_->context.notifyDirty();
+    }
+}
+
+bool Window::isDirty() const {
+    return impl_->isDirty_.load(std::memory_order_acquire);
+}
+
+void Window::clearDirty() {
+    // Check if invalidate() was called during render
+    bool wasRequested = impl_->redrawRequested_.exchange(false, std::memory_order_acq_rel);
+    if (wasRequested) {
+        // Keep dirty and notify CV for next frame
+        impl_->context.notifyDirty();
+    } else {
+        impl_->isDirty_.store(false, std::memory_order_release);
+    }
+}
+
 void Window::setCursor(CursorType type) {
     if (impl_->currentCursor_ != type) {
+        CursorType oldType = impl_->currentCursor_;
         impl_->currentCursor_ = type;
-        SDL_SetCursor(getSDLCursor(type));
+
+        if (type == CursorType::Hidden) {
+#ifdef __APPLE__
+            // Use CoreGraphics for reliable cursor hiding in embedded mode
+            platformHideCursor();
+#else
+            SDL_HideCursor();
+#endif
+        } else {
+            // If we were hidden, show cursor first
+            if (oldType == CursorType::Hidden) {
+#ifdef __APPLE__
+                platformShowCursor();
+#else
+                SDL_ShowCursor();
+#endif
+            }
+            SDL_SetCursor(getSDLCursor(type));
+        }
     }
 }
 
@@ -862,6 +909,13 @@ void Window::dispatchEvent(const Event& event) {
 
     if (impl_->eventCallback) {
         impl_->eventCallback(event);
+    }
+
+    // Mark window as needing redraw for visual events
+    // (Close events don't need redraw - window is going away)
+    if (event.type != Event::Type::WindowCloseRequested &&
+        event.type != Event::Type::Quit) {
+        invalidate();
     }
 }
 

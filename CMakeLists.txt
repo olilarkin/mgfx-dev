@@ -283,6 +283,11 @@ if((MGFX_USE_GRAPHITE OR MGFX_USE_GANESH) AND APPLE)
   list(APPEND MGFX_SOURCES src/mgfx_resources_mac.mm)
 endif()
 
+# macOS/iOS platform cursor support
+if(APPLE)
+  list(APPEND MGFX_SOURCES src/mgfx_window_mac.mm)
+endif()
+
 # SVG support (optional, requires libsvg.a from Skia GPU build)
 if(MGFX_ENABLE_SVG AND (MGFX_USE_GRAPHITE OR MGFX_USE_GANESH))
   list(APPEND MGFX_SOURCES
@@ -420,7 +425,10 @@ else()
   )
   target_compile_definitions(mgfx PRIVATE MGFX_EXPORTS)
 endif()
-target_include_directories(mgfx PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(mgfx PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
+    $<INSTALL_INTERFACE:include/mgfx>
+)
 target_include_directories(mgfx PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/texteditor)
 
 # Emscripten compile flags to match prebuilt Skia ABI
@@ -523,6 +531,85 @@ endif()
 
 # C++20 enables std::format, concepts, std::span, and other modern features
 set_target_properties(mgfx PROPERTIES CXX_STANDARD 20)
+
+# =============================================================================
+# Install rules for XCFramework/package distribution
+# =============================================================================
+include(GNUInstallDirs)
+
+# Install the mgfx library (no EXPORT - we're building for XCFramework, not CMake packages)
+install(TARGETS mgfx
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+)
+
+# Core public headers (always installed)
+set(MGFX_PUBLIC_HEADERS
+    src/mgfx.h
+    src/mgfx_types.h
+    src/mgfx_events.h
+    src/mgfx_context.h
+    src/mgfx_window.h
+    src/mgfx_dialogs.h
+    src/mgfx_dialogs_types.h
+    src/mgfx_popup_menu.h
+)
+
+# Graphite-dependent headers
+if(MGFX_USE_GRAPHITE OR MGFX_USE_GANESH)
+    list(APPEND MGFX_PUBLIC_HEADERS
+        src/mgfx_graphite.h
+        src/mgfx_canvas.h
+        src/mgfx_shader.h
+        src/mgfx_fonts.h
+        src/mgfx_textinput.h
+        src/mgfx_offscreen3d.h
+        src/mgfx_resources.h
+        src/mgfx_bloom.h
+    )
+    if(MGFX_ENABLE_SVG)
+        list(APPEND MGFX_PUBLIC_HEADERS src/mgfx_svg.h)
+    endif()
+    if(MGFX_ENABLE_SKPARAGRAPH)
+        list(APPEND MGFX_PUBLIC_HEADERS src/mgfx_paragraph.h)
+    endif()
+endif()
+
+# Optional module headers
+if(MGFX_ENABLE_JS)
+    list(APPEND MGFX_PUBLIC_HEADERS src/mgfx_js.h)
+endif()
+if(MGFX_ENABLE_CAMERA AND NOT EMSCRIPTEN)
+    list(APPEND MGFX_PUBLIC_HEADERS src/mgfx_camera.h)
+endif()
+if(MGFX_ENABLE_CLAY)
+    list(APPEND MGFX_PUBLIC_HEADERS src/mgfx_clay.h)
+endif()
+if(MGFX_ENABLE_ACCESSIBILITY)
+    list(APPEND MGFX_PUBLIC_HEADERS src/mgfx_accessibility.h)
+endif()
+
+# Widget system headers
+list(APPEND MGFX_PUBLIC_HEADERS
+    src/mgfx_widget.h
+    src/mgfx_widget_context.h
+    src/mgfx_controls.h
+    src/mgfx_controls_bitmap.h
+    src/mgfx_controls_vector.h
+    src/mgfx_param.h
+    src/mgfx_anim.h
+    src/mgfx_rect.h
+    src/mgfx_sender.h
+    src/mgfx_audio.h
+)
+
+install(FILES ${MGFX_PUBLIC_HEADERS}
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/mgfx
+)
+
+# Examples (only built when MGFX_BUILD_EXAMPLES is ON)
+if(MGFX_BUILD_EXAMPLES)
 
 # Example common library (CLI args, screenshots, utilities)
 add_library(example_common STATIC
@@ -970,6 +1057,8 @@ elseif(MSVC)
         COMPILE_FLAGS "/W0"
     )
 endif()
+
+endif() # MGFX_BUILD_EXAMPLES
 
 # MGFX Web Module (Emscripten-only, for browser-based editor)
 if(EMSCRIPTEN AND MGFX_ENABLE_JS)

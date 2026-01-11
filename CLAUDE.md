@@ -373,22 +373,32 @@ The camera module automatically converts these formats to BGRA for WebGPU:
 
 ## Sharing Skia Cache Across Worktrees
 
-To avoid re-downloading Skia (~50MB) for each git worktree, use `FETCHCONTENT_SOURCE_DIR_SKIA_PREBUILT` to point to a shared extracted copy:
+To avoid re-downloading Skia (~50MB) for each git worktree, use `FETCHCONTENT_SOURCE_DIR_SKIA_PREBUILT` to point to a shared extracted copy.
+
+**If you already have a FetchContent cache** (e.g., from a previous build), reuse it directly:
+
+```bash
+# Use existing FetchContent cache (note: directory name is skia_prebuilt-src)
+cmake --preset release \
+  -DFETCHCONTENT_SOURCE_DIR_SKIA_PREBUILT=/path/to/fetchcontent-cache/skia_prebuilt-src
+```
+
+**To set up a new shared cache:**
 
 ```bash
 # Download and extract once (adjust URL for your platform):
 curl -L -o /path/to/cache/skia.zip \
   https://github.com/olilarkin/skia-builder/releases/download/chrome/m144/skia-build-mac-universal-gpu.zip
 unzip /path/to/cache/skia.zip -d /path/to/cache/skia-temp
-mv /path/to/cache/skia-temp/build /path/to/cache/skia
+mv /path/to/cache/skia-temp/build /path/to/cache/skia_prebuilt-src
 rm -rf /path/to/cache/skia-temp /path/to/cache/skia.zip
 
 # Then configure any worktree with:
-cmake -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DFETCHCONTENT_SOURCE_DIR_SKIA_PREBUILT=/path/to/cache/skia
+cmake --preset release \
+  -DFETCHCONTENT_SOURCE_DIR_SKIA_PREBUILT=/path/to/cache/skia_prebuilt-src
 ```
 
-This bypasses the FetchContent download entirely and uses the pre-extracted Skia.
+This bypasses the FetchContent download entirely and uses the pre-extracted Skia. The directory must be named `skia_prebuilt-src` to match CMake's FetchContent naming convention.
 
 ## Command-Line Arguments (ArgParser)
 

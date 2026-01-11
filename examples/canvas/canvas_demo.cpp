@@ -43,22 +43,22 @@ void CanvasDemo::loadResources() {
     std::cout << "Loaded resources:\n";
     if (knobFilmstrip_)
         std::cout << "  knob: " << knobFilmstrip_.width() << "x" << knobFilmstrip_.height()
-                  << " (scale " << knobFilmstrip_.scale << "x)\n";
+                  << " (scale " << knobFilmstrip_.scale() << "x)\n";
     if (knobRotate_)
         std::cout << "  knob-rotate: " << knobRotate_.width() << "x" << knobRotate_.height()
-                  << " (scale " << knobRotate_.scale << "x)\n";
+                  << " (scale " << knobRotate_.scale() << "x)\n";
     if (buttonFilmstrip_)
         std::cout << "  button: " << buttonFilmstrip_.width() << "x" << buttonFilmstrip_.height()
-                  << " (scale " << buttonFilmstrip_.scale << "x)\n";
+                  << " (scale " << buttonFilmstrip_.scale() << "x)\n";
     if (sliderTrack_)
         std::cout << "  slider-track: " << sliderTrack_.width() << "x" << sliderTrack_.height()
-                  << " (scale " << sliderTrack_.scale << "x)\n";
+                  << " (scale " << sliderTrack_.scale() << "x)\n";
     if (sliderHandle_)
         std::cout << "  slider-handle: " << sliderHandle_.width() << "x" << sliderHandle_.height()
-                  << " (scale " << sliderHandle_.scale << "x)\n";
+                  << " (scale " << sliderHandle_.scale() << "x)\n";
     if (switchImg_)
         std::cout << "  switch: " << switchImg_.width() << "x" << switchImg_.height()
-                  << " (scale " << switchImg_.scale << "x)\n";
+                  << " (scale " << switchImg_.scale() << "x)\n";
 
 #ifdef MGFX_HAS_SVG
     // Load SVG assets (resolution-independent)
@@ -132,13 +132,13 @@ void CanvasDemo::onRender(SkCanvas* skCanvas) {
         float knobSize = static_cast<float>(knobFilmstrip_.width());  // Logical size (48 for both 1x and 2x)
         float frameW = knobSize;
         float frameH = knobSize;
-        int totalFrames = knobFilmstrip_.image->height() / knobFilmstrip_.image->width();
+        int totalFrames = knobFilmstrip_.skImage()->height() / knobFilmstrip_.skImage()->width();
         int frame = static_cast<int>(knobValue_ * (totalFrames - 1));
 
         // Source rect in pixel coordinates (actual image pixels)
-        float srcY = frame * frameH * knobFilmstrip_.scale;
-        float srcH = frameH * knobFilmstrip_.scale;
-        float srcW = frameW * knobFilmstrip_.scale;
+        float srcY = frame * frameH * knobFilmstrip_.scale();
+        float srcH = frameH * knobFilmstrip_.scale();
+        float srcW = frameW * knobFilmstrip_.scale();
 
         // Draw at logical size (HiDPI scaling handled by canvas transform)
         float drawSize = knobSize;
@@ -179,16 +179,16 @@ void CanvasDemo::onRender(SkCanvas* skCanvas) {
         ctx.fillText("Button (states)", btnX, rowY);
 
         float btnSize = static_cast<float>(buttonFilmstrip_.width());  // Logical size (50)
-        int totalFrames = buttonFilmstrip_.image->height() / buttonFilmstrip_.image->width();
+        int totalFrames = buttonFilmstrip_.skImage()->height() / buttonFilmstrip_.skImage()->width();
 
         // Draw a few frames to show the states
         for (int i = 0; i < 4; i++) {
             int frame = i * (totalFrames / 4);
             if (frame >= totalFrames) frame = totalFrames - 1;
 
-            float srcY = frame * btnSize * buttonFilmstrip_.scale;
-            float srcH = btnSize * buttonFilmstrip_.scale;
-            float srcW = btnSize * buttonFilmstrip_.scale;
+            float srcY = frame * btnSize * buttonFilmstrip_.scale();
+            float srcH = btnSize * buttonFilmstrip_.scale();
+            float srcW = btnSize * buttonFilmstrip_.scale();
 
             ctx.drawImage(buttonFilmstrip_.get(),
                           0, srcY, srcW, srcH,
@@ -233,10 +233,10 @@ void CanvasDemo::onRender(SkCanvas* skCanvas) {
 
         float frameW = static_cast<float>(switchImg_.width()) / 2;  // Two states side by side
         float frameH = static_cast<float>(switchImg_.height());
-        float srcX = switchState_ ? frameW * switchImg_.scale : 0;
+        float srcX = switchState_ ? frameW * switchImg_.scale() : 0;
 
         ctx.drawImage(switchImg_.get(),
-                      srcX, 0, frameW * switchImg_.scale, frameH * switchImg_.scale,
+                      srcX, 0, frameW * switchImg_.scale(), frameH * switchImg_.scale(),
                       switchX, rowY + 20, frameW, frameH);  // Draw at logical size
 
         ctx.setFillStyle(switchState_ ? "#00ff88" : "#ff4444");

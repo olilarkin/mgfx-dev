@@ -63,6 +63,11 @@ public:
     void close();
     bool shouldClose() const;
 
+    // On-demand rendering (power efficiency)
+    void invalidate();      // Mark window as needing redraw (thread-safe)
+    bool isDirty() const;   // Check if window needs redrawing
+    void clearDirty();      // Mark as clean after rendering
+
     // Cursor control
     void setCursor(CursorType type);
     CursorType cursor() const;
@@ -113,5 +118,11 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
+
+// Platform-specific cursor hiding (more reliable than SDL in embedded mode)
+#ifdef __APPLE__
+void platformHideCursor();
+void platformShowCursor();
+#endif
 
 } // namespace mgfx

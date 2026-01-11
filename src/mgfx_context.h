@@ -50,8 +50,15 @@ public:
     void stop();            // Stops render thread, blocks until finished
     bool isRunning() const;
 
+    // Event polling (call from main thread in plugin mode)
+    void pollEvents();      // Poll and dispatch SDL events
+
     // Thread-safe update queue (call from any thread, executed on render thread)
     void postUpdate(std::function<void()> fn);
+
+    // On-demand rendering (power efficiency)
+    void invalidateAll();   // Mark all windows as needing redraw
+    bool anyWindowDirty() const;  // Check if any window needs redrawing
 
     // Shared resources
     WGPUInstance instance() const;
@@ -66,6 +73,10 @@ public:
 
 private:
     friend class Window;
+
+    // Called by Window::invalidate() to wake render thread
+    void notifyDirty();
+
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

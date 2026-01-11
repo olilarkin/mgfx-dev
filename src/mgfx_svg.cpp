@@ -7,10 +7,16 @@
 
 namespace mgfx {
 
-SVGDocument::SVGDocument() = default;
+struct SVGDocument::Impl {
+    sk_sp<SkSVGDOM> dom;
+};
+
+SVGDocument::SVGDocument() : impl_(std::make_unique<Impl>()) {}
 
 SVGDocument::SVGDocument(sk_sp<SkSVGDOM> dom)
-    : dom_(std::move(dom)) {}
+    : impl_(std::make_unique<Impl>()) {
+    impl_->dom = std::move(dom);
+}
 
 SVGDocument::~SVGDocument() = default;
 
@@ -32,48 +38,55 @@ SVGDocument SVGDocument::MakeFromString(std::string_view svgContent) {
 }
 
 SVGDocument::operator bool() const {
-    return dom_ != nullptr;
+    return impl_ && impl_->dom != nullptr;
 }
 
 void SVGDocument::setContainerSize(float width, float height) {
-    if (dom_) {
-        dom_->setContainerSize(SkSize::Make(width, height));
+    if (impl_ && impl_->dom) {
+        impl_->dom->setContainerSize(SkSize::Make(width, height));
     }
 }
 
 float SVGDocument::intrinsicWidth() const {
-    if (!dom_ || !dom_->getRoot()) {
+    if (!impl_ || !impl_->dom || !impl_->dom->getRoot()) {
         return 0.0f;
     }
-    return dom_->getRoot()->intrinsicSize(SkSVGLengthContext(SkSize::MakeEmpty())).width();
+    return impl_->dom->getRoot()->intrinsicSize(SkSVGLengthContext(SkSize::MakeEmpty())).width();
 }
 
 float SVGDocument::intrinsicHeight() const {
-    if (!dom_ || !dom_->getRoot()) {
+    if (!impl_ || !impl_->dom || !impl_->dom->getRoot()) {
         return 0.0f;
     }
-    return dom_->getRoot()->intrinsicSize(SkSVGLengthContext(SkSize::MakeEmpty())).height();
+    return impl_->dom->getRoot()->intrinsicSize(SkSVGLengthContext(SkSize::MakeEmpty())).height();
 }
 
-SkSize SVGDocument::containerSize() const {
-    if (!dom_) {
-        return SkSize::MakeEmpty();
+float SVGDocument::containerWidth() const {
+    if (!impl_ || !impl_->dom) {
+        return 0.0f;
     }
-    return dom_->containerSize();
+    return impl_->dom->containerSize().width();
+}
+
+float SVGDocument::containerHeight() const {
+    if (!impl_ || !impl_->dom) {
+        return 0.0f;
+    }
+    return impl_->dom->containerSize().height();
 }
 
 void SVGDocument::render(SkCanvas* canvas) const {
-    if (dom_ && canvas) {
-        dom_->render(canvas);
+    if (impl_ && impl_->dom && canvas) {
+        impl_->dom->render(canvas);
     }
 }
 
 SkSVGDOM* SVGDocument::skSVGDOM() const {
-    return dom_.get();
+    return impl_ ? impl_->dom.get() : nullptr;
 }
 
 sk_sp<SkSVGDOM> SVGDocument::skSVGDOMRef() const {
-    return dom_;
+    return impl_ ? impl_->dom : nullptr;
 }
 
 } // namespace mgfx

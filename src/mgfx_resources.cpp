@@ -277,16 +277,72 @@ struct ResourceManager::Impl {
 
 // === ScaledImage Implementation ===
 
+struct ScaledImage::Impl {
+    sk_sp<SkImage> image;
+    float scale = 1.0f;
+};
+
+ScaledImage::ScaledImage() : impl_(std::make_unique<Impl>()) {}
+
+ScaledImage::~ScaledImage() = default;
+
+ScaledImage::ScaledImage(const ScaledImage& other)
+    : impl_(std::make_unique<Impl>(*other.impl_)) {}
+
+ScaledImage& ScaledImage::operator=(const ScaledImage& other) {
+    if (this != &other) {
+        impl_ = std::make_unique<Impl>(*other.impl_);
+    }
+    return *this;
+}
+
+ScaledImage::ScaledImage(ScaledImage&& other) noexcept = default;
+ScaledImage& ScaledImage::operator=(ScaledImage&& other) noexcept = default;
+
+// Private constructor used by ResourceManager
+ScaledImage::ScaledImage(SkImage* img, float s)
+    : impl_(std::make_unique<Impl>()) {
+    if (img) {
+        // Create sk_sp from raw pointer, incrementing refcount
+        impl_->image = sk_ref_sp(img);
+    }
+    impl_->scale = s;
+}
+
+ScaledImage::operator bool() const {
+    return impl_ && impl_->image != nullptr;
+}
+
 SkImage* ScaledImage::get() const {
-    return image.get();
+    return impl_ ? impl_->image.get() : nullptr;
+}
+
+const sk_sp<SkImage>& ScaledImage::skImage() const {
+    static sk_sp<SkImage> empty;
+    return impl_ ? impl_->image : empty;
+}
+
+sk_sp<SkImage>& ScaledImage::skImage() {
+    static sk_sp<SkImage> empty;
+    return impl_ ? impl_->image : empty;
+}
+
+float ScaledImage::scale() const {
+    return impl_ ? impl_->scale : 1.0f;
+}
+
+void ScaledImage::setScale(float s) {
+    if (impl_) {
+        impl_->scale = s;
+    }
 }
 
 int ScaledImage::width() const {
-    return image ? static_cast<int>(image->width() / scale) : 0;
+    return (impl_ && impl_->image) ? static_cast<int>(impl_->image->width() / impl_->scale) : 0;
 }
 
 int ScaledImage::height() const {
-    return image ? static_cast<int>(image->height() / scale) : 0;
+    return (impl_ && impl_->image) ? static_cast<int>(impl_->image->height() / impl_->scale) : 0;
 }
 
 // === ResourceManager Implementation ===
@@ -333,14 +389,15 @@ ScaledImage ResourceManager::loadScaledImage(std::string_view path, float displa
             // Try loading @2x variant
             auto image2x = impl_->loadImage(path2x);
             if (image2x) {
-                return ScaledImage{std::move(image2x), 2.0f};
+                // Use private constructor with raw pointer
+                return ScaledImage(image2x.get(), 2.0f);
             }
         }
     }
 
     // Fall back to 1x image
     auto image = impl_->loadImage(path);
-    return ScaledImage{std::move(image), 1.0f};
+    return ScaledImage(image.get(), 1.0f);
 }
 
 #ifdef MGFX_HAS_SVG

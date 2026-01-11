@@ -141,6 +141,9 @@ struct JsContext::Impl {
     std::filesystem::path basePath_;
     std::string entryModulePath_;
 
+    // Mutex for thread-safe JS access (JS context is not thread-safe)
+    std::recursive_mutex jsMutex;
+
     // Timer state
     std::vector<Timer> timers;
     int nextTimerId = 1;
@@ -357,6 +360,14 @@ struct JsContext::Impl {
             for (auto& cb : animationFrameCallbacks) {
                 if (cb.id == id)
                     cb.cancelled = true;
+            }
+            return choc::value::Value();
+        });
+
+        // Window invalidation (on-demand rendering)
+        jsContext.registerFunction("_invalidate", [this](choc::javascript::ArgumentList) {
+            if (window) {
+                window->invalidate();
             }
             return choc::value::Value();
         });
@@ -1021,6 +1032,25 @@ struct JsContext::Impl {
 
         jsContext.registerFunction("_window_close", [this](choc::javascript::ArgumentList) {
             if (window) window->close();
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_window_setCursor", [this](choc::javascript::ArgumentList args) {
+            auto cursor = args.get<std::string>(0, "default");
+            if (window) {
+                CursorType type = CursorType::Arrow;
+                if (cursor == "none" || cursor == "hidden") type = CursorType::Hidden;
+                else if (cursor == "text" || cursor == "ibeam") type = CursorType::IBeam;
+                else if (cursor == "pointer" || cursor == "hand") type = CursorType::Hand;
+                else if (cursor == "crosshair") type = CursorType::Crosshair;
+                else if (cursor == "ew-resize") type = CursorType::ResizeH;
+                else if (cursor == "ns-resize") type = CursorType::ResizeV;
+                else if (cursor == "nesw-resize") type = CursorType::ResizeNESW;
+                else if (cursor == "nwse-resize") type = CursorType::ResizeNWSE;
+                else if (cursor == "move") type = CursorType::Move;
+                else if (cursor == "not-allowed") type = CursorType::NotAllowed;
+                window->setCursor(type);
+            }
             return choc::value::Value();
         });
     }
@@ -3312,6 +3342,12 @@ function cancelAnimationFrame(id) {
     _cancelAnimationFrame(id);
 }
 
+// Window invalidation - mark window as needing redraw
+// Call this when state changes that should trigger a repaint
+function invalidate() {
+    _invalidate();
+}
+
 // Event listener storage and canvas object
 const _eventListeners = new Map();
 let _eventListenerId = 0;
@@ -3365,8 +3401,15 @@ const window = {
 
     set title(v) { _window_setTitle(String(v)); },
 
-    close: function() { _window_close(); }
+    close: function() { _window_close(); },
+
+    setCursor: function(type) { _window_setCursor(String(type)); }
 };
+
+// Global cursor functions for convenience
+function setCursor(type) { _window_setCursor(String(type)); }
+function hideCursor() { _window_setCursor('hidden'); }
+function showCursor() { _window_setCursor('default'); }
 
 // CanvasGradient class
 class CanvasGradient {
@@ -4796,6 +4839,8 @@ static std::string keycodeToKeyString(int32_t keycode)
 
 void JsContext::dispatchEvent(const Event& event)
 {
+    std::lock_guard<std::recursive_mutex> lock(impl_->jsMutex);
+
     // Convert event to JS and dispatch
     // Mouse coordinates are already in logical pixels from SDL, no scaling needed
     // since the host application handles HiDPI scaling at the canvas level
@@ -4888,7 +4933,6 @@ void JsContext::dispatchEvent(const Event& event)
 
     // Dispatch to listeners
     if (impl_->eventListeners.count(eventType)) {
-        log::debug("Found {} listeners for '{}'", impl_->eventListeners[eventType].size(), eventType);
         for (const auto& listener : impl_->eventListeners[eventType]) {
             try {
                 auto code = std::format("{}({})", listener, eventInit);
@@ -4897,13 +4941,13 @@ void JsContext::dispatchEvent(const Event& event)
                 impl_->reportError(e.what());
             }
         }
-    } else {
-        log::debug("No listeners for '{}'", eventType);
     }
 }
 
 void JsContext::processAnimationFrame(double timestamp)
 {
+    std::lock_guard<std::recursive_mutex> lock(impl_->jsMutex);
+
     // Process all pending animation frame callbacks
     auto callbacks = std::move(impl_->animationFrameCallbacks);
     impl_->animationFrameCallbacks.clear();
@@ -4922,6 +4966,8 @@ void JsContext::processAnimationFrame(double timestamp)
 
 void JsContext::processTimers()
 {
+    std::lock_guard<std::recursive_mutex> lock(impl_->jsMutex);
+
     double now = getCurrentTimeMs();
 
     // Process timers

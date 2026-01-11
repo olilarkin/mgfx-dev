@@ -50,6 +50,48 @@
                 "CMAKE_EXE_LINKER_FLAGS": "-Wl,-dead_strip -Wl,-x",
                 "CMAKE_SHARED_LINKER_FLAGS": "-Wl,-dead_strip -Wl,-x"
             }
+        },
+        {
+            "name": "macos-universal-release",
+            "displayName": "macOS Universal Release (Static)",
+            "inherits": "base",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "CMAKE_OSX_ARCHITECTURES": "arm64;x86_64",
+                "CMAKE_OSX_DEPLOYMENT_TARGET": "15.0",
+                "MGFX_STATIC": "ON",
+                "MGFX_BUILD_EXAMPLES": "OFF"
+            }
+        },
+        {
+            "name": "macos-arm64-release",
+            "displayName": "macOS arm64 Release (Static)",
+            "inherits": "base",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "CMAKE_OSX_ARCHITECTURES": "arm64",
+                "CMAKE_OSX_DEPLOYMENT_TARGET": "15.0",
+                "MGFX_STATIC": "ON",
+                "MGFX_BUILD_EXAMPLES": "OFF"
+            }
+        },
+        {
+            "name": "ios-release",
+            "displayName": "iOS Device Release (Static)",
+            "inherits": "base",
+            "toolchainFile": "${sourceDir}/cmake/toolchains/ios.cmake",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release"
+            }
+        },
+        {
+            "name": "ios-simulator-release",
+            "displayName": "iOS Simulator Release (Static)",
+            "inherits": "base",
+            "toolchainFile": "${sourceDir}/cmake/toolchains/ios-simulator.cmake",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release"
+            }
         }
     ],
     "buildPresets": [
@@ -68,6 +110,22 @@
         {
             "name": "minsizerel",
             "configurePreset": "minsizerel"
+        },
+        {
+            "name": "macos-universal-release",
+            "configurePreset": "macos-universal-release"
+        },
+        {
+            "name": "macos-arm64-release",
+            "configurePreset": "macos-arm64-release"
+        },
+        {
+            "name": "ios-release",
+            "configurePreset": "ios-release"
+        },
+        {
+            "name": "ios-simulator-release",
+            "configurePreset": "ios-simulator-release"
         }
     ]
 }

@@ -364,6 +364,14 @@ struct JsContext::Impl {
             return choc::value::Value();
         });
 
+        // Window invalidation (on-demand rendering)
+        jsContext.registerFunction("_invalidate", [this](choc::javascript::ArgumentList) {
+            if (window) {
+                window->invalidate();
+            }
+            return choc::value::Value();
+        });
+
         // Event listeners
         jsContext.registerFunction("_addEventListener", [this](choc::javascript::ArgumentList args) {
             auto eventType = args.get<std::string>(0, "");
@@ -3313,6 +3321,12 @@ function requestAnimationFrame(callback) {
 
 function cancelAnimationFrame(id) {
     _cancelAnimationFrame(id);
+}
+
+// Window invalidation - mark window as needing redraw
+// Call this when state changes that should trigger a repaint
+function invalidate() {
+    _invalidate();
 }
 
 // Event listener storage and canvas object

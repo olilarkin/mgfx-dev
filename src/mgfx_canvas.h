@@ -38,7 +38,7 @@ class CanvasPattern;
 class Path2D;
 class ImageData;
 class ResourceManager;
-struct ScaledImage;
+class ScaledImage;
 #ifdef MGFX_HAS_SVG
 class SVGDocument;
 #endif

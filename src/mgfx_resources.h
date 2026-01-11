@@ -16,8 +16,6 @@
  */
 
 #include "mgfx_types.h"
-#include "include/core/SkRefCnt.h"
-#include "include/core/SkImage.h"  // Full include needed for sk_sp<SkImage>
 
 #include <cstddef>
 #include <memory>
@@ -25,8 +23,11 @@
 #include <string>
 #include <string_view>
 
-// Forward declarations
+// Forward declarations - Skia types
+// Consumer must include Skia headers to use these types
+class SkImage;
 class SkTypeface;
+template <typename T> class sk_sp;
 
 namespace mgfx {
 
@@ -36,17 +37,46 @@ class SVGDocument;
 
 /**
  * Image with associated metadata for HiDPI support.
+ *
+ * Note: To access the underlying sk_sp<SkImage>, include Skia headers
+ * and call skImage() which returns a reference to the internal sk_sp.
  */
-struct MGFX_API ScaledImage {
-    sk_sp<SkImage> image;
-    float scale = 1.0f;  // 1.0 for @1x, 2.0 for @2x, etc.
+class MGFX_API ScaledImage {
+public:
+    ScaledImage();
+    ~ScaledImage();
 
-    explicit operator bool() const { return image != nullptr; }
+    // Copyable and movable
+    ScaledImage(const ScaledImage& other);
+    ScaledImage& operator=(const ScaledImage& other);
+    ScaledImage(ScaledImage&& other) noexcept;
+    ScaledImage& operator=(ScaledImage&& other) noexcept;
+
+    explicit operator bool() const;
+
+    /// Get raw pointer to the image (does not affect refcount)
     SkImage* get() const;
+
+    /// Get reference to internal sk_sp<SkImage> (requires Skia headers to use)
+    const sk_sp<SkImage>& skImage() const;
+    sk_sp<SkImage>& skImage();
+
+    /// Scale factor: 1.0 for @1x, 2.0 for @2x, etc.
+    float scale() const;
+    void setScale(float s);
 
     // Logical dimensions (for layout purposes)
     int width() const;
     int height() const;
+
+private:
+    friend class ResourceManager;
+
+    // Internal constructor used by ResourceManager
+    ScaledImage(SkImage* img, float s);
+
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
 };
 
 /**

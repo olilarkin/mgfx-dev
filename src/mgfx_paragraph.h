@@ -16,7 +16,6 @@
 #ifdef MGFX_HAS_SKPARAGRAPH
 
 #include "mgfx_types.h"
-#include "include/core/SkRefCnt.h"
 
 #include <memory>
 #include <string>
@@ -25,9 +24,11 @@
 #include <cstdint>
 #include <cstddef>
 
-// Forward declarations
+// Forward declarations - Skia types
 class SkCanvas;
 class SkTypeface;
+template <typename T> class sk_sp;
+
 namespace skia::textlayout {
 class FontCollection;
 class Paragraph;

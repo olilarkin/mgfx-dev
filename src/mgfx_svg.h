@@ -8,14 +8,13 @@
 
 #include "mgfx_types.h"
 
-#include "include/core/SkRefCnt.h"
-#include "include/core/SkSize.h"
-
 #include <memory>
 #include <string_view>
 
+// Forward declarations - Skia types
 class SkCanvas;
 class SkSVGDOM;
+template <typename T> class sk_sp;
 
 namespace mgfx {
 
@@ -97,14 +96,24 @@ public:
     float intrinsicHeight() const;
 
     /**
-     * Get the container size.
+     * Get the container width.
      *
-     * If setContainerSize() was called, returns that size.
-     * Otherwise, returns the intrinsic size.
+     * If setContainerSize() was called, returns that width.
+     * Otherwise, returns the intrinsic width.
      *
-     * @return Container size
+     * @return Container width in pixels
      */
-    SkSize containerSize() const;
+    float containerWidth() const;
+
+    /**
+     * Get the container height.
+     *
+     * If setContainerSize() was called, returns that height.
+     * Otherwise, returns the intrinsic height.
+     *
+     * @return Container height in pixels
+     */
+    float containerHeight() const;
 
     /**
      * Render the entire SVG to a canvas.
@@ -130,6 +139,7 @@ public:
 
     /**
      * Get a reference-counted pointer to the underlying SkSVGDOM.
+     * Consumer must include Skia headers to use the return type.
      *
      * @return sk_sp<SkSVGDOM>, or empty if invalid
      */
@@ -139,7 +149,8 @@ private:
     friend class ResourceManager;
     explicit SVGDocument(sk_sp<SkSVGDOM> dom);
 
-    sk_sp<SkSVGDOM> dom_;
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
 };
 
 } // namespace mgfx

@@ -1034,6 +1034,25 @@ struct JsContext::Impl {
             if (window) window->close();
             return choc::value::Value();
         });
+
+        jsContext.registerFunction("_window_setCursor", [this](choc::javascript::ArgumentList args) {
+            auto cursor = args.get<std::string>(0, "default");
+            if (window) {
+                CursorType type = CursorType::Arrow;
+                if (cursor == "none" || cursor == "hidden") type = CursorType::Hidden;
+                else if (cursor == "text" || cursor == "ibeam") type = CursorType::IBeam;
+                else if (cursor == "pointer" || cursor == "hand") type = CursorType::Hand;
+                else if (cursor == "crosshair") type = CursorType::Crosshair;
+                else if (cursor == "ew-resize") type = CursorType::ResizeH;
+                else if (cursor == "ns-resize") type = CursorType::ResizeV;
+                else if (cursor == "nesw-resize") type = CursorType::ResizeNESW;
+                else if (cursor == "nwse-resize") type = CursorType::ResizeNWSE;
+                else if (cursor == "move") type = CursorType::Move;
+                else if (cursor == "not-allowed") type = CursorType::NotAllowed;
+                window->setCursor(type);
+            }
+            return choc::value::Value();
+        });
     }
 
     void registerPath2DBindings()
@@ -3382,8 +3401,15 @@ const window = {
 
     set title(v) { _window_setTitle(String(v)); },
 
-    close: function() { _window_close(); }
+    close: function() { _window_close(); },
+
+    setCursor: function(type) { _window_setCursor(String(type)); }
 };
+
+// Global cursor functions for convenience
+function setCursor(type) { _window_setCursor(String(type)); }
+function hideCursor() { _window_setCursor('hidden'); }
+function showCursor() { _window_setCursor('default'); }
 
 // CanvasGradient class
 class CanvasGradient {

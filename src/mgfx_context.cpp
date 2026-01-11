@@ -28,6 +28,7 @@
 #include <thread>
 #include <algorithm>
 #include <mutex>
+#include <condition_variable>
 #include <queue>
 #include <atomic>
 #include <unordered_map>
@@ -257,12 +258,19 @@ struct Context::Impl {
     std::atomic<bool> running{false};
     std::atomic<bool> shouldStop{false};
 
+    // On-demand rendering: condition variable for sleeping when all windows clean
+    std::mutex dirtyMutex;
+    std::condition_variable dirtyCV;
+
     // Update queue
     std::mutex updateMutex;
     std::queue<std::function<void()>> updateQueue;
 
     // SDL initialized flag
     bool sdlInitialized = false;
+
+    // Embedded mode flag - when true, skip SDL event polling (host app handles events)
+    bool isEmbedded = false;
 
     Impl() {
         initSDL();
@@ -401,6 +409,11 @@ struct Context::Impl {
         windowMap[ptr->id()] = ptr;
         windowPtrs.push_back(ptr);
         windows.push_back(std::move(window));
+
+        // If attached to a native view, we're in embedded mode - host handles events
+        if (config.nativeView != nullptr) {
+            isEmbedded = true;
+        }
 
         return ptr;
     }
@@ -1116,12 +1129,39 @@ struct Context::Impl {
     void threadMain() {
         running = true;
         while (!shouldStop) {
+            // Wait until a window needs redrawing or we should stop
+            {
+                std::unique_lock<std::mutex> lock(dirtyMutex);
+                dirtyCV.wait(lock, [this] {
+                    return shouldStop || anyWindowDirty();
+                });
+            }
+
+            if (shouldStop) break;
+
             processUpdates();
-            processEvents();
+            // In embedded mode, skip event polling here - host calls pollEvents() from main thread
+            if (!isEmbedded) {
+                processEvents();
+            }
             renderAllWindows();
             processPendingDestructions();
+
+            // Clear dirty flags after rendering
+            for (auto* w : windowPtrs) {
+                w->clearDirty();
+            }
         }
         running = false;
+    }
+
+    bool anyWindowDirty() const {
+        for (auto* w : windowPtrs) {
+            if (w->isDirty()) {
+                return true;
+            }
+        }
+        return false;
     }
 };
 
@@ -1368,6 +1408,11 @@ void Context::quit() {
     impl_->shouldStop = true;
 }
 
+void Context::pollEvents() {
+    // Call from main thread in plugin mode to poll SDL events
+    impl_->processEvents();
+}
+
 void Context::start() {
 #ifdef __EMSCRIPTEN__
     // Threaded mode not supported on web - use run() instead
@@ -1386,6 +1431,7 @@ void Context::stop() {
 #else
     if (!impl_->running && !impl_->renderThread.joinable()) return;
     impl_->shouldStop = true;
+    impl_->dirtyCV.notify_one();  // Wake thread if waiting
     if (impl_->renderThread.joinable()) {
         impl_->renderThread.join();
     }
@@ -1399,6 +1445,25 @@ bool Context::isRunning() const {
 void Context::postUpdate(std::function<void()> fn) {
     std::lock_guard<std::mutex> lock(impl_->updateMutex);
     impl_->updateQueue.push(std::move(fn));
+}
+
+void Context::notifyDirty() {
+    impl_->dirtyCV.notify_one();
+}
+
+void Context::invalidateAll() {
+    for (auto* window : impl_->windowPtrs) {
+        window->invalidate();
+    }
+}
+
+bool Context::anyWindowDirty() const {
+    for (auto* window : impl_->windowPtrs) {
+        if (window->isDirty()) {
+            return true;
+        }
+    }
+    return false;
 }
 
 WGPUInstance Context::instance() const {

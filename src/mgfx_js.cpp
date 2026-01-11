@@ -4933,7 +4933,6 @@ void JsContext::dispatchEvent(const Event& event)
 
     // Dispatch to listeners
     if (impl_->eventListeners.count(eventType)) {
-        log::debug("Found {} listeners for '{}'", impl_->eventListeners[eventType].size(), eventType);
         for (const auto& listener : impl_->eventListeners[eventType]) {
             try {
                 auto code = std::format("{}({})", listener, eventInit);
@@ -4942,8 +4941,6 @@ void JsContext::dispatchEvent(const Event& event)
                 impl_->reportError(e.what());
             }
         }
-    } else {
-        log::debug("No listeners for '{}'", eventType);
     }
 }
 

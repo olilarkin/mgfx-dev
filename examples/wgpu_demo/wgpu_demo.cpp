@@ -27,6 +27,7 @@
 #include "examples/stencil_mask.h"
 #include "examples/bloom.h"
 #include "examples/particle_bloom.h"
+#include "examples/stack_blur.h"
 
 WgpuDemo::WgpuDemo(mgfx::Context& ctx) : ctx_(ctx) {
     lastFrameTime_ = std::chrono::high_resolution_clock::now();
@@ -90,6 +91,8 @@ void WgpuDemo::initializeExamples() {
         [](mgfx::Context& ctx) { return std::make_unique<GameOfLifeExample>(ctx); });
     registry.addExample("Compute", "Boids",
         [](mgfx::Context& ctx) { return std::make_unique<ComputeBoidsExample>(ctx); });
+    registry.addExample("Compute", "Stack Blur",
+        [](mgfx::Context& ctx) { return std::make_unique<StackBlurExample>(ctx); });
 
     registry.addCategory("Primitives");
     registry.addExample("Primitives", "Points",

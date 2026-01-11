@@ -363,7 +363,70 @@ The camera module automatically converts these formats to BGRA for WebGPU:
 - `MGFX_ENABLE_JS` - Enable JavaScript support via QuickJS (default: ON)
 - `MGFX_ENABLE_CLAY` - Enable Clay UI layout library (default: OFF)
 - `MGFX_ENABLE_CAMERA` - Enable camera capture via SDL3 (default: ON)
+- `MGFX_ENABLE_TRACING` - Enable Perfetto tracing for performance profiling (default: OFF)
 - `MGFX_SKIA_BACKEND` - Skia GPU backend selection: `auto`, `graphite`, `ganesh` (default: `auto`)
+
+## Performance Profiling (Perfetto)
+
+MGFX includes optional Perfetto tracing for detailed performance analysis. When enabled, trace data can be captured to `.pftrace` files and viewed at https://ui.perfetto.dev
+
+**Building with tracing:**
+
+```bash
+cmake --preset release -DMGFX_ENABLE_TRACING=ON
+cmake --build --preset release
+```
+
+**Capturing a trace:**
+
+```bash
+# All examples support --trace flag
+./build/release/skia_demo --trace /tmp/trace.pftrace -f 100
+
+# View at https://ui.perfetto.dev (drag and drop the file)
+# Navigate with WASD keys, zoom with mouse wheel
+```
+
+**Built-in trace categories:**
+
+| Category | Description |
+|----------|-------------|
+| `mgfx.frame` | Frame timing and main loop |
+| `mgfx.render` | Per-window rendering |
+| `mgfx.events` | Event processing |
+| `mgfx.gpu` | WebGPU/Dawn operations |
+| `mgfx.skia` | Skia Graphite rendering |
+| `mgfx.imgui` | ImGui overlay |
+| `mgfx.updates` | Cross-thread update queue |
+
+**Adding custom trace points:**
+
+```cpp
+#include "mgfx_trace.h"
+
+void myFunction() {
+    MGFX_TRACE_SCOPE("myapp.render", "myFunction");  // Measures scope duration
+    // ... code ...
+}
+
+// Other macros:
+MGFX_TRACE_INSTANT("category", "name");           // Point-in-time marker
+MGFX_TRACE_COUNTER("category", "name", value);    // Track numeric value
+```
+
+**Example integration:**
+
+```cpp
+mgfx::ArgParser args("my_demo", "Demo");
+if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
+
+args.startTracing();  // Start if --trace was specified
+mgfx::Context ctx(config);
+ctx.run(args.toRunOptions());
+args.stopTracing();   // Save trace file
+```
+
+When `MGFX_ENABLE_TRACING=OFF` (default), all trace macros compile to nothing - zero overhead.
 
 ## Build Notes
 
@@ -451,6 +514,7 @@ if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
 | `args.frames()` | Max frames (0 = unlimited) |
 | `args.quality()` | JPEG quality (default 70) |
 | `args.screenshot()` | Screenshot output path |
+| `args.trace()` | Trace output path |
 | `args.help()` | True if --help was passed |
 | `args.positionalArgs()` | Non-flag arguments |
 | `args.wasProvided("name")` | Check if arg was on command line |
@@ -461,6 +525,8 @@ if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
 |--------|-------------|
 | `args.applyToConfig(config)` | Set config.width/height if provided |
 | `args.toRunOptions()` | Convert to RunOptions for ctx.run() |
+| `args.startTracing()` | Start Perfetto trace if --trace specified |
+| `args.stopTracing()` | Stop trace and save file |
 | `args.addWidgetArgs(...)` | Add widget screenshot args (opt-in) |
 
 ## Screenshots (IMPORTANT)
@@ -488,6 +554,7 @@ if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
 | `-s, --screenshot <path>` | Output file (.jpg or .png) |
 | `-q, --quality <1-100>` | JPEG quality (default 70) |
 | `-f, --frames <n>` | Exit after N frames (use 2-3) |
+| `-t, --trace <path>` | Perfetto trace output (.pftrace) |
 | `-w, --width <w>` | Window width |
 | `--height <h>` | Window height (no short flag to avoid `-h` conflict) |
 | `--region <x,y,w,h>` | Screenshot rectangular region (all examples) |

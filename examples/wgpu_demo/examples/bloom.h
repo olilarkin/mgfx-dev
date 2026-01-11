@@ -21,6 +21,8 @@
 class BloomExample : public Example {
 public:
     explicit BloomExample(mgfx::Context& ctx) : ctx_(ctx), window_(ctx.windows()[0]) {
+        renderWidth_ = static_cast<uint32_t>(window_->width());
+        renderHeight_ = static_cast<uint32_t>(window_->height());
         createVertexBuffer();
         createUniformBuffers();
         createSampler();
@@ -103,12 +105,25 @@ public:
 #endif
     }
 
+    void onResize(int width, int height) override {
+        if (width > 0 && height > 0 &&
+            (static_cast<uint32_t>(width) != renderWidth_ ||
+             static_cast<uint32_t>(height) != renderHeight_)) {
+            renderWidth_ = static_cast<uint32_t>(width);
+            renderHeight_ = static_cast<uint32_t>(height);
+            recreateAllResources();
+        }
+    }
+
 private:
     mgfx::Context& ctx_;
     mgfx::Window* window_;
 
-    static constexpr uint32_t kRenderSize = 512;
     static constexpr int kMaxBlurLevels = 5;
+
+    // Dynamic render dimensions (match window size)
+    uint32_t renderWidth_ = 0;
+    uint32_t renderHeight_ = 0;
 
     float time_ = 0.0f;
     float threshold_ = 0.8f;
@@ -268,7 +283,7 @@ private:
         WGPUDevice device = ctx_.device();
 
         WGPUTextureDescriptor texDesc = {};
-        texDesc.size = {kRenderSize, kRenderSize, 1};
+        texDesc.size = {renderWidth_, renderHeight_, 1};
         texDesc.format = WGPUTextureFormat_RGBA16Float;
         texDesc.dimension = WGPUTextureDimension_2D;
         texDesc.mipLevelCount = 1;
@@ -315,7 +330,7 @@ private:
         WGPUDevice device = ctx_.device();
 
         WGPUTextureDescriptor texDesc = {};
-        texDesc.size = {kRenderSize, kRenderSize, 1};
+        texDesc.size = {renderWidth_, renderHeight_, 1};
         texDesc.format = WGPUTextureFormat_RGBA16Float;
         texDesc.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
         texDesc.dimension = WGPUTextureDimension_2D;
@@ -334,8 +349,11 @@ private:
 
         // Blur pyramid textures
         for (int i = 0; i < kMaxBlurLevels; i++) {
-            uint32_t size = kRenderSize >> (i + 1);
-            texDesc.size = {size, size, 1};
+            uint32_t w = renderWidth_ >> (i + 1);
+            uint32_t h = renderHeight_ >> (i + 1);
+            if (w < 1) w = 1;
+            if (h < 1) h = 1;
+            texDesc.size = {w, h, 1};
 
             blurTexturesA_[static_cast<size_t>(i)] = wgpuDeviceCreateTexture(device, &texDesc);
             blurTexturesB_[static_cast<size_t>(i)] = wgpuDeviceCreateTexture(device, &texDesc);
@@ -366,6 +384,23 @@ private:
         createSceneResources();
         createScenePipeline();
         createThresholdBindGroup();
+        createCompositeBindGroup();
+    }
+
+    void recreateAllResources() {
+        // Release all resolution-dependent resources
+        releaseBlurPipeline();
+        releaseThresholdPipeline();
+        releaseScenePipeline();
+        releasePostProcessResources();
+        releaseSceneResources();
+
+        // Recreate with new dimensions
+        createSceneResources();
+        createPostProcessResources();
+        createScenePipeline();
+        createThresholdPipeline();
+        createBlurPipeline();
         createCompositeBindGroup();
     }
 
@@ -964,7 +999,8 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
             glm::vec3(0.0f, 0.0f, 0.0f),
             glm::vec3(0.0f, 1.0f, 0.0f)
         );
-        glm::mat4 proj = glm::perspective(glm::radians(45.0f), 1.0f, 0.1f, 100.0f);
+        float aspect = static_cast<float>(renderWidth_) / static_cast<float>(renderHeight_);
+        glm::mat4 proj = glm::perspective(glm::radians(45.0f), aspect, 0.1f, 100.0f);
         glm::mat4 mvp = proj * view;
 
         std::memcpy(uniforms.mvp, glm::value_ptr(mvp), 64);
@@ -1056,13 +1092,17 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
         WGPUDevice device = ctx_.device();
 
         for (int level = 0; level < blurPasses_; level++) {
-            uint32_t size = kRenderSize >> (level + 1);
-            float pixelSize = 1.0f / static_cast<float>(size);
+            uint32_t w = renderWidth_ >> (level + 1);
+            uint32_t h = renderHeight_ >> (level + 1);
+            if (w < 1) w = 1;
+            if (h < 1) h = 1;
+            float pixelSizeX = 1.0f / static_cast<float>(w);
+            float pixelSizeY = 1.0f / static_cast<float>(h);
 
             // Horizontal blur
             {
                 struct BlurUniforms { float direction[2]; float padding[2]; } uniforms;
-                uniforms.direction[0] = pixelSize;
+                uniforms.direction[0] = pixelSizeX;
                 uniforms.direction[1] = 0.0f;
                 wgpuQueueWriteBuffer(ctx_.queue(), blurUniformBuffer_, 0, &uniforms, sizeof(uniforms));
 
@@ -1096,7 +1136,7 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
             {
                 struct BlurUniforms { float direction[2]; float padding[2]; } uniforms;
                 uniforms.direction[0] = 0.0f;
-                uniforms.direction[1] = pixelSize;
+                uniforms.direction[1] = pixelSizeY;
                 wgpuQueueWriteBuffer(ctx_.queue(), blurUniformBuffer_, 0, &uniforms, sizeof(uniforms));
 
                 WGPUCommandEncoder commandEncoder = wgpuDeviceCreateCommandEncoder(device, nullptr);

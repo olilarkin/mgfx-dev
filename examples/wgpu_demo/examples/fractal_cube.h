@@ -198,7 +198,7 @@ private:
         WGPURenderPassColorAttachment colorAttachment = {};
         colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
         colorAttachment.loadOp = WGPULoadOp_Clear;
-        colorAttachment.clearValue = {0.1f, 0.1f, 0.15f, 1.0f};
+        colorAttachment.clearValue = {0.5f, 0.5f, 0.5f, 1.0f};
 
         if (sampleCount_ > 1) {
             colorAttachment.view = msaaRttTextureView_;
@@ -371,7 +371,7 @@ struct VertexInput {
 struct VertexOutput {
     @builtin(position) position: vec4f,
     @location(0) uv: vec2f,
-    @location(1) color: vec3f,
+    @location(1) fragPosition: vec4f,
 }
 
 @vertex
@@ -379,17 +379,17 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     var output: VertexOutput;
     output.position = uniforms.mvp * vec4f(in.position, 1.0);
     output.uv = in.uv * uniforms.texScale;
-    // Generate face color based on position
-    output.color = abs(in.position) * 0.5 + 0.5;
+    // Pass clip-space position for color generation
+    output.fragPosition = 0.5 * (vec4f(in.position, 1.0) + vec4f(1.0));
     return output;
 }
 
 @fragment
-fn fs_main(@location(0) uv: vec2f, @location(1) color: vec3f) -> @location(0) vec4f {
-    let texColor = textureSample(cubeTexture, cubeSampler, uv);
-    // Blend texture with face color
-    let finalColor = texColor.rgb * 0.7 + color * 0.3;
-    return vec4f(finalColor, 1.0);
+fn fs_main(@location(0) uv: vec2f, @location(1) fragPosition: vec4f) -> @location(0) vec4f {
+    let texColor = textureSample(cubeTexture, cubeSampler, uv * 0.8 + vec2f(0.1));
+    // If texture is near gray (0.5), use position-based color instead
+    let f = select(1.0, 0.0, length(texColor.rgb - vec3f(0.5)) < 0.01);
+    return f * texColor + (1.0 - f) * fragPosition;
 }
 )";
 
@@ -800,7 +800,7 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
         WGPURenderPassColorAttachment colorAttachment = {};
         colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
         colorAttachment.loadOp = WGPULoadOp_Clear;
-        colorAttachment.clearValue = {0.1f, 0.1f, 0.15f, 1.0f};
+        colorAttachment.clearValue = {0.5f, 0.5f, 0.5f, 1.0f};
 
         if (sampleCount_ > 1) {
             colorAttachment.view = msaaScreenTextureView_;

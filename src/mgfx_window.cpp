@@ -548,16 +548,12 @@ struct Window::Impl {
                 // Snap and submit the recording to the GPU
                 // NOTE: Keep skSurface alive until after snap - the surface destructor will
                 // flush pending work, but snap() needs the device to still be tracked
-                // Sync to CPU if there are subsequent render passes (ImGui, raw callbacks)
-                // to ensure Skia work completes before they begin
-                bool needsSync = false;
-#ifdef MGFX_HAS_IMGUI
-                needsSync = imguiEnabled;
-#endif
-                needsSync = needsSync || static_cast<bool>(renderCallback) || static_cast<bool>(rawWgpuRenderCallback);
+                // Always sync to CPU to ensure GPU work completes before surface present.
+                // This prevents GPU timeouts during fullscreen transitions on macOS where
+                // presenting while GPU work is in-flight can cause command buffer errors.
                 {
                     MGFX_TRACE_SCOPE("mgfx.skia", "snapAndSubmit");
-                    graphiteRecorder->snapAndSubmit(needsSync);
+                    graphiteRecorder->snapAndSubmit(true);
                 }
 
                 // Now we can destroy the surface
@@ -729,7 +725,10 @@ float Window::displayScale() const {
     // SDL doesn't report HiDPI correctly in Emscripten, use browser API
     return static_cast<float>(emscripten_get_device_pixel_ratio());
 #else
-    return SDL_GetWindowDisplayScale(impl_->window);
+    float scale = SDL_GetWindowDisplayScale(impl_->window);
+    // Guard against invalid scale during fullscreen transitions
+    if (scale <= 0.0f) scale = 1.0f;
+    return scale;
 #endif
 }
 

@@ -16,6 +16,7 @@ option(MGFX_ENABLE_JS "Enable JavaScript support for scripting (uses QuickJS via
 option(MGFX_ENABLE_CLAY "Enable Clay UI layout library" OFF)
 option(MGFX_ENABLE_ACCESSIBILITY "Enable AccessKit accessibility support" OFF)
 option(MGFX_ENABLE_CAMERA "Enable camera capture support via SDL3" ON)
+option(MGFX_ENABLE_MARKDOWN "Enable Markdown rendering support (requires SkParagraph)" ON)
 
 # Skia backend selection: auto, graphite, ganesh
 set(MGFX_SKIA_BACKEND "auto" CACHE STRING "Skia GPU backend: auto, graphite, ganesh")
@@ -139,6 +140,11 @@ include(FetchSkia)
 if(MGFX_ENABLE_JS)
   # CHOC is header-only, just need include path
   set(CHOC_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/modules/choc)
+endif()
+
+# cmark (CommonMark parser) for markdown support
+if(MGFX_ENABLE_MARKDOWN AND MGFX_ENABLE_SKPARAGRAPH)
+  include(FetchCmark)
 endif()
 
 # The sdl3webgpu target (only for Graphite/WebGPU builds)
@@ -301,6 +307,14 @@ if(MGFX_ENABLE_SKPARAGRAPH AND (MGFX_USE_GRAPHITE OR MGFX_USE_GANESH))
   list(APPEND MGFX_SOURCES
     src/mgfx_paragraph.h
     src/mgfx_paragraph.cpp
+  )
+endif()
+
+# Markdown rendering support (optional, requires SkParagraph and cmark)
+if(MGFX_ENABLE_MARKDOWN AND MGFX_ENABLE_SKPARAGRAPH AND (MGFX_USE_GRAPHITE OR MGFX_USE_GANESH))
+  list(APPEND MGFX_SOURCES
+    src/mgfx_markdown.h
+    src/mgfx_markdown.cpp
   )
 endif()
 
@@ -494,6 +508,10 @@ if(MGFX_ENABLE_SVG AND (MGFX_USE_GRAPHITE OR MGFX_USE_GANESH))
 endif()
 if(MGFX_ENABLE_SKPARAGRAPH)
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_SKPARAGRAPH)
+endif()
+if(MGFX_ENABLE_MARKDOWN AND MGFX_ENABLE_SKPARAGRAPH)
+  target_compile_definitions(mgfx PUBLIC MGFX_HAS_MARKDOWN)
+  target_link_libraries(mgfx PRIVATE cmark::cmark)
 endif()
 if(MGFX_ENABLE_JS)
   target_include_directories(mgfx PRIVATE ${CHOC_INCLUDE_DIR})
@@ -845,6 +863,22 @@ if(MGFX_ENABLE_SKPARAGRAPH)
           Inconsolata-Medium.ttf
           SourceCodePro-Regular.ttf
   )
+endif()
+
+# Markdown demo example (only when markdown and SkParagraph are enabled)
+if(MGFX_ENABLE_MARKDOWN AND MGFX_ENABLE_SKPARAGRAPH)
+  add_executable(markdown_demo
+      examples/markdown/main.cpp
+      examples/markdown/markdown_demo.cpp
+      examples/markdown/markdown_demo.h
+  )
+  target_link_libraries(markdown_demo PRIVATE mgfx example_common)
+  set_target_properties(markdown_demo PROPERTIES CXX_STANDARD 20)
+  target_treat_all_warnings_as_errors(markdown_demo)
+  target_copy_webgpu_binaries(markdown_demo)
+  target_copy_sdl3_binaries(markdown_demo)
+  target_copy_mgfx_binaries(markdown_demo)
+  configure_emscripten_target(markdown_demo)
 endif()
 
 # Shader demo example (SkSL runtime shaders)

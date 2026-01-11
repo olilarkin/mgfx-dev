@@ -948,13 +948,21 @@ mgfx_embed_resources(TARGET shader_demo
         ether.sksl
         flame.sksl
         grayscale_filter.sksl
+        holographic.sksl
+        hue_wheel.sksl
+        iridescence.sksl
         julia.sksl
+        liquid_glass.sksl
         mandelbrot.sksl
+        matrix_rain.sksl
+        metaballs.sksl
         neon_plasma.sksl
         plasma.sksl
         rainbow.sksl
         rings.sksl
+        rn_plasma.sksl
         simplicity.sksl
+        soft_light_blender.sksl
         star_nest.sksl
 )
 # Lygia shader library demo

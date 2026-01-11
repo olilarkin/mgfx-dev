@@ -1,0 +1,35 @@
+// Plasma shader (alternate)
+// Classic demoscene plasma effect
+// Multiple sine wave interference pattern
+
+uniform float2 iResolution;
+uniform float iTime;
+uniform float speed;
+uniform float scale;
+
+vec4 main(vec2 fragCoord) {
+    vec2 uv = fragCoord / iResolution.xy;
+    float t = iTime * speed;
+
+    // Scale UV coordinates
+    vec2 p = uv * scale;
+
+    // Classic plasma formula with multiple sine waves
+    float v1 = sin(p.x * 5.0 + t);
+    float v2 = sin(5.0 * (p.x * sin(t * 0.5) + p.y * cos(t * 0.33)) + t);
+    float v3 = sin(sqrt((p.x - 0.5) * (p.x - 0.5) * 100.0 + (p.y - 0.5) * (p.y - 0.5) * 100.0) + t);
+
+    float cx = p.x + 0.5 * sin(t * 0.2);
+    float cy = p.y + 0.5 * cos(t * 0.33);
+    float v4 = sin(sqrt(cx * cx * 50.0 + cy * cy * 50.0 + 1.0) + t);
+
+    // Combine all waves
+    float v = (v1 + v2 + v3 + v4) * 0.25;
+
+    // Create vibrant colors
+    float r = sin(v * 3.14159 + 0.0) * 0.5 + 0.5;
+    float g = sin(v * 3.14159 + 2.094) * 0.5 + 0.5;
+    float b = sin(v * 3.14159 + 4.188) * 0.5 + 0.5;
+
+    return vec4(r, g, b, 1.0);
+}

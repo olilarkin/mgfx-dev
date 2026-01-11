@@ -1,0 +1,72 @@
+// Matrix Rain shader
+// Digital rain effect inspired by The Matrix (1999)
+// Classic demoscene effect
+
+uniform float2 iResolution;
+uniform float iTime;
+uniform float speed;
+uniform float density;
+
+// Pseudo-random function
+float random(vec2 st) {
+    return fract(sin(dot(st.xy, vec2(12.9898, 78.233))) * 43758.5453123);
+}
+
+// Character-like pattern
+float character(vec2 uv, float seed) {
+    vec2 grid = floor(uv * 5.0);
+    float r = random(grid + seed);
+    return step(0.5, r);
+}
+
+vec4 main(vec2 fragCoord) {
+    vec2 uv = fragCoord / iResolution.xy;
+    float aspect = iResolution.x / iResolution.y;
+
+    // Create vertical columns
+    float columns = density * 30.0;
+    float col = floor(uv.x * columns);
+
+    // Each column has different speed and offset
+    float colSeed = random(vec2(col, 0.0));
+    float colSpeed = 0.5 + colSeed * 1.5;
+    float colOffset = random(vec2(col, 1.0)) * 100.0;
+
+    // Falling position
+    float t = iTime * speed * colSpeed + colOffset;
+    float fallY = fract(t * 0.3);
+
+    // Distance from the head of the rain drop
+    float distFromHead = uv.y - (1.0 - fallY);
+    if (distFromHead < 0.0) distFromHead += 1.0;
+
+    // Trail fade
+    float trail = 1.0 - distFromHead;
+    trail = pow(trail, 3.0);
+    trail *= step(0.0, 1.0 - distFromHead - 0.7);
+
+    // Brightest at the head
+    float head = smoothstep(0.02, 0.0, abs(distFromHead));
+
+    // Character grid within column
+    vec2 charUV = vec2(fract(uv.x * columns), fract(uv.y * columns * 2.0 / aspect + t * 5.0));
+    float charSeed = floor(uv.y * columns * 2.0 / aspect + t * 5.0) + col * 100.0;
+    float chr = character(charUV, charSeed);
+
+    // Flicker effect
+    float flicker = random(vec2(col, floor(iTime * 10.0)));
+    flicker = 0.8 + flicker * 0.2;
+
+    // Combine effects
+    float brightness = (trail * 0.7 + head * 0.5) * chr * flicker;
+
+    // Green matrix color with slight variations
+    vec3 color = vec3(0.1, 1.0, 0.3) * brightness;
+    color += vec3(0.0, 0.3, 0.1) * head * chr; // Brighter green/white at head
+
+    // Add subtle glow
+    float glow = trail * 0.15;
+    color += vec3(0.0, glow, 0.0);
+
+    return vec4(color, 1.0);
+}

@@ -8,6 +8,10 @@
 
 int main(int argc, char* argv[]) {
     mgfx::ArgParser args("shader_demo", "SkSL runtime shader gallery");
+    std::string shaderName;
+    std::string imagePath;
+    args.addString("shader", 'e', "Select shader by name (e.g., metaballs, plasma)", &shaderName);
+    args.addString("image", 'i', "Image file for liquid_glass shader", &imagePath);
     if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
 
     mgfx::Config config;
@@ -26,6 +30,16 @@ int main(int argc, char* argv[]) {
     // ResourceManager loads embedded shaders, with filesystem fallback
     mgfx::ResourceManager resources("examples/shader/shaders");
     ShaderDemo demo(ctx, resources);
+
+    // Load image for liquid glass if specified
+    if (!imagePath.empty()) {
+        demo.loadLiquidGlassImage(imagePath);
+    }
+
+    // Select shader by name if specified
+    if (!shaderName.empty()) {
+        demo.selectShader(shaderName);
+    }
 
 #ifdef MGFX_HAS_IMGUI
     window->setImGuiCallback([&]() {

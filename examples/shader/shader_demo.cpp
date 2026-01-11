@@ -7,6 +7,12 @@
 #include "include/core/SkPaint.h"
 #include "include/core/SkShader.h"
 #include "include/core/SkColorFilter.h"
+#include "include/core/SkImage.h"
+#include "include/core/SkMatrix.h"
+#include "include/core/SkSamplingOptions.h"
+#include "include/core/SkSurface.h"
+#include "include/effects/SkGradientShader.h"
+#include "include/gpu/graphite/Image.h"
 
 // SDL for key codes
 #include <SDL3/SDL_keycode.h>
@@ -18,6 +24,7 @@
 #include <cstdio>
 #include <fstream>
 #include <sstream>
+#include <unordered_map>
 
 namespace fs = std::filesystem;
 
@@ -28,18 +35,32 @@ using mgfx::getBaseName;
 static const char* kEmbeddedShaders[] = {
     "ether",
     "flame",
+    "holographic",
+    "hue_wheel",
+    "iridescence",
     "julia",
+    "liquid_glass",
     "mandelbrot",
+    "matrix_rain",
+    "metaballs",
     "neon_plasma",
     "plasma",
     "rainbow",
     "rings",
+    "rn_plasma",
     "simplicity",
     "star_nest",
 };
 
 ShaderDemo::ShaderDemo(mgfx::Context& ctx, mgfx::ResourceManager& resources)
     : window_(ctx.windows()[0]), resources_(resources) {
+
+    // Initialize mouse position to center
+    mouseX_ = static_cast<float>(window_->width()) / 2.0f;
+    mouseY_ = static_cast<float>(window_->height()) / 2.0f;
+
+    // Create image shader for liquid glass effect
+    createLiquidGlassImage();
 
     loadEmbeddedShaders();
 
@@ -71,6 +92,40 @@ ShaderDemo::ShaderDemo(mgfx::Context& ctx, mgfx::ResourceManager& resources)
 }
 
 ShaderDemo::~ShaderDemo() = default;
+
+void ShaderDemo::createLiquidGlassImage() {
+    // Create a colorful gradient image for the liquid glass effect
+    const int width = 800;
+    const int height = 600;
+
+    // Create a linear gradient shader
+    SkPoint pts[2] = {{0, 0}, {static_cast<float>(width), static_cast<float>(height)}};
+    SkColor colors[] = {
+        SkColorSetRGB(64, 120, 192),   // Blue
+        SkColorSetRGB(192, 96, 160),   // Purple
+        SkColorSetRGB(64, 180, 120),   // Green
+        SkColorSetRGB(220, 160, 80),   // Orange
+    };
+
+    liquidGlassImageShader_ = SkGradientShader::MakeLinear(
+        pts, colors, nullptr, 4, SkTileMode::kClamp);
+
+    printf("Created liquid glass background shader\n");
+}
+
+void ShaderDemo::loadLiquidGlassImage(const std::string& path) {
+    auto image = resources_.loadImage(path);
+    if (image) {
+        printf("Image loaded: %dx%d\n", image->width(), image->height());
+        // Store the CPU image - will upload to GPU in onRender
+        liquidGlassImage_ = image;
+        // Clear any cached GPU shader - will recreate with GPU image
+        liquidGlassImageShader_ = nullptr;
+        printf("Loaded liquid glass image: %s\n", path.c_str());
+    } else {
+        printf("Failed to load image: %s\n", path.c_str());
+    }
+}
 
 void ShaderDemo::loadEmbeddedShaders() {
     shaderFiles_.clear();
@@ -222,6 +277,20 @@ void ShaderDemo::prevShader() {
     loadShader(prev);
 }
 
+void ShaderDemo::selectShader(const std::string& name) {
+    for (size_t i = 0; i < shaderFiles_.size(); i++) {
+        if (shaderFiles_[i].name == name) {
+            loadShader(static_cast<int>(i));
+            return;
+        }
+    }
+    printf("Shader not found: %s\n", name.c_str());
+    printf("Available shaders:\n");
+    for (const auto& info : shaderFiles_) {
+        printf("  %s\n", info.name.c_str());
+    }
+}
+
 void ShaderDemo::onRender(SkCanvas* canvas) {
     // Use pixel dimensions for shader coordinates (accounts for HiDPI)
     float width = static_cast<float>(window_->pixelWidth());
@@ -238,12 +307,14 @@ void ShaderDemo::onRender(SkCanvas* canvas) {
         drawText(canvas, "Shader Error:", 20, 50, 24, SK_ColorRED);
         drawText(canvas, shaderError_.c_str(), 20, 80, 16, SK_ColorWHITE);
     } else if (currentShader_.isValid()) {
-        // Set up uniforms - try common uniform names
+        // Set up uniforms - handle various naming conventions
         mgfx::UniformData uniforms;
+
+        // Get HiDPI scale for mouse coordinate conversion
+        float scale = static_cast<float>(window_->pixelWidth()) / static_cast<float>(window_->width());
 
         // Resolution (try different naming conventions)
         if (currentShader_.findUniform("iResolution")) {
-            // Check if it's float2 or float3
             auto* u = currentShader_.findUniform("iResolution");
             if (u->type == mgfx::UniformType::Float2) {
                 uniforms.set("iResolution", width, height);
@@ -256,14 +327,110 @@ void ShaderDemo::onRender(SkCanvas* canvas) {
         if (currentShader_.findUniform("iTime")) {
             uniforms.set("iTime", time_);
         }
-
-        // Mouse (default to center)
-        if (currentShader_.findUniform("iMouse")) {
-            uniforms.set("iMouse", width / 2.0f, height / 2.0f, 0.0f, 0.0f);
+        if (currentShader_.findUniform("uTime")) {
+            uniforms.set("uTime", time_);
         }
 
-        // Create and draw shader
-        auto shader = currentShader_.makeShader(uniforms);
+        // Mouse position (scaled to pixel coordinates)
+        float mousePixelX = mouseX_ * scale;
+        float mousePixelY = mouseY_ * scale;
+        if (currentShader_.findUniform("iMouse")) {
+            auto* u = currentShader_.findUniform("iMouse");
+            if (u->type == mgfx::UniformType::Float2) {
+                uniforms.set("iMouse", mousePixelX, mousePixelY);
+            } else {
+                uniforms.set("iMouse", mousePixelX, mousePixelY, 0.0f, 0.0f);
+            }
+        }
+
+        // Tilt (normalized -1 to 1 based on mouse position)
+        if (currentShader_.findUniform("iTilt")) {
+            float tiltX = (mouseX_ / static_cast<float>(window_->width()) - 0.5f) * 2.0f;
+            float tiltY = (mouseY_ / static_cast<float>(window_->height()) - 0.5f) * 2.0f;
+            uniforms.set("iTilt", tiltX, tiltY);
+        }
+
+        // Color uniforms with pleasant defaults
+        if (currentShader_.findUniform("uColor")) {
+            uniforms.set("uColor", 1.0f, 1.0f, 1.0f);  // White
+        }
+        if (currentShader_.findUniform("color1")) {
+            uniforms.set("color1", 0.2f, 0.5f, 1.0f);  // Blue
+        }
+        if (currentShader_.findUniform("color2")) {
+            uniforms.set("color2", 1.0f, 0.2f, 0.5f);  // Pink
+        }
+
+        // Speed/scale parameters with defaults
+        if (currentShader_.findUniform("uSpeed")) {
+            uniforms.set("uSpeed", 1.0f);
+        }
+        if (currentShader_.findUniform("uAmplitude")) {
+            uniforms.set("uAmplitude", 0.1f);
+        }
+        if (currentShader_.findUniform("speed")) {
+            uniforms.set("speed", 1.0f);
+        }
+        if (currentShader_.findUniform("scale")) {
+            uniforms.set("scale", 1.0f);
+        }
+        if (currentShader_.findUniform("density")) {
+            uniforms.set("density", 1.0f);
+        }
+        if (currentShader_.findUniform("intensity")) {
+            uniforms.set("intensity", 1.0f);
+        }
+
+        // Hue wheel specific uniforms
+        if (currentShader_.findUniform("c")) {
+            uniforms.set("c", width / 2.0f, height / 2.0f);
+        }
+        if (currentShader_.findUniform("r")) {
+            uniforms.set("r", std::min(width, height) / 2.0f);
+        }
+
+        // Liquid glass specific uniforms
+        if (currentShader_.findUniform("glassDimensions")) {
+            float glassSize = std::min(width, height) * 0.3f;
+            uniforms.set("glassDimensions", glassSize, glassSize);
+        }
+        if (currentShader_.findUniform("blurIntensity")) {
+            uniforms.set("blurIntensity", 4.0f);
+        }
+
+        // Create shader - with or without child shaders
+        sk_sp<SkShader> shader;
+        bool isLiquidGlass = currentShaderName_.find("liquid_glass") != std::string::npos;
+
+        if (isLiquidGlass && liquidGlassImage_) {
+            // Upload CPU image to GPU if not already done (required for Skia Graphite)
+            auto* recorder = canvas->recorder();
+            if (recorder && !liquidGlassImageShader_) {
+                auto gpuImage = SkImages::TextureFromImage(recorder, liquidGlassImage_.get());
+                if (gpuImage) {
+                    float imgW = static_cast<float>(gpuImage->width());
+                    float imgH = static_cast<float>(gpuImage->height());
+                    // Scale image to fill canvas (stretches to fit)
+                    SkMatrix matrix = SkMatrix::Scale(width / imgW, height / imgH);
+                    SkSamplingOptions sampling(SkFilterMode::kLinear, SkMipmapMode::kLinear);
+                    liquidGlassImageShader_ = gpuImage->makeShader(SkTileMode::kClamp, SkTileMode::kClamp, sampling, &matrix);
+                    printf("Created image shader: %.0fx%.0f -> %.0fx%.0f\n", imgW, imgH, width, height);
+                } else {
+                    printf("Failed to upload image to GPU!\n");
+                }
+            }
+
+            // Liquid glass needs the image as a child shader
+            std::unordered_map<std::string, sk_sp<SkShader>> children;
+            children["iChannel0"] = liquidGlassImageShader_;
+            shader = currentShader_.makeShader(uniforms, children);
+            if (!shader) {
+                printf("Failed to create liquid glass shader with child!\n");
+                shader = liquidGlassImageShader_;
+            }
+        } else {
+            shader = currentShader_.makeShader(uniforms);
+        }
         if (shader) {
             SkPaint paint;
             paint.setShader(shader);
@@ -319,6 +486,11 @@ void ShaderDemo::onEvent(const mgfx::Event& event) {
             } else if (event.key.keycode == SDLK_F) {
                 applyFilter_ = !applyFilter_;
             }
+            break;
+
+        case mgfx::Event::Type::MouseMotion:
+            mouseX_ = event.motion.x;
+            mouseY_ = event.motion.y;
             break;
 
         case mgfx::Event::Type::DropFile:

@@ -15,7 +15,7 @@
 #   and point to it with FETCHCONTENT_SOURCE_DIR_SKIA_PREBUILT:
 #
 #     # Download and extract once:
-#     curl -L -o skia.zip https://github.com/olilarkin/skia-builder/releases/download/chrome/m144/skia-build-mac-universal-gpu.zip
+#     curl -L -o skia.zip https://github.com/olilarkin/skia-builder/releases/download/chrome/m144/skia-build-mac-universal-gpu-release.zip
 #     unzip skia.zip -d /path/to/cache && mv /path/to/cache/build /path/to/cache/skia
 #
 #     # Then configure with:
@@ -29,23 +29,27 @@ set(SKIA_LOCAL_DIR "" CACHE PATH "Path to local Skia build directory (skips down
 
 # SHA256 hashes for prebuilt archives (prevents unnecessary re-downloads)
 # Update these when SKIA_VERSION changes
-set(SKIA_HASH_mac-universal-gpu "82d5e2a2db3a70a45a8a9626a66bcb69f9be0b66fdf5864e6e945c0c3414096f")
-# Add other platform hashes as needed:
-# set(SKIA_HASH_win-x64-gpu "...")
-# set(SKIA_HASH_win-arm64-gpu "...")
-# set(SKIA_HASH_linux-x64-gpu "...")
-# set(SKIA_HASH_wasm-wasm32-gpu "...")
+# Note: Archive names now include build type suffix (e.g., -release or -debug)
+set(SKIA_HASH_mac-universal-gpu-release "90560cbef9f43015248eefe58de10748b57db82e09f4f3b6fc92f8de09fb48da")
+set(SKIA_HASH_mac-arm64-gpu-release "aa70409a66a752cd3e6de6e35c2ca218dbe3fca071068c9d0047371746dae5f4")
+set(SKIA_HASH_win-x64-gpu-release "7abccf5c8df4b121d991c359fa4421ad9e9699675785ae5205b9b6d9a3bb16f5")
+set(SKIA_HASH_linux-x64-gpu-release "e7a9d41d05efc4356efd6283d1d702f4a82dd768821d006778e40650ccba714b")
+set(SKIA_HASH_wasm-wasm32-gpu-release "7adeb041bb4cc1db72483a9b1034f6affb682c033f3285f7265f1f96c2399ba7")
+set(SKIA_HASH_ios-gpu-release "f59c5ba344d08f6b105225f61fd416a8cd03a9bb1783e693d02e485e51512f38")
 option(SKIA_USE_GRAPHITE "Use Skia Graphite GPU backend with Dawn" ON)
+set(SKIA_BUILD_TYPE "release" CACHE STRING "Skia build type (release or debug)")
 
 # Determine platform and architecture
-# All platforms use consistent naming: skia-build-<platform>-<arch>-<variant>.zip
+# Archive naming: skia-build-<platform>-<arch>-<variant>-<build_type>.zip
+# Note: iOS has no arch in filename (just skia-build-ios-gpu-release.zip)
 if(EMSCRIPTEN)
     set(SKIA_PLATFORM "wasm")
     set(SKIA_ARCH "wasm32")
 elseif(APPLE)
     if(IOS)
         set(SKIA_PLATFORM "ios")
-        set(SKIA_ARCH "arm64")  # iOS is arm64 only (simulator uses separate build)
+        set(SKIA_ARCH "")  # iOS archive has no arch in filename (contains both arm64 and x86_64)
+        set(SKIA_LIB_ARCH "arm64")  # But libs are in arch subdirectory
     else()
         set(SKIA_PLATFORM "mac")
         set(SKIA_ARCH "universal")  # macOS uses universal binaries (x64 + arm64)
@@ -85,16 +89,25 @@ if(SKIA_LOCAL_DIR)
     message(STATUS "Using local Skia build: ${SKIA_LOCAL_DIR}")
     set(SKIA_SOURCE_DIR "${SKIA_LOCAL_DIR}")
 else()
-    # Build archive name - consistent for all platforms:
-    # skia-build-<platform>-<arch>-<variant>.zip
-    # Examples: skia-build-win-x64-gpu.zip, skia-build-mac-universal-gpu.zip
-    set(SKIA_ARCHIVE_NAME "skia-build-${SKIA_PLATFORM}-${SKIA_ARCH}-${SKIA_VARIANT}.zip")
+    # Build archive name format:
+    # skia-build-<platform>-<arch>-<variant>-<build_type>.zip
+    # Examples: skia-build-win-x64-gpu-release.zip, skia-build-mac-universal-gpu-release.zip
+    # Note: iOS has no arch in filename (skia-build-ios-gpu-release.zip)
+    if(SKIA_ARCH)
+        set(SKIA_ARCHIVE_NAME "skia-build-${SKIA_PLATFORM}-${SKIA_ARCH}-${SKIA_VARIANT}-${SKIA_BUILD_TYPE}.zip")
+    else()
+        set(SKIA_ARCHIVE_NAME "skia-build-${SKIA_PLATFORM}-${SKIA_VARIANT}-${SKIA_BUILD_TYPE}.zip")
+    endif()
     set(SKIA_DOWNLOAD_URL "https://github.com/${SKIA_REPO}/releases/download/${SKIA_VERSION}/${SKIA_ARCHIVE_NAME}")
 
     message(STATUS "Fetching Skia from: ${SKIA_DOWNLOAD_URL}")
 
-    # Look up hash for this platform/arch/variant
-    set(SKIA_HASH_KEY "${SKIA_PLATFORM}-${SKIA_ARCH}-${SKIA_VARIANT}")
+    # Look up hash for this platform/arch/variant/build_type
+    if(SKIA_ARCH)
+        set(SKIA_HASH_KEY "${SKIA_PLATFORM}-${SKIA_ARCH}-${SKIA_VARIANT}-${SKIA_BUILD_TYPE}")
+    else()
+        set(SKIA_HASH_KEY "${SKIA_PLATFORM}-${SKIA_VARIANT}-${SKIA_BUILD_TYPE}")
+    endif()
     if(DEFINED SKIA_HASH_${SKIA_HASH_KEY})
         message(STATUS "Skia hash: SHA256=${SKIA_HASH_${SKIA_HASH_KEY}}")
         FetchContent_Declare(
@@ -129,8 +142,14 @@ set(SKIA_INCLUDE_DIR ${SKIA_SOURCE_DIR}/include)
 # 1. New: <platform>-<arch>-<variant>/lib/Release (e.g., win-arm64-gpu/lib/Release)
 # 2. Old: <platform>-<variant>/lib/Release/<arch> (e.g., win-gpu/lib/Release/arm64)
 # 3. Old: <platform>-<variant>/lib/Release (e.g., mac-gpu/lib/Release for universal)
-set(SKIA_LIB_DIR_NEW "${SKIA_SOURCE_DIR}/${SKIA_PLATFORM}-${SKIA_ARCH}-${SKIA_VARIANT}/lib/Release")
-set(SKIA_LIB_DIR_OLD_ARCH "${SKIA_SOURCE_DIR}/${SKIA_PLATFORM}-${SKIA_VARIANT}/lib/Release/${SKIA_ARCH}")
+# Note: iOS uses SKIA_LIB_ARCH for the subdirectory since SKIA_ARCH is empty in filename
+if(SKIA_LIB_ARCH)
+    set(SKIA_ARCH_FOR_LIB "${SKIA_LIB_ARCH}")
+else()
+    set(SKIA_ARCH_FOR_LIB "${SKIA_ARCH}")
+endif()
+set(SKIA_LIB_DIR_NEW "${SKIA_SOURCE_DIR}/${SKIA_PLATFORM}-${SKIA_ARCH_FOR_LIB}-${SKIA_VARIANT}/lib/Release")
+set(SKIA_LIB_DIR_OLD_ARCH "${SKIA_SOURCE_DIR}/${SKIA_PLATFORM}-${SKIA_VARIANT}/lib/Release/${SKIA_ARCH_FOR_LIB}")
 set(SKIA_LIB_DIR_OLD "${SKIA_SOURCE_DIR}/${SKIA_PLATFORM}-${SKIA_VARIANT}/lib/Release")
 
 if(EXISTS "${SKIA_LIB_DIR_NEW}")

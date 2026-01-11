@@ -388,7 +388,7 @@ cmake --preset release \
 ```bash
 # Download and extract once (adjust URL for your platform):
 curl -L -o /path/to/cache/skia.zip \
-  https://github.com/olilarkin/skia-builder/releases/download/chrome/m144/skia-build-mac-universal-gpu.zip
+  https://github.com/olilarkin/skia-builder/releases/download/chrome/m144/skia-build-mac-universal-gpu-release.zip
 unzip /path/to/cache/skia.zip -d /path/to/cache/skia-temp
 mv /path/to/cache/skia-temp/build /path/to/cache/skia_prebuilt-src
 rm -rf /path/to/cache/skia-temp /path/to/cache/skia.zip

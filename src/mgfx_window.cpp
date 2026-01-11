@@ -107,6 +107,8 @@ struct Window::Impl {
     CursorType currentCursor_ = CursorType::Arrow;
     std::atomic<bool> isDirty_{true};  // Start dirty for initial draw
     std::atomic<bool> redrawRequested_{false};  // Set by invalidate() during render
+    bool isRenderingFrame_ = false;  // True while inside renderFrame()
+    bool pendingResize_ = false;  // True if setSize() was called during renderFrame()
 
     // Callbacks
     RenderCallback renderCallback;
@@ -421,6 +423,15 @@ struct Window::Impl {
             return;
         }
 
+        // Handle pending resize from setSize() called during previous frame's callbacks
+        if (pendingResize_) {
+            pendingResize_ = false;
+            configureSurface();
+        }
+
+        // Mark that we're rendering (callbacks shouldn't reconfigure surface mid-frame)
+        isRenderingFrame_ = true;
+
         // Get current texture
         WGPUSurfaceTexture surfaceTexture;
         wgpuSurfaceGetCurrentTexture(surface, &surfaceTexture);
@@ -428,6 +439,7 @@ struct Window::Impl {
         // Handle non-success statuses
         if (surfaceTexture.status == WGPUSurfaceGetCurrentTextureStatus_Timeout) {
             // Timeout waiting for texture - skip this frame
+            isRenderingFrame_ = false;
             return;
         }
         if (surfaceTexture.status == WGPUSurfaceGetCurrentTextureStatus_Outdated ||
@@ -441,15 +453,18 @@ struct Window::Impl {
             if (surfaceTexture.status != WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal &&
                 surfaceTexture.status != WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal) {
                 if (surfaceTexture.texture) wgpuTextureRelease(surfaceTexture.texture);
+                isRenderingFrame_ = false;
                 return;
             }
         }
         if (surfaceTexture.status != WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal &&
             surfaceTexture.status != WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal) {
             // Other error - skip frame
+            isRenderingFrame_ = false;
             return;
         }
         if (!surfaceTexture.texture) {
+            isRenderingFrame_ = false;
             return;
         }
 
@@ -465,6 +480,7 @@ struct Window::Impl {
         // Skip rendering if minimized (zero size)
         if (textureWidth == 0 || textureHeight == 0) {
             wgpuTextureRelease(surfaceTexture.texture);
+            isRenderingFrame_ = false;
             return;
         }
 
@@ -629,6 +645,9 @@ struct Window::Impl {
 #endif
 
         wgpuTextureRelease(surfaceTexture.texture);
+
+        // Done rendering - safe to reconfigure surface now
+        isRenderingFrame_ = false;
 #endif // MGFX_HAS_GRAPHITE
     }
 };
@@ -728,9 +747,13 @@ void Window::setSize(int width, int height) {
         SDL_SetWindowSize(impl_->window, width, height);
 
 #ifdef MGFX_HAS_GRAPHITE
-        // Reconfigure the surface immediately with the new dimensions
-        // (don't wait for SDL's resize event, as the first frame would render wrong)
-        impl_->configureSurface(pixelWidth, pixelHeight);
+        // Reconfigure the surface with the new dimensions
+        // If we're mid-frame, defer to avoid invalidating the current texture
+        if (impl_->isRenderingFrame_) {
+            impl_->pendingResize_ = true;
+        } else {
+            impl_->configureSurface(pixelWidth, pixelHeight);
+        }
 #endif
     }
 }

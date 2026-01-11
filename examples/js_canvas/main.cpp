@@ -274,6 +274,10 @@ int main(int argc, char* argv[]) {
 
     refreshScriptList();
 
+    // Deferred script loading - avoid loading during ImGui callbacks
+    // (loading scripts can resize window which corrupts ImGui state mid-frame)
+    std::filesystem::path pendingScriptLoad;
+
 #ifdef MGFX_HAS_IMGUI
     window->setImGuiCallback([&]() {
         ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_FirstUseEver);
@@ -295,9 +299,8 @@ int main(int argc, char* argv[]) {
                 for (size_t i = 0; i < availableScripts.size(); ++i) {
                     bool isSelected = (static_cast<int>(i) == selectedScriptIndex);
                     if (ImGui::Selectable(filenames[i].c_str(), isSelected)) {
-                        if (loadScript(availableScripts[i])) {
-                            selectedScriptIndex = static_cast<int>(i);
-                        }
+                        // Defer script loading until after ImGui frame completes
+                        pendingScriptLoad = availableScripts[i];
                     }
                     if (isSelected) {
                         ImGui::SetItemDefaultFocus();
@@ -312,7 +315,8 @@ int main(int argc, char* argv[]) {
         }
         ImGui::SameLine();
         if (!currentScriptPath.empty() && ImGui::Button("Reload")) {
-            loadScript(currentScriptPath);
+            // Defer reload until after ImGui frame completes
+            pendingScriptLoad = currentScriptPath;
         }
         ImGui::SameLine();
         if (!currentScriptPath.empty() && ImGui::Button("Edit")) {
@@ -458,6 +462,15 @@ int main(int argc, char* argv[]) {
 #ifdef MGFX_HAS_GRAPHITE
     // Set up Skia Canvas rendering callback
     window->setSkiaRenderCallback([&](SkCanvas* skCanvas) {
+        // Process deferred script loading (must happen outside ImGui callback)
+        if (!pendingScriptLoad.empty()) {
+            auto pathToLoad = pendingScriptLoad;
+            pendingScriptLoad.clear();
+            if (loadScript(pathToLoad)) {
+                refreshScriptList();  // Update selection in dropdown
+            }
+        }
+
         // Launcher mode: show drop UI
         if (launcherMode) {
             float scale = window->displayScale();

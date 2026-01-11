@@ -364,6 +364,34 @@ function drawSmallText(text) {
                  GRID_OFFSET_Y + ROWS / 2);
 }
 
+function drawInstructions() {
+    ctx.font = '0.4px sans-serif';
+    ctx.fillStyle = '#888888';
+    const x = GRID_OFFSET_X;
+    const y = GRID_OFFSET_Y + ROWS / 2 + 3;
+    const lineHeight = 0.6;
+
+    ctx.fillText('Controls:', x, y);
+    ctx.fillText('\u2190 \u2192  or  A D  Move', x, y + lineHeight);
+    ctx.fillText('\u2191  or  W  Rotate', x, y + lineHeight * 2);
+    ctx.fillText('\u2193  or  S  Drop', x, y + lineHeight * 3);
+    ctx.fillText('SPACE  Hard drop', x, y + lineHeight * 4);
+}
+
+function drawSideInfo() {
+    // Draw "NEXT" label above next piece
+    ctx.font = '0.4px sans-serif';
+    ctx.fillStyle = '#666666';
+    ctx.fillText('NEXT', NEXT_PIECE_X - 0.5, NEXT_PIECE_Y - 1.5);
+
+    // Draw score/lines info
+    ctx.fillText('LINES: ' + rowsCleared, NEXT_PIECE_X - 0.5, NEXT_PIECE_Y + 4);
+
+    // Draw controls hint
+    ctx.fillStyle = '#444444';
+    ctx.fillText('ESC pause', NEXT_PIECE_X - 0.5, HEIGHT - 2);
+}
+
 function draw(drawNow) {
     requestAnimationFrame(draw);
 
@@ -390,16 +418,22 @@ function draw(drawNow) {
         if (blinkOn) {
             drawSmallText('SPACE to start');
         }
+        drawInstructions();
     } else if (state == PAUSED) {
         drawBigText('PAUSED');
         if (blinkOn) {
             drawSmallText('ESC to continue');
         }
+        drawSideInfo();
     } else if (state == GAME_OVER) {
         drawBigText('GAME OVER');
         if (blinkOn) {
             drawSmallText('ESC to continue');
         }
+        drawSideInfo();
+    } else {
+        // Playing state - show side info
+        drawSideInfo();
     }
 }
 

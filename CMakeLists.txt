@@ -17,6 +17,7 @@ option(MGFX_ENABLE_CLAY "Enable Clay UI layout library" OFF)
 option(MGFX_ENABLE_ACCESSIBILITY "Enable AccessKit accessibility support" OFF)
 option(MGFX_ENABLE_CAMERA "Enable camera capture support via SDL3" ON)
 option(MGFX_ENABLE_MARKDOWN "Enable Markdown rendering support (requires SkParagraph)" ON)
+option(MGFX_BUILD_EXAMPLES "Build example applications" ON)
 
 # Skia backend selection: auto, graphite, ganesh
 set(MGFX_SKIA_BACKEND "auto" CACHE STRING "Skia GPU backend: auto, graphite, ganesh")
@@ -666,6 +667,20 @@ target_copy_webgpu_binaries(skia_demo)
 target_copy_sdl3_binaries(skia_demo)
 target_copy_mgfx_binaries(skia_demo)
 # configure_emscripten_target(skia_demo)  # TODO: Fix Skia WASM ABI issues
+
+# Backdrop filters demo (SkImageFilters)
+add_executable(backdrop_demo
+    examples/backdrop_filters/main.cpp
+    examples/backdrop_filters/backdrop_demo.cpp
+    examples/backdrop_filters/backdrop_demo.h
+)
+target_link_libraries(backdrop_demo PRIVATE mgfx example_common)
+set_target_properties(backdrop_demo PROPERTIES CXX_STANDARD 20)
+target_treat_all_warnings_as_errors(backdrop_demo)
+target_copy_webgpu_binaries(backdrop_demo)
+target_copy_sdl3_binaries(backdrop_demo)
+target_copy_mgfx_binaries(backdrop_demo)
+# configure_emscripten_target(backdrop_demo)  # TODO: Fix Skia WASM ABI issues
 
 # Event viewer example
 add_executable(event_viewer

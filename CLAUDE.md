@@ -50,6 +50,7 @@ All presets use Ninja generator and ccache for fast rebuilds.
 ./build/release/dialogs_test       # Native dialog testing
 ./build/release/multiwindow_demo   # Multi-window support demo
 ./build/release/shader_demo        # SkSL runtime shader gallery
+./build/release/backdrop_demo      # SkImageFilters backdrop effects
 ./build/release/lygia_demo         # LYGIA shader library demos
 ./build/release/paragraph_demo     # Rich text paragraph layout
 ./build/release/offscreen3d_demo   # 3D rendering to texture
@@ -109,6 +110,7 @@ MGFX is a multi-window WebGPU graphics framework using SDL3 for window managemen
 - `skia/` - 2D graphics using Skia
 - `canvas/` - HTML5-like Canvas 2D API demo
 - `shader/` - SkSL runtime shader gallery with file loading
+- `backdrop_filters/` - SkImageFilters backdrop effects demo
 - `lygia/` - LYGIA shader library integration
 - `camera/` - Camera capture to WebGPU texture
 - `event_viewer/` - Debug/test all event types

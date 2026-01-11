@@ -141,6 +141,9 @@ struct JsContext::Impl {
     std::filesystem::path basePath_;
     std::string entryModulePath_;
 
+    // Mutex for thread-safe JS access (JS context is not thread-safe)
+    std::recursive_mutex jsMutex;
+
     // Timer state
     std::vector<Timer> timers;
     int nextTimerId = 1;
@@ -4796,6 +4799,8 @@ static std::string keycodeToKeyString(int32_t keycode)
 
 void JsContext::dispatchEvent(const Event& event)
 {
+    std::lock_guard<std::recursive_mutex> lock(impl_->jsMutex);
+
     // Convert event to JS and dispatch
     // Mouse coordinates are already in logical pixels from SDL, no scaling needed
     // since the host application handles HiDPI scaling at the canvas level
@@ -4904,6 +4909,8 @@ void JsContext::dispatchEvent(const Event& event)
 
 void JsContext::processAnimationFrame(double timestamp)
 {
+    std::lock_guard<std::recursive_mutex> lock(impl_->jsMutex);
+
     // Process all pending animation frame callbacks
     auto callbacks = std::move(impl_->animationFrameCallbacks);
     impl_->animationFrameCallbacks.clear();
@@ -4922,6 +4929,8 @@ void JsContext::processAnimationFrame(double timestamp)
 
 void JsContext::processTimers()
 {
+    std::lock_guard<std::recursive_mutex> lock(impl_->jsMutex);
+
     double now = getCurrentTimeMs();
 
     // Process timers

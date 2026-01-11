@@ -21,8 +21,8 @@ int main(int argc, char* argv[]) {
 
     mgfx::Config config;
     config.title = "MGFX Widget Demo";
-    config.width = 700;
-    config.height = 400;
+    config.width = 900;
+    config.height = 520;
     config.resizable = true;
 #ifdef MGFX_HAS_IMGUI
     config.enableImGui = true;

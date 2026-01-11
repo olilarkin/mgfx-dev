@@ -162,11 +162,14 @@ public:
     // Bounds
     // ─────────────────────────────────────────────────────────────────────────
 
-    /// Get the drawing bounds
+    /// Get the drawing bounds (in parent's coordinate space)
     const Rect& bounds() const { return mBounds; }
 
     /// Get the hit-testing bounds (defaults to drawing bounds)
     const Rect& targetBounds() const { return mTargetBounds; }
+
+    /// Convert local (parent-content-space) coordinates to window coordinates
+    void localToWindow(float& x, float& y) const;
 
     /// Set the drawing bounds (also sets target bounds)
     void setBounds(const Rect& r);
@@ -558,6 +561,141 @@ protected:
     float mGap = 0.f;
     float mPadding = 0.f;
     bool mClipChildren = false;
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Scroll Container Widget
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// A container that supports scrolling content.
+///
+/// ScrollContainer provides a scrollable viewport for content that exceeds
+/// the container bounds. Children use local coordinates relative to the
+/// container origin, and the scroll offset controls which portion is visible.
+///
+/// Features:
+/// - Mouse wheel scrolling
+/// - Optional drag-to-scroll
+/// - Content size tracking (auto or manual)
+/// - Always clips children to viewport
+class MGFX_API ScrollContainer : public Container {
+public:
+    explicit ScrollContainer(const Rect& bounds);
+    ~ScrollContainer() override;
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Scroll Offset
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// Get horizontal scroll offset
+    float scrollX() const { return mScrollX; }
+
+    /// Get vertical scroll offset
+    float scrollY() const { return mScrollY; }
+
+    /// Set scroll offset
+    void setScrollOffset(float x, float y);
+
+    /// Scroll by a delta amount (clamped to valid range)
+    void scrollBy(float dx, float dy);
+
+    /// Scroll to make a rectangle visible
+    void scrollToRect(const Rect& rect);
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Content Size
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// Get content width
+    float contentWidth() const { return mContentWidth; }
+
+    /// Get content height
+    float contentHeight() const { return mContentHeight; }
+
+    /// Set content size manually
+    void setContentSize(float width, float height);
+
+    /// Calculate content size from children's bounds
+    void updateContentSize();
+
+    /// Get maximum scroll offset for X axis
+    float maxScrollX() const;
+
+    /// Get maximum scroll offset for Y axis
+    float maxScrollY() const;
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Scroll Behavior
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// Enable/disable drag-to-scroll (default: true)
+    void setDragToScroll(bool enabled) { mDragToScroll = enabled; }
+
+    /// Check if drag-to-scroll is enabled
+    bool dragToScroll() const { return mDragToScroll; }
+
+    /// Set scroll wheel multiplier (default: 30.0)
+    void setScrollSpeed(float speed) { mScrollSpeed = speed; }
+
+    /// Get scroll wheel multiplier
+    float scrollSpeed() const { return mScrollSpeed; }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Scrollbar Appearance
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// Enable/disable horizontal scrollbar (default: true if content wider than viewport)
+    void setShowHorizontalScrollbar(bool show) { mShowHScrollbar = show; }
+    bool showHorizontalScrollbar() const { return mShowHScrollbar; }
+
+    /// Enable/disable vertical scrollbar (default: true if content taller than viewport)
+    void setShowVerticalScrollbar(bool show) { mShowVScrollbar = show; }
+    bool showVerticalScrollbar() const { return mShowVScrollbar; }
+
+    /// Set scrollbar width (default: 8.0)
+    void setScrollbarWidth(float width) { mScrollbarWidth = width; }
+    float scrollbarWidth() const { return mScrollbarWidth; }
+
+    /// Set scrollbar colors
+    void setScrollbarColor(uint32_t track, uint32_t thumb) {
+        mScrollbarTrackColor = track;
+        mScrollbarThumbColor = thumb;
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Overrides
+    // ─────────────────────────────────────────────────────────────────────────
+
+    void draw(Canvas2D& canvas) override;
+    bool onMouseWheel(float x, float y, float dx, float dy, Modifiers mods) override;
+    bool onMouseDown(float x, float y, MouseButton button, Modifiers mods) override;
+    bool onMouseUp(float x, float y, MouseButton button, Modifiers mods) override;
+    void onMouseDrag(float x, float y, float dx, float dy, Modifiers mods) override;
+
+private:
+    void drawScrollbars(Canvas2D& canvas);
+    Rect horizontalScrollbarThumbRect() const;
+    Rect verticalScrollbarThumbRect() const;
+    bool hitTestHScrollbar(float x, float y) const;
+    bool hitTestVScrollbar(float x, float y) const;
+
+    float mScrollX = 0;
+    float mScrollY = 0;
+    float mContentWidth = 0;
+    float mContentHeight = 0;
+    float mScrollSpeed = 30.0f;
+    bool mDragToScroll = true;
+    bool mDragging = false;
+
+    // Scrollbar state
+    bool mShowHScrollbar = true;
+    bool mShowVScrollbar = true;
+    float mScrollbarWidth = 8.0f;
+    uint32_t mScrollbarTrackColor = 0x20FFFFFF;
+    uint32_t mScrollbarThumbColor = 0x60FFFFFF;
+    bool mDraggingHScrollbar = false;
+    bool mDraggingVScrollbar = false;
+    float mScrollbarDragStart = 0;
 };
 
 // ─────────────────────────────────────────────────────────────────────────────

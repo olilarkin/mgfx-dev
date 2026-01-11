@@ -107,6 +107,9 @@ public:
     /// Set whether the window has focus (called by Window)
     void setWindowFocused(bool focused);
 
+    /// Scroll a widget into view if it's inside a ScrollContainer
+    void scrollWidgetIntoView(Widget* widget);
+
     // ─────────────────────────────────────────────────────────────────────────
     // Mouse Capture
     // ─────────────────────────────────────────────────────────────────────────

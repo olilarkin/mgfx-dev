@@ -81,15 +81,35 @@ Widget* WidgetContext::widgetAtPointRecursive(Widget* widget, float x, float y) 
 
     // Check children in reverse order (front to back for hit testing)
     if (auto* container = dynamic_cast<Container*>(widget)) {
+        // Check if point is within container bounds (skip for root which may have zero bounds)
+        bool isRoot = (widget->parent() == nullptr);
+        if (!isRoot && !widget->hitTest(x, y)) {
+            return nullptr;
+        }
+
+        // Translate to container's local coordinate space
+        float localX = x - widget->bounds().x();
+        float localY = y - widget->bounds().y();
+
+        // If this is a ScrollContainer, add scroll offset to get content coordinates
+        if (auto* scroll = dynamic_cast<ScrollContainer*>(container)) {
+            localX += scroll->scrollX();
+            localY += scroll->scrollY();
+        }
+
+        // Check children with local coordinates
         for (auto it = container->childCount(); it > 0; --it) {
             auto* child = container->childAt(it - 1);
-            if (auto* hit = widgetAtPointRecursive(child, x, y)) {
+            if (auto* hit = widgetAtPointRecursive(child, localX, localY)) {
                 return hit;
             }
         }
+
+        // Point is in container but not in any child - return container
+        return widget;
     }
 
-    // Check this widget
+    // Non-container widget: check hit test with original coordinates
     if (widget->hitTest(x, y)) {
         return widget;
     }
@@ -118,6 +138,25 @@ void WidgetContext::setFocus(Widget* widget) {
     if (mFocusedWidget) {
         mFocusedWidget->onFocusGained();
         mFocusedWidget->setDirty(false);
+
+        // Scroll into view if inside a ScrollContainer
+        scrollWidgetIntoView(mFocusedWidget);
+    }
+}
+
+void WidgetContext::scrollWidgetIntoView(Widget* widget) {
+    if (!widget) return;
+
+    // Walk up parents to find a ScrollContainer
+    Container* parent = widget->parent();
+    while (parent) {
+        if (auto* scroll = dynamic_cast<ScrollContainer*>(parent)) {
+            // Widget bounds are in scroll container's content space
+            scroll->scrollToRect(widget->bounds());
+            scroll->setDirty(false);
+            break;  // Only scroll the immediate scroll container ancestor
+        }
+        parent = parent->parent();
     }
 }
 
@@ -271,6 +310,41 @@ void WidgetContext::drawAll(Canvas2D& canvas) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Coordinate Conversion
+// ─────────────────────────────────────────────────────────────────────────────
+
+namespace {
+
+// Convert window coordinates to widget's parent-local coordinates
+// by walking up the parent chain and subtracting each container's offset
+// (and adding scroll offset for ScrollContainers).
+void windowToLocal(Widget* widget, float& x, float& y) {
+    if (!widget) return;
+
+    // Collect parents from widget to root
+    std::vector<Container*> parents;
+    Container* parent = widget->parent();
+    while (parent) {
+        parents.push_back(parent);
+        parent = parent->parent();
+    }
+
+    // Apply transformations from root to widget (reverse order)
+    for (auto it = parents.rbegin(); it != parents.rend(); ++it) {
+        x -= (*it)->bounds().x();
+        y -= (*it)->bounds().y();
+
+        // If parent is a ScrollContainer, add scroll offset
+        if (auto* scroll = dynamic_cast<ScrollContainer*>(*it)) {
+            x += scroll->scrollX();
+            y += scroll->scrollY();
+        }
+    }
+}
+
+} // anonymous namespace
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Event Dispatch
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -308,7 +382,11 @@ bool WidgetContext::dispatchMouseDown(float x, float y, MouseButton button, Modi
             setFocus(target);
         }
 
-        return target->onMouseDown(x, y, button, mods);
+        // Convert to widget-local coordinates
+        float localX = x, localY = y;
+        windowToLocal(target, localX, localY);
+
+        return target->onMouseDown(localX, localY, button, mods);
     }
 
     return false;
@@ -320,7 +398,11 @@ bool WidgetContext::dispatchMouseUp(float x, float y, MouseButton button, Modifi
     bool handled = false;
 
     if (mCapturedWidget) {
-        handled = mCapturedWidget->onMouseUp(x, y, button, mods);
+        // Convert to widget-local coordinates
+        float localX = x, localY = y;
+        windowToLocal(mCapturedWidget, localX, localY);
+
+        handled = mCapturedWidget->onMouseUp(localX, localY, button, mods);
         releaseCapture();
     }
 
@@ -337,14 +419,19 @@ void WidgetContext::dispatchMouseMove(float x, float y, Modifiers mods) {
     mLastMouseY = y;
 
     if (mMouseButtonDown && mCapturedWidget) {
-        // Dragging
-        mCapturedWidget->onMouseDrag(x, y, dx, dy, mods);
+        // Dragging - convert to widget-local coordinates
+        float localX = x, localY = y;
+        windowToLocal(mCapturedWidget, localX, localY);
+        mCapturedWidget->onMouseDrag(localX, localY, dx, dy, mods);
     } else {
         // Moving (not dragging)
         updateMouseOver(x, y);
 
         if (mMouseOverWidget) {
-            mMouseOverWidget->onMouseMove(x, y, mods);
+            // Convert to widget-local coordinates
+            float localX = x, localY = y;
+            windowToLocal(mMouseOverWidget, localX, localY);
+            mMouseOverWidget->onMouseMove(localX, localY, mods);
         }
     }
 }
@@ -352,7 +439,9 @@ void WidgetContext::dispatchMouseMove(float x, float y, Modifiers mods) {
 bool WidgetContext::dispatchMouseWheel(float x, float y, float dx, float dy, Modifiers mods) {
     // First try captured widget
     if (mCapturedWidget) {
-        if (mCapturedWidget->onMouseWheel(x, y, dx, dy, mods)) {
+        float localX = x, localY = y;
+        windowToLocal(mCapturedWidget, localX, localY);
+        if (mCapturedWidget->onMouseWheel(localX, localY, dx, dy, mods)) {
             return true;
         }
     }
@@ -360,7 +449,9 @@ bool WidgetContext::dispatchMouseWheel(float x, float y, float dx, float dy, Mod
     // Then try widget under cursor
     Widget* target = widgetAtPoint(x, y);
     if (target && target != mCapturedWidget) {
-        return target->onMouseWheel(x, y, dx, dy, mods);
+        float localX = x, localY = y;
+        windowToLocal(target, localX, localY);
+        return target->onMouseWheel(localX, localY, dx, dy, mods);
     }
 
     return false;

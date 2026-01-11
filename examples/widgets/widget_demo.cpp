@@ -38,34 +38,45 @@ void WidgetDemo::createWidgets() {
     float h = static_cast<float>(window_->height());
 
     // Layout constants
-    const float margin = 30.0f;
+    const float margin = 40.0f;
     const float titleHeight = 60.0f;
-    const float knobSize = 70.0f;
-    const float sliderWidth = 24.0f;
-    const float sliderHeight = 140.0f;
-    const float buttonWidth = 80.0f;
-    const float buttonHeight = 32.0f;
-    const float spacing = 40.0f;
+    const float knobSize = 90.0f;
+    const float sliderWidth = 28.0f;
+    const float sliderHeight = 160.0f;
+    const float buttonWidth = 100.0f;
+    const float buttonHeight = 38.0f;
+    const float spacing = 50.0f;
+    const float labelSpace = 28.0f;  // Space for labels above/below controls
+    const float scrollKnobSize = 60.0f;  // Size of knobs in scroll container
 
-    // Calculate positions for a clean grid layout
-    // Row 1: Knobs (centered in top portion)
-    float knobRowY = titleHeight + 30.0f;
-    float knobRowCenterX = w * 0.3f;  // Left third for knobs
+    // Calculate vertical layout zones
+    float controlsTopY = titleHeight + labelSpace;  // Top of controls (after title + label space)
+    float controlsHeight = sliderHeight;  // Sliders are tallest
+    float controlsBottomY = controlsTopY + controlsHeight + labelSpace;  // Bottom including value labels
 
-    mgfx::Rect knob1Bounds(knobRowCenterX - knobSize - spacing/2, knobRowY,
-                           knobRowCenterX - spacing/2, knobRowY + knobSize);
-    mgfx::Rect knob2Bounds(knobRowCenterX + spacing/2, knobRowY,
-                           knobRowCenterX + spacing/2 + knobSize, knobRowY + knobSize);
+    float buttonRowY = h - margin - buttonHeight - labelSpace;  // Button row (with space for labels)
 
-    // Row 1: Sliders (right side, same row as knobs)
+    // Scroll panel sized to fit knobs plus scrollbar
+    float scrollHeight = scrollKnobSize + 24.0f;  // Knob size + padding + scrollbar
+    float scrollY = controlsBottomY + 15.0f;  // Position below controls
+
+    // Knobs: left side, vertically centered in controls area
+    float knobRowCenterX = w * 0.3f;
+    float knobY = controlsTopY + (controlsHeight - knobSize) / 2.0f;
+
+    mgfx::Rect knob1Bounds(knobRowCenterX - knobSize - spacing/2, knobY,
+                           knobRowCenterX - spacing/2, knobY + knobSize);
+    mgfx::Rect knob2Bounds(knobRowCenterX + spacing/2, knobY,
+                           knobRowCenterX + spacing/2 + knobSize, knobY + knobSize);
+
+    // Sliders: right side, full height of controls area
     float sliderRowCenterX = w * 0.75f;
-    mgfx::Rect slider1Bounds(sliderRowCenterX - sliderWidth - spacing, knobRowY - 20,
-                             sliderRowCenterX - spacing, knobRowY + sliderHeight - 20);
-    mgfx::Rect slider2Bounds(sliderRowCenterX + spacing, knobRowY - 20,
-                             sliderRowCenterX + spacing + sliderWidth, knobRowY + sliderHeight - 20);
+    mgfx::Rect slider1Bounds(sliderRowCenterX - sliderWidth - spacing, controlsTopY,
+                             sliderRowCenterX - spacing, controlsTopY + sliderHeight);
+    mgfx::Rect slider2Bounds(sliderRowCenterX + spacing, controlsTopY,
+                             sliderRowCenterX + spacing + sliderWidth, controlsTopY + sliderHeight);
 
-    // Row 2: Buttons (bottom row, evenly spaced)
-    float buttonRowY = h - margin - buttonHeight - 50.0f;
+    // Buttons: bottom row, evenly spaced
     float buttonSpacing = (w - 2*margin) / 3.0f;
 
     mgfx::Rect btn1Bounds(margin + buttonSpacing*0.5f - buttonWidth/2, buttonRowY,
@@ -170,6 +181,68 @@ void WidgetDemo::createWidgets() {
         std::cout << "Channel Mode: " << modes[channelMode_] << "\n";
     });
 
+    // ─────────────────────────────────────────────────────────────────────────
+    // ScrollContainer Demo - a scrollable panel with multiple knobs
+    // ─────────────────────────────────────────────────────────────────────────
+
+    // Scroll container positioned in the calculated zone between controls and buttons
+    float scrollX = margin;
+    float scrollWidth = w - 2 * margin;
+
+    mgfx::Rect scrollBounds(scrollX, scrollY, scrollX + scrollWidth, scrollY + scrollHeight);
+    scrollContainer_ = root->createChild<mgfx::ScrollContainer>(scrollBounds);
+    scrollContainer_->setName("scroll-container");
+    scrollContainer_->setTag(100);
+
+    // Create a row of knobs inside the scroll container (more than fit in viewport)
+    const int numScrollKnobs = 12;
+    const float scrollKnobSpacing = 15.0f;
+    float contentWidth = numScrollKnobs * (scrollKnobSize + scrollKnobSpacing) + scrollKnobSpacing;
+
+    // Set content size for scroll bounds
+    scrollContainer_->setContentSize(contentWidth, scrollHeight);
+
+    // Color palette for the knobs
+    uint32_t colors[] = {
+        0xFFE74C3C,  // Red
+        0xFFE67E22,  // Orange
+        0xFFF1C40F,  // Yellow
+        0xFF2ECC71,  // Green
+        0xFF1ABC9C,  // Teal
+        0xFF3498DB,  // Blue
+        0xFF9B59B6,  // Purple
+        0xFFE91E63,  // Pink
+        0xFF00BCD4,  // Cyan
+        0xFF8BC34A,  // Light Green
+        0xFFFF5722,  // Deep Orange
+        0xFF673AB7,  // Deep Purple
+    };
+
+    mgfx::VectorStyle scrollKnobStyle;
+    scrollKnobStyle.bgColor = 0xFF2C3E50;
+    scrollKnobStyle.roundness = 1.0f;
+
+    for (int i = 0; i < numScrollKnobs; ++i) {
+        float kx = scrollKnobSpacing + i * (scrollKnobSize + scrollKnobSpacing);
+        float ky = (scrollHeight - scrollKnobSize) / 2.0f;  // Center vertically
+
+        mgfx::Rect knobBounds(kx, ky, kx + scrollKnobSize, ky + scrollKnobSize);
+        auto* knob = scrollContainer_->createChild<mgfx::VectorKnob>(knobBounds);
+
+        scrollKnobStyle.fgColor = colors[i % 12];
+        knob->setStyle(scrollKnobStyle);
+        knob->setValue(static_cast<double>(i) / (numScrollKnobs - 1));  // Spread values
+        knob->setTag(200 + i);
+
+        int knobIndex = i;
+        knob->setActionFunc([knobIndex](mgfx::Widget* w) {
+            auto* k = static_cast<mgfx::VectorKnob*>(w);
+            std::cout << "Scroll Knob " << (knobIndex + 1) << ": " << k->value() << "\n";
+        });
+
+        scrollKnobs_.push_back(knob);
+    }
+
 #ifndef NDEBUG
     std::cout << "Widget demo initialized!\n";
     std::cout << "  - Use mouse to drag knobs/sliders\n";
@@ -177,6 +250,7 @@ void WidgetDemo::createWidgets() {
     std::cout << "  - Click switch to cycle modes\n";
     std::cout << "  - Tab to change focus\n";
     std::cout << "  - Arrow keys to adjust focused control\n";
+    std::cout << "  - Scroll wheel over scroll panel to scroll\n";
 
     // Debug: Print widget bounds
     auto printBounds = [](const char* name, mgfx::Widget* w) {
@@ -278,6 +352,14 @@ void WidgetDemo::onRender(SkCanvas* skCanvas) {
     const char* modes[] = {"Stereo", "Mono", "M/S"};
     ctx.setFillStyle(0xFFCCCCCC);
     ctx.fillText(modes[channelMode_], centerX(channelSwitch_), stateY);
+
+    // Scroll container label
+    if (scrollContainer_) {
+        ctx.setFont("12px sans-serif");
+        ctx.setFillStyle(0xFF666666);
+        ctx.setTextAlign(mgfx::TextAlign::Left);
+        ctx.fillText("SCROLL PANEL (use mouse wheel)", scrollContainer_->bounds().left, scrollContainer_->bounds().top - 8);
+    }
 
     // Draw all widgets
     if (widgetContext_) {

@@ -2,6 +2,8 @@
 #include "mgfx_widget_context.h"
 #include "mgfx_canvas.h"
 
+#include <algorithm>
+
 namespace mgfx {
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -50,6 +52,26 @@ void Widget::setBoundsAndTarget(const Rect& r) {
         mMouseOver = false;
         onResize();
         setDirty(false);
+    }
+}
+
+void Widget::localToWindow(float& x, float& y) const {
+    // Walk up parent chain adding offsets (reverse of windowToLocal)
+    // For ScrollContainers, subtract scroll offset
+    const Widget* widget = this;
+    while (widget) {
+        Container* parent = widget->parent();
+        if (parent) {
+            x += parent->bounds().x();
+            y += parent->bounds().y();
+
+            // If parent is a ScrollContainer, subtract scroll offset
+            if (auto* scroll = dynamic_cast<ScrollContainer*>(parent)) {
+                x -= scroll->scrollX();
+                y -= scroll->scrollY();
+            }
+        }
+        widget = parent;
     }
 }
 
@@ -375,12 +397,22 @@ void Container::draw(Canvas2D& canvas) {
         return;
     }
 
-    // Draw background
+    canvas.save();
+
+    // Translate to container's local coordinate space
+    canvas.translate(mBounds.x(), mBounds.y());
+
+    // Apply clipping if enabled
+    if (mClipChildren) {
+        canvas.beginPath();
+        canvas.rect(0, 0, mBounds.width(), mBounds.height());
+        canvas.clip();
+    }
+
+    // Draw background (now in local coordinates)
     drawBackground(canvas);
 
-    // TODO: Apply clipping if mClipChildren
-
-    // Draw children (front to back)
+    // Draw children (front to back) - children use local coordinates
     for (auto& child : mChildren) {
         if (!child->isHidden()) {
             if (child->isDirty()) {
@@ -391,8 +423,10 @@ void Container::draw(Canvas2D& canvas) {
         }
     }
 
-    // Draw foreground
+    // Draw foreground (in local coordinates)
     drawForeground(canvas);
+
+    canvas.restore();
 }
 
 void Container::setContext(WidgetContext* context) {
@@ -401,6 +435,348 @@ void Container::setContext(WidgetContext* context) {
     // Propagate to children
     for (auto& child : mChildren) {
         child->setContext(context);
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ScrollContainer
+// ─────────────────────────────────────────────────────────────────────────────
+
+ScrollContainer::ScrollContainer(const Rect& bounds)
+    : Container(bounds) {
+    // Always clip for scroll containers
+    mClipChildren = true;
+}
+
+ScrollContainer::~ScrollContainer() = default;
+
+void ScrollContainer::setScrollOffset(float x, float y) {
+    float clampedX = std::clamp(x, 0.f, maxScrollX());
+    float clampedY = std::clamp(y, 0.f, maxScrollY());
+
+    if (clampedX != mScrollX || clampedY != mScrollY) {
+        mScrollX = clampedX;
+        mScrollY = clampedY;
+        setDirty(false);
+    }
+}
+
+void ScrollContainer::scrollBy(float dx, float dy) {
+    setScrollOffset(mScrollX + dx, mScrollY + dy);
+}
+
+void ScrollContainer::scrollToRect(const Rect& rect) {
+    // Ensure the rectangle is visible in the viewport
+    float viewWidth = mBounds.width();
+    float viewHeight = mBounds.height();
+
+    float newScrollX = mScrollX;
+    float newScrollY = mScrollY;
+
+    // Horizontal
+    if (rect.left < mScrollX) {
+        newScrollX = rect.left;
+    } else if (rect.right > mScrollX + viewWidth) {
+        newScrollX = rect.right - viewWidth;
+    }
+
+    // Vertical
+    if (rect.top < mScrollY) {
+        newScrollY = rect.top;
+    } else if (rect.bottom > mScrollY + viewHeight) {
+        newScrollY = rect.bottom - viewHeight;
+    }
+
+    setScrollOffset(newScrollX, newScrollY);
+}
+
+void ScrollContainer::setContentSize(float width, float height) {
+    mContentWidth = width;
+    mContentHeight = height;
+
+    // Clamp scroll offset to new bounds
+    setScrollOffset(mScrollX, mScrollY);
+}
+
+void ScrollContainer::updateContentSize() {
+    float maxRight = 0;
+    float maxBottom = 0;
+
+    for (auto& child : mChildren) {
+        if (!child->isHidden()) {
+            maxRight = std::max(maxRight, child->bounds().right);
+            maxBottom = std::max(maxBottom, child->bounds().bottom);
+        }
+    }
+
+    setContentSize(maxRight, maxBottom);
+}
+
+float ScrollContainer::maxScrollX() const {
+    float viewWidth = mBounds.width();
+    return std::max(0.f, mContentWidth - viewWidth);
+}
+
+float ScrollContainer::maxScrollY() const {
+    float viewHeight = mBounds.height();
+    return std::max(0.f, mContentHeight - viewHeight);
+}
+
+void ScrollContainer::draw(Canvas2D& canvas) {
+    if (mHidden) {
+        return;
+    }
+
+    canvas.save();
+
+    // Translate to container's origin
+    canvas.translate(mBounds.x(), mBounds.y());
+
+    // Always clip for scroll viewport
+    canvas.beginPath();
+    canvas.rect(0, 0, mBounds.width(), mBounds.height());
+    canvas.clip();
+
+    // Draw background (at container origin, before scroll offset)
+    drawBackground(canvas);
+
+    // Apply scroll offset for children
+    canvas.translate(-mScrollX, -mScrollY);
+
+    // Draw children in scrolled coordinate space
+    for (auto& child : mChildren) {
+        if (!child->isHidden()) {
+            if (child->isDirty()) {
+                child->animate();
+            }
+            child->draw(canvas);
+            child->setClean();
+        }
+    }
+
+    canvas.restore();
+
+    // Draw foreground and scrollbars (not affected by scroll offset)
+    canvas.save();
+    canvas.translate(mBounds.x(), mBounds.y());
+    drawForeground(canvas);
+    drawScrollbars(canvas);
+    canvas.restore();
+}
+
+void ScrollContainer::drawScrollbars(Canvas2D& canvas) {
+    float viewWidth = mBounds.width();
+    float viewHeight = mBounds.height();
+
+    // Horizontal scrollbar (if content is wider than viewport)
+    if (mShowHScrollbar && mContentWidth > viewWidth) {
+        float trackHeight = mScrollbarWidth;
+        float trackY = viewHeight - trackHeight;
+
+        // Draw track
+        canvas.setFillStyle(mScrollbarTrackColor);
+        canvas.beginPath();
+        canvas.roundRect(0, trackY, viewWidth, trackHeight, trackHeight / 2);
+        canvas.fill();
+
+        // Calculate thumb size and position
+        float thumbRatio = viewWidth / mContentWidth;
+        float thumbWidth = std::max(thumbRatio * viewWidth, mScrollbarWidth * 2);
+        float scrollRatio = (maxScrollX() > 0) ? mScrollX / maxScrollX() : 0;
+        float thumbX = scrollRatio * (viewWidth - thumbWidth);
+
+        // Draw thumb
+        canvas.setFillStyle(mScrollbarThumbColor);
+        canvas.beginPath();
+        canvas.roundRect(thumbX, trackY, thumbWidth, trackHeight, trackHeight / 2);
+        canvas.fill();
+    }
+
+    // Vertical scrollbar (if content is taller than viewport)
+    if (mShowVScrollbar && mContentHeight > viewHeight) {
+        float trackWidth = mScrollbarWidth;
+        float trackX = viewWidth - trackWidth;
+        float trackHeight = viewHeight;
+
+        // Adjust if horizontal scrollbar is also showing
+        if (mShowHScrollbar && mContentWidth > viewWidth) {
+            trackHeight -= mScrollbarWidth;
+        }
+
+        // Draw track
+        canvas.setFillStyle(mScrollbarTrackColor);
+        canvas.beginPath();
+        canvas.roundRect(trackX, 0, trackWidth, trackHeight, trackWidth / 2);
+        canvas.fill();
+
+        // Calculate thumb size and position
+        float thumbRatio = viewHeight / mContentHeight;
+        float thumbHeight = std::max(thumbRatio * trackHeight, mScrollbarWidth * 2);
+        float scrollRatio = (maxScrollY() > 0) ? mScrollY / maxScrollY() : 0;
+        float thumbY = scrollRatio * (trackHeight - thumbHeight);
+
+        // Draw thumb
+        canvas.setFillStyle(mScrollbarThumbColor);
+        canvas.beginPath();
+        canvas.roundRect(trackX, thumbY, trackWidth, thumbHeight, trackWidth / 2);
+        canvas.fill();
+    }
+}
+
+Rect ScrollContainer::horizontalScrollbarThumbRect() const {
+    float viewWidth = mBounds.width();
+    float viewHeight = mBounds.height();
+
+    if (mContentWidth <= viewWidth) return Rect();
+
+    float trackHeight = mScrollbarWidth;
+    float trackY = viewHeight - trackHeight;
+    float thumbRatio = viewWidth / mContentWidth;
+    float thumbWidth = std::max(thumbRatio * viewWidth, mScrollbarWidth * 2);
+    float scrollRatio = (maxScrollX() > 0) ? mScrollX / maxScrollX() : 0;
+    float thumbX = scrollRatio * (viewWidth - thumbWidth);
+
+    return Rect(thumbX, trackY, thumbX + thumbWidth, trackY + trackHeight);
+}
+
+Rect ScrollContainer::verticalScrollbarThumbRect() const {
+    float viewWidth = mBounds.width();
+    float viewHeight = mBounds.height();
+
+    if (mContentHeight <= viewHeight) return Rect();
+
+    float trackWidth = mScrollbarWidth;
+    float trackX = viewWidth - trackWidth;
+    float trackHeight = viewHeight;
+
+    if (mShowHScrollbar && mContentWidth > viewWidth) {
+        trackHeight -= mScrollbarWidth;
+    }
+
+    float thumbRatio = viewHeight / mContentHeight;
+    float thumbHeight = std::max(thumbRatio * trackHeight, mScrollbarWidth * 2);
+    float scrollRatio = (maxScrollY() > 0) ? mScrollY / maxScrollY() : 0;
+    float thumbY = scrollRatio * (trackHeight - thumbHeight);
+
+    return Rect(trackX, thumbY, trackX + trackWidth, thumbY + thumbHeight);
+}
+
+bool ScrollContainer::hitTestHScrollbar(float x, float y) const {
+    float viewWidth = mBounds.width();
+    float viewHeight = mBounds.height();
+
+    if (!mShowHScrollbar || mContentWidth <= viewWidth) return false;
+
+    // Check if in scrollbar track area
+    float trackY = viewHeight - mScrollbarWidth;
+    return y >= trackY && y < viewHeight && x >= 0 && x < viewWidth;
+}
+
+bool ScrollContainer::hitTestVScrollbar(float x, float y) const {
+    float viewWidth = mBounds.width();
+    float viewHeight = mBounds.height();
+
+    if (!mShowVScrollbar || mContentHeight <= viewHeight) return false;
+
+    // Check if in scrollbar track area
+    float trackX = viewWidth - mScrollbarWidth;
+    float trackHeight = viewHeight;
+    if (mShowHScrollbar && mContentWidth > viewWidth) {
+        trackHeight -= mScrollbarWidth;
+    }
+
+    return x >= trackX && x < viewWidth && y >= 0 && y < trackHeight;
+}
+
+bool ScrollContainer::onMouseWheel(float /*x*/, float /*y*/, float dx, float dy, Modifiers /*mods*/) {
+    // Invert direction for natural scrolling and apply speed multiplier
+    scrollBy(-dx * mScrollSpeed, -dy * mScrollSpeed);
+    return true;  // Always consume wheel events
+}
+
+bool ScrollContainer::onMouseDown(float x, float y, MouseButton button, Modifiers mods) {
+    if (button != MouseButton::Left) {
+        return false;
+    }
+
+    // Convert to local coordinates (x, y are in parent-local space)
+    float localX = x - mBounds.x();
+    float localY = y - mBounds.y();
+
+    // Check if clicking on scrollbar
+    if (hitTestHScrollbar(localX, localY)) {
+        mDraggingHScrollbar = true;
+        mScrollbarDragStart = localX;
+        return true;  // Consume the event
+    }
+
+    if (hitTestVScrollbar(localX, localY)) {
+        mDraggingVScrollbar = true;
+        mScrollbarDragStart = localY;
+        return true;  // Consume the event
+    }
+
+    // Set up for drag-to-scroll on content area
+    if (mDragToScroll) {
+        mDragging = true;
+    }
+
+    (void)mods;
+    return false;  // Don't consume, let children handle if needed
+}
+
+bool ScrollContainer::onMouseUp(float /*x*/, float /*y*/, MouseButton button, Modifiers /*mods*/) {
+    if (button == MouseButton::Left) {
+        mDragging = false;
+        mDraggingHScrollbar = false;
+        mDraggingVScrollbar = false;
+    }
+    return false;
+}
+
+void ScrollContainer::onMouseDrag(float x, float y, float dx, float dy, Modifiers /*mods*/) {
+    if (mDraggingHScrollbar) {
+        // Convert to local coordinates
+        float localX = x - mBounds.x();
+        float viewWidth = mBounds.width();
+        float thumbRatio = viewWidth / mContentWidth;
+        float thumbWidth = std::max(thumbRatio * viewWidth, mScrollbarWidth * 2);
+        float trackWidth = viewWidth - thumbWidth;
+
+        if (trackWidth > 0) {
+            // Calculate new scroll position based on thumb position
+            float thumbX = localX - thumbWidth / 2;  // Center thumb on cursor
+            float scrollRatio = std::clamp(thumbX / trackWidth, 0.f, 1.f);
+            setScrollOffset(scrollRatio * maxScrollX(), mScrollY);
+        }
+        return;
+    }
+
+    if (mDraggingVScrollbar) {
+        // Convert to local coordinates
+        float localY = y - mBounds.y();
+        float viewHeight = mBounds.height();
+        float trackHeight = viewHeight;
+        if (mShowHScrollbar && mContentWidth > mBounds.width()) {
+            trackHeight -= mScrollbarWidth;
+        }
+
+        float thumbRatio = viewHeight / mContentHeight;
+        float thumbHeight = std::max(thumbRatio * trackHeight, mScrollbarWidth * 2);
+        float availableTrack = trackHeight - thumbHeight;
+
+        if (availableTrack > 0) {
+            // Calculate new scroll position based on thumb position
+            float thumbY = localY - thumbHeight / 2;  // Center thumb on cursor
+            float scrollRatio = std::clamp(thumbY / availableTrack, 0.f, 1.f);
+            setScrollOffset(mScrollX, scrollRatio * maxScrollY());
+        }
+        return;
+    }
+
+    if (mDragging && mDragToScroll) {
+        // Drag moves content opposite to drag direction
+        scrollBy(-dx, -dy);
     }
 }
 

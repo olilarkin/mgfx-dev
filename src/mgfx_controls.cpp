@@ -182,13 +182,17 @@ bool KnobBase::onMouseUp(float x, float y, MouseButton btn, Modifiers /*mods*/)
 
     endEdit();
 
-    // Restore cursor and position
+    // Restore cursor and warp back to start position
     if (mCursorWasHidden) {
         setCursor(CursorType::Arrow);
         if (mContext && mContext->window()) {
+            // Convert local coordinates to window coordinates for SDL
+            float windowX = mDragStartX;
+            float windowY = mDragStartY;
+            localToWindow(windowX, windowY);
             SDL_WarpMouseInWindow(mContext->window()->sdlWindow(),
-                                  static_cast<int>(mDragStartX),
-                                  static_cast<int>(mDragStartY));
+                                  static_cast<int>(windowX),
+                                  static_cast<int>(windowY));
         }
         mCursorWasHidden = false;
     }

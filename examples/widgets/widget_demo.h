@@ -54,4 +54,8 @@ private:
     mgfx::VectorButton* muteButton_ = nullptr;
     mgfx::VectorButton* soloButton_ = nullptr;
     mgfx::VectorSwitch* channelSwitch_ = nullptr;
+
+    // Scroll container demo
+    mgfx::ScrollContainer* scrollContainer_ = nullptr;
+    std::vector<mgfx::VectorKnob*> scrollKnobs_;
 };

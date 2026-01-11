@@ -1,5 +1,6 @@
 #include "example_app.h"
 #include "mgfx_widget_context.h"
+#include "mgfx_trace.h"
 
 #include <cstring>
 #include <cstdio>
@@ -40,6 +41,7 @@ ArgParser::ArgParser(const char* appName, const char* description)
     addInt("width", 'w', "Window width", &width_);
     addInt("height", '\0', "Window height", &height_);  // No short flag to avoid -h conflict
     addInt("frames", 'f', "Exit after N frames", &frames_);
+    addString("trace", 't', "Perfetto trace output path (.pftrace)", &trace_);
     // --region is handled specially in parse() since it needs x,y,w,h parsing
 }
 
@@ -330,6 +332,19 @@ RunOptions ArgParser::toRunOptions() const {
     opts.jpegQuality = quality_;
     opts.screenshotRegion = region_;
     return opts;
+}
+
+void ArgParser::startTracing() {
+    if (!trace_.empty()) {
+        trace::initialize();
+        trace::startSession(trace_.c_str());
+    }
+}
+
+void ArgParser::stopTracing() {
+    if (!trace_.empty()) {
+        trace::stopSession();
+    }
 }
 
 // -----------------------------------------------------------------------------

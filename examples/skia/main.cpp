@@ -19,6 +19,8 @@ int main(int argc, char* argv[]) {
 #endif
     args.applyToConfig(config);
 
+    args.startTracing();  // Start Perfetto trace if --trace was specified
+
     mgfx::Context ctx(config);
     SkiaDemo demo(ctx);
 
@@ -33,5 +35,7 @@ int main(int argc, char* argv[]) {
 #endif
 
     ctx.run(args.toRunOptions());
+
+    args.stopTracing();  // Stop Perfetto trace and save file
     return 0;
 }

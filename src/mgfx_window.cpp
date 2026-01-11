@@ -1,5 +1,6 @@
 #include "mgfx_window.h"
 #include "mgfx_context.h"
+#include "mgfx_trace.h"
 
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
@@ -418,6 +419,7 @@ struct Window::Impl {
     }
 
     void renderFrame() {
+        MGFX_TRACE_SCOPE("mgfx.render", "Window::renderFrame");
 #ifdef MGFX_HAS_GRAPHITE
         if (shouldClose_ || !surface) {
             return;
@@ -434,7 +436,10 @@ struct Window::Impl {
 
         // Get current texture
         WGPUSurfaceTexture surfaceTexture;
-        wgpuSurfaceGetCurrentTexture(surface, &surfaceTexture);
+        {
+            MGFX_TRACE_SCOPE("mgfx.gpu", "acquireSwapchainTexture");
+            wgpuSurfaceGetCurrentTexture(surface, &surfaceTexture);
+        }
 
         // Handle non-success statuses
         if (surfaceTexture.status == WGPUSurfaceGetCurrentTextureStatus_Timeout) {
@@ -494,6 +499,7 @@ struct Window::Impl {
 #ifdef MGFX_HAS_IMGUI
         // Start ImGui frame BEFORE render pass
         if (imguiEnabled) {
+            MGFX_TRACE_SCOPE("mgfx.imgui", "ImGui::newFrame");
             ImGui::SetCurrentContext(imguiContext);
             ImGui_ImplWGPU_NewFrame();
             ImGui_ImplSDL3_NewFrame();
@@ -520,17 +526,24 @@ struct Window::Impl {
         // Skia Graphite rendering path
         std::unique_ptr<SkSurface> skSurface;
         if (skiaRenderCallback && graphiteRecorder) {
+            MGFX_TRACE_SCOPE("mgfx.skia", "GraphiteRender");
             // Create SkSurface wrapping the swapchain texture
-            skSurface = graphiteRecorder->makeSwapchainSurface(
-                surfaceTexture.texture,
-                static_cast<int>(textureWidth), static_cast<int>(textureHeight),
-                surfaceFormat
-            );
+            {
+                MGFX_TRACE_SCOPE("mgfx.skia", "makeSwapchainSurface");
+                skSurface = graphiteRecorder->makeSwapchainSurface(
+                    surfaceTexture.texture,
+                    static_cast<int>(textureWidth), static_cast<int>(textureHeight),
+                    surfaceFormat
+                );
+            }
 
             if (skSurface) {
                 // Call user's Skia render callback
-                SkCanvas* canvas = skSurface->getCanvas();
-                skiaRenderCallback(canvas);
+                {
+                    MGFX_TRACE_SCOPE("mgfx.skia", "userCallback");
+                    SkCanvas* canvas = skSurface->getCanvas();
+                    skiaRenderCallback(canvas);
+                }
 
                 // Snap and submit the recording to the GPU
                 // NOTE: Keep skSurface alive until after snap - the surface destructor will
@@ -542,7 +555,10 @@ struct Window::Impl {
                 needsSync = imguiEnabled;
 #endif
                 needsSync = needsSync || static_cast<bool>(renderCallback) || static_cast<bool>(rawWgpuRenderCallback);
-                graphiteRecorder->snapAndSubmit(needsSync);
+                {
+                    MGFX_TRACE_SCOPE("mgfx.skia", "snapAndSubmit");
+                    graphiteRecorder->snapAndSubmit(needsSync);
+                }
 
                 // Now we can destroy the surface
                 skSurface.reset();
@@ -560,6 +576,7 @@ struct Window::Impl {
 #endif
 
         if (needsWebGPUPass) {
+            MGFX_TRACE_SCOPE("mgfx.gpu", "WebGPURenderPass");
             // Create texture view
             WGPUTextureViewDescriptor viewDesc = {};
             viewDesc.format = surfaceFormat;
@@ -574,6 +591,7 @@ struct Window::Impl {
 
             // Call raw WebGPU callback first (it creates its own render pass for stencil support)
             if (rawWgpuRenderCallback) {
+                MGFX_TRACE_SCOPE("mgfx.render", "rawWgpuCallback");
                 rawWgpuRenderCallback(targetView, encoder);
             }
 
@@ -605,12 +623,14 @@ struct Window::Impl {
 
                 // Call user's render callback
                 if (renderCallback) {
+                    MGFX_TRACE_SCOPE("mgfx.render", "userRenderCallback");
                     renderCallback(renderPass);
                 }
 
 #ifdef MGFX_HAS_IMGUI
                 // ImGui overlay on top (skip for clean screenshot capture)
                 if (imguiEnabled && !skipImGuiForScreenshot) {
+                    MGFX_TRACE_SCOPE("mgfx.imgui", "ImGui::RenderDrawData");
                     ImGui::SetCurrentContext(imguiContext);
                     ImGui_ImplWGPU_RenderDrawData(ImGui::GetDrawData(), renderPass);
                 }
@@ -621,12 +641,15 @@ struct Window::Impl {
             }
 
             // Submit
-            WGPUCommandBufferDescriptor cmdBufferDesc = {};
-            WGPUCommandBuffer cmdBuffer = wgpuCommandEncoderFinish(encoder, &cmdBufferDesc);
-            wgpuQueueSubmit(context.queue(), 1, &cmdBuffer);
+            {
+                MGFX_TRACE_SCOPE("mgfx.gpu", "queueSubmit");
+                WGPUCommandBufferDescriptor cmdBufferDesc = {};
+                WGPUCommandBuffer cmdBuffer = wgpuCommandEncoderFinish(encoder, &cmdBufferDesc);
+                wgpuQueueSubmit(context.queue(), 1, &cmdBuffer);
+                wgpuCommandBufferRelease(cmdBuffer);
+            }
 
             // Cleanup frame resources
-            wgpuCommandBufferRelease(cmdBuffer);
             wgpuCommandEncoderRelease(encoder);
             wgpuTextureViewRelease(targetView);
         }
@@ -641,7 +664,10 @@ struct Window::Impl {
         // Present (vsync happens here with Fifo mode)
         // On Emscripten, the browser handles presentation via requestAnimationFrame
 #ifndef __EMSCRIPTEN__
-        wgpuSurfacePresent(surface);
+        {
+            MGFX_TRACE_SCOPE("mgfx.gpu", "present");
+            wgpuSurfacePresent(surface);
+        }
 #endif
 
         wgpuTextureRelease(surfaceTexture.texture);

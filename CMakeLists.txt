@@ -18,6 +18,7 @@ option(MGFX_ENABLE_ACCESSIBILITY "Enable AccessKit accessibility support" OFF)
 option(MGFX_ENABLE_CAMERA "Enable camera capture support via SDL3" ON)
 option(MGFX_ENABLE_MARKDOWN "Enable Markdown rendering support (requires SkParagraph)" ON)
 option(MGFX_BUILD_EXAMPLES "Build example applications" ON)
+option(MGFX_ENABLE_TRACING "Enable Perfetto tracing for performance profiling" OFF)
 
 # Skia backend selection: auto, graphite, ganesh
 set(MGFX_SKIA_BACKEND "auto" CACHE STRING "Skia GPU backend: auto, graphite, ganesh")
@@ -146,6 +147,26 @@ endif()
 # cmark (CommonMark parser) for markdown support
 if(MGFX_ENABLE_MARKDOWN AND MGFX_ENABLE_SKPARAGRAPH)
   include(FetchCmark)
+endif()
+
+# Perfetto SDK for tracing (optional)
+if(MGFX_ENABLE_TRACING)
+  FetchContent_Declare(
+    perfetto
+    GIT_REPOSITORY https://android.googlesource.com/platform/external/perfetto
+    GIT_TAG v48.1
+    GIT_SHALLOW TRUE
+  )
+  FetchContent_MakeAvailable(perfetto)
+
+  # Create a library target for Perfetto's amalgamated SDK
+  add_library(perfetto STATIC ${perfetto_SOURCE_DIR}/sdk/perfetto.cc)
+  target_include_directories(perfetto PUBLIC ${perfetto_SOURCE_DIR}/sdk)
+  target_compile_features(perfetto PUBLIC cxx_std_17)
+  # Perfetto needs pthread on Unix
+  if(UNIX AND NOT APPLE)
+    target_link_libraries(perfetto PUBLIC pthread)
+  endif()
 endif()
 
 # The sdl3webgpu target (only for Graphite/WebGPU builds)
@@ -413,6 +434,14 @@ if(MGFX_ENABLE_CAMERA AND NOT EMSCRIPTEN)
   )
 endif()
 
+# Perfetto tracing support (optional)
+if(MGFX_ENABLE_TRACING)
+  list(APPEND MGFX_SOURCES
+    src/mgfx_trace.h
+    src/mgfx_trace.cpp
+  )
+endif()
+
 # Platform-specific dialog implementations
 if(EMSCRIPTEN)
   list(APPEND MGFX_SOURCES src/mgfx_dialogs_web.cpp)
@@ -528,6 +557,10 @@ if(MGFX_ENABLE_ACCESSIBILITY)
 endif()
 if(MGFX_ENABLE_CAMERA AND NOT EMSCRIPTEN)
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_CAMERA)
+endif()
+if(MGFX_ENABLE_TRACING)
+  target_compile_definitions(mgfx PUBLIC MGFX_ENABLE_TRACING)
+  target_link_libraries(mgfx PUBLIC perfetto)
 endif()
 
 # Platform-specific dialog linking

@@ -1,4 +1,5 @@
 #include "mgfx_context.h"
+#include "mgfx_trace.h"
 
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
@@ -304,6 +305,7 @@ struct Context::Impl {
     }
 
     void initWebGPU() {
+        MGFX_TRACE_SCOPE("mgfx.gpu", "initWebGPU");
 #ifdef MGFX_HAS_GRAPHITE
 #ifndef __EMSCRIPTEN__
         // Initialize Dawn's proc table for native Dawn usage
@@ -428,12 +430,15 @@ struct Context::Impl {
     }
 
     void processUpdates() {
+        MGFX_TRACE_SCOPE("mgfx.updates", "processUpdates");
         std::queue<std::function<void()>> pending;
         {
+            MGFX_TRACE_SCOPE("mgfx.updates", "acquireLock");
             std::lock_guard<std::mutex> lock(updateMutex);
             std::swap(pending, updateQueue);
         }
         while (!pending.empty()) {
+            MGFX_TRACE_SCOPE("mgfx.updates", "executeUpdate");
             pending.front()();
             pending.pop();
         }
@@ -465,6 +470,7 @@ struct Context::Impl {
     }
 
     void processEvents() {
+        MGFX_TRACE_SCOPE("mgfx.events", "processEvents");
         SDL_Event sdlEvent;
         while (SDL_PollEvent(&sdlEvent)) {
             Event event = {};
@@ -1138,6 +1144,7 @@ struct Context::Impl {
     }
 
     void renderAllWindows() {
+        MGFX_TRACE_SCOPE("mgfx.render", "renderAllWindows");
         for (auto& window : windows) {
             if (!window->shouldClose()) {
                 window->renderFrame();
@@ -1148,6 +1155,7 @@ struct Context::Impl {
     void threadMain() {
         running = true;
         while (!shouldStop) {
+            MGFX_TRACE_SCOPE("mgfx.frame", "threadFrame");
             // Wait until a window needs redrawing or we should stop
             {
                 std::unique_lock<std::mutex> lock(dirtyMutex);
@@ -1371,6 +1379,8 @@ void Context::run(const RunOptions& options) {
     emscripten_set_main_loop(emscriptenMainLoop, 0, 1);
 #else
     while (!impl_->shouldStop) {
+        MGFX_TRACE_SCOPE("mgfx.frame", "frame");
+        MGFX_TRACE_COUNTER("mgfx.frame", "frameCount", frameCount);
         impl_->processUpdates();
         impl_->processEvents();
 

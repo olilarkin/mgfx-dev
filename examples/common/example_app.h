@@ -69,6 +69,7 @@ public:
     int screenshotFrame() const { return screenshotFrame_; }
     const std::string& screenshot() const { return screenshot_; }
     const ScreenshotRegion& region() const { return region_; }
+    const std::string& trace() const { return trace_; }
     bool help() const { return help_; }
     const std::vector<std::string>& positionalArgs() const { return positionalArgs_; }
 
@@ -98,6 +99,14 @@ public:
     // Convert to RunOptions for Context::run()
     RunOptions toRunOptions() const;
 
+    // Start Perfetto tracing if --trace was specified
+    // Call this before ctx.run()
+    void startTracing();
+
+    // Stop Perfetto tracing if active
+    // Call this after ctx.run()
+    void stopTracing();
+
     // Check if a specific argument was provided on command line
     bool wasProvided(const std::string& longName) const;
 
@@ -115,6 +124,7 @@ private:
     int quality_ = 70;
     int screenshotFrame_ = 1;
     std::string screenshot_;
+    std::string trace_;
     ScreenshotRegion region_;
     bool help_ = false;
 

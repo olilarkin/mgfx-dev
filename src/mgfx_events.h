@@ -14,6 +14,11 @@
 
 #include <cstdint>
 
+// Forward declaration of SystemTheme from mgfx_types.h
+namespace mgfx {
+enum class SystemTheme;
+}
+
 // Disable warning for anonymous structs in anonymous union (common pattern for event unions)
 #if defined(__clang__)
 #pragma clang diagnostic push
@@ -535,6 +540,11 @@ struct Event {
         struct {
             MouseID mouseID;
         } mdevice;
+
+        // System theme event
+        struct {
+            SystemTheme theme;  ///< New system theme (light/dark)
+        } systemTheme;
     };
 };
 

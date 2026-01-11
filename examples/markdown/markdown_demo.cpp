@@ -11,6 +11,7 @@
 #include "include/core/SkCanvas.h"
 
 #include <SDL3/SDL_keycode.h>
+#include <SDL3/SDL_misc.h>
 #include <algorithm>
 #include <cstdio>
 
@@ -170,7 +171,7 @@ For more information, visit the [documentation](https://github.com/example/mgfx)
 )";
 
 MarkdownDemo::MarkdownDemo(mgfx::Context& ctx, mgfx::ResourceManager& resources)
-    : window_(ctx.windows()[0]), resources_(resources) {
+    : ctx_(&ctx), window_(ctx.windows()[0]), resources_(resources) {
 
 #ifdef MGFX_HAS_GRAPHITE
     window_->setSkiaRenderCallback([this](SkCanvas* canvas) {
@@ -186,12 +187,40 @@ MarkdownDemo::MarkdownDemo(mgfx::Context& ctx, mgfx::ResourceManager& resources)
     registerCustomFonts();
 
 #ifdef MGFX_HAS_SKPARAGRAPH
-    // Create renderer with light theme for document-like appearance
+    // Create renderer - theme will be set by updateTheme()
     renderer_ = std::make_unique<mgfx::MarkdownRenderer>(mgfx::MarkdownTheme::Light());
+    updateTheme();
 #endif
 }
 
 MarkdownDemo::~MarkdownDemo() = default;
+
+void MarkdownDemo::updateTheme() {
+#ifdef MGFX_HAS_SKPARAGRAPH
+    if (!renderer_) return;
+
+    bool useDark = false;
+
+    switch (themeMode_) {
+        case ThemeMode::Auto:
+            // Follow system theme
+            useDark = (ctx_->systemTheme() == mgfx::SystemTheme::Dark);
+            break;
+        case ThemeMode::Light:
+            useDark = false;
+            break;
+        case ThemeMode::Dark:
+            useDark = true;
+            break;
+    }
+
+    if (useDark) {
+        renderer_->setTheme(mgfx::MarkdownTheme::Dark());
+    } else {
+        renderer_->setTheme(mgfx::MarkdownTheme::Light());
+    }
+#endif
+}
 
 void MarkdownDemo::registerCustomFonts() {
 #ifdef MGFX_HAS_SKPARAGRAPH
@@ -237,26 +266,40 @@ void MarkdownDemo::onRender(SkCanvas* skCanvas) {
     float h = static_cast<float>(ctx.height()) / displayScale_;
     viewportHeight_ = h - 100; // Subtract header and footer
 
+    // Determine if we're using dark theme
+    bool isDark = false;
+    switch (themeMode_) {
+        case ThemeMode::Auto:
+            isDark = (ctx_->systemTheme() == mgfx::SystemTheme::Dark);
+            break;
+        case ThemeMode::Light:
+            isDark = false;
+            break;
+        case ThemeMode::Dark:
+            isDark = true;
+            break;
+    }
+
     ctx.save();
     ctx.scale(displayScale_, displayScale_);
 
-    // Clear background - white for document-like appearance
-    ctx.setFillStyle("#ffffff");
+    // Clear background
+    ctx.setFillStyle(isDark ? "#1e1e1e" : "#ffffff");
     ctx.fillRect(0, 0, w, h);
 
-    // Header - subtle gray
-    ctx.setFillStyle("#f8f9fa");
+    // Header
+    ctx.setFillStyle(isDark ? "#2d2d2d" : "#f8f9fa");
     ctx.fillRect(0, 0, w, 60);
     // Header border
-    ctx.setFillStyle("#e9ecef");
+    ctx.setFillStyle(isDark ? "#404040" : "#e9ecef");
     ctx.fillRect(0, 59, w, 1);
 
-    ctx.setFillStyle("#0969da");
+    ctx.setFillStyle(isDark ? "#58a6ff" : "#0969da");
     ctx.setFont("bold 24px sans-serif");
     ctx.fillText("Markdown Renderer Demo", 20, 40);
 
     // Demo indicator
-    ctx.setFillStyle("#57606a");
+    ctx.setFillStyle(isDark ? "#8b949e" : "#57606a");
     ctx.setFont("16px sans-serif");
     char demoInfo[64];
     snprintf(demoInfo, sizeof(demoInfo), "Demo %d/%d: %s",
@@ -265,11 +308,22 @@ void MarkdownDemo::onRender(SkCanvas* skCanvas) {
     ctx.fillText(demoInfo, w - 20, 40);
     ctx.setTextAlign(mgfx::TextAlign::Left);
 
+    // Theme mode indicator
+    const char* themeModeStr = nullptr;
+    switch (themeMode_) {
+        case ThemeMode::Auto:  themeModeStr = "Auto"; break;
+        case ThemeMode::Light: themeModeStr = "Light"; break;
+        case ThemeMode::Dark:  themeModeStr = "Dark"; break;
+    }
+    ctx.setFillStyle(isDark ? "#6e7681" : "#666666");
+    ctx.setFont("12px sans-serif");
+    ctx.fillText(themeModeStr, 20, h - 35);
+
     // Navigation hint
-    ctx.setFillStyle("#666666");
+    ctx.setFillStyle(isDark ? "#6e7681" : "#666666");
     ctx.setFont("14px sans-serif");
     ctx.setTextAlign(mgfx::TextAlign::Center);
-    ctx.fillText("LEFT/RIGHT: switch demo | UP/DOWN/SCROLL: navigate", w / 2, h - 20);
+    ctx.fillText("LEFT/RIGHT: switch demo | UP/DOWN/SCROLL: navigate | T: theme", w / 2, h - 20);
     ctx.setTextAlign(mgfx::TextAlign::Left);
 
 #ifdef MGFX_HAS_SKPARAGRAPH
@@ -314,10 +368,10 @@ void MarkdownDemo::onRender(SkCanvas* skCanvas) {
         float scrollbarHeight = (viewportHeight_ / contentHeight_) * (contentBottom - contentTop);
         float scrollbarY = contentTop + (scrollY_ / contentHeight_) * (contentBottom - contentTop);
 
-        ctx.setFillStyle("rgba(0, 0, 0, 0.1)");
+        ctx.setFillStyle(isDark ? "rgba(255, 255, 255, 0.1)" : "rgba(0, 0, 0, 0.1)");
         ctx.fillRect(w - 10, contentTop, 4, contentBottom - contentTop);
 
-        ctx.setFillStyle("rgba(0, 0, 0, 0.3)");
+        ctx.setFillStyle(isDark ? "rgba(255, 255, 255, 0.3)" : "rgba(0, 0, 0, 0.3)");
         ctx.fillRect(w - 10, scrollbarY, 4, scrollbarHeight);
     }
 #else
@@ -343,6 +397,13 @@ void MarkdownDemo::onEvent(const mgfx::Event& event) {
             shouldClose_ = true;
             break;
 
+        case mgfx::Event::Type::SystemThemeChanged:
+            // Only update if in Auto mode
+            if (themeMode_ == ThemeMode::Auto) {
+                updateTheme();
+            }
+            break;
+
         case mgfx::Event::Type::KeyDown:
             if (event.key.keycode == SDLK_ESCAPE) {
                 shouldClose_ = true;
@@ -360,12 +421,65 @@ void MarkdownDemo::onEvent(const mgfx::Event& event) {
                 scrollY_ = 0;
             } else if (event.key.keycode == SDLK_END) {
                 scrollY_ = contentHeight_;
+            } else if (event.key.keycode == SDLK_T) {
+                // Cycle theme mode: Auto -> Light -> Dark -> Auto
+                switch (themeMode_) {
+                    case ThemeMode::Auto:
+                        themeMode_ = ThemeMode::Light;
+                        break;
+                    case ThemeMode::Light:
+                        themeMode_ = ThemeMode::Dark;
+                        break;
+                    case ThemeMode::Dark:
+                        themeMode_ = ThemeMode::Auto;
+                        break;
+                }
+                updateTheme();
             }
             break;
 
         case mgfx::Event::Type::MouseWheel:
             scrollY_ -= event.wheel.y * 30;
             break;
+
+#ifdef MGFX_HAS_SKPARAGRAPH
+        case mgfx::Event::Type::MouseMotion: {
+            // SDL3 coordinates are already in logical window coordinates
+            float x = event.motion.x;
+            float y = event.motion.y;
+
+            // Content area constants (must match onRender)
+            const float margin = 30;
+            const float contentTop = 80;
+            float contentY = contentTop - scrollY_;
+
+            // Change cursor based on whether we're over a link
+            if (mgfx::hitTestLink(blocks_, x, y, margin, contentY)) {
+                window_->setCursor(mgfx::CursorType::Hand);
+            } else {
+                window_->setCursor(mgfx::CursorType::Arrow);
+            }
+            break;
+        }
+
+        case mgfx::Event::Type::MouseButtonDown:
+            if (event.button.button == 1) {  // Left click
+                // SDL3 coordinates are already in logical window coordinates
+                float x = event.button.x;
+                float y = event.button.y;
+
+                // Content area constants (must match onRender)
+                const float margin = 30;
+                const float contentTop = 80;
+                float contentY = contentTop - scrollY_;
+
+                // Hit test for links
+                if (const std::string* url = mgfx::hitTestLink(blocks_, x, y, margin, contentY)) {
+                    SDL_OpenURL(url->c_str());
+                }
+            }
+            break;
+#endif
 
         default:
             break;

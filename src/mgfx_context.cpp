@@ -49,6 +49,15 @@ static WGPUStringView toStringView(const char* str) {
     return sv;
 }
 
+// Helper to convert SDL system theme to MGFX SystemTheme
+static SystemTheme sdlThemeToMgfx(SDL_SystemTheme sdlTheme) {
+    switch (sdlTheme) {
+        case SDL_SYSTEM_THEME_LIGHT: return SystemTheme::Light;
+        case SDL_SYSTEM_THEME_DARK: return SystemTheme::Dark;
+        default: return SystemTheme::Unknown;
+    }
+}
+
 // Async request state (global for callback simplicity)
 static WGPUAdapter g_requestedAdapter = nullptr;
 static WGPUDevice g_requestedDevice = nullptr;
@@ -503,6 +512,7 @@ struct Context::Impl {
 
                 case SDL_EVENT_SYSTEM_THEME_CHANGED:
                     event.type = Event::Type::SystemThemeChanged;
+                    event.systemTheme.theme = sdlThemeToMgfx(SDL_GetSystemTheme());
                     break;
 
                 // ============ Display Events ============
@@ -1111,9 +1121,18 @@ struct Context::Impl {
                 targetWindow->dispatchEvent(event);
             }
 
-            // Also dispatch to global callback for non-window-specific events or for global handling
-            if (shouldDispatch && globalEventCallback && eventWindowId == 0) {
-                globalEventCallback(event);
+            // For global events (no window ID), dispatch to all windows
+            // This handles events like SystemThemeChanged that affect all windows
+            if (shouldDispatch && eventWindowId == 0) {
+                for (auto* w : windowPtrs) {
+                    if (w->hasEventCallback()) {
+                        w->dispatchEvent(event);
+                    }
+                }
+                // Also dispatch to global callback
+                if (globalEventCallback) {
+                    globalEventCallback(event);
+                }
             }
         }
     }
@@ -1464,6 +1483,10 @@ bool Context::anyWindowDirty() const {
         }
     }
     return false;
+}
+
+SystemTheme Context::systemTheme() const {
+    return sdlThemeToMgfx(SDL_GetSystemTheme());
 }
 
 WGPUInstance Context::instance() const {

@@ -17,11 +17,16 @@ public:
 
     bool shouldClose() const { return shouldClose_; }
 
+    /// Theme mode for manual override
+    enum class ThemeMode { Auto, Light, Dark };
+
 private:
     void onRender(SkCanvas* canvas);
     void onEvent(const mgfx::Event& event);
     void registerCustomFonts();
+    void updateTheme();  ///< Update renderer theme based on mode and system theme
 
+    mgfx::Context* ctx_ = nullptr;
     mgfx::Window* window_ = nullptr;
     mgfx::ResourceManager& resources_;
 
@@ -50,4 +55,7 @@ private:
     bool scaleInitialized_ = false;
     bool fontsRegistered_ = false;
     bool shouldClose_ = false;
+
+    // Theme
+    ThemeMode themeMode_ = ThemeMode::Auto;
 };

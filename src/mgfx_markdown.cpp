@@ -110,9 +110,25 @@ struct MarkdownRenderer::Impl {
         // Blockquote nesting
         int blockquoteDepth = 0;
 
+        // Link tracking
+        size_t textPosition = 0;  // Current character position in paragraph
+        struct PendingLink {
+            std::string url;
+            size_t startPos;
+            size_t endPos;
+        };
+        std::vector<PendingLink> pendingLinks;
+        size_t currentLinkStart = 0;  // Start position of current link
+
         StyleState currentStyle() const {
             if (styleStack.empty()) return {};
             return styleStack.top();
+        }
+
+        void resetParagraphState() {
+            textPosition = 0;
+            pendingLinks.clear();
+            currentLinkStart = 0;
         }
     };
 
@@ -223,10 +239,25 @@ struct MarkdownRenderer::Impl {
             block.paragraph->layout(layoutWidth);
         }
 
+        // Extract link bounds after layout
+        for (const auto& pending : state.pendingLinks) {
+            auto rects = block.paragraph->getRectsForRange(pending.startPos, pending.endPos);
+            for (const auto& rect : rects) {
+                LinkRegion link;
+                link.url = pending.url;
+                link.x = rect.x;
+                link.y = rect.y;
+                link.width = rect.width;
+                link.height = rect.height;
+                block.links.push_back(std::move(link));
+            }
+        }
+
         state.blocks.push_back(std::move(block));
         state.builder.reset();
         state.currentBlockType = MarkdownBlockType::Paragraph;
         state.currentHeadingLevel = 0;
+        state.resetParagraphState();
     }
 
     void addText(RenderState& state, const char* text) {
@@ -236,6 +267,9 @@ struct MarkdownRenderer::Impl {
         state.builder->pushStyle(style);
         state.builder->addText(text);
         state.builder->pop();
+
+        // Track text position for link bounds
+        state.textPosition += strlen(text);
     }
 
     void processNode(RenderState& state, cmark_node* node, cmark_event_type evType) {
@@ -401,8 +435,19 @@ struct MarkdownRenderer::Impl {
                     current.link = true;
                     current.linkUrl = cmark_node_get_url(node) ? cmark_node_get_url(node) : "";
                     state.styleStack.push(current);
+                    // Track link start position
+                    state.currentLinkStart = state.textPosition;
                 } else {
+                    // Record the link range for later bounds extraction
                     if (!state.styleStack.empty()) {
+                        auto& style = state.styleStack.top();
+                        if (style.link && !style.linkUrl.empty()) {
+                            RenderState::PendingLink pending;
+                            pending.url = style.linkUrl;
+                            pending.startPos = state.currentLinkStart;
+                            pending.endPos = state.textPosition;
+                            state.pendingLinks.push_back(std::move(pending));
+                        }
                         state.styleStack.pop();
                     }
                 }
@@ -562,6 +607,35 @@ float calculateMarkdownHeight(const std::vector<MarkdownBlock>& blocks) {
         height += block.totalHeight();
     }
     return height;
+}
+
+const std::string* hitTestLink(const std::vector<MarkdownBlock>& blocks,
+                               float x, float y,
+                               float blockX, float blockY) {
+    float currentY = blockY;
+
+    for (const auto& block : blocks) {
+        currentY += block.marginTop;
+
+        // Check if point is within this block's vertical range
+        float blockHeight = block.paragraph ? block.paragraph->height() : 0;
+        if (y >= currentY && y < currentY + blockHeight) {
+            // Adjust coordinates relative to block content
+            float localX = x - blockX - block.indentLeft;
+            float localY = y - currentY;
+
+            // Check against link regions
+            for (const auto& link : block.links) {
+                if (link.contains(localX, localY)) {
+                    return &link.url;
+                }
+            }
+        }
+
+        currentY += blockHeight + block.marginBottom;
+    }
+
+    return nullptr;
 }
 
 } // namespace mgfx

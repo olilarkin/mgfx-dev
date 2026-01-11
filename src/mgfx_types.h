@@ -62,6 +62,13 @@ enum class CursorType {
     Hidden          ///< Invisible cursor (for drag operations)
 };
 
+/// System color theme (light/dark mode)
+enum class SystemTheme {
+    Unknown,  ///< Theme cannot be determined
+    Light,    ///< Light mode (light background, dark text)
+    Dark      ///< Dark mode (dark background, light text)
+};
+
 // Configuration for creating a window
 struct Config {
     const char* title = "MGFX Window";

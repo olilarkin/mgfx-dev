@@ -142,6 +142,13 @@ public:
     // Hit testing - returns character index at coordinate
     size_t getGlyphPositionAtCoordinate(float x, float y) const;
 
+    // Get bounding rectangles for a character range
+    // Returns vector of {x, y, width, height} for each line segment
+    struct TextRect {
+        float x, y, width, height;
+    };
+    std::vector<TextRect> getRectsForRange(size_t start, size_t end) const;
+
 private:
     friend class ParagraphBuilder;
     explicit Paragraph(std::unique_ptr<skia::textlayout::Paragraph> paragraph);

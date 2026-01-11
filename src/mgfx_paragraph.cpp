@@ -277,6 +277,24 @@ size_t Paragraph::getGlyphPositionAtCoordinate(float x, float y) const {
     return pos.position;
 }
 
+std::vector<Paragraph::TextRect> Paragraph::getRectsForRange(size_t start, size_t end) const {
+    std::vector<TextRect> result;
+    auto boxes = impl_->paragraph->getRectsForRange(
+        start, end,
+        skia::textlayout::RectHeightStyle::kTight,
+        skia::textlayout::RectWidthStyle::kTight);
+    result.reserve(boxes.size());
+    for (const auto& box : boxes) {
+        result.push_back({
+            box.rect.fLeft,
+            box.rect.fTop,
+            box.rect.width(),
+            box.rect.height()
+        });
+    }
+    return result;
+}
+
 // ============================================================================
 // ParagraphBuilder Implementation
 // ============================================================================

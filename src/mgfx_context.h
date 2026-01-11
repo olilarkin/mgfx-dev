@@ -60,6 +60,9 @@ public:
     void invalidateAll();   // Mark all windows as needing redraw
     bool anyWindowDirty() const;  // Check if any window needs redrawing
 
+    // System theme (light/dark mode)
+    SystemTheme systemTheme() const;
+
     // Shared resources
     WGPUInstance instance() const;
     WGPUAdapter adapter() const;

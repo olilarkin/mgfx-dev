@@ -103,6 +103,20 @@ enum class MarkdownBlockType {
 };
 
 /**
+ * @brief A clickable link region within rendered markdown
+ */
+struct MGFX_API LinkRegion {
+    std::string url;                          ///< The link URL
+    float x = 0, y = 0;                       ///< Top-left position (relative to block)
+    float width = 0, height = 0;              ///< Size of the link region
+
+    /// Check if a point is inside this link region
+    bool contains(float px, float py) const {
+        return px >= x && px < x + width && py >= y && py < y + height;
+    }
+};
+
+/**
  * @brief A rendered markdown block ready for painting
  *
  * Each block represents a top-level element in the rendered document:
@@ -120,6 +134,7 @@ struct MGFX_API MarkdownBlock {
     int listDepth = 0;                        ///< Nesting depth for list items
     bool isOrderedList = false;               ///< True for numbered lists
     int listIndex = 0;                        ///< 1-based index for ordered lists
+    std::vector<LinkRegion> links;            ///< Clickable link regions in this block
 
     /// Get the total height including margins
     float totalHeight() const;
@@ -211,6 +226,19 @@ private:
  * @return Total height including all margins
  */
 MGFX_API float calculateMarkdownHeight(const std::vector<MarkdownBlock>& blocks);
+
+/**
+ * @brief Find a link at the given position in rendered markdown
+ * @param blocks Vector of rendered blocks
+ * @param x X position relative to content origin
+ * @param y Y position relative to content origin (accounting for scroll)
+ * @param blockX X offset where blocks are rendered
+ * @param blockY Y offset where blocks are rendered
+ * @return Pointer to link URL if found, nullptr otherwise
+ */
+MGFX_API const std::string* hitTestLink(const std::vector<MarkdownBlock>& blocks,
+                                        float x, float y,
+                                        float blockX, float blockY);
 
 } // namespace mgfx
 

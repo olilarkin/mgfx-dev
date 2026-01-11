@@ -1,22 +1,27 @@
 #include "backdrop_demo.h"
 
+#ifdef MGFX_HAS_SKPARAGRAPH
+#include "mgfx_paragraph.h"
+#endif
+
 // Skia headers
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColor.h"
 #include "include/core/SkColorFilter.h"
-#include "include/core/SkColorMatrix.h"
-#include "include/core/SkFont.h"
+#include "include/effects/SkColorMatrix.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkPath.h"
 #include "include/core/SkRRect.h"
 #include "include/core/SkSamplingOptions.h"
+#include "include/core/SkShader.h"
 #include "include/core/SkSurface.h"
 #include "include/effects/SkGradientShader.h"
 #include "include/effects/SkImageFilters.h"
 
-#include <algorithm>
+#include <SDL3/SDL_keycode.h>
 #include <cmath>
+#include <cstdio>
 
 namespace {
 
@@ -84,8 +89,9 @@ void drawColorfulShapes(SkCanvas* canvas, float width, float height, float time)
             static_cast<uint8_t>(128 + 127 * std::cos(i * 1.0f + 3.0f)));
 
         SkPoint gradPts[] = {{cx - radius, cy - radius}, {cx + radius, cy + radius}};
+        SkColor gradColors[] = {c1, c2};
         paint.setShader(SkGradientShader::MakeLinear(
-            gradPts, (SkColor[]){c1, c2}, nullptr, 2, SkTileMode::kClamp));
+            gradPts, gradColors, nullptr, 2, SkTileMode::kClamp));
         canvas->drawCircle(cx, cy, radius, paint);
     }
 
@@ -124,13 +130,6 @@ void drawColorfulShapes(SkCanvas* canvas, float width, float height, float time)
     }
     paint.setStyle(SkPaint::kFill_Style);
 
-    // Draw text
-    SkFont font;
-    font.setSize(32);
-    paint.setColor(SK_ColorWHITE);
-    paint.setShader(nullptr);
-    canvas->drawString("Skia Backdrop Filters", width * 0.3f, height * 0.15f, font, paint);
-
     canvas->restore();
 }
 
@@ -161,7 +160,6 @@ sk_sp<SkImage> createNoiseImage(int size) {
 // Create color matrix for saturation adjustment
 // saturation: 0 = grayscale, 1 = normal
 SkColorMatrix makeSaturationMatrix(float saturation) {
-    // Luminance weights (Rec. 709)
     const float lumR = 0.2126f;
     const float lumG = 0.7152f;
     const float lumB = 0.0722f;
@@ -171,94 +169,99 @@ SkColorMatrix makeSaturationMatrix(float saturation) {
     float G = lumG * invSat;
     float B = lumB * invSat;
 
-    SkColorMatrix matrix;
-    matrix.setRowMajor({
+    float mat[20] = {
         R + saturation, G, B, 0, 0,
         R, G + saturation, B, 0, 0,
         R, G, B + saturation, 0, 0,
         0, 0, 0, 1, 0
-    });
+    };
+    SkColorMatrix matrix;
+    matrix.setRowMajor(mat);
     return matrix;
 }
 
 // Create brightness adjustment matrix
 SkColorMatrix makeBrightnessMatrix(float brightness) {
-    SkColorMatrix matrix;
-    matrix.setRowMajor({
+    float mat[20] = {
         1, 0, 0, 0, brightness,
         0, 1, 0, 0, brightness,
         0, 0, 1, 0, brightness,
         0, 0, 0, 1, 0
-    });
+    };
+    SkColorMatrix matrix;
+    matrix.setRowMajor(mat);
     return matrix;
 }
 
 // Create contrast adjustment matrix
 SkColorMatrix makeContrastMatrix(float contrast) {
     float t = (1.0f - contrast) * 0.5f;
-    SkColorMatrix matrix;
-    matrix.setRowMajor({
+    float mat[20] = {
         contrast, 0, 0, 0, t,
         0, contrast, 0, 0, t,
         0, 0, contrast, 0, t,
         0, 0, 0, 1, 0
-    });
+    };
+    SkColorMatrix matrix;
+    matrix.setRowMajor(mat);
     return matrix;
 }
 
 // Sepia tone matrix
 SkColorMatrix makeSepiaMatrix() {
-    SkColorMatrix matrix;
-    matrix.setRowMajor({
+    float mat[20] = {
         0.393f, 0.769f, 0.189f, 0, 0,
         0.349f, 0.686f, 0.168f, 0, 0,
         0.272f, 0.534f, 0.131f, 0, 0,
         0, 0, 0, 1, 0
-    });
+    };
+    SkColorMatrix matrix;
+    matrix.setRowMajor(mat);
     return matrix;
 }
 
 // Invert colors matrix
 SkColorMatrix makeInvertMatrix() {
-    SkColorMatrix matrix;
-    matrix.setRowMajor({
+    float mat[20] = {
         -1, 0, 0, 0, 1,
         0, -1, 0, 0, 1,
         0, 0, -1, 0, 1,
         0, 0, 0, 1, 0
-    });
+    };
+    SkColorMatrix matrix;
+    matrix.setRowMajor(mat);
     return matrix;
 }
 
 // Hue rotation matrix (angle in radians)
 SkColorMatrix makeHueRotateMatrix(float angle) {
-    float cos = std::cos(angle);
-    float sin = std::sin(angle);
+    float c = std::cos(angle);
+    float s = std::sin(angle);
 
-    // Luminance weights
     const float lumR = 0.213f;
     const float lumG = 0.715f;
     const float lumB = 0.072f;
 
-    SkColorMatrix matrix;
-    matrix.setRowMajor({
-        lumR + cos * (1 - lumR) + sin * (-lumR),
-        lumG + cos * (-lumG) + sin * (-lumG),
-        lumB + cos * (-lumB) + sin * (1 - lumB),
+    float mat[20] = {
+        lumR + c * (1 - lumR) + s * (-lumR),
+        lumG + c * (-lumG) + s * (-lumG),
+        lumB + c * (-lumB) + s * (1 - lumB),
         0, 0,
 
-        lumR + cos * (-lumR) + sin * 0.143f,
-        lumG + cos * (1 - lumG) + sin * 0.140f,
-        lumB + cos * (-lumB) + sin * (-0.283f),
+        lumR + c * (-lumR) + s * 0.143f,
+        lumG + c * (1 - lumG) + s * 0.140f,
+        lumB + c * (-lumB) + s * (-0.283f),
         0, 0,
 
-        lumR + cos * (-lumR) + sin * (-(1 - lumR)),
-        lumG + cos * (-lumG) + sin * lumG,
-        lumB + cos * (1 - lumB) + sin * lumB,
+        lumR + c * (-lumR) + s * (-(1 - lumR)),
+        lumG + c * (-lumG) + s * lumG,
+        lumB + c * (1 - lumB) + s * lumB,
         0, 0,
 
         0, 0, 0, 1, 0
-    });
+    };
+    SkColorMatrix matrix;
+    matrix.setRowMajor(mat);
     return matrix;
 }
 
@@ -275,24 +278,26 @@ BackdropDemo::BackdropDemo(mgfx::Context& ctx) : window_(ctx.windows()[0]) {
 
     // Set up event callback
     window_->setEventCallback([this](const mgfx::Event& event) { onEvent(event); });
+
+    printf("Backdrop Demo: %d filters available\n", kNumFilters);
+    printf("  Use LEFT/RIGHT arrows to cycle through filters\n");
+    printf("  Press SPACE to toggle background animation\n");
 }
 
 BackdropDemo::~BackdropDemo() = default;
 
-void BackdropDemo::drawBackground(SkCanvas* canvas, float width, float height) {
-    float time = animateBackground ? animationTime_ : 0.0f;
-    drawColorfulShapes(canvas, width, height, time);
+void BackdropDemo::nextFilter() {
+    selectedFilter = (selectedFilter + 1) % kNumFilters;
+    printf("Filter %d/%d: %s\n", selectedFilter + 1, kNumFilters, kFilterNames[selectedFilter]);
 }
 
-void BackdropDemo::drawFilterPanel(SkCanvas* canvas, const char* title, int filterIndex,
-                                   float x, float y, float w, float h) {
-    canvas->save();
+void BackdropDemo::prevFilter() {
+    selectedFilter = selectedFilter - 1;
+    if (selectedFilter < 0) selectedFilter = kNumFilters - 1;
+    printf("Filter %d/%d: %s\n", selectedFilter + 1, kNumFilters, kFilterNames[selectedFilter]);
+}
 
-    // Clip to panel bounds
-    SkRect panelRect = SkRect::MakeXYWH(x, y, w, h);
-    canvas->clipRect(panelRect);
-
-    // Create the appropriate filter based on index
+sk_sp<SkImageFilter> BackdropDemo::createFilter(int filterIndex, float x, float y, float w, float h) {
     sk_sp<SkImageFilter> filter;
 
     switch (filterIndex) {
@@ -395,19 +400,16 @@ void BackdropDemo::drawFilterPanel(SkCanvas* canvas, const char* title, int filt
 
         case 15:  // Blend Multiply
             {
-                // Create a color overlay
-                SkPaint overlayPaint;
-                overlayPaint.setColor(SkColorSetARGB(180, 255, 200, 100));
-                auto colorFilter = SkImageFilters::Paint(overlayPaint);
+                auto colorShader = SkShaders::Color(SkColorSetARGB(180, 255, 200, 100));
+                auto colorFilter = SkImageFilters::Shader(colorShader);
                 filter = SkImageFilters::Blend(SkBlendMode::kMultiply, colorFilter, nullptr);
             }
             break;
 
         case 16:  // Blend Screen
             {
-                SkPaint overlayPaint;
-                overlayPaint.setColor(SkColorSetARGB(100, 100, 150, 255));
-                auto colorFilter = SkImageFilters::Paint(overlayPaint);
+                auto colorShader = SkShaders::Color(SkColorSetARGB(100, 100, 150, 255));
+                auto colorFilter = SkImageFilters::Shader(colorShader);
                 filter = SkImageFilters::Blend(SkBlendMode::kScreen, colorFilter, nullptr);
             }
             break;
@@ -424,8 +426,8 @@ void BackdropDemo::drawFilterPanel(SkCanvas* canvas, const char* title, int filt
 
         case 18:  // Tile
             {
-                SkRect src = SkRect::MakeXYWH(x + 10, y + 10, 50, 50);
-                SkRect dst = panelRect;
+                SkRect src = SkRect::MakeXYWH(x + 10, y + 10, 80, 80);
+                SkRect dst = SkRect::MakeXYWH(x, y, w, h);
                 filter = SkImageFilters::Tile(src, dst, nullptr);
             }
             break;
@@ -441,100 +443,101 @@ void BackdropDemo::drawFilterPanel(SkCanvas* canvas, const char* title, int filt
 
         case 20:  // Offset
             {
-                float offsetX = 20.0f * std::sin(animationTime_ * 2.0f);
-                float offsetY = 20.0f * std::cos(animationTime_ * 2.0f);
+                float offsetX = 30.0f * std::sin(animationTime_ * 2.0f);
+                float offsetY = 30.0f * std::cos(animationTime_ * 2.0f);
                 filter = SkImageFilters::Offset(offsetX, offsetY, nullptr);
             }
             break;
     }
 
-    // Save layer with the filter applied
+    return filter;
+}
+
+void BackdropDemo::onRender(SkCanvas* canvas) {
+    // Use pixel dimensions for HiDPI
+    float width = static_cast<float>(window_->pixelWidth());
+    float height = static_cast<float>(window_->pixelHeight());
+    float scale = window_->displayScale();
+
+    // Clear background
+    canvas->clear(SkColorSetRGB(20, 20, 30));
+
+    // Calculate filter panel area (with margins for UI text)
+    const float topMargin = 70.0f * scale;
+    const float bottomMargin = 60.0f * scale;
+    const float sideMargin = 30.0f * scale;
+    float panelX = sideMargin;
+    float panelY = topMargin;
+    float panelW = width - sideMargin * 2;
+    float panelH = height - topMargin - bottomMargin;
+
+    // Animation time for background
+    float time = animateBackground ? animationTime_ : 0.0f;
+
+    // Create and apply the current filter
+    SkRect panelRect = SkRect::MakeXYWH(panelX, panelY, panelW, panelH);
+    sk_sp<SkImageFilter> filter = createFilter(selectedFilter, panelX, panelY, panelW, panelH);
+
+    // Draw filtered region with rounded rectangle clip
+    canvas->save();
+    SkRRect clipRRect = SkRRect::MakeRectXY(panelRect, 16 * scale, 16 * scale);
+    canvas->clipRRect(clipRRect, true);
+
+    // Apply filter via saveLayer
     SkPaint layerPaint;
     layerPaint.setImageFilter(filter);
-
     canvas->saveLayer(&panelRect, &layerPaint);
 
-    // Draw the background within the clipped region
-    // We need to translate to draw at origin then the filter applies
-    drawBackground(canvas, window_->width(), window_->height());
+    // Draw background content that will be filtered
+    drawColorfulShapes(canvas, width, height, time);
 
-    canvas->restore();
+    canvas->restore();  // restore saveLayer
+    canvas->restore();  // restore clip
 
     // Draw panel border
     SkPaint borderPaint;
     borderPaint.setStyle(SkPaint::kStroke_Style);
     borderPaint.setColor(SkColorSetARGB(200, 255, 255, 255));
-    borderPaint.setStrokeWidth(2.0f);
+    borderPaint.setStrokeWidth(2.0f * scale);
     borderPaint.setAntiAlias(true);
-    canvas->drawRRect(SkRRect::MakeRectXY(panelRect, 8, 8), borderPaint);
+    canvas->drawRRect(clipRRect, borderPaint);
 
-    // Draw title background
-    SkPaint titleBgPaint;
-    titleBgPaint.setColor(SkColorSetARGB(200, 0, 0, 0));
-    SkRect titleRect = SkRect::MakeXYWH(x, y, w, 28);
-    canvas->drawRRect(SkRRect::MakeRectXY(titleRect, 8, 8), titleBgPaint);
+    // Draw text labels using ParagraphBuilder (proper font support)
+#ifdef MGFX_HAS_SKPARAGRAPH
+    {
+        // Title: Filter name
+        char info[256];
+        snprintf(info, sizeof(info), "Filter %d/%d: %s",
+                 selectedFilter + 1, kNumFilters, kFilterNames[selectedFilter]);
 
-    // Draw title
-    SkFont font;
-    font.setSize(14);
-    SkPaint textPaint;
-    textPaint.setColor(SK_ColorWHITE);
-    textPaint.setAntiAlias(true);
-    canvas->drawString(title, x + 8, y + 19, font, textPaint);
+        mgfx::TextStyleSpan titleStyle;
+        titleStyle.fontSize = 24.0f * scale;
+        titleStyle.color = 0xFFFFFFFF;  // White
 
-    canvas->restore();
-}
-
-void BackdropDemo::onRender(SkCanvas* canvas) {
-    // Apply HiDPI scale transform for Retina displays
-    float displayScale = window_->displayScale();
-    canvas->save();
-    canvas->scale(displayScale, displayScale);
-
-    // Get canvas dimensions (logical, not pixel)
-    float width = static_cast<float>(window_->width());
-    float height = static_cast<float>(window_->height());
-
-    // Clear with a dark background
-    canvas->clear(SkColorSetRGB(20, 20, 30));
-
-    // Draw the background
-    drawBackground(canvas, width, height);
-
-    // Calculate grid layout for filter panels
-    const int cols = 4;
-    const int rows = 3;
-    const float padding = 15.0f;
-    const float topMargin = 50.0f;
-    const float panelWidth = (width - padding * (cols + 1)) / cols;
-    const float panelHeight = (height - topMargin - padding * (rows + 1)) / rows;
-
-    // Draw title
-    SkFont titleFont;
-    titleFont.setSize(28);
-    SkPaint titlePaint;
-    titlePaint.setColor(SK_ColorWHITE);
-    titlePaint.setAntiAlias(true);
-    canvas->drawString("Skia Image Filters (Backdrop Effects)", padding, 35, titleFont, titlePaint);
-
-    // Draw filter panels in a grid
-    int filterIdx = 0;
-    for (int row = 0; row < rows && filterIdx < kNumFilters; ++row) {
-        for (int col = 0; col < cols && filterIdx < kNumFilters; ++col) {
-            float x = padding + col * (panelWidth + padding);
-            float y = topMargin + padding + row * (panelHeight + padding);
-
-            drawFilterPanel(canvas, kFilterNames[filterIdx], filterIdx,
-                           x, y, panelWidth, panelHeight);
-            ++filterIdx;
-        }
+        mgfx::ParagraphBuilder builder;
+        builder.pushStyle(titleStyle);
+        builder.addText(info);
+        auto para = builder.build();
+        para->layout(width);
+        para->paint(canvas, 40 * scale, 20 * scale);
     }
+    {
+        // Instructions at bottom
+        mgfx::TextStyleSpan instrStyle;
+        instrStyle.fontSize = 16.0f * scale;
+        instrStyle.color = 0xFFAAAAAA;  // Gray
+
+        mgfx::ParagraphBuilder builder;
+        builder.pushStyle(instrStyle);
+        builder.addText("LEFT/RIGHT: Change filter | SPACE: Toggle animation");
+        auto para = builder.build();
+        para->layout(width);
+        para->paint(canvas, 40 * scale, height - 40 * scale);
+    }
+#endif
 
     // Update animation
     animationTime_ += 0.016f;
-
-    // Restore HiDPI scale
-    canvas->restore();
 }
 
 void BackdropDemo::onEvent(const mgfx::Event& event) {
@@ -544,12 +547,14 @@ void BackdropDemo::onEvent(const mgfx::Event& event) {
             shouldClose_ = true;
             break;
         case mgfx::Event::Type::KeyDown:
-            if (event.key.keycode == SDLK_SPACE) {
+            if (event.key.keycode == SDLK_ESCAPE) {
+                shouldClose_ = true;
+            } else if (event.key.keycode == SDLK_SPACE) {
                 animateBackground = !animateBackground;
             } else if (event.key.keycode == SDLK_LEFT) {
-                selectedFilter = (selectedFilter - 1 + kNumFilters) % kNumFilters;
+                prevFilter();
             } else if (event.key.keycode == SDLK_RIGHT) {
-                selectedFilter = (selectedFilter + 1) % kNumFilters;
+                nextFilter();
             }
             break;
         default:

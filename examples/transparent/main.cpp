@@ -3,10 +3,13 @@
 
 #ifdef MGFX_HAS_GRAPHITE
 #include "include/core/SkCanvas.h"
-#include "include/core/SkFont.h"
 #include "include/core/SkPaint.h"
 #include <SDL3/SDL_keycode.h>
 #include <cmath>
+
+#ifdef MGFX_HAS_SKPARAGRAPH
+#include "mgfx_paragraph.h"
+#endif
 
 int main(int argc, char* argv[]) {
     mgfx::ArgParser args("transparent_demo", "Transparent window demo");
@@ -61,16 +64,24 @@ int main(int argc, char* argv[]) {
         paint.setColor(SkColorSetARGB(180, 200, 230, 255));
         canvas->drawCircle(cx - r * 0.2f, cy - r * 0.2f, r * 0.5f, paint);
 
-        // Draw some text
-        SkPaint textPaint;
-        textPaint.setAntiAlias(true);
-        textPaint.setColor(SkColorSetARGB(255, 255, 255, 255));
+        // Draw text using ParagraphBuilder
+#ifdef MGFX_HAS_SKPARAGRAPH
+        {
+            mgfx::TextStyleSpan style;
+            style.fontSize = 18 * window->displayScale();
+            style.color = 0xFFFFFFFF;  // White (good contrast on light blue circle)
 
-        SkFont font;
-        font.setSize(16 * window->displayScale());
-
-        const char* label = "Transparent!";
-        canvas->drawString(label, cx - 45 * window->displayScale(), cy + 5, font, textPaint);
+            mgfx::ParagraphBuilder builder;
+            builder.pushStyle(style);
+            builder.addText("Transparent!");
+            auto para = builder.build();
+            para->layout(10000.0f);
+            // Center the text on the circle - use longestLine() for actual text width
+            float textX = cx - para->longestLine() / 2;
+            float textY = cy - para->height() / 2;
+            para->paint(canvas, textX, textY);
+        }
+#endif
 
         time += 1.0f / 60.0f;
     });

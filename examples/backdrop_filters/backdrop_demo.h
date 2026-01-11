@@ -1,9 +1,10 @@
 #pragma once
 
 #include "mgfx.h"
+#include "include/core/SkImage.h"
+#include "include/effects/SkImageFilters.h"
 
 class SkCanvas;
-class SkImage;
 
 // Demonstrates various Skia SkImageFilters (backdrop filters)
 // Reference: https://api.skia.org/classSkImageFilters.html
@@ -19,6 +20,9 @@ public:
     void onRender(SkCanvas* canvas);
     void onEvent(const mgfx::Event& event);
     bool shouldClose() const { return shouldClose_; }
+
+    void nextFilter();
+    void prevFilter();
 
     // Filter parameters accessible for ImGui
     float blurSigma = 8.0f;
@@ -37,9 +41,7 @@ public:
     bool animateBackground = true;
 
 private:
-    void drawBackground(SkCanvas* canvas, float width, float height);
-    void drawFilterPanel(SkCanvas* canvas, const char* title, int filterIndex,
-                         float x, float y, float w, float h);
+    sk_sp<SkImageFilter> createFilter(int filterIndex, float x, float y, float w, float h);
 
     mgfx::Window* window_;
     bool shouldClose_ = false;

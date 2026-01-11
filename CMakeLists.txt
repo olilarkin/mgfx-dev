@@ -17,6 +17,7 @@ option(MGFX_ENABLE_CLAY "Enable Clay UI layout library" OFF)
 option(MGFX_ENABLE_ACCESSIBILITY "Enable AccessKit accessibility support" OFF)
 option(MGFX_ENABLE_CAMERA "Enable camera capture support via SDL3" ON)
 option(MGFX_ENABLE_MARKDOWN "Enable Markdown rendering support (requires SkParagraph)" ON)
+option(MGFX_BUILD_EXAMPLES "Build example applications" ON)
 
 # Skia backend selection: auto, graphite, ganesh
 set(MGFX_SKIA_BACKEND "auto" CACHE STRING "Skia GPU backend: auto, graphite, ganesh")

@@ -12,6 +12,7 @@
 #include "mgfx.h"
 #include "mgfx_graphite.h"
 #include "mgfx_offscreen3d.h"
+#include "mgfx_paragraph.h"
 #include "mgfx_resources.h"
 #include "mgfx_svg.h"
 #include "example_app.h"
@@ -899,19 +900,33 @@ private:
         // Draw the 3D rendered image
         canvas->drawImage(cubeImage, viewportX_, viewportY_, SkSamplingOptions(SkFilterMode::kLinear));
 
-        // Title text
-        SkFont font;
-        font.setSize(18);
-        SkPaint textPaint;
-        textPaint.setColor(SK_ColorWHITE);
-        textPaint.setAntiAlias(true);
-        canvas->drawString("WebGPU 3D -> Skia Image", 20, 30, font, textPaint);
+        // Title text using ParagraphBuilder
+        {
+            mgfx::TextStyleSpan style;
+            style.fontSize = 18;
+            style.color = 0xFFFFFFFF;  // White
+
+            mgfx::ParagraphBuilder builder;
+            builder.pushStyle(style);
+            builder.addText("WebGPU 3D -> Skia Image");
+            auto para = builder.build();
+            para->layout(10000.0f);
+            para->paint(canvas, 20, 10);
+        }
 
         // Info text
-        font.setSize(14);
-        textPaint.setColor(SkColorSetRGB(180, 180, 200));
-        canvas->drawString("Space: spin | Drag/Arrows: orbit | W/S/Scroll: zoom",
-                           20, canvasHeight - 20, font, textPaint);
+        {
+            mgfx::TextStyleSpan style;
+            style.fontSize = 14;
+            style.color = 0xFFB4B4C8;  // Light gray-blue
+
+            mgfx::ParagraphBuilder builder;
+            builder.pushStyle(style);
+            builder.addText("Space: spin | Drag/Arrows: orbit | W/S/Scroll: zoom");
+            auto para = builder.build();
+            para->layout(10000.0f);
+            para->paint(canvas, 20, canvasHeight - 35);
+        }
     }
 };
 

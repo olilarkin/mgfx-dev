@@ -1,5 +1,7 @@
 build
 build-*
-.claude
+# Claude Code - ignore local settings but track skills
+.claude/*
+!.claude/skills/
 imgui.ini
 Documentation/html

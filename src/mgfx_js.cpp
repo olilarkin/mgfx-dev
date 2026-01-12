@@ -59,8 +59,10 @@
 #include <sys/time.h>
 #endif
 #include <choc/javascript/choc_javascript_QuickJS.h>
+#include <choc/platform/choc_FileWatcher.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -246,6 +248,10 @@ struct JsContext::Impl {
     std::map<int, CameraInfo> cameras;
     int nextCameraId = 1;
 #endif
+
+    // File watcher for hot reload
+    std::unique_ptr<choc::file::Watcher> fileWatcher;
+    std::atomic<bool> needsReload{false};
 
     Impl(Window* win) : window(win)
     {
@@ -4793,6 +4799,7 @@ void JsContext::reload()
     auto basePath = impl_->basePath_;
     auto errCallback = impl_->errorCallback;
     auto win = impl_->window;
+    bool watcherWasEnabled = impl_->fileWatcher != nullptr;
 
     // Recreate context
     impl_ = std::make_unique<Impl>(win);
@@ -4803,6 +4810,50 @@ void JsContext::reload()
     if (! entryPath.empty()) {
         loadModule(entryPath);
     }
+
+    // Re-enable file watcher if it was enabled
+    if (watcherWasEnabled) {
+        enableFileWatcher(true);
+    }
+}
+
+void JsContext::enableFileWatcher(bool enable)
+{
+    if (enable) {
+        // Need an entry module to watch
+        if (impl_->entryModulePath_.empty()) {
+            return;
+        }
+
+        auto watchDir = impl_->basePath_;
+        auto watchFile = std::filesystem::path(impl_->entryModulePath_).filename().string();
+
+        impl_->fileWatcher = std::make_unique<choc::file::Watcher>(
+            watchDir,
+            [this, watchFile](const choc::file::Watcher::Event& event) {
+                if (event.file.filename() == watchFile &&
+                    event.eventType == choc::file::Watcher::EventType::modified) {
+                    impl_->needsReload = true;
+                }
+            }
+        );
+    } else {
+        impl_->fileWatcher.reset();
+    }
+}
+
+bool JsContext::fileWatcherEnabled() const
+{
+    return impl_->fileWatcher != nullptr;
+}
+
+bool JsContext::checkForReload()
+{
+    if (impl_->needsReload.exchange(false)) {
+        reload();
+        return true;
+    }
+    return false;
 }
 
 // Helper function to convert keycode to JavaScript key name

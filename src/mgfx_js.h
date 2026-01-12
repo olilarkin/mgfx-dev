@@ -90,6 +90,15 @@ public:
     // Hot reload - destroys and recreates context, reloads entry module
     void reload();
 
+    // File watching for automatic hot reload
+    // When enabled, script changes on disk trigger automatic reload
+    void enableFileWatcher(bool enable = true);
+    bool fileWatcherEnabled() const;
+
+    // Check for pending reload from file watcher (call from render loop)
+    // Returns true if a reload occurred
+    bool checkForReload();
+
     // Event dispatch (called from mgfx event loop)
     void dispatchEvent(const struct Event& event);
 

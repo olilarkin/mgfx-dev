@@ -5,7 +5,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Build Commands
 
 ```bash
-# Using CMake Presets (recommended)
+# Using Makefile (recommended - includes FetchContent caching)
+make release    # Configure and build release
+make debug      # Configure and build debug
+
+# Using CMake Presets
 cmake --preset release        # Configure release build
 cmake --build --preset release # Build
 
@@ -436,34 +440,26 @@ When `MGFX_ENABLE_TRACING=OFF` (default), all trace macros compile to nothing - 
 - For Emscripten builds, emdawnwebgpu is used from WebGPU-distribution
 - Ganesh backend uses Metal on macOS/iOS, OpenGL on Windows/Linux/Emscripten
 
-## Sharing Skia Cache Across Worktrees
+## FetchContent Caching
 
-To avoid re-downloading Skia (~50MB) for each git worktree, use `FETCHCONTENT_SOURCE_DIR_SKIA_PREBUILT` to point to a shared extracted copy.
-
-**If you already have a FetchContent cache** (e.g., from a previous build), reuse it directly:
+The Makefile automatically caches all FetchContent downloads (Skia, cmark, etc.) in platform-specific subdirectories under `../mgfx-cache/`. This is shared across git worktrees.
 
 ```bash
-# Use existing FetchContent cache (note: directory name is skia_prebuilt-src)
-cmake --preset release \
-  -DFETCHCONTENT_SOURCE_DIR_SKIA_PREBUILT=/path/to/fetchcontent-cache/skia_prebuilt-src
+# Cache structure:
+# ../mgfx-cache/mac/   - macOS builds (debug, release)
+# ../mgfx-cache/web/   - Emscripten builds (web-debug, web-release)
+# ../mgfx-cache/ios/   - iOS builds (ios-release, ios-simulator-release)
+
+# First build downloads dependencies
+make release
+
+# Subsequent builds reuse the cache
+make debug
+make web-release
+make ios-release
 ```
 
-**To set up a new shared cache:**
-
-```bash
-# Download and extract once (adjust URL for your platform):
-curl -L -o /path/to/cache/skia.zip \
-  https://github.com/olilarkin/skia-builder/releases/download/chrome/m144/skia-build-mac-universal-gpu-release.zip
-unzip /path/to/cache/skia.zip -d /path/to/cache/skia-temp
-mv /path/to/cache/skia-temp/build /path/to/cache/skia_prebuilt-src
-rm -rf /path/to/cache/skia-temp /path/to/cache/skia.zip
-
-# Then configure any worktree with:
-cmake --preset release \
-  -DFETCHCONTENT_SOURCE_DIR_SKIA_PREBUILT=/path/to/cache/skia_prebuilt-src
-```
-
-This bypasses the FetchContent download entirely and uses the pre-extracted Skia. The directory must be named `skia_prebuilt-src` to match CMake's FetchContent naming convention.
+Platform separation is required because Skia binaries differ per platform.
 
 ## Command-Line Arguments (ArgParser)
 

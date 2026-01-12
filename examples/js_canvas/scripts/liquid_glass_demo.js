@@ -14,12 +14,12 @@ const backgroundShaderSource = `
 uniform float2 iResolution;
 uniform float iTime;
 
-// Simplex noise helper
-vec3 mod289(vec3 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
-vec2 mod289(vec2 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
-vec3 permute(vec3 x) { return mod289(((x*34.0)+1.0)*x); }
+// Simplex noise helper (LYGIA style for SkSL compatibility)
+float3 mod289(const in float3 x) { return x - floor(x * (1. / 289.)) * 289.; }
+float2 mod289(const in float2 x) { return x - floor(x * (1. / 289.)) * 289.; }
+float3 permute(const in float3 x) { return mod289(((x * 34.0) + 1.0) * x); }
 
-float snoise(vec2 v) {
+float snoise(const in float2 v) {
     const vec4 C = vec4(0.211324865405187, 0.366025403784439,
                         -0.577350269189626, 0.024390243902439);
     vec2 i  = floor(v + dot(v, C.yy));
@@ -42,7 +42,7 @@ float snoise(vec2 v) {
     return 130.0 * dot(m, g);
 }
 
-float fbm(vec2 p) {
+float fbm(float2 p) {
     float f = 0.0;
     float w = 0.5;
     for (int i = 0; i < 4; i++) {

@@ -91,7 +91,6 @@ MGFX is a multi-window WebGPU graphics framework using SDL3 for window managemen
 
 **Optional modules:**
 - `mgfx_js.h/.cpp` - JavaScript scripting via QuickJS (requires `MGFX_ENABLE_JS=ON`)
-- `mgfx_clay.h/.cpp` - Clay UI layout library (requires `MGFX_ENABLE_CLAY=ON`)
 - `mgfx_camera.h/.cpp` - Camera capture via SDL3 (requires `MGFX_ENABLE_CAMERA=ON`)
 - `mgfx_popup_menu.h/.cpp` - Native popup menu support
 
@@ -135,7 +134,6 @@ MGFX is a multi-window WebGPU graphics framework using SDL3 for window managemen
 - lygia - LYGIA shader library
 - choc - CHOC library (provides QuickJS integration)
 - quickjs - QuickJS JavaScript engine
-- clay - Clay UI layout library (optional)
 - Skia - 2D graphics with Graphite GPU backend and bundled Dawn (fetched via CMake)
 
 ## Multi-Window API
@@ -365,7 +363,6 @@ The camera module automatically converts these formats to BGRA for WebGPU:
 - `MGFX_ENABLE_SVG` - Enable SVG support (default: ON)
 - `MGFX_ENABLE_SKPARAGRAPH` - Enable SkParagraph rich text layout (default: ON)
 - `MGFX_ENABLE_JS` - Enable JavaScript support via QuickJS (default: ON)
-- `MGFX_ENABLE_CLAY` - Enable Clay UI layout library (default: OFF)
 - `MGFX_ENABLE_CAMERA` - Enable camera capture via SDL3 (default: ON)
 - `MGFX_ENABLE_TRACING` - Enable Perfetto tracing for performance profiling (default: OFF)
 - `MGFX_SKIA_BACKEND` - Skia GPU backend selection: `auto`, `graphite`, `ganesh` (default: `auto`)

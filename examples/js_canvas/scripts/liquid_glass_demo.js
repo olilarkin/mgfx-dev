@@ -1,0 +1,1024 @@
+// Liquid Glass Widgets Demo
+// A collection of iOS-style "liquid glass" widgets with frosted glass effects
+// Demonstrates: SkSL shaders, custom widget rendering, interactive controls
+
+// Get canvas dimensions
+const WIDTH = ctx.canvas.width;
+const HEIGHT = ctx.canvas.height;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Liquid Glass Shader (SkSL) - Simplified version without child shader
+// ─────────────────────────────────────────────────────────────────────────────
+
+const liquidGlassShaderSource = `
+uniform float2 iResolution;
+uniform float2 iBounds;      // x, y position of widget
+uniform float2 iSize;        // width, height of widget
+uniform float iRadius;       // corner radius
+uniform float iOpacity;      // glass opacity (0-1)
+uniform float4 iTint;        // tint color (RGBA 0-1)
+uniform float iHighlight;    // highlight intensity (0-1)
+uniform float iDepth;        // 3D depth effect (0-1)
+uniform float iTime;         // animation time
+
+// Signed distance function for rounded rectangle
+float sdRoundedBox(vec2 p, vec2 b, float r) {
+    vec2 q = abs(p) - b + r;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+vec4 main(vec2 fragCoord) {
+    // Transform to widget-local coordinates
+    vec2 localPos = fragCoord - iBounds;
+    vec2 center = iSize * 0.5;
+    vec2 p = localPos - center;
+
+    // Calculate distance from rounded rect edge
+    float d = sdRoundedBox(p, center, iRadius);
+
+    // Outside the widget - fully transparent
+    if (d > 1.0) {
+        return vec4(0.0);
+    }
+
+    // Base frosted glass color
+    vec3 baseColor = mix(vec3(0.2, 0.22, 0.28), iTint.rgb, iTint.a * 0.5);
+
+    // Add frosted glass effect
+    float frost = 0.3 + iOpacity * 0.3;
+    vec3 tinted = mix(baseColor, vec3(0.9, 0.92, 0.95), frost);
+
+    // Edge highlight (rim lighting)
+    float edge = smoothstep(0.0, -iRadius * 0.5, d);
+    float rimLight = (1.0 - edge) * iHighlight * 0.3;
+
+    // Top highlight gradient (3D depth)
+    float topGrad = (1.0 - localPos.y / iSize.y) * iDepth * 0.12;
+
+    // Bottom shadow gradient
+    float bottomGrad = (localPos.y / iSize.y) * iDepth * 0.08;
+
+    // Combine lighting
+    vec3 finalColor = tinted + rimLight + topGrad - bottomGrad;
+
+    // Subtle inner glow
+    float innerGlow = smoothstep(-2.0, -iRadius * 0.3, d) * 0.04;
+    finalColor += vec3(innerGlow);
+
+    // Anti-aliased edge
+    float alpha = smoothstep(1.0, -1.0, d) * (0.75 + iOpacity * 0.2);
+
+    return vec4(finalColor, alpha);
+}
+`;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Glass Highlight Shader (for interactive elements)
+// ─────────────────────────────────────────────────────────────────────────────
+
+const glassHighlightShaderSource = `
+uniform float2 iResolution;
+uniform float2 iBounds;
+uniform float2 iSize;
+uniform float iRadius;
+uniform float4 iColor;       // base color
+uniform float iGlow;         // glow intensity
+uniform float iPressed;      // pressed state (0-1)
+
+float sdRoundedBox(vec2 p, vec2 b, float r) {
+    vec2 q = abs(p) - b + r;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+vec4 main(vec2 fragCoord) {
+    vec2 localPos = fragCoord - iBounds;
+    vec2 center = iSize * 0.5;
+    vec2 p = localPos - center;
+
+    float d = sdRoundedBox(p, center, iRadius);
+
+    if (d > 2.0) return vec4(0.0);
+
+    // Base color with gradient
+    float gradY = localPos.y / iSize.y;
+    vec3 color = iColor.rgb;
+    color = mix(color * 1.3, color * 0.7, gradY);
+
+    // Pressed state darkens
+    color = mix(color, color * 0.6, iPressed);
+
+    // Edge glow
+    float edgeGlow = exp(-abs(d) * 0.5) * iGlow;
+    color += iColor.rgb * edgeGlow * 0.5;
+
+    // Inner highlight at top
+    float topHighlight = (1.0 - gradY) * 0.2 * (1.0 - iPressed);
+    color += vec3(topHighlight);
+
+    float alpha = smoothstep(1.5, -0.5, d) * iColor.a;
+
+    return vec4(color, alpha);
+}
+`;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Knob Arc Shader
+// ─────────────────────────────────────────────────────────────────────────────
+
+const knobArcShaderSource = `
+uniform float2 iResolution;
+uniform float2 iCenter;
+uniform float iRadius;
+uniform float iTrackWidth;
+uniform float iValue;        // 0-1 value
+uniform float4 iTrackColor;
+uniform float4 iValueColor;
+uniform float iGlow;
+
+const float PI = 3.14159265359;
+const float START_ANGLE = PI * 0.75;   // 225 degrees (7 o'clock)
+const float END_ANGLE = PI * 2.25;     // 405 degrees (5 o'clock)
+
+vec4 main(vec2 fragCoord) {
+    vec2 p = fragCoord - iCenter;
+    float dist = length(p);
+    float angle = atan(p.y, p.x) + PI;  // 0 to 2*PI, starting from left
+
+    // Adjust angle to match our arc
+    if (angle < START_ANGLE - PI) angle += 2.0 * PI;
+
+    // Distance from arc
+    float arcDist = abs(dist - iRadius);
+
+    // Check if we're in the track area
+    if (arcDist > iTrackWidth * 0.5 + 2.0) return vec4(0.0);
+
+    // Check if angle is within arc range
+    bool inArc = angle >= START_ANGLE && angle <= END_ANGLE;
+    if (!inArc) return vec4(0.0);
+
+    // Calculate value angle
+    float valueAngle = START_ANGLE + iValue * (END_ANGLE - START_ANGLE);
+    bool inValue = angle <= valueAngle;
+
+    // Color based on value
+    vec4 color = inValue ? iValueColor : iTrackColor;
+
+    // Soft edges
+    float edgeAlpha = smoothstep(iTrackWidth * 0.5 + 1.0, iTrackWidth * 0.5 - 1.0, arcDist);
+
+    // Glow effect for value portion
+    float glow = 0.0;
+    if (inValue && iGlow > 0.0) {
+        glow = exp(-arcDist * 0.3) * iGlow * 0.3;
+    }
+
+    return vec4(color.rgb + glow, color.a * edgeAlpha);
+}
+`;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Shader Compilation
+// ─────────────────────────────────────────────────────────────────────────────
+
+let liquidGlassShader = null;
+let glassHighlightShader = null;
+let knobArcShader = null;
+
+try {
+    liquidGlassShader = new RuntimeShader(liquidGlassShaderSource);
+    console.log('Liquid glass shader compiled');
+} catch (e) {
+    console.error('Liquid glass shader failed:', e.message);
+}
+
+try {
+    glassHighlightShader = new RuntimeShader(glassHighlightShaderSource);
+    console.log('Glass highlight shader compiled');
+} catch (e) {
+    console.error('Glass highlight shader failed:', e.message);
+}
+
+try {
+    knobArcShader = new RuntimeShader(knobArcShaderSource);
+    console.log('Knob arc shader compiled');
+} catch (e) {
+    console.error('Knob arc shader failed:', e.message);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Color Utilities
+// ─────────────────────────────────────────────────────────────────────────────
+
+function hexToRGBA(hex, alpha = 1.0) {
+    const r = ((hex >> 16) & 0xFF) / 255;
+    const g = ((hex >> 8) & 0xFF) / 255;
+    const b = (hex & 0xFF) / 255;
+    return [r, g, b, alpha];
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// LiquidGlassWidget Base Class
+// ─────────────────────────────────────────────────────────────────────────────
+
+class LiquidGlassWidget {
+    constructor(x, y, w, h) {
+        this.x = x;
+        this.y = y;
+        this.width = w;
+        this.height = h;
+        this.value = 0.5;
+        this.radius = Math.min(w, h) * 0.2;
+        this.opacity = 0.6;
+        this.tint = [0.6, 0.7, 0.9, 0.3];  // Light blue tint
+        this.accentColor = 0x4A90D9;       // Blue accent
+        this.isHovered = false;
+        this.isPressed = false;
+        this.isDragging = false;
+        this.onValueChange = null;
+        this.label = '';
+        this.showValue = true;
+    }
+
+    contains(mx, my) {
+        return mx >= this.x && mx < this.x + this.width &&
+               my >= this.y && my < this.y + this.height;
+    }
+
+    setValue(v) {
+        const oldValue = this.value;
+        this.value = Math.max(0, Math.min(1, v));
+        if (this.value !== oldValue && this.onValueChange) {
+            this.onValueChange(this.value, this);
+        }
+    }
+
+    onMouseDown(mx, my) {
+        if (this.contains(mx, my)) {
+            this.isPressed = true;
+            this.isDragging = true;
+            return true;
+        }
+        return false;
+    }
+
+    onMouseUp(mx, my) {
+        this.isPressed = false;
+        this.isDragging = false;
+    }
+
+    onMouseMove(mx, my) {
+        this.isHovered = this.contains(mx, my);
+    }
+
+    draw(time) {
+        // Override in subclasses
+    }
+
+    drawGlassBackground(time) {
+        if (!liquidGlassShader || !liquidGlassShader.isValid) return;
+
+        liquidGlassShader.setUniform('iResolution', WIDTH, HEIGHT);
+        liquidGlassShader.setUniform('iBounds', this.x, this.y);
+        liquidGlassShader.setUniform('iSize', this.width, this.height);
+        liquidGlassShader.setUniform('iRadius', this.radius);
+        liquidGlassShader.setUniform('iOpacity', this.opacity);
+        liquidGlassShader.setUniform('iTint', ...this.tint);
+        liquidGlassShader.setUniform('iHighlight', this.isHovered ? 0.8 : 0.4);
+        liquidGlassShader.setUniform('iDepth', 0.8);
+        liquidGlassShader.setUniform('iTime', time);
+
+        liquidGlassShader.draw(this.x, this.y, this.width, this.height);
+    }
+
+    drawLabel() {
+        if (!this.label) return;
+
+        ctx.save();
+        ctx.font = '12px system-ui, -apple-system, sans-serif';
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.fillText(this.label, this.x + this.width / 2, this.y + this.height + 6);
+        ctx.restore();
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// LiquidGlassKnob
+// ─────────────────────────────────────────────────────────────────────────────
+
+class LiquidGlassKnob extends LiquidGlassWidget {
+    constructor(x, y, size) {
+        super(x, y, size, size);
+        this.radius = size * 0.45;
+        this.trackWidth = size * 0.08;
+        this.dragStartY = 0;
+        this.dragStartValue = 0;
+    }
+
+    onMouseDown(mx, my) {
+        if (this.contains(mx, my)) {
+            this.isPressed = true;
+            this.isDragging = true;
+            this.dragStartY = my;
+            this.dragStartValue = this.value;
+            return true;
+        }
+        return false;
+    }
+
+    onMouseDrag(mx, my) {
+        if (this.isDragging) {
+            const delta = (this.dragStartY - my) / 150;
+            this.setValue(this.dragStartValue + delta);
+        }
+    }
+
+    draw(time) {
+        const cx = this.x + this.width / 2;
+        const cy = this.y + this.height / 2;
+        const outerRadius = Math.min(this.width, this.height) / 2 - 4;
+
+        // Draw glass background (circular)
+        this.drawGlassBackground(time);
+
+        // Draw arc track and value
+        if (knobArcShader && knobArcShader.isValid) {
+            const trackRadius = outerRadius - this.trackWidth;
+            knobArcShader.setUniform('iResolution', WIDTH, HEIGHT);
+            knobArcShader.setUniform('iCenter', cx, cy);
+            knobArcShader.setUniform('iRadius', trackRadius);
+            knobArcShader.setUniform('iTrackWidth', this.trackWidth);
+            knobArcShader.setUniform('iValue', this.value);
+            knobArcShader.setUniform('iTrackColor', 0.3, 0.3, 0.35, 0.6);
+            knobArcShader.setUniform('iValueColor', ...hexToRGBA(this.accentColor, 0.9));
+            knobArcShader.setUniform('iGlow', this.isHovered ? 1.0 : 0.5);
+
+            knobArcShader.draw(
+                cx - outerRadius - 5, cy - outerRadius - 5,
+                outerRadius * 2 + 10, outerRadius * 2 + 10);
+        }
+
+        // Draw indicator dot
+        const angle = Math.PI * 0.75 + this.value * Math.PI * 1.5;  // 225 to 495 degrees
+        const indicatorRadius = outerRadius - this.trackWidth * 2.5;
+        const dotX = cx + Math.cos(angle) * indicatorRadius;
+        const dotY = cy + Math.sin(angle) * indicatorRadius;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(dotX, dotY, 4, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(255, 255, 255, ${this.isPressed ? 1.0 : 0.9})`;
+        ctx.shadowColor = `#${this.accentColor.toString(16).padStart(6, '0')}`;
+        ctx.shadowBlur = 8;
+        ctx.fill();
+        ctx.restore();
+
+        // Draw value text
+        if (this.showValue) {
+            ctx.save();
+            ctx.font = 'bold 14px system-ui, -apple-system, sans-serif';
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(Math.round(this.value * 100), cx, cy);
+            ctx.restore();
+        }
+
+        this.drawLabel();
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// LiquidGlassHSlider
+// ─────────────────────────────────────────────────────────────────────────────
+
+class LiquidGlassHSlider extends LiquidGlassWidget {
+    constructor(x, y, w, h) {
+        super(x, y, w, h);
+        this.handleRadius = h * 0.4;
+        this.trackHeight = h * 0.3;
+    }
+
+    getHandleX() {
+        const trackLeft = this.x + this.handleRadius;
+        const trackRight = this.x + this.width - this.handleRadius;
+        return trackLeft + this.value * (trackRight - trackLeft);
+    }
+
+    onMouseDown(mx, my) {
+        if (this.contains(mx, my)) {
+            this.isPressed = true;
+            this.isDragging = true;
+            this.updateValueFromMouse(mx);
+            return true;
+        }
+        return false;
+    }
+
+    onMouseDrag(mx, my) {
+        if (this.isDragging) {
+            this.updateValueFromMouse(mx);
+        }
+    }
+
+    updateValueFromMouse(mx) {
+        const trackLeft = this.x + this.handleRadius;
+        const trackRight = this.x + this.width - this.handleRadius;
+        const v = (mx - trackLeft) / (trackRight - trackLeft);
+        this.setValue(v);
+    }
+
+    draw(time) {
+        const cy = this.y + this.height / 2;
+        const handleX = this.getHandleX();
+
+        // Draw glass background
+        this.drawGlassBackground(time);
+
+        // Draw track background
+        const trackY = cy - this.trackHeight / 2;
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(
+            this.x + this.handleRadius, trackY,
+            this.width - this.handleRadius * 2, this.trackHeight,
+            this.trackHeight / 2
+        );
+        ctx.fillStyle = 'rgba(60, 60, 70, 0.6)';
+        ctx.fill();
+
+        // Draw value fill
+        ctx.beginPath();
+        ctx.roundRect(
+            this.x + this.handleRadius, trackY,
+            handleX - this.x - this.handleRadius, this.trackHeight,
+            this.trackHeight / 2
+        );
+        const gradient = ctx.createLinearGradient(this.x, 0, this.x + this.width, 0);
+        const accentHex = '#' + this.accentColor.toString(16).padStart(6, '0');
+        gradient.addColorStop(0, accentHex + 'CC');
+        gradient.addColorStop(1, accentHex);
+        ctx.fillStyle = gradient;
+        ctx.fill();
+        ctx.restore();
+
+        // Draw handle with glass effect
+        if (glassHighlightShader && glassHighlightShader.isValid) {
+            const handleSize = this.handleRadius * 2;
+            glassHighlightShader.setUniform('iResolution', WIDTH, HEIGHT);
+            glassHighlightShader.setUniform('iBounds', handleX - this.handleRadius, cy - this.handleRadius);
+            glassHighlightShader.setUniform('iSize', handleSize, handleSize);
+            glassHighlightShader.setUniform('iRadius', this.handleRadius);
+            glassHighlightShader.setUniform('iColor', 0.95, 0.95, 0.98, 0.95);
+            glassHighlightShader.setUniform('iGlow', this.isHovered ? 0.8 : 0.3);
+            glassHighlightShader.setUniform('iPressed', this.isPressed ? 1.0 : 0.0);
+
+            glassHighlightShader.draw(
+                handleX - this.handleRadius - 2, cy - this.handleRadius - 2,
+                handleSize + 4, handleSize + 4);
+        }
+
+        // Draw value text
+        if (this.showValue) {
+            ctx.save();
+            ctx.font = '11px system-ui, -apple-system, sans-serif';
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(Math.round(this.value * 100), handleX, cy);
+            ctx.restore();
+        }
+
+        this.drawLabel();
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// LiquidGlassVSlider
+// ─────────────────────────────────────────────────────────────────────────────
+
+class LiquidGlassVSlider extends LiquidGlassWidget {
+    constructor(x, y, w, h) {
+        super(x, y, w, h);
+        this.handleRadius = w * 0.35;
+        this.trackWidth = w * 0.25;
+    }
+
+    getHandleY() {
+        const trackTop = this.y + this.handleRadius;
+        const trackBottom = this.y + this.height - this.handleRadius;
+        return trackBottom - this.value * (trackBottom - trackTop);
+    }
+
+    onMouseDown(mx, my) {
+        if (this.contains(mx, my)) {
+            this.isPressed = true;
+            this.isDragging = true;
+            this.updateValueFromMouse(my);
+            return true;
+        }
+        return false;
+    }
+
+    onMouseDrag(mx, my) {
+        if (this.isDragging) {
+            this.updateValueFromMouse(my);
+        }
+    }
+
+    updateValueFromMouse(my) {
+        const trackTop = this.y + this.handleRadius;
+        const trackBottom = this.y + this.height - this.handleRadius;
+        const v = 1.0 - (my - trackTop) / (trackBottom - trackTop);
+        this.setValue(v);
+    }
+
+    draw(time) {
+        const cx = this.x + this.width / 2;
+        const handleY = this.getHandleY();
+
+        // Draw glass background
+        this.drawGlassBackground(time);
+
+        // Draw track background
+        const trackX = cx - this.trackWidth / 2;
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(
+            trackX, this.y + this.handleRadius,
+            this.trackWidth, this.height - this.handleRadius * 2,
+            this.trackWidth / 2
+        );
+        ctx.fillStyle = 'rgba(60, 60, 70, 0.6)';
+        ctx.fill();
+
+        // Draw value fill (from bottom)
+        const fillHeight = this.y + this.height - this.handleRadius - handleY;
+        if (fillHeight > 0) {
+            ctx.beginPath();
+            ctx.roundRect(
+                trackX, handleY,
+                this.trackWidth, fillHeight,
+                this.trackWidth / 2
+            );
+            const gradient = ctx.createLinearGradient(0, this.y + this.height, 0, this.y);
+            const accentHex = '#' + this.accentColor.toString(16).padStart(6, '0');
+            gradient.addColorStop(0, accentHex + 'CC');
+            gradient.addColorStop(1, accentHex);
+            ctx.fillStyle = gradient;
+            ctx.fill();
+        }
+        ctx.restore();
+
+        // Draw handle with glass effect
+        if (glassHighlightShader && glassHighlightShader.isValid) {
+            const handleSize = this.handleRadius * 2;
+            glassHighlightShader.setUniform('iResolution', WIDTH, HEIGHT);
+            glassHighlightShader.setUniform('iBounds', cx - this.handleRadius, handleY - this.handleRadius);
+            glassHighlightShader.setUniform('iSize', handleSize, handleSize);
+            glassHighlightShader.setUniform('iRadius', this.handleRadius);
+            glassHighlightShader.setUniform('iColor', 0.95, 0.95, 0.98, 0.95);
+            glassHighlightShader.setUniform('iGlow', this.isHovered ? 0.8 : 0.3);
+            glassHighlightShader.setUniform('iPressed', this.isPressed ? 1.0 : 0.0);
+
+            glassHighlightShader.draw(
+                cx - this.handleRadius - 2, handleY - this.handleRadius - 2,
+                handleSize + 4, handleSize + 4);
+        }
+
+        // Draw value text
+        if (this.showValue) {
+            ctx.save();
+            ctx.font = '10px system-ui, -apple-system, sans-serif';
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(Math.round(this.value * 100), cx, handleY);
+            ctx.restore();
+        }
+
+        this.drawLabel();
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// LiquidGlassButton
+// ─────────────────────────────────────────────────────────────────────────────
+
+class LiquidGlassButton extends LiquidGlassWidget {
+    constructor(x, y, w, h, text) {
+        super(x, y, w, h);
+        this.text = text || 'Button';
+        this.onClick = null;
+        this.showValue = false;
+    }
+
+    onMouseDown(mx, my) {
+        if (this.contains(mx, my)) {
+            this.isPressed = true;
+            return true;
+        }
+        return false;
+    }
+
+    onMouseUp(mx, my) {
+        if (this.isPressed && this.contains(mx, my) && this.onClick) {
+            this.onClick(this);
+        }
+        this.isPressed = false;
+        this.isDragging = false;
+    }
+
+    draw(time) {
+        // Draw glass background with pressed state
+        const savedOpacity = this.opacity;
+        if (this.isPressed) {
+            this.opacity = 0.8;
+        }
+        this.drawGlassBackground(time);
+        this.opacity = savedOpacity;
+
+        // Draw button highlight overlay
+        if (glassHighlightShader && glassHighlightShader.isValid) {
+            const color = this.isPressed
+                ? [0.4, 0.5, 0.7, 0.3]
+                : (this.isHovered ? [0.6, 0.7, 0.9, 0.2] : [0.5, 0.6, 0.8, 0.1]);
+
+            glassHighlightShader.setUniform('iResolution', WIDTH, HEIGHT);
+            glassHighlightShader.setUniform('iBounds', this.x, this.y);
+            glassHighlightShader.setUniform('iSize', this.width, this.height);
+            glassHighlightShader.setUniform('iRadius', this.radius);
+            glassHighlightShader.setUniform('iColor', ...color);
+            glassHighlightShader.setUniform('iGlow', this.isHovered ? 0.5 : 0.2);
+            glassHighlightShader.setUniform('iPressed', this.isPressed ? 1.0 : 0.0);
+
+            glassHighlightShader.draw(this.x - 1, this.y - 1, this.width + 2, this.height + 2);
+        }
+
+        // Draw text
+        ctx.save();
+        ctx.font = 'bold 14px system-ui, -apple-system, sans-serif';
+        ctx.fillStyle = this.isPressed
+            ? 'rgba(255, 255, 255, 0.7)'
+            : 'rgba(255, 255, 255, 0.95)';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const textY = this.y + this.height / 2 + (this.isPressed ? 1 : 0);
+        ctx.fillText(this.text, this.x + this.width / 2, textY);
+        ctx.restore();
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// LiquidGlassSwitch
+// ─────────────────────────────────────────────────────────────────────────────
+
+class LiquidGlassSwitch extends LiquidGlassWidget {
+    constructor(x, y, w, h) {
+        super(x, y, w, h);
+        this.value = 0;  // 0 = off, 1 = on
+        this.animatedValue = 0;
+        this.showValue = false;
+    }
+
+    get isOn() { return this.value > 0.5; }
+
+    toggle() {
+        this.setValue(this.isOn ? 0 : 1);
+    }
+
+    onMouseDown(mx, my) {
+        if (this.contains(mx, my)) {
+            this.isPressed = true;
+            return true;
+        }
+        return false;
+    }
+
+    onMouseUp(mx, my) {
+        if (this.isPressed && this.contains(mx, my)) {
+            this.toggle();
+        }
+        this.isPressed = false;
+        this.isDragging = false;
+    }
+
+    draw(time) {
+        // Animate value
+        const targetValue = this.value;
+        this.animatedValue += (targetValue - this.animatedValue) * 0.2;
+
+        const trackHeight = this.height * 0.6;
+        const trackY = this.y + (this.height - trackHeight) / 2;
+        const handleSize = trackHeight * 0.85;
+        const handlePadding = (trackHeight - handleSize) / 2;
+
+        // Draw track background with state-dependent color
+        const trackRadius = trackHeight / 2;
+
+        // Background track
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(this.x, trackY, this.width, trackHeight, trackRadius);
+
+        // Interpolate between off and on colors
+        const offColor = [60, 60, 70];
+        const onColor = hexToRGBA(this.accentColor).slice(0, 3).map(c => c * 255);
+        const r = Math.round(offColor[0] + (onColor[0] - offColor[0]) * this.animatedValue);
+        const g = Math.round(offColor[1] + (onColor[1] - offColor[1]) * this.animatedValue);
+        const b = Math.round(offColor[2] + (onColor[2] - offColor[2]) * this.animatedValue);
+        ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.7)`;
+        ctx.fill();
+
+        // Inner shadow
+        ctx.beginPath();
+        ctx.roundRect(this.x + 1, trackY + 1, this.width - 2, trackHeight - 2, trackRadius - 1);
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.2)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.restore();
+
+        // Calculate handle position
+        const handleTravel = this.width - handleSize - handlePadding * 2;
+        const handleX = this.x + handlePadding + this.animatedValue * handleTravel;
+        const handleY = trackY + handlePadding;
+
+        // Draw handle with glass effect
+        if (glassHighlightShader && glassHighlightShader.isValid) {
+            glassHighlightShader.setUniform('iResolution', WIDTH, HEIGHT);
+            glassHighlightShader.setUniform('iBounds', handleX, handleY);
+            glassHighlightShader.setUniform('iSize', handleSize, handleSize);
+            glassHighlightShader.setUniform('iRadius', handleSize / 2);
+            glassHighlightShader.setUniform('iColor', 0.98, 0.98, 1.0, 0.98);
+            glassHighlightShader.setUniform('iGlow', this.isHovered ? 0.6 : 0.3);
+            glassHighlightShader.setUniform('iPressed', this.isPressed ? 0.3 : 0.0);
+
+            glassHighlightShader.draw(
+                handleX - 2, handleY - 2, handleSize + 4, handleSize + 4);
+        }
+
+        this.drawLabel();
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// LiquidGlassPanel (Container)
+// ─────────────────────────────────────────────────────────────────────────────
+
+class LiquidGlassPanel extends LiquidGlassWidget {
+    constructor(x, y, w, h, title) {
+        super(x, y, w, h);
+        this.title = title || '';
+        this.titleHeight = 32;
+        this.opacity = 0.5;
+        this.tint = [0.5, 0.55, 0.7, 0.25];
+        this.showValue = false;
+    }
+
+    draw(time) {
+        // Draw glass background
+        this.drawGlassBackground(time);
+
+        // Draw title bar
+        if (this.title) {
+            // Title divider line
+            ctx.save();
+            ctx.beginPath();
+            ctx.moveTo(this.x + 12, this.y + this.titleHeight);
+            ctx.lineTo(this.x + this.width - 12, this.y + this.titleHeight);
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
+            ctx.lineWidth = 1;
+            ctx.stroke();
+
+            // Title text
+            ctx.font = 'bold 13px system-ui, -apple-system, sans-serif';
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(this.title, this.x + 14, this.y + this.titleHeight / 2 + 1);
+            ctx.restore();
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Demo Application
+// ─────────────────────────────────────────────────────────────────────────────
+
+// Background gradient animation
+let time = 0;
+
+function drawBackground() {
+    // Animated gradient background
+    const gradient = ctx.createLinearGradient(0, 0, WIDTH, HEIGHT);
+    const hue1 = (time * 10) % 360;
+    const hue2 = (hue1 + 40) % 360;
+    gradient.addColorStop(0, `hsl(${hue1}, 30%, 15%)`);
+    gradient.addColorStop(0.5, `hsl(${hue2}, 25%, 20%)`);
+    gradient.addColorStop(1, `hsl(${hue1 + 80}, 30%, 12%)`);
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+    // Add some decorative circles for visual interest
+    for (let i = 0; i < 5; i++) {
+        const x = WIDTH * (0.2 + i * 0.15) + Math.sin(time + i) * 30;
+        const y = HEIGHT * 0.5 + Math.cos(time * 0.7 + i * 2) * 100;
+        const r = 60 + Math.sin(time * 0.5 + i) * 20;
+
+        const radialGrad = ctx.createRadialGradient(x, y, 0, x, y, r);
+        radialGrad.addColorStop(0, `hsla(${(hue1 + i * 30) % 360}, 50%, 40%, 0.3)`);
+        radialGrad.addColorStop(1, 'transparent');
+        ctx.fillStyle = radialGrad;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+    }
+}
+
+// Create widgets
+const widgets = [];
+const margin = 30;
+
+// Panel 1: Knobs
+const panel1 = new LiquidGlassPanel(margin, margin, 320, 180, 'KNOBS');
+widgets.push(panel1);
+
+const knobColors = [0x4A90D9, 0x50C878, 0xE74C3C, 0x9B59B6];
+const knobLabels = ['Gain', 'Pan', 'Drive', 'Mix'];
+for (let i = 0; i < 4; i++) {
+    const knob = new LiquidGlassKnob(margin + 25 + i * 75, margin + 55, 60);
+    knob.accentColor = knobColors[i];
+    knob.label = knobLabels[i];
+    knob.value = 0.25 + i * 0.2;
+    widgets.push(knob);
+}
+
+// Panel 2: Horizontal Sliders
+const panel2 = new LiquidGlassPanel(margin, margin + 200, 320, 160, 'HORIZONTAL SLIDERS');
+widgets.push(panel2);
+
+const sliderColors = [0x4A90D9, 0xF39C12, 0x1ABC9C];
+const sliderLabels = ['Volume', 'Brightness', 'Speed'];
+for (let i = 0; i < 3; i++) {
+    const slider = new LiquidGlassHSlider(margin + 20, margin + 200 + 50 + i * 36, 280, 28);
+    slider.accentColor = sliderColors[i];
+    slider.label = '';
+    slider.value = 0.3 + i * 0.25;
+    widgets.push(slider);
+}
+
+// Labels for sliders
+const sliderLabelWidgets = sliderLabels.map((label, i) => ({
+    text: label,
+    x: margin + 25,
+    y: margin + 200 + 45 + i * 36
+}));
+
+// Panel 3: Vertical Sliders
+const panel3 = new LiquidGlassPanel(margin + 340, margin, 180, 360, 'VERTICAL SLIDERS');
+widgets.push(panel3);
+
+const vsliderColors = [0xE74C3C, 0x3498DB, 0x2ECC71, 0xF1C40F];
+const vsliderLabels = ['Low', 'Mid', 'High', 'Out'];
+for (let i = 0; i < 4; i++) {
+    const vslider = new LiquidGlassVSlider(margin + 360 + i * 40, margin + 50, 30, 260);
+    vslider.accentColor = vsliderColors[i];
+    vslider.label = vsliderLabels[i];
+    vslider.value = 0.5 + Math.sin(i) * 0.3;
+    widgets.push(vslider);
+}
+
+// Panel 4: Buttons and Switches
+const panel4 = new LiquidGlassPanel(margin + 540, margin, 230, 180, 'BUTTONS & SWITCHES');
+widgets.push(panel4);
+
+const btn1 = new LiquidGlassButton(margin + 560, margin + 50, 90, 36, 'Play');
+btn1.accentColor = 0x2ECC71;
+btn1.onClick = (b) => console.log('Play clicked!');
+widgets.push(btn1);
+
+const btn2 = new LiquidGlassButton(margin + 660, margin + 50, 90, 36, 'Stop');
+btn2.accentColor = 0xE74C3C;
+btn2.onClick = (b) => console.log('Stop clicked!');
+widgets.push(btn2);
+
+const switchLabels = ['Bypass', 'Stereo', 'HQ'];
+for (let i = 0; i < 3; i++) {
+    const sw = new LiquidGlassSwitch(margin + 560 + i * 70, margin + 110, 54, 30);
+    sw.accentColor = 0x4A90D9;
+    sw.label = switchLabels[i];
+    sw.value = i === 1 ? 1 : 0;
+    widgets.push(sw);
+}
+
+// Panel 5: Mixed Controls
+const panel5 = new LiquidGlassPanel(margin + 540, margin + 200, 230, 160, 'FILTER');
+widgets.push(panel5);
+
+const filterKnob = new LiquidGlassKnob(margin + 560, margin + 240, 80);
+filterKnob.accentColor = 0x9B59B6;
+filterKnob.label = 'Cutoff';
+filterKnob.value = 0.65;
+widgets.push(filterKnob);
+
+const resKnob = new LiquidGlassKnob(margin + 670, margin + 240, 80);
+resKnob.accentColor = 0xE67E22;
+resKnob.label = 'Resonance';
+resKnob.value = 0.35;
+widgets.push(resKnob);
+
+// Title
+function drawTitle() {
+    ctx.save();
+    ctx.font = 'bold 24px system-ui, -apple-system, sans-serif';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'top';
+    ctx.fillText('Liquid Glass Widgets', WIDTH - margin, margin);
+
+    ctx.font = '14px system-ui, -apple-system, sans-serif';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
+    ctx.fillText('iOS-style frosted glass UI components', WIDTH - margin, margin + 30);
+    ctx.restore();
+}
+
+// Mouse state
+let mouseX = 0, mouseY = 0;
+let mouseDown = false;
+let activeWidget = null;
+
+// Event handlers
+canvas.addEventListener('mousemove', (event) => {
+    mouseX = event.clientX;
+    mouseY = event.clientY;
+
+    if (activeWidget && activeWidget.isDragging) {
+        if (activeWidget.onMouseDrag) {
+            activeWidget.onMouseDrag(mouseX, mouseY);
+        }
+    }
+
+    widgets.forEach(w => w.onMouseMove(mouseX, mouseY));
+});
+
+canvas.addEventListener('mousedown', (event) => {
+    mouseDown = true;
+    const x = event.clientX;
+    const y = event.clientY;
+
+    // Check widgets in reverse order (top-most first)
+    for (let i = widgets.length - 1; i >= 0; i--) {
+        if (widgets[i].onMouseDown(x, y)) {
+            activeWidget = widgets[i];
+            break;
+        }
+    }
+});
+
+canvas.addEventListener('mouseup', (event) => {
+    mouseDown = false;
+    const x = event.clientX;
+    const y = event.clientY;
+
+    widgets.forEach(w => w.onMouseUp(x, y));
+    activeWidget = null;
+});
+
+// Main render loop
+function draw() {
+    time += 0.016;
+
+    // Draw background
+    drawBackground();
+
+    // Draw widgets
+    widgets.forEach(w => w.draw(time));
+
+    // Draw slider labels separately (not part of widget)
+    ctx.save();
+    ctx.font = '11px system-ui, -apple-system, sans-serif';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    sliderLabelWidgets.forEach(l => {
+        ctx.fillText(l.text, l.x, l.y);
+    });
+    ctx.restore();
+
+    // Draw title
+    drawTitle();
+
+    requestAnimationFrame(draw);
+}
+
+console.log('Liquid Glass Widgets Demo loaded');
+console.log('Widgets created:', widgets.length);
+console.log('Shaders available:', {
+    liquidGlass: liquidGlassShader && liquidGlassShader.isValid,
+    glassHighlight: glassHighlightShader && glassHighlightShader.isValid,
+    knobArc: knobArcShader && knobArcShader.isValid
+});
+
+requestAnimationFrame(draw);

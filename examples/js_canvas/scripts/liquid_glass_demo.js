@@ -764,6 +764,313 @@ class LiquidGlassSwitch extends LiquidGlassWidget {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// LiquidGlassKeyboard - Musical Keyboard
+// ─────────────────────────────────────────────────────────────────────────────
+
+class LiquidGlassKeyboard extends LiquidGlassWidget {
+    constructor(x, y, w, h, startNote = 48, numKeys = 25) {
+        super(x, y, w, h);
+        this.startNote = startNote;  // C3 by default
+        this.numKeys = numKeys;
+        this.radius = 8;
+        this.opacity = 0.4;
+        this.showValue = false;
+
+        // Note state (128 MIDI notes, velocity 0-1)
+        this.noteVelocities = new Array(128).fill(0);
+        this.currentNote = -1;  // Currently pressed by mouse
+
+        // Appearance
+        this.whiteKeyColor = [0.95, 0.95, 0.98];
+        this.blackKeyColor = [0.15, 0.15, 0.18];
+        this.pressedColor = [0.29, 0.56, 0.89];  // Blue
+        this.blackKeyWidthRatio = 0.58;
+        this.blackKeyHeightRatio = 0.62;
+
+        // Callbacks
+        this.onNoteOn = null;
+        this.onNoteOff = null;
+    }
+
+    // Check if a note is a black key
+    static isBlackKey(note) {
+        const n = note % 12;
+        return n === 1 || n === 3 || n === 6 || n === 8 || n === 10;
+    }
+
+    // Count white keys in the range
+    countWhiteKeys() {
+        let count = 0;
+        for (let i = 0; i < this.numKeys; i++) {
+            if (!LiquidGlassKeyboard.isBlackKey(this.startNote + i)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    // Get rectangle for a specific note
+    keyRect(note) {
+        const whiteKeys = this.countWhiteKeys();
+        const whiteKeyWidth = this.width / whiteKeys;
+
+        // Count white keys before this note
+        let whiteKeyIndex = 0;
+        for (let i = this.startNote; i < note; i++) {
+            if (!LiquidGlassKeyboard.isBlackKey(i)) {
+                whiteKeyIndex++;
+            }
+        }
+
+        if (LiquidGlassKeyboard.isBlackKey(note)) {
+            // Black key positioned relative to white key before it
+            const blackWidth = whiteKeyWidth * this.blackKeyWidthRatio;
+            const blackHeight = this.height * this.blackKeyHeightRatio;
+            const x = this.x + (whiteKeyIndex * whiteKeyWidth) - (blackWidth * 0.5);
+            return { x, y: this.y, width: blackWidth, height: blackHeight };
+        } else {
+            // White key
+            const x = this.x + whiteKeyIndex * whiteKeyWidth;
+            return { x, y: this.y, width: whiteKeyWidth, height: this.height };
+        }
+    }
+
+    // Find note at screen position
+    noteAtPosition(mx, my) {
+        if (!this.contains(mx, my)) return -1;
+
+        // Check black keys first (they're on top)
+        for (let i = 0; i < this.numKeys; i++) {
+            const note = this.startNote + i;
+            if (LiquidGlassKeyboard.isBlackKey(note)) {
+                const rect = this.keyRect(note);
+                if (mx >= rect.x && mx < rect.x + rect.width &&
+                    my >= rect.y && my < rect.y + rect.height) {
+                    return note;
+                }
+            }
+        }
+
+        // Then check white keys
+        for (let i = 0; i < this.numKeys; i++) {
+            const note = this.startNote + i;
+            if (!LiquidGlassKeyboard.isBlackKey(note)) {
+                const rect = this.keyRect(note);
+                if (mx >= rect.x && mx < rect.x + rect.width &&
+                    my >= rect.y && my < rect.y + rect.height) {
+                    return note;
+                }
+            }
+        }
+
+        return -1;
+    }
+
+    // External note control
+    setNoteOn(note, velocity = 1.0) {
+        if (note >= 0 && note < 128) {
+            this.noteVelocities[note] = Math.max(0, Math.min(1, velocity));
+        }
+    }
+
+    setNoteOff(note) {
+        if (note >= 0 && note < 128) {
+            this.noteVelocities[note] = 0;
+        }
+    }
+
+    allNotesOff() {
+        this.noteVelocities.fill(0);
+        this.currentNote = -1;
+    }
+
+    isNoteOn(note) {
+        return note >= 0 && note < 128 && this.noteVelocities[note] > 0;
+    }
+
+    onMouseDown(mx, my) {
+        const note = this.noteAtPosition(mx, my);
+        if (note >= 0) {
+            this.isPressed = true;
+            this.isDragging = true;
+            this.currentNote = note;
+            this.noteVelocities[note] = 0.8;
+            if (this.onNoteOn) {
+                this.onNoteOn(note, 0.8);
+            }
+            return true;
+        }
+        return false;
+    }
+
+    onMouseUp(mx, my) {
+        if (this.currentNote >= 0) {
+            const note = this.currentNote;
+            this.noteVelocities[note] = 0;
+            if (this.onNoteOff) {
+                this.onNoteOff(note, 0);
+            }
+            this.currentNote = -1;
+        }
+        this.isPressed = false;
+        this.isDragging = false;
+    }
+
+    onMouseDrag(mx, my) {
+        if (!this.isDragging) return;
+
+        const note = this.noteAtPosition(mx, my);
+
+        // Note changed during drag
+        if (note !== this.currentNote) {
+            // Turn off old note
+            if (this.currentNote >= 0) {
+                this.noteVelocities[this.currentNote] = 0;
+                if (this.onNoteOff) {
+                    this.onNoteOff(this.currentNote, 0);
+                }
+            }
+
+            // Turn on new note
+            if (note >= 0) {
+                this.currentNote = note;
+                this.noteVelocities[note] = 0.8;
+                if (this.onNoteOn) {
+                    this.onNoteOn(note, 0.8);
+                }
+            } else {
+                this.currentNote = -1;
+            }
+        }
+    }
+
+    draw(time) {
+        // Draw glass background
+        this.drawGlassBackground(time);
+
+        const whiteKeys = this.countWhiteKeys();
+        const whiteKeyWidth = this.width / whiteKeys;
+        const gap = 2;  // Gap between white keys
+
+        // Draw white keys first
+        for (let i = 0; i < this.numKeys; i++) {
+            const note = this.startNote + i;
+            if (!LiquidGlassKeyboard.isBlackKey(note)) {
+                const rect = this.keyRect(note);
+                const isPressed = this.noteVelocities[note] > 0;
+                const velocity = this.noteVelocities[note];
+
+                // Key color
+                let color;
+                if (isPressed) {
+                    // Blend between white and pressed color based on velocity
+                    color = this.pressedColor.map((c, idx) =>
+                        this.whiteKeyColor[idx] + (c - this.whiteKeyColor[idx]) * velocity
+                    );
+                } else {
+                    color = this.whiteKeyColor;
+                }
+
+                // Draw white key with rounded bottom corners
+                ctx.save();
+                ctx.beginPath();
+                const cornerRadius = 4;
+                ctx.moveTo(rect.x + gap/2, rect.y);
+                ctx.lineTo(rect.x + rect.width - gap/2, rect.y);
+                ctx.lineTo(rect.x + rect.width - gap/2, rect.y + rect.height - cornerRadius);
+                ctx.arcTo(rect.x + rect.width - gap/2, rect.y + rect.height,
+                         rect.x + rect.width - gap/2 - cornerRadius, rect.y + rect.height, cornerRadius);
+                ctx.lineTo(rect.x + gap/2 + cornerRadius, rect.y + rect.height);
+                ctx.arcTo(rect.x + gap/2, rect.y + rect.height,
+                         rect.x + gap/2, rect.y + rect.height - cornerRadius, cornerRadius);
+                ctx.closePath();
+
+                // Gradient fill for 3D effect
+                const gradient = ctx.createLinearGradient(rect.x, rect.y, rect.x, rect.y + rect.height);
+                gradient.addColorStop(0, `rgba(${Math.round(color[0]*255)}, ${Math.round(color[1]*255)}, ${Math.round(color[2]*255)}, 0.95)`);
+                gradient.addColorStop(0.1, `rgba(${Math.round(color[0]*255)}, ${Math.round(color[1]*255)}, ${Math.round(color[2]*255)}, 0.98)`);
+                gradient.addColorStop(0.9, `rgba(${Math.round(color[0]*230)}, ${Math.round(color[1]*230)}, ${Math.round(color[2]*230)}, 0.95)`);
+                gradient.addColorStop(1, `rgba(${Math.round(color[0]*200)}, ${Math.round(color[1]*200)}, ${Math.round(color[2]*200)}, 0.9)`);
+                ctx.fillStyle = gradient;
+                ctx.fill();
+
+                // Subtle border
+                ctx.strokeStyle = 'rgba(0, 0, 0, 0.15)';
+                ctx.lineWidth = 1;
+                ctx.stroke();
+
+                // Pressed effect - inner shadow
+                if (isPressed) {
+                    ctx.beginPath();
+                    ctx.moveTo(rect.x + gap/2, rect.y);
+                    ctx.lineTo(rect.x + rect.width - gap/2, rect.y);
+                    ctx.strokeStyle = `rgba(${Math.round(this.pressedColor[0]*150)}, ${Math.round(this.pressedColor[1]*150)}, ${Math.round(this.pressedColor[2]*150)}, 0.5)`;
+                    ctx.lineWidth = 3;
+                    ctx.stroke();
+                }
+
+                ctx.restore();
+            }
+        }
+
+        // Draw black keys on top
+        for (let i = 0; i < this.numKeys; i++) {
+            const note = this.startNote + i;
+            if (LiquidGlassKeyboard.isBlackKey(note)) {
+                const rect = this.keyRect(note);
+                const isPressed = this.noteVelocities[note] > 0;
+                const velocity = this.noteVelocities[note];
+
+                // Key color
+                let color;
+                if (isPressed) {
+                    color = this.pressedColor.map((c, idx) =>
+                        this.blackKeyColor[idx] + (c - this.blackKeyColor[idx]) * velocity * 0.7
+                    );
+                } else {
+                    color = this.blackKeyColor;
+                }
+
+                ctx.save();
+                ctx.beginPath();
+                const cornerRadius = 3;
+                ctx.roundRect(rect.x, rect.y, rect.width, rect.height, [0, 0, cornerRadius, cornerRadius]);
+
+                // Gradient for 3D effect
+                const gradient = ctx.createLinearGradient(rect.x, rect.y, rect.x, rect.y + rect.height);
+                gradient.addColorStop(0, `rgba(${Math.round(color[0]*280)}, ${Math.round(color[1]*280)}, ${Math.round(color[2]*280)}, 1)`);
+                gradient.addColorStop(0.3, `rgba(${Math.round(color[0]*255)}, ${Math.round(color[1]*255)}, ${Math.round(color[2]*255)}, 1)`);
+                gradient.addColorStop(0.8, `rgba(${Math.round(color[0]*200)}, ${Math.round(color[1]*200)}, ${Math.round(color[2]*200)}, 1)`);
+                gradient.addColorStop(1, `rgba(${Math.round(color[0]*150)}, ${Math.round(color[1]*150)}, ${Math.round(color[2]*150)}, 0.95)`);
+                ctx.fillStyle = gradient;
+                ctx.fill();
+
+                // Highlight on left edge
+                ctx.beginPath();
+                ctx.moveTo(rect.x + 1, rect.y + 2);
+                ctx.lineTo(rect.x + 1, rect.y + rect.height - cornerRadius);
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+                ctx.lineWidth = 1;
+                ctx.stroke();
+
+                // Pressed glow
+                if (isPressed) {
+                    ctx.shadowColor = `rgba(${Math.round(this.pressedColor[0]*255)}, ${Math.round(this.pressedColor[1]*255)}, ${Math.round(this.pressedColor[2]*255)}, 0.6)`;
+                    ctx.shadowBlur = 8;
+                    ctx.beginPath();
+                    ctx.roundRect(rect.x, rect.y, rect.width, rect.height, [0, 0, cornerRadius, cornerRadius]);
+                    ctx.fill();
+                }
+
+                ctx.restore();
+            }
+        }
+
+        this.drawLabel();
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // LiquidGlassPanel (Container)
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -928,6 +1235,26 @@ resKnob.accentColor = 0xE67E22;
 resKnob.label = 'Resonance';
 resKnob.value = 0.35;
 widgets.push(resKnob);
+
+// Panel 6: Keyboard
+const panel6 = new LiquidGlassPanel(margin, margin + 380, 740, 130, 'KEYBOARD');
+widgets.push(panel6);
+
+const keyboard = new LiquidGlassKeyboard(margin + 10, margin + 415, 720, 85, 48, 25);  // C3, 2 octaves
+keyboard.pressedColor = [0.29, 0.78, 0.47];  // Green pressed color
+keyboard.onNoteOn = (note, velocity) => {
+    const noteNames = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+    const octave = Math.floor(note / 12) - 1;
+    const noteName = noteNames[note % 12];
+    console.log(`Note On: ${noteName}${octave} (${note}) vel=${Math.round(velocity * 127)}`);
+};
+keyboard.onNoteOff = (note, velocity) => {
+    const noteNames = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+    const octave = Math.floor(note / 12) - 1;
+    const noteName = noteNames[note % 12];
+    console.log(`Note Off: ${noteName}${octave} (${note})`);
+};
+widgets.push(keyboard);
 
 // Title
 function drawTitle() {

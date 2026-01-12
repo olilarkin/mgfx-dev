@@ -7,6 +7,93 @@ const WIDTH = ctx.canvas.width;
 const HEIGHT = ctx.canvas.height;
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Animated Background Shader
+// ─────────────────────────────────────────────────────────────────────────────
+
+const backgroundShaderSource = `
+uniform float2 iResolution;
+uniform float iTime;
+
+// Simplex noise helper
+vec3 mod289(vec3 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+vec2 mod289(vec2 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+vec3 permute(vec3 x) { return mod289(((x*34.0)+1.0)*x); }
+
+float snoise(vec2 v) {
+    const vec4 C = vec4(0.211324865405187, 0.366025403784439,
+                        -0.577350269189626, 0.024390243902439);
+    vec2 i  = floor(v + dot(v, C.yy));
+    vec2 x0 = v - i + dot(i, C.xx);
+    vec2 i1 = (x0.x > x0.y) ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+    vec4 x12 = x0.xyxy + C.xxzz;
+    x12.xy -= i1;
+    i = mod289(i);
+    vec3 p = permute(permute(i.y + vec3(0.0, i1.y, 1.0)) + i.x + vec3(0.0, i1.x, 1.0));
+    vec3 m = max(0.5 - vec3(dot(x0,x0), dot(x12.xy,x12.xy), dot(x12.zw,x12.zw)), 0.0);
+    m = m*m; m = m*m;
+    vec3 x = 2.0 * fract(p * C.www) - 1.0;
+    vec3 h = abs(x) - 0.5;
+    vec3 ox = floor(x + 0.5);
+    vec3 a0 = x - ox;
+    m *= 1.79284291400159 - 0.85373472095314 * (a0*a0 + h*h);
+    vec3 g;
+    g.x = a0.x * x0.x + h.x * x0.y;
+    g.yz = a0.yz * x12.xz + h.yz * x12.yw;
+    return 130.0 * dot(m, g);
+}
+
+float fbm(vec2 p) {
+    float f = 0.0;
+    float w = 0.5;
+    for (int i = 0; i < 4; i++) {
+        f += w * snoise(p);
+        p *= 2.0;
+        w *= 0.5;
+    }
+    return f;
+}
+
+vec4 main(vec2 fragCoord) {
+    vec2 uv = fragCoord / iResolution;
+    vec2 p = uv * 3.0;
+
+    float t = iTime * 0.15;
+
+    // Flowing noise layers
+    float n1 = fbm(p + vec2(t * 0.5, t * 0.3));
+    float n2 = fbm(p * 1.5 + vec2(-t * 0.4, t * 0.2) + n1 * 0.5);
+    float n3 = fbm(p * 0.8 + vec2(t * 0.3, -t * 0.5) + n2 * 0.3);
+
+    // Color palette - deep blues and purples
+    vec3 col1 = vec3(0.05, 0.08, 0.15);   // Deep dark blue
+    vec3 col2 = vec3(0.12, 0.10, 0.22);   // Dark purple
+    vec3 col3 = vec3(0.08, 0.15, 0.25);   // Navy
+    vec3 col4 = vec3(0.18, 0.12, 0.28);   // Purple accent
+
+    // Blend colors based on noise
+    vec3 color = col1;
+    color = mix(color, col2, smoothstep(-0.3, 0.3, n1));
+    color = mix(color, col3, smoothstep(-0.2, 0.4, n2) * 0.6);
+    color = mix(color, col4, smoothstep(0.0, 0.5, n3) * 0.4);
+
+    // Add subtle bright spots
+    float spots = smoothstep(0.4, 0.6, n1 * n2 * 2.0);
+    color += vec3(0.15, 0.12, 0.25) * spots * 0.5;
+
+    // Vignette
+    vec2 vc = uv - 0.5;
+    float vignette = 1.0 - dot(vc, vc) * 0.8;
+    color *= vignette;
+
+    // Subtle grain
+    float grain = fract(sin(dot(fragCoord, vec2(12.9898, 78.233)) + iTime) * 43758.5453);
+    color += (grain - 0.5) * 0.015;
+
+    return vec4(color, 1.0);
+}
+`;
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Liquid Glass Shader (SkSL) - Simplified version without child shader
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -181,9 +268,17 @@ vec4 main(vec2 fragCoord) {
 // Shader Compilation
 // ─────────────────────────────────────────────────────────────────────────────
 
+let backgroundShader = null;
 let liquidGlassShader = null;
 let glassHighlightShader = null;
 let knobArcShader = null;
+
+try {
+    backgroundShader = new RuntimeShader(backgroundShaderSource);
+    console.log('Background shader compiled');
+} catch (e) {
+    console.error('Background shader failed:', e.message);
+}
 
 try {
     liquidGlassShader = new RuntimeShader(liquidGlassShaderSource);
@@ -1118,29 +1213,15 @@ class LiquidGlassPanel extends LiquidGlassWidget {
 let time = 0;
 
 function drawBackground() {
-    // Animated gradient background
-    const gradient = ctx.createLinearGradient(0, 0, WIDTH, HEIGHT);
-    const hue1 = (time * 10) % 360;
-    const hue2 = (hue1 + 40) % 360;
-    gradient.addColorStop(0, `hsl(${hue1}, 30%, 15%)`);
-    gradient.addColorStop(0.5, `hsl(${hue2}, 25%, 20%)`);
-    gradient.addColorStop(1, `hsl(${hue1 + 80}, 30%, 12%)`);
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, WIDTH, HEIGHT);
-
-    // Add some decorative circles for visual interest
-    for (let i = 0; i < 5; i++) {
-        const x = WIDTH * (0.2 + i * 0.15) + Math.sin(time + i) * 30;
-        const y = HEIGHT * 0.5 + Math.cos(time * 0.7 + i * 2) * 100;
-        const r = 60 + Math.sin(time * 0.5 + i) * 20;
-
-        const radialGrad = ctx.createRadialGradient(x, y, 0, x, y, r);
-        radialGrad.addColorStop(0, `hsla(${(hue1 + i * 30) % 360}, 50%, 40%, 0.3)`);
-        radialGrad.addColorStop(1, 'transparent');
-        ctx.fillStyle = radialGrad;
-        ctx.beginPath();
-        ctx.arc(x, y, r, 0, Math.PI * 2);
-        ctx.fill();
+    // Use animated shader for background
+    if (backgroundShader && backgroundShader.isValid) {
+        backgroundShader.setUniform('iResolution', WIDTH, HEIGHT);
+        backgroundShader.setUniform('iTime', time);
+        backgroundShader.draw(0, 0, WIDTH, HEIGHT);
+    } else {
+        // Fallback to solid color if shader failed
+        ctx.fillStyle = '#0a0c14';
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
     }
 }
 

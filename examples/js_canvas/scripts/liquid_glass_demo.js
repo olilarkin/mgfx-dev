@@ -235,7 +235,7 @@ const float END_ANGLE = PI * 2.25;     // 405 degrees (5 o'clock)
 vec4 main(vec2 fragCoord) {
     vec2 p = fragCoord - iCenter;
     float dist = length(p);
-    float angle = atan(p.y, p.x) + PI;  // 0 to 2*PI, starting from left
+    float angle = atan(-p.y, p.x) + PI;  // Negate Y for screen coords (Y down)
 
     // Adjust angle to match our arc
     if (angle < START_ANGLE - PI) angle += 2.0 * PI;
@@ -1180,6 +1180,7 @@ class LiquidGlassPanel extends LiquidGlassWidget {
         super(x, y, w, h);
         this.title = title || '';
         this.titleHeight = 32;
+        this.radius = 14;  // Fixed small radius for panels
         this.opacity = 0.5;
         this.tint = [0.5, 0.55, 0.7, 0.25];
         this.showValue = false;

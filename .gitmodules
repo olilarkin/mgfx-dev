@@ -9,7 +9,8 @@
 	url = git@github.com:eliemichel/WebGPU-distribution.git
 [submodule "modules/choc"]
 	path = modules/choc
-	url = git@github.com:Tracktion/choc.git
+	url = git@github.com:olilarkin/choc.git
+	branch = improve-js-error-messages
 [submodule "modules/quickjs"]
 	path = modules/quickjs
 	url = git@github.com:bellard/quickjs.git

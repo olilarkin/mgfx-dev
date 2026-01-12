@@ -55,39 +55,44 @@ float fbm(vec2 p) {
 
 vec4 main(vec2 fragCoord) {
     vec2 uv = fragCoord / iResolution;
-    vec2 p = uv * 3.0;
+    vec2 p = uv * 2.5;
 
-    float t = iTime * 0.15;
+    float t = iTime * 0.4;
 
-    // Flowing noise layers
-    float n1 = fbm(p + vec2(t * 0.5, t * 0.3));
-    float n2 = fbm(p * 1.5 + vec2(-t * 0.4, t * 0.2) + n1 * 0.5);
-    float n3 = fbm(p * 0.8 + vec2(t * 0.3, -t * 0.5) + n2 * 0.3);
+    // Flowing noise layers - more movement
+    float n1 = fbm(p + vec2(t * 0.8, t * 0.5));
+    float n2 = fbm(p * 1.8 + vec2(-t * 0.6, t * 0.4) + n1 * 0.6);
+    float n3 = fbm(p * 0.6 + vec2(t * 0.5, -t * 0.7) + n2 * 0.4);
 
-    // Color palette - deep blues and purples
-    vec3 col1 = vec3(0.05, 0.08, 0.15);   // Deep dark blue
-    vec3 col2 = vec3(0.12, 0.10, 0.22);   // Dark purple
-    vec3 col3 = vec3(0.08, 0.15, 0.25);   // Navy
-    vec3 col4 = vec3(0.18, 0.12, 0.28);   // Purple accent
+    // Color palette - richer blues and purples with more contrast
+    vec3 col1 = vec3(0.03, 0.05, 0.12);   // Deep dark blue
+    vec3 col2 = vec3(0.15, 0.08, 0.28);   // Rich purple
+    vec3 col3 = vec3(0.05, 0.12, 0.25);   // Navy
+    vec3 col4 = vec3(0.25, 0.15, 0.35);   // Bright purple accent
 
-    // Blend colors based on noise
+    // Blend colors based on noise - more contrast
     vec3 color = col1;
-    color = mix(color, col2, smoothstep(-0.3, 0.3, n1));
-    color = mix(color, col3, smoothstep(-0.2, 0.4, n2) * 0.6);
-    color = mix(color, col4, smoothstep(0.0, 0.5, n3) * 0.4);
+    color = mix(color, col2, smoothstep(-0.4, 0.4, n1));
+    color = mix(color, col3, smoothstep(-0.3, 0.5, n2) * 0.7);
+    color = mix(color, col4, smoothstep(-0.1, 0.6, n3) * 0.5);
 
-    // Add subtle bright spots
-    float spots = smoothstep(0.4, 0.6, n1 * n2 * 2.0);
-    color += vec3(0.15, 0.12, 0.25) * spots * 0.5;
+    // Add flowing bright spots
+    float spots = smoothstep(0.3, 0.7, n1 * n2 * 2.5);
+    color += vec3(0.2, 0.15, 0.35) * spots * 0.6;
+
+    // Subtle wave patterns
+    float wave = sin(uv.x * 8.0 + t * 2.0 + n1 * 3.0) * 0.5 + 0.5;
+    wave *= sin(uv.y * 6.0 - t * 1.5 + n2 * 2.0) * 0.5 + 0.5;
+    color += vec3(0.08, 0.06, 0.15) * wave * 0.3;
 
     // Vignette
     vec2 vc = uv - 0.5;
-    float vignette = 1.0 - dot(vc, vc) * 0.8;
+    float vignette = 1.0 - dot(vc, vc) * 0.9;
     color *= vignette;
 
     // Subtle grain
     float grain = fract(sin(dot(fragCoord, vec2(12.9898, 78.233)) + iTime) * 43758.5453);
-    color += (grain - 0.5) * 0.015;
+    color += (grain - 0.5) * 0.012;
 
     return vec4(color, 1.0);
 }
@@ -123,8 +128,8 @@ vec4 main(vec2 fragCoord) {
     // Calculate distance from rounded rect edge
     float d = sdRoundedBox(p, center, iRadius);
 
-    // Outside the widget - fully transparent
-    if (d > 1.0) {
+    // Outside the widget - fully transparent (with soft falloff)
+    if (d > 2.0) {
         return vec4(0.0);
     }
 
@@ -135,25 +140,25 @@ vec4 main(vec2 fragCoord) {
     float frost = 0.3 + iOpacity * 0.3;
     vec3 tinted = mix(baseColor, vec3(0.9, 0.92, 0.95), frost);
 
-    // Edge highlight (rim lighting)
-    float edge = smoothstep(0.0, -iRadius * 0.5, d);
-    float rimLight = (1.0 - edge) * iHighlight * 0.3;
+    // Edge highlight (rim lighting) - softer gradient
+    float edge = smoothstep(1.0, -iRadius * 0.4, d);
+    float rimLight = (1.0 - edge) * iHighlight * 0.25;
 
     // Top highlight gradient (3D depth)
-    float topGrad = (1.0 - localPos.y / iSize.y) * iDepth * 0.12;
+    float topGrad = (1.0 - localPos.y / iSize.y) * iDepth * 0.1;
 
     // Bottom shadow gradient
-    float bottomGrad = (localPos.y / iSize.y) * iDepth * 0.08;
+    float bottomGrad = (localPos.y / iSize.y) * iDepth * 0.06;
 
     // Combine lighting
     vec3 finalColor = tinted + rimLight + topGrad - bottomGrad;
 
-    // Subtle inner glow
-    float innerGlow = smoothstep(-2.0, -iRadius * 0.3, d) * 0.04;
+    // Subtle inner glow - softer
+    float innerGlow = smoothstep(-1.0, -iRadius * 0.4, d) * 0.03;
     finalColor += vec3(innerGlow);
 
-    // Anti-aliased edge
-    float alpha = smoothstep(1.0, -1.0, d) * (0.75 + iOpacity * 0.2);
+    // Anti-aliased edge - wider smoothstep for softer AA
+    float alpha = smoothstep(1.5, -1.5, d) * (0.72 + iOpacity * 0.2);
 
     return vec4(finalColor, alpha);
 }
@@ -184,25 +189,26 @@ vec4 main(vec2 fragCoord) {
 
     float d = sdRoundedBox(p, center, iRadius);
 
-    if (d > 2.0) return vec4(0.0);
+    if (d > 3.0) return vec4(0.0);
 
-    // Base color with gradient
+    // Base color with smooth gradient
     float gradY = localPos.y / iSize.y;
     vec3 color = iColor.rgb;
-    color = mix(color * 1.3, color * 0.7, gradY);
+    color = mix(color * 1.25, color * 0.75, smoothstep(0.0, 1.0, gradY));
 
     // Pressed state darkens
-    color = mix(color, color * 0.6, iPressed);
+    color = mix(color, color * 0.65, iPressed);
 
-    // Edge glow
-    float edgeGlow = exp(-abs(d) * 0.5) * iGlow;
-    color += iColor.rgb * edgeGlow * 0.5;
+    // Soft edge glow
+    float edgeGlow = exp(-abs(d) * 0.4) * iGlow;
+    color += iColor.rgb * edgeGlow * 0.4;
 
-    // Inner highlight at top
-    float topHighlight = (1.0 - gradY) * 0.2 * (1.0 - iPressed);
+    // Inner highlight at top - softer
+    float topHighlight = smoothstep(0.8, 0.0, gradY) * 0.15 * (1.0 - iPressed);
     color += vec3(topHighlight);
 
-    float alpha = smoothstep(1.5, -0.5, d) * iColor.a;
+    // Wider smoothstep for softer AA
+    float alpha = smoothstep(2.0, -1.5, d) * iColor.a;
 
     return vec4(color, alpha);
 }
@@ -234,33 +240,33 @@ vec4 main(vec2 fragCoord) {
     // Adjust angle to match our arc
     if (angle < START_ANGLE - PI) angle += 2.0 * PI;
 
-    // Distance from arc
+    // Distance from arc centerline
     float arcDist = abs(dist - iRadius);
+    float halfWidth = iTrackWidth * 0.5;
 
-    // Check if we're in the track area
-    if (arcDist > iTrackWidth * 0.5 + 2.0) return vec4(0.0);
+    // Soft outer boundary
+    if (arcDist > halfWidth + 3.0) return vec4(0.0);
 
-    // Check if angle is within arc range
-    bool inArc = angle >= START_ANGLE && angle <= END_ANGLE;
-    if (!inArc) return vec4(0.0);
+    // Soft arc ends (angle boundaries)
+    float startFade = smoothstep(START_ANGLE - 0.03, START_ANGLE + 0.03, angle);
+    float endFade = smoothstep(END_ANGLE + 0.03, END_ANGLE - 0.03, angle);
+    float arcMask = startFade * endFade;
+    if (arcMask < 0.01) return vec4(0.0);
 
-    // Calculate value angle
+    // Calculate value angle with soft transition
     float valueAngle = START_ANGLE + iValue * (END_ANGLE - START_ANGLE);
-    bool inValue = angle <= valueAngle;
+    float valueFade = smoothstep(valueAngle + 0.02, valueAngle - 0.02, angle);
 
-    // Color based on value
-    vec4 color = inValue ? iValueColor : iTrackColor;
+    // Blend between track and value colors
+    vec4 color = mix(iTrackColor, iValueColor, valueFade);
 
-    // Soft edges
-    float edgeAlpha = smoothstep(iTrackWidth * 0.5 + 1.0, iTrackWidth * 0.5 - 1.0, arcDist);
+    // Soft radial edges - wider smoothstep for better AA
+    float edgeAlpha = smoothstep(halfWidth + 2.0, halfWidth - 1.5, arcDist);
 
     // Glow effect for value portion
-    float glow = 0.0;
-    if (inValue && iGlow > 0.0) {
-        glow = exp(-arcDist * 0.3) * iGlow * 0.3;
-    }
+    float glow = valueFade * exp(-arcDist * 0.25) * iGlow * 0.25;
 
-    return vec4(color.rgb + glow, color.a * edgeAlpha);
+    return vec4(color.rgb + glow, color.a * edgeAlpha * arcMask);
 }
 `;
 
@@ -1234,11 +1240,10 @@ const panel1 = new LiquidGlassPanel(margin, margin, 320, 180, 'KNOBS');
 widgets.push(panel1);
 
 const knobColors = [0x4A90D9, 0x50C878, 0xE74C3C, 0x9B59B6];
-const knobLabels = ['Gain', 'Pan', 'Drive', 'Mix'];
 for (let i = 0; i < 4; i++) {
     const knob = new LiquidGlassKnob(margin + 25 + i * 75, margin + 55, 60);
     knob.accentColor = knobColors[i];
-    knob.label = knobLabels[i];
+    knob.label = '';  // No labels
     knob.value = 0.25 + i * 0.2;
     widgets.push(knob);
 }
@@ -1269,11 +1274,10 @@ const panel3 = new LiquidGlassPanel(margin + 340, margin, 180, 360, 'VERTICAL SL
 widgets.push(panel3);
 
 const vsliderColors = [0xE74C3C, 0x3498DB, 0x2ECC71, 0xF1C40F];
-const vsliderLabels = ['Low', 'Mid', 'High', 'Out'];
 for (let i = 0; i < 4; i++) {
     const vslider = new LiquidGlassVSlider(margin + 360 + i * 40, margin + 50, 30, 260);
     vslider.accentColor = vsliderColors[i];
-    vslider.label = vsliderLabels[i];
+    vslider.label = '';  // No labels
     vslider.value = 0.5 + Math.sin(i) * 0.3;
     widgets.push(vslider);
 }
@@ -1307,13 +1311,13 @@ widgets.push(panel5);
 
 const filterKnob = new LiquidGlassKnob(margin + 560, margin + 240, 80);
 filterKnob.accentColor = 0x9B59B6;
-filterKnob.label = 'Cutoff';
+filterKnob.label = '';  // No labels
 filterKnob.value = 0.65;
 widgets.push(filterKnob);
 
 const resKnob = new LiquidGlassKnob(margin + 670, margin + 240, 80);
 resKnob.accentColor = 0xE67E22;
-resKnob.label = 'Resonance';
+resKnob.label = '';  // No labels
 resKnob.value = 0.35;
 widgets.push(resKnob);
 

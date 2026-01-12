@@ -456,10 +456,9 @@ int main(int argc, char* argv[]) {
         }
     });
 
+#ifdef MGFX_HAS_GRAPHITE
     // Track animation time
     static auto startTime = std::chrono::steady_clock::now();
-
-#ifdef MGFX_HAS_GRAPHITE
     // Set up Skia Canvas rendering callback
     window->setSkiaRenderCallback([&](SkCanvas* skCanvas) {
         // Process deferred script loading (must happen outside ImGui callback)

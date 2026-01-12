@@ -8,7 +8,11 @@
 #include <iostream>
 
 CanvasDemo::CanvasDemo(mgfx::Context& ctx)
-    : window_(ctx.windows()[0]), resources_("examples/canvas/resources") {
+    : window_(ctx.windows()[0])
+#ifdef MGFX_HAS_GRAPHITE
+    , resources_("examples/canvas/resources")
+#endif
+{
 #ifdef MGFX_HAS_GRAPHITE
     window_->setSkiaRenderCallback([this](SkCanvas* canvas) {
         onRender(canvas);
@@ -31,6 +35,7 @@ void CanvasDemo::loadResources() {
     displayScale_ = window_->displayScale();
     std::cout << "Display scale: " << displayScale_ << "x\n";
 
+#ifdef MGFX_HAS_GRAPHITE
     // Load UI assets with HiDPI support
     knobFilmstrip_ = resources_.loadScaledImage("res://img/knob.png", displayScale_);
     knobRotate_ = resources_.loadScaledImage("res://img/knob-rotate.png", displayScale_);
@@ -59,8 +64,9 @@ void CanvasDemo::loadResources() {
     if (switchImg_)
         std::cout << "  switch: " << switchImg_.width() << "x" << switchImg_.height()
                   << " (scale " << switchImg_.scale() << "x)\n";
+#endif
 
-#ifdef MGFX_HAS_SVG
+#if defined(MGFX_HAS_SVG) && defined(MGFX_HAS_GRAPHITE)
     // Load SVG assets (resolution-independent)
     svgKnob_ = resources_.loadSVG("res://svg/vector-knob.svg");
     svgSliderTrack_ = resources_.loadSVG("res://svg/slider-track.svg");
@@ -121,8 +127,9 @@ void CanvasDemo::onRender(SkCanvas* skCanvas) {
     std::string scaleInfo = "HiDPI support - Display scale: " + std::to_string(displayScale_) + "x";
     ctx.fillText(scaleInfo.c_str(), margin, margin + 38);
 
-    float rowY = margin + 55;
+    [[maybe_unused]] float rowY = margin + 55;
 
+#ifdef MGFX_HAS_GRAPHITE
     // === Row 1: Knob filmstrip ===
     if (knobFilmstrip_) {
         ctx.setFillStyle("#ffffff");
@@ -268,8 +275,9 @@ void CanvasDemo::onRender(SkCanvas* skCanvas) {
     ctx.setFillStyle("#ffaa00");
     ctx.fillText("File system", margin + 280, rowY + 40);
 #endif
+#endif // MGFX_HAS_GRAPHITE
 
-#ifdef MGFX_HAS_SVG
+#if defined(MGFX_HAS_SVG) && defined(MGFX_HAS_GRAPHITE)
     rowY += 85;
 
     // === Row 4: SVG Controls ===

@@ -9,6 +9,7 @@
 #endif
 
 #include "include/core/SkCanvas.h"
+#include "include/core/SkFont.h"
 
 #include <SDL3/SDL_keycode.h>
 #include <SDL3/SDL_misc.h>

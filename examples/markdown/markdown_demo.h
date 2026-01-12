@@ -38,7 +38,7 @@ private:
     // Sample markdown documents
     static constexpr int kNumDemos = 4;
     int currentDemo_ = 0;
-    const char* demoNames_[kNumDemos] = {
+    [[maybe_unused]] const char* demoNames_[kNumDemos] = {
         "Basic Markdown",
         "Code & Lists",
         "Headings & Quotes",
@@ -48,7 +48,7 @@ private:
     // Scroll state
     float scrollY_ = 0;
     float contentHeight_ = 0;
-    float viewportHeight_ = 0;
+    [[maybe_unused]] float viewportHeight_ = 0;
 
     // Display
     float displayScale_ = 1.0f;

@@ -96,7 +96,9 @@ public:
     ImGuiContext* imguiContext() const;
     bool imguiWantCaptureMouse() const;
     bool imguiWantCaptureKeyboard() const;
+#endif
 
+#if defined(MGFX_HAS_IMGUI) && defined(MGFX_HAS_GRAPHITE)
     // Rebuild ImGui fonts for current display scale (call on display scale change)
     void rebuildImGuiFonts();
 

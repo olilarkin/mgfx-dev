@@ -1100,7 +1100,7 @@ struct Context::Impl {
                 }
             }
 
-#ifdef MGFX_HAS_IMGUI
+#if defined(MGFX_HAS_IMGUI) && defined(MGFX_HAS_GRAPHITE)
             // Rebuild ImGui fonts when display scale changes (for HiDPI support)
             if (event.type == Event::Type::WindowDisplayScaleChanged && targetWindow && targetWindow->imguiEnabled()) {
                 targetWindow->rebuildImGuiFonts();

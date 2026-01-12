@@ -292,6 +292,106 @@ emcmake cmake .. -DMGFX_SKIA_BACKEND=auto
 make mgfx_web
 ```
 
+## Graphite on WASM: Current Status
+
+### Why Ganesh is Used for WASM
+
+Skia Graphite with WebGPU would be the ideal backend for WASM builds, providing feature parity with native builds. However, as of January 2025, there are **API incompatibilities** between Skia's Dawn-based Graphite code and Emscripten 4.x's WebGPU headers.
+
+The WebGPU specification stabilized, and Emscripten 4.x updated to the final API names, but Skia's Graphite code still uses older Dawn API names. This causes compilation failures when building Skia Graphite for WASM.
+
+### Technical Details
+
+See `/Users/oli/Dev/skia-builder/skia-graphite-wasm-issues.md` for the full technical analysis. Key issues include:
+
+| Skia/Dawn expects | Emscripten 4.x has |
+|-------------------|-------------------|
+| `wgpu::ImageCopyBuffer` | `wgpu::TexelCopyBufferInfo` |
+| `wgpu::ShaderModuleWGSLDescriptor` | `wgpu::ShaderSourceWGSL` |
+| `wgpu::RenderPassTimestampWrites` | `wgpu::PassTimestampWrites` |
+
+Additionally, Skia's `#ifdef __EMSCRIPTEN__` logic is inverted in some files - it uses old API names for Emscripten when it should use new ones.
+
+### Feature Limitations on WASM
+
+When using Ganesh/WebGL instead of Graphite/WebGPU, the following MGFX features are **not available**:
+
+| Feature | Status on WASM |
+|---------|---------------|
+| `setSkiaRenderCallback()` | Not available |
+| `graphiteRecorder()` | Not available |
+| `ResourceManager` | Not available |
+| `ScaledImage` | Not available |
+| `SVGDocument` | Not available |
+| `RuntimeShader` | Limited |
+| `Offscreen3DTexture` | Not available |
+| ImGui font rebuild | Not available |
+
+Examples that are **excluded from WASM build**:
+- `shader_demo` - Requires Graphite for SkSL shaders
+- `lygia_demo` - Requires Graphite
+- `widget_demo` / `widget_library_demo` - Require Graphite
+- `paragraph_demo` / `markdown_demo` - Require Graphite
+- `offscreen3d_demo` - Requires Graphite
+
+Examples that **work on WASM**:
+- `triangle_demo` - Pure WebGPU
+- `wgpu_demo` - Pure WebGPU example browser
+- `event_viewer` - Event handling demo
+- `dialogs_test` - Native dialog testing
+- `multiwindow_demo` - Multi-window support
+- `nanovg_demo` - Uses NanoVG, not Skia
+- `canvas_demo` - Builds but with limited functionality
+
+### Conditional Compilation
+
+Code that uses Graphite-only features should be guarded:
+
+```cpp
+#ifdef MGFX_HAS_GRAPHITE
+    window->setSkiaRenderCallback([](SkCanvas* canvas) {
+        // Skia rendering code
+    });
+#endif
+```
+
+For features requiring both ImGui and Graphite:
+
+```cpp
+#if defined(MGFX_HAS_IMGUI) && defined(MGFX_HAS_GRAPHITE)
+    window->rebuildImGuiFonts();
+#endif
+```
+
+### Future: Enabling Graphite for WASM
+
+When upstream Skia fixes the Emscripten 4.x compatibility issues, Graphite can be enabled for WASM:
+
+1. Update `skia-builder/build-skia.py` WASM config:
+   ```python
+   skia_enable_graphite = true
+   skia_enable_ganesh = false
+   skia_use_webgpu = true
+   skia_use_dawn = true
+   ```
+
+2. Update `CMakeLists.txt` Emscripten section:
+   ```cmake
+   if(EMSCRIPTEN)
+       set(MGFX_USE_GANESH OFF)
+       set(MGFX_USE_GRAPHITE ON)
+   ```
+
+3. Rebuild Skia WASM and publish to GitHub releases
+
+4. Clear the FetchContent cache: `rm -rf mgfx-cache/web/skia_prebuilt-src`
+
+### Tracking Upstream
+
+- Skia uses emdawnwebgpu for WASM WebGPU support
+- CanvasKit (Skia's official WASM build) currently uses Ganesh, not Graphite
+- Monitor Skia and Dawn repositories for Emscripten 4.x compatibility fixes
+
 ## Troubleshooting
 
 ### "Could not create webgl context"

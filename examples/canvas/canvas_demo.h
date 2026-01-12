@@ -20,8 +20,10 @@ private:
     void loadResources();
 
     mgfx::Window* window_;
-    mgfx::ResourceManager resources_;
     float displayScale_ = 1.0f;
+
+#ifdef MGFX_HAS_GRAPHITE
+    mgfx::ResourceManager resources_;
 
     // UI assets (with HiDPI support)
     mgfx::ScaledImage knobFilmstrip_;
@@ -30,8 +32,9 @@ private:
     mgfx::ScaledImage sliderTrack_;
     mgfx::ScaledImage sliderHandle_;
     mgfx::ScaledImage switchImg_;
+#endif
 
-#ifdef MGFX_HAS_SVG
+#if defined(MGFX_HAS_SVG) && defined(MGFX_HAS_GRAPHITE)
     // SVG assets (resolution-independent)
     mgfx::SVGDocument svgKnob_;
     mgfx::SVGDocument svgSliderTrack_;

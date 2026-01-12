@@ -136,7 +136,7 @@ struct Window::Impl {
         // Only initialize WebGPU surface for Graphite builds
         initSurface();
 #endif
-#ifdef MGFX_HAS_IMGUI
+#if defined(MGFX_HAS_IMGUI) && defined(MGFX_HAS_GRAPHITE)
         if (config.enableImGui) {
             initImGui();
         }
@@ -144,7 +144,7 @@ struct Window::Impl {
     }
 
     ~Impl() {
-#ifdef MGFX_HAS_IMGUI
+#if defined(MGFX_HAS_IMGUI) && defined(MGFX_HAS_GRAPHITE)
         shutdownImGui();
 #endif
         cleanup();
@@ -317,7 +317,7 @@ struct Window::Impl {
     }
 #endif  // MGFX_HAS_GRAPHITE
 
-#ifdef MGFX_HAS_IMGUI
+#if defined(MGFX_HAS_IMGUI) && defined(MGFX_HAS_GRAPHITE)
     void initImGui() {
         imguiContext = ImGui::CreateContext();
         ImGui::SetCurrentContext(imguiContext);
@@ -387,7 +387,10 @@ struct Window::Impl {
         imguiContext = nullptr;
         imguiEnabled = false;
     }
+#endif
 
+#ifdef MGFX_HAS_IMGUI
+    // These utility methods only need ImGui, not Graphite
     bool isMouseEvent(Event::Type type) const {
         return type == Event::Type::MouseMotion ||
                type == Event::Type::MouseButtonDown ||
@@ -906,7 +909,9 @@ bool Window::isMouseEvent(Event::Type type) const {
 bool Window::isKeyboardEvent(Event::Type type) const {
     return impl_->isKeyboardEvent(type);
 }
+#endif
 
+#if defined(MGFX_HAS_IMGUI) && defined(MGFX_HAS_GRAPHITE)
 void Window::rebuildImGuiFonts() {
     if (!impl_->imguiEnabled) return;
     ImGui::SetCurrentContext(impl_->imguiContext);

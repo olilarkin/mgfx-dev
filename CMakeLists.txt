@@ -26,7 +26,7 @@ set(MGFX_SKIA_BACKEND "auto" CACHE STRING "Skia GPU backend: auto, graphite, gan
 # Determine which backend to use based on platform and options
 if(MGFX_SKIA_BACKEND STREQUAL "auto")
     if(EMSCRIPTEN)
-        # Emscripten: Use Ganesh/WebGL (Graphite WASM has Dawn compatibility issues)
+        # Emscripten: Use Ganesh/WebGL (Graphite not yet supported - see skia-graphite-wasm-issues.md)
         set(MGFX_USE_GANESH ON)
         set(MGFX_USE_GRAPHITE OFF)
         message(STATUS "MGFX: Using Ganesh/WebGL backend for Emscripten")
@@ -838,7 +838,8 @@ mgfx_embed_resources(TARGET canvas_demo
         svg/slider-handle.svg
 )
 
-# Widget demo example (retained-mode widget system)
+# Widget demo example (retained-mode widget system) - requires Graphite
+if(MGFX_USE_GRAPHITE OR NOT EMSCRIPTEN)
 add_executable(widget_demo
     examples/widgets/main.cpp
     examples/widgets/widget_demo.cpp
@@ -850,9 +851,13 @@ target_treat_all_warnings_as_errors(widget_demo)
 target_copy_webgpu_binaries(widget_demo)
 target_copy_sdl3_binaries(widget_demo)
 target_copy_mgfx_binaries(widget_demo)
-configure_emscripten_target(widget_demo)
+if(MGFX_USE_GRAPHITE)
+  configure_emscripten_target(widget_demo)
+endif()
+endif()
 
-# Widget Library demo example (showcases all control types)
+# Widget Library demo example (showcases all control types) - requires Graphite
+if(MGFX_USE_GRAPHITE OR NOT EMSCRIPTEN)
 add_executable(widget_library_demo
     examples/widget_library/main.cpp
     examples/widget_library/widget_library_demo.cpp
@@ -864,7 +869,9 @@ target_treat_all_warnings_as_errors(widget_library_demo)
 target_copy_webgpu_binaries(widget_library_demo)
 target_copy_sdl3_binaries(widget_library_demo)
 target_copy_mgfx_binaries(widget_library_demo)
-configure_emscripten_target(widget_library_demo)
+if(MGFX_USE_GRAPHITE)
+  configure_emscripten_target(widget_library_demo)
+endif()
 mgfx_embed_resources(TARGET widget_library_demo
     BASE_DIR examples/widget_library/resources
     RESOURCES
@@ -886,9 +893,10 @@ mgfx_embed_resources(TARGET widget_library_demo
         svg/hslider-track.svg
         svg/hslider-handle.svg
 )
+endif()
 
-# Paragraph demo example (only when SkParagraph is enabled)
-if(MGFX_ENABLE_SKPARAGRAPH)
+# Paragraph demo example (only when SkParagraph is enabled) - requires Graphite
+if(MGFX_ENABLE_SKPARAGRAPH AND (MGFX_USE_GRAPHITE OR NOT EMSCRIPTEN))
   add_executable(paragraph_demo
       examples/paragraph/main.cpp
       examples/paragraph/paragraph_demo.cpp
@@ -900,7 +908,9 @@ if(MGFX_ENABLE_SKPARAGRAPH)
   target_copy_webgpu_binaries(paragraph_demo)
   target_copy_sdl3_binaries(paragraph_demo)
   target_copy_mgfx_binaries(paragraph_demo)
-  configure_emscripten_target(paragraph_demo)
+  if(MGFX_USE_GRAPHITE)
+    configure_emscripten_target(paragraph_demo)
+  endif()
   mgfx_embed_resources(TARGET paragraph_demo
       BASE_DIR examples/paragraph/fonts
       RESOURCES
@@ -913,8 +923,8 @@ if(MGFX_ENABLE_SKPARAGRAPH)
   )
 endif()
 
-# Markdown demo example (only when markdown and SkParagraph are enabled)
-if(MGFX_ENABLE_MARKDOWN AND MGFX_ENABLE_SKPARAGRAPH)
+# Markdown demo example (only when markdown and SkParagraph are enabled) - requires Graphite
+if(MGFX_ENABLE_MARKDOWN AND MGFX_ENABLE_SKPARAGRAPH AND (MGFX_USE_GRAPHITE OR NOT EMSCRIPTEN))
   add_executable(markdown_demo
       examples/markdown/main.cpp
       examples/markdown/markdown_demo.cpp
@@ -926,10 +936,13 @@ if(MGFX_ENABLE_MARKDOWN AND MGFX_ENABLE_SKPARAGRAPH)
   target_copy_webgpu_binaries(markdown_demo)
   target_copy_sdl3_binaries(markdown_demo)
   target_copy_mgfx_binaries(markdown_demo)
-  configure_emscripten_target(markdown_demo)
+  if(MGFX_USE_GRAPHITE)
+    configure_emscripten_target(markdown_demo)
+  endif()
 endif()
 
-# Shader demo example (SkSL runtime shaders)
+# Shader demo example (SkSL runtime shaders) - requires Graphite
+if(MGFX_USE_GRAPHITE OR NOT EMSCRIPTEN)
 add_executable(shader_demo
     examples/shader/main.cpp
     examples/shader/shader_demo.cpp
@@ -941,7 +954,9 @@ target_treat_all_warnings_as_errors(shader_demo)
 target_copy_webgpu_binaries(shader_demo)
 target_copy_sdl3_binaries(shader_demo)
 target_copy_mgfx_binaries(shader_demo)
-configure_emscripten_target(shader_demo)
+if(MGFX_USE_GRAPHITE)
+  configure_emscripten_target(shader_demo)
+endif()
 mgfx_embed_resources(TARGET shader_demo
     BASE_DIR examples/shader/shaders
     RESOURCES
@@ -965,7 +980,9 @@ mgfx_embed_resources(TARGET shader_demo
         soft_light_blender.sksl
         star_nest.sksl
 )
-# Lygia shader library demo
+endif()
+# Lygia shader library demo - requires Graphite
+if(MGFX_USE_GRAPHITE OR NOT EMSCRIPTEN)
 add_executable(lygia_demo
     examples/lygia/main.cpp
     examples/lygia/lygia_demo.cpp
@@ -977,7 +994,9 @@ target_treat_all_warnings_as_errors(lygia_demo)
 target_copy_webgpu_binaries(lygia_demo)
 target_copy_sdl3_binaries(lygia_demo)
 target_copy_mgfx_binaries(lygia_demo)
-configure_emscripten_target(lygia_demo)
+if(MGFX_USE_GRAPHITE)
+  configure_emscripten_target(lygia_demo)
+endif()
 mgfx_embed_resources(TARGET lygia_demo
     BASE_DIR examples/lygia/shaders
     RESOURCES
@@ -993,8 +1012,9 @@ mgfx_embed_resources(TARGET lygia_demo
         voronoi_cells.sksl
         worley_texture.sksl
 )
+endif()
 # Offscreen 3D to Skia example (requires Graphite)
-if(SKIA_USE_GRAPHITE)
+if(MGFX_USE_GRAPHITE)
   add_executable(offscreen3d_demo
       examples/offscreen3d/main.cpp
   )

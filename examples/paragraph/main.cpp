@@ -6,6 +6,8 @@ int main(int argc, char* argv[]) {
     mgfx::ArgParser args("paragraph_demo", "Rich text paragraph layout");
     if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
 
+    args.applyTheme();
+
     mgfx::Config config;
     config.title = "MGFX Paragraph Demo";
     config.width = 900;

@@ -3291,6 +3291,182 @@ const console = {
     debug: (...args) => _console_log(...args.map(a => typeof a === 'object' ? JSON.stringify(a) : String(a)))
 };
 
+// Theme - centralized color palette for consistent styling
+// Colors are available as CSS hex strings and ARGB uint32 (for widget styles)
+const Theme = {
+    _current: 'dark',
+
+    themes: {
+        dark: {
+            // Core UI - neutral grays
+            background: '#1a1a1a',
+            backgroundAlt: '#242424',
+            surface: '#2d2d2d',
+            surfaceAlt: '#383838',
+            // Text
+            text: '#E8E8E8',
+            textDim: '#9E9E9E',
+            textDisabled: '#5C5C5C',
+            // Accents - refined, less saturated
+            accent: '#5C9CE6',
+            accentAlt: '#9575CD',
+            success: '#66BB6A',
+            warning: '#FFB74D',
+            error: '#EF5350',
+            info: '#42A5F5',
+            // Controls
+            controlBg: '#333333',
+            controlFg: '#5C9CE6',
+            controlFrame: '#505050',
+            controlHighlight: 'rgba(255,255,255,0.1)',
+            // Palette - balanced, not overly saturated
+            red: '#EF5350',
+            orange: '#FF7043',
+            yellow: '#FFCA28',
+            green: '#66BB6A',
+            cyan: '#4DD0E1',
+            blue: '#42A5F5',
+            purple: '#9575CD',
+            pink: '#EC407A',
+        },
+        light: {
+            // Core UI
+            background: '#F5F5F5',
+            backgroundAlt: '#E8E8E8',
+            surface: '#FFFFFF',
+            surfaceAlt: '#FAFAFA',
+            // Text
+            text: '#1a1a1a',
+            textDim: '#666666',
+            textDisabled: '#AAAAAA',
+            // Accents
+            accent: '#00897B',
+            accentAlt: '#7B1FA2',
+            success: '#388E3C',
+            warning: '#F57C00',
+            error: '#D32F2F',
+            info: '#1976D2',
+            // Controls
+            controlBg: '#E0E0E0',
+            controlFg: '#1976D2',
+            controlFrame: '#BDBDBD',
+            controlHighlight: 'rgba(0,0,0,0.1)',
+            // Palette
+            red: '#D32F2F',
+            orange: '#F57C00',
+            yellow: '#FBC02D',
+            green: '#388E3C',
+            cyan: '#00897B',
+            blue: '#1976D2',
+            purple: '#7B1FA2',
+            pink: '#C2185B',
+        },
+    },
+
+    // ARGB format colors (for widget styles that need 0xAARRGGBB)
+    argb: {
+        dark: {
+            background: 0xFF1a1a1a,
+            backgroundAlt: 0xFF242424,
+            surface: 0xFF2d2d2d,
+            surfaceAlt: 0xFF383838,
+            text: 0xFFE8E8E8,
+            textDim: 0xFF9E9E9E,
+            textDisabled: 0xFF5C5C5C,
+            accent: 0xFF5C9CE6,
+            accentAlt: 0xFF9575CD,
+            success: 0xFF66BB6A,
+            warning: 0xFFFFB74D,
+            error: 0xFFEF5350,
+            info: 0xFF42A5F5,
+            controlBg: 0xFF333333,
+            controlFg: 0xFF5C9CE6,
+            controlFrame: 0xFF505050,
+            controlHighlight: 0x1AFFFFFF,
+            red: 0xFFEF5350,
+            orange: 0xFFFF7043,
+            yellow: 0xFFFFCA28,
+            green: 0xFF66BB6A,
+            cyan: 0xFF4DD0E1,
+            blue: 0xFF42A5F5,
+            purple: 0xFF9575CD,
+            pink: 0xFFEC407A,
+        },
+        light: {
+            background: 0xFFF5F5F5,
+            backgroundAlt: 0xFFE8E8E8,
+            surface: 0xFFFFFFFF,
+            surfaceAlt: 0xFFFAFAFA,
+            text: 0xFF1a1a1a,
+            textDim: 0xFF666666,
+            textDisabled: 0xFFAAAAAA,
+            accent: 0xFF00897B,
+            accentAlt: 0xFF7B1FA2,
+            success: 0xFF388E3C,
+            warning: 0xFFF57C00,
+            error: 0xFFD32F2F,
+            info: 0xFF1976D2,
+            controlBg: 0xFFE0E0E0,
+            controlFg: 0xFF1976D2,
+            controlFrame: 0xFFBDBDBD,
+            controlHighlight: 0x1A000000,
+            red: 0xFFD32F2F,
+            orange: 0xFFF57C00,
+            yellow: 0xFFFBC02D,
+            green: 0xFF388E3C,
+            cyan: 0xFF00897B,
+            blue: 0xFF1976D2,
+            purple: 0xFF7B1FA2,
+            pink: 0xFFC2185B,
+        },
+    },
+
+    // Get current theme colors (CSS hex strings)
+    get colors() { return this.themes[this._current]; },
+
+    // Semantic accessors
+    get background() { return this.colors.background; },
+    get backgroundAlt() { return this.colors.backgroundAlt; },
+    get surface() { return this.colors.surface; },
+    get surfaceAlt() { return this.colors.surfaceAlt; },
+    get text() { return this.colors.text; },
+    get textDim() { return this.colors.textDim; },
+    get textDisabled() { return this.colors.textDisabled; },
+    get accent() { return this.colors.accent; },
+    get accentAlt() { return this.colors.accentAlt; },
+    get success() { return this.colors.success; },
+    get warning() { return this.colors.warning; },
+    get error() { return this.colors.error; },
+    get info() { return this.colors.info; },
+    get controlBg() { return this.colors.controlBg; },
+    get controlFg() { return this.colors.controlFg; },
+    get red() { return this.colors.red; },
+    get orange() { return this.colors.orange; },
+    get yellow() { return this.colors.yellow; },
+    get green() { return this.colors.green; },
+    get cyan() { return this.colors.cyan; },
+    get blue() { return this.colors.blue; },
+    get purple() { return this.colors.purple; },
+    get pink() { return this.colors.pink; },
+
+    // Get ARGB color for current theme (for widget styles)
+    getArgb(colorName) {
+        return this.argb[this._current][colorName];
+    },
+
+    // Set theme by name
+    set(themeName) {
+        if (this.themes[themeName]) {
+            this._current = themeName;
+            return true;
+        }
+        return false;
+    },
+
+    // Get current theme name
+    get current() { return this._current; },
+};
+
 // Timer callback storage
 const _timerCallbacks = new Map();
 let _timerCallbackId = 0;

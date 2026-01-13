@@ -70,6 +70,7 @@ public:
     const std::string& screenshot() const { return screenshot_; }
     const ScreenshotRegion& region() const { return region_; }
     const std::string& trace() const { return trace_; }
+    const std::string& theme() const { return theme_; }
     bool help() const { return help_; }
     const std::vector<std::string>& positionalArgs() const { return positionalArgs_; }
 
@@ -95,6 +96,10 @@ public:
 
     // Apply width/height to config (if non-zero)
     void applyToConfig(Config& config) const;
+
+    // Apply theme setting (if non-empty)
+    // Call after parse(), before creating windows
+    void applyTheme() const;
 
     // Convert to RunOptions for Context::run()
     RunOptions toRunOptions() const;
@@ -125,6 +130,7 @@ private:
     int screenshotFrame_ = 1;
     std::string screenshot_;
     std::string trace_;
+    std::string theme_;
     ScreenshotRegion region_;
     bool help_ = false;
 

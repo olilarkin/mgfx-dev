@@ -1,4 +1,5 @@
 #include "paragraph_demo.h"
+#include "mgfx_theme.h"
 
 #ifdef MGFX_HAS_GRAPHITE
 #include "mgfx_canvas.h"
@@ -14,19 +15,32 @@
 #include <SDL3/SDL_keycode.h>
 #include <cstdio>
 
-// Color palette (same as JS demo)
-namespace Colors {
-    constexpr uint32_t background = 0xFF1a1a2e;
-    constexpr uint32_t accent     = 0xFF4ECDC4;
-    constexpr uint32_t text       = 0xFFFFFFFF;
-    constexpr uint32_t textDim    = 0xFF888888;
-    constexpr uint32_t red        = 0xFFFF6B6B;
-    constexpr uint32_t orange     = 0xFFFF9F43;
-    constexpr uint32_t yellow     = 0xFFFECA57;
-    constexpr uint32_t green      = 0xFF26de81;
-    constexpr uint32_t blue       = 0xFF4ECDC4;
-    constexpr uint32_t purple     = 0xFFa55eea;
-}
+// Use theme colors via inline getter struct
+// Enables Colors.background syntax while dynamically reading from theme
+struct ThemeColors {
+    uint32_t background;
+    uint32_t backgroundAlt;
+    uint32_t text;
+    uint32_t textDim;
+    uint32_t accent;
+    uint32_t red;
+    uint32_t orange;
+    uint32_t yellow;
+    uint32_t green;
+    uint32_t blue;
+    uint32_t purple;
+
+    static ThemeColors fromTheme() {
+        const auto& t = mgfx::theme::current();
+        return {
+            t.background, t.backgroundAlt, t.text, t.textDim, t.accent,
+            t.red, t.orange, t.yellow, t.green, t.cyan, t.purple
+        };
+    }
+};
+// Refresh Colors at start of each frame (call refreshThemeColors() in render)
+static ThemeColors Colors = ThemeColors::fromTheme();
+inline void refreshThemeColors() { Colors = ThemeColors::fromTheme(); }
 
 ParagraphDemo::ParagraphDemo(mgfx::Context& ctx, mgfx::ResourceManager& resources)
     : window_(ctx.windows()[0]), resources_(resources) {
@@ -89,6 +103,7 @@ void ParagraphDemo::registerCustomFonts() {
 }
 
 void ParagraphDemo::onRender(SkCanvas* skCanvas) {
+    refreshThemeColors();  // Pick up any theme changes
     animationTime_ += 1.0f / 60.0f;
 
     // Get display scale on first render
@@ -109,20 +124,20 @@ void ParagraphDemo::onRender(SkCanvas* skCanvas) {
     ctx.scale(displayScale_, displayScale_);
 
     // Clear background
-    ctx.setFillStyle("#1a1a2e");
+    ctx.setFillStyle(Colors.background);
     ctx.fillRect(0, 0, w, h);
 
     // Draw header panel
-    ctx.setFillStyle("#16213e");
+    ctx.setFillStyle(Colors.backgroundAlt);
     ctx.fillRect(0, 0, w, 60);
 
     // Title
-    ctx.setFillStyle("#4ECDC4");
+    ctx.setFillStyle(Colors.accent);
     ctx.setFont("bold 24px sans-serif");
     ctx.fillText("ParagraphBuilder Demo", 20, 40);
 
     // Demo indicator
-    ctx.setFillStyle("#888888");
+    ctx.setFillStyle(Colors.textDim);
     ctx.setFont("16px sans-serif");
     char demoInfo[64];
     snprintf(demoInfo, sizeof(demoInfo), "Demo %d/%d: %s",
@@ -132,7 +147,7 @@ void ParagraphDemo::onRender(SkCanvas* skCanvas) {
     ctx.setTextAlign(mgfx::TextAlign::Left);
 
     // Navigation hint at bottom
-    ctx.setFillStyle("#666666");
+    ctx.setFillStyle(Colors.textDim);
     ctx.setFont("14px sans-serif");
     ctx.setTextAlign(mgfx::TextAlign::Center);
     ctx.fillText("LEFT/RIGHT arrows to navigate demos", w / 2, h - 20);
@@ -154,10 +169,10 @@ void ParagraphDemo::onRender(SkCanvas* skCanvas) {
         case 5: renderEmoji(skCanvas, margin, contentY, contentWidth); break;
     }
 #else
-    ctx.setFillStyle("#ff6666");
+    ctx.setFillStyle(Colors.red);
     ctx.setFont("16px sans-serif");
     ctx.fillText("SkParagraph is not enabled.", margin, contentY);
-    ctx.setFillStyle("#888888");
+    ctx.setFillStyle(Colors.textDim);
     ctx.setFont("12px sans-serif");
     ctx.fillText("Build with -DMGFX_ENABLE_SKPARAGRAPH=ON to enable rich text support.", margin, contentY + 26);
 #endif
@@ -180,7 +195,7 @@ void ParagraphDemo::renderBasicStyling(SkCanvas* canvas, float x, float y, float
     // Section title
     mgfx::TextStyleSpan title;
     title.fontSize = 28.0f;
-    title.color = Colors::accent;
+    title.color = Colors.accent;
     title.bold = true;
     builder.pushStyle(title);
     builder.addText("Basic Text Styling\n\n");
@@ -189,7 +204,7 @@ void ParagraphDemo::renderBasicStyling(SkCanvas* canvas, float x, float y, float
     // Normal, Bold, Italic, Bold Italic
     mgfx::TextStyleSpan normal;
     normal.fontSize = 18.0f;
-    normal.color = Colors::text;
+    normal.color = Colors.text;
 
     mgfx::TextStyleSpan bold = normal;
     bold.bold = true;
@@ -220,19 +235,19 @@ void ParagraphDemo::renderBasicStyling(SkCanvas* canvas, float x, float y, float
     // Different sizes
     mgfx::TextStyleSpan size14;
     size14.fontSize = 14.0f;
-    size14.color = Colors::textDim;
+    size14.color = Colors.textDim;
 
     mgfx::TextStyleSpan size18;
     size18.fontSize = 18.0f;
-    size18.color = Colors::text;
+    size18.color = Colors.text;
 
     mgfx::TextStyleSpan size24;
     size24.fontSize = 24.0f;
-    size24.color = Colors::text;
+    size24.color = Colors.text;
 
     mgfx::TextStyleSpan size32;
     size32.fontSize = 32.0f;
-    size32.color = Colors::accent;
+    size32.color = Colors.accent;
 
     builder.pushStyle(size14);
     builder.addText("Size 14 - ");
@@ -254,32 +269,32 @@ void ParagraphDemo::renderBasicStyling(SkCanvas* canvas, float x, float y, float
     mgfx::TextStyleSpan colored;
     colored.fontSize = 20.0f;
 
-    colored.color = Colors::red;
+    colored.color = Colors.red;
     builder.pushStyle(colored);
     builder.addText("Red ");
     builder.pop();
 
-    colored.color = Colors::orange;
+    colored.color = Colors.orange;
     builder.pushStyle(colored);
     builder.addText("Orange ");
     builder.pop();
 
-    colored.color = Colors::yellow;
+    colored.color = Colors.yellow;
     builder.pushStyle(colored);
     builder.addText("Yellow ");
     builder.pop();
 
-    colored.color = Colors::green;
+    colored.color = Colors.green;
     builder.pushStyle(colored);
     builder.addText("Green ");
     builder.pop();
 
-    colored.color = Colors::blue;
+    colored.color = Colors.blue;
     builder.pushStyle(colored);
     builder.addText("Blue ");
     builder.pop();
 
-    colored.color = Colors::purple;
+    colored.color = Colors.purple;
     builder.pushStyle(colored);
     builder.addText("Purple");
     builder.pop();
@@ -297,7 +312,7 @@ void ParagraphDemo::renderFontFamilies(SkCanvas* canvas, float x, float y, float
         mgfx::ParagraphBuilder builder;
         mgfx::TextStyleSpan style;
         style.fontSize = 28.0f;
-        style.color = Colors::accent;
+        style.color = Colors.accent;
         style.bold = true;
         builder.pushStyle(style);
         builder.addText("Font Families");
@@ -312,7 +327,7 @@ void ParagraphDemo::renderFontFamilies(SkCanvas* canvas, float x, float y, float
         mgfx::ParagraphBuilder builder;
         mgfx::TextStyleSpan style;
         style.fontSize = 14.0f;
-        style.color = Colors::orange;
+        style.color = Colors.orange;
         style.bold = true;
         builder.pushStyle(style);
         builder.addText("Custom Bundled Fonts (loaded via registerFont)");
@@ -344,14 +359,14 @@ void ParagraphDemo::renderFontFamilies(SkCanvas* canvas, float x, float y, float
             mgfx::ParagraphBuilder builder;
             mgfx::TextStyleSpan accentStyle;
             accentStyle.fontSize = 11.0f;
-            accentStyle.color = Colors::accent;
+            accentStyle.color = Colors.accent;
             builder.pushStyle(accentStyle);
             builder.addText(font.name);
             builder.pop();
 
             mgfx::TextStyleSpan dimStyle;
             dimStyle.fontSize = 11.0f;
-            dimStyle.color = Colors::textDim;
+            dimStyle.color = Colors.textDim;
             builder.pushStyle(dimStyle);
             builder.addText(" \xE2\x80\x94 ");  // em dash
             builder.addText(font.style);
@@ -368,7 +383,7 @@ void ParagraphDemo::renderFontFamilies(SkCanvas* canvas, float x, float y, float
             mgfx::TextStyleSpan style;
             style.fontFamily = font.name;
             style.fontSize = 20.0f;
-            style.color = Colors::text;
+            style.color = Colors.text;
             builder.pushStyle(style);
             builder.addText(sampleText);
 
@@ -386,7 +401,7 @@ void ParagraphDemo::renderFontFamilies(SkCanvas* canvas, float x, float y, float
         mgfx::ParagraphBuilder builder;
         mgfx::TextStyleSpan style;
         style.fontSize = 14.0f;
-        style.color = Colors::blue;
+        style.color = Colors.blue;
         style.bold = true;
         builder.pushStyle(style);
         builder.addText("System Fonts (platform-native)");
@@ -428,14 +443,14 @@ void ParagraphDemo::renderFontFamilies(SkCanvas* canvas, float x, float y, float
             mgfx::ParagraphBuilder builder;
             mgfx::TextStyleSpan accentStyle;
             accentStyle.fontSize = 11.0f;
-            accentStyle.color = Colors::accent;
+            accentStyle.color = Colors.accent;
             builder.pushStyle(accentStyle);
             builder.addText(font.name);
             builder.pop();
 
             mgfx::TextStyleSpan dimStyle;
             dimStyle.fontSize = 11.0f;
-            dimStyle.color = Colors::textDim;
+            dimStyle.color = Colors.textDim;
             builder.pushStyle(dimStyle);
             builder.addText(" \xE2\x80\x94 ");
             builder.addText(font.style);
@@ -452,7 +467,7 @@ void ParagraphDemo::renderFontFamilies(SkCanvas* canvas, float x, float y, float
             mgfx::TextStyleSpan style;
             style.fontFamily = font.name;
             style.fontSize = 20.0f;
-            style.color = Colors::text;
+            style.color = Colors.text;
             builder.pushStyle(style);
             builder.addText(sampleText);
 
@@ -472,7 +487,7 @@ void ParagraphDemo::renderTextAlignment(SkCanvas* canvas, float x, float y, floa
         mgfx::ParagraphBuilder builder;
         mgfx::TextStyleSpan style;
         style.fontSize = 28.0f;
-        style.color = Colors::accent;
+        style.color = Colors.accent;
         style.bold = true;
         builder.pushStyle(style);
         builder.addText("Text Alignment");
@@ -503,7 +518,7 @@ void ParagraphDemo::renderTextAlignment(SkCanvas* canvas, float x, float y, floa
             mgfx::ParagraphBuilder builder;
             mgfx::TextStyleSpan style;
             style.fontSize = 14.0f;
-            style.color = Colors::textDim;
+            style.color = Colors.textDim;
             style.bold = true;
             builder.pushStyle(style);
             builder.addText(alignment.name);
@@ -521,7 +536,7 @@ void ParagraphDemo::renderTextAlignment(SkCanvas* canvas, float x, float y, floa
 
             mgfx::TextStyleSpan style;
             style.fontSize = 16.0f;
-            style.color = Colors::text;
+            style.color = Colors.text;
             builder.pushStyle(style);
             builder.addText(sampleText);
 
@@ -539,7 +554,7 @@ void ParagraphDemo::renderDecorations(SkCanvas* canvas, float x, float y, float 
     // Title
     mgfx::TextStyleSpan title;
     title.fontSize = 28.0f;
-    title.color = Colors::accent;
+    title.color = Colors.accent;
     title.bold = true;
     builder.pushStyle(title);
     builder.addText("Text Decorations\n\n");
@@ -547,11 +562,11 @@ void ParagraphDemo::renderDecorations(SkCanvas* canvas, float x, float y, float 
 
     mgfx::TextStyleSpan normal;
     normal.fontSize = 20.0f;
-    normal.color = Colors::text;
+    normal.color = Colors.text;
 
     mgfx::TextStyleSpan dim;
     dim.fontSize = 20.0f;
-    dim.color = Colors::textDim;
+    dim.color = Colors.textDim;
 
     // Underline
     mgfx::TextStyleSpan underline = normal;
@@ -589,7 +604,7 @@ void ParagraphDemo::renderDecorations(SkCanvas* canvas, float x, float y, float 
     // Colored decoration
     mgfx::TextStyleSpan coloredUnderline = normal;
     coloredUnderline.decoration = mgfx::TextDecoration::Underline;
-    coloredUnderline.decorationColor = Colors::red;
+    coloredUnderline.decorationColor = Colors.red;
     builder.pushStyle(coloredUnderline);
     builder.addText("Colored underline");
     builder.pop();
@@ -612,8 +627,8 @@ void ParagraphDemo::renderDecorations(SkCanvas* canvas, float x, float y, float 
     // Background color
     mgfx::TextStyleSpan highlighted;
     highlighted.fontSize = 20.0f;
-    highlighted.color = Colors::background;
-    highlighted.backgroundColor = Colors::yellow;
+    highlighted.color = Colors.background;
+    highlighted.backgroundColor = Colors.yellow;
     builder.pushStyle(highlighted);
     builder.addText(" Highlighted text ");
     builder.pop();
@@ -635,7 +650,7 @@ void ParagraphDemo::renderTruncation(SkCanvas* canvas, float x, float y, float w
         mgfx::ParagraphBuilder builder;
         mgfx::TextStyleSpan style;
         style.fontSize = 28.0f;
-        style.color = Colors::accent;
+        style.color = Colors.accent;
         style.bold = true;
         builder.pushStyle(style);
         builder.addText("Text Truncation");
@@ -656,7 +671,7 @@ void ParagraphDemo::renderTruncation(SkCanvas* canvas, float x, float y, float w
             mgfx::ParagraphBuilder builder;
             mgfx::TextStyleSpan style;
             style.fontSize = 14.0f;
-            style.color = Colors::textDim;
+            style.color = Colors.textDim;
             style.bold = true;
             builder.pushStyle(style);
             char label[32];
@@ -677,7 +692,7 @@ void ParagraphDemo::renderTruncation(SkCanvas* canvas, float x, float y, float w
 
             mgfx::TextStyleSpan style;
             style.fontSize = 16.0f;
-            style.color = Colors::text;
+            style.color = Colors.text;
             builder.pushStyle(style);
             builder.addText(longText);
 
@@ -697,7 +712,7 @@ void ParagraphDemo::renderEmoji(SkCanvas* canvas, float x, float y, float width)
         mgfx::ParagraphBuilder builder;
         mgfx::TextStyleSpan style;
         style.fontSize = 28.0f;
-        style.color = Colors::accent;
+        style.color = Colors.accent;
         style.bold = true;
         builder.pushStyle(style);
         builder.addText("Emoji Rendering");
@@ -736,7 +751,7 @@ void ParagraphDemo::renderEmoji(SkCanvas* canvas, float x, float y, float width)
             mgfx::ParagraphBuilder builder;
             mgfx::TextStyleSpan style;
             style.fontSize = 12.0f;
-            style.color = Colors::textDim;
+            style.color = Colors.textDim;
             builder.pushStyle(style);
             builder.addText(section.label);
             auto para = builder.build();
@@ -750,7 +765,7 @@ void ParagraphDemo::renderEmoji(SkCanvas* canvas, float x, float y, float width)
             mgfx::ParagraphBuilder builder;
             mgfx::TextStyleSpan style;
             style.fontSize = 24.0f;
-            style.color = Colors::text;
+            style.color = Colors.text;
             builder.pushStyle(style);
             builder.addText(section.text);
             auto para = builder.build();
@@ -766,7 +781,7 @@ void ParagraphDemo::renderEmoji(SkCanvas* canvas, float x, float y, float width)
         mgfx::ParagraphBuilder builder;
         mgfx::TextStyleSpan label;
         label.fontSize = 14.0f;
-        label.color = Colors::textDim;
+        label.color = Colors.textDim;
         label.bold = true;
         builder.pushStyle(label);
         builder.addText("Mixed Text with Emoji:\n");
@@ -774,7 +789,7 @@ void ParagraphDemo::renderEmoji(SkCanvas* canvas, float x, float y, float width)
 
         mgfx::TextStyleSpan text;
         text.fontSize = 18.0f;
-        text.color = Colors::text;
+        text.color = Colors.text;
         builder.pushStyle(text);
         builder.addText("Hello World! \xF0\x9F\x91\x8B How are you today? \xF0\x9F\x98\x8A "
                         "Let's code! \xF0\x9F\x92\xBB");

@@ -16,6 +16,8 @@ int main(int argc, char* argv[]) {
 
     if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
 
+    args.applyTheme();
+
     // Start with --region from command line (if specified)
     mgfx::ScreenshotRegion region = args.region();
 

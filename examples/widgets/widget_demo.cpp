@@ -1,5 +1,6 @@
 #include "widget_demo.h"
 #include "mgfx_canvas.h"
+#include "mgfx_theme.h"
 
 #include "include/core/SkCanvas.h"
 #include <SDL3/SDL_keycode.h>
@@ -276,11 +277,11 @@ void WidgetDemo::onRender(SkCanvas* skCanvas) {
     float h = static_cast<float>(window_->height());
 
     // Clear with dark background
-    ctx.setFillStyle(0xFF1A1A2E);
+    ctx.setFillStyle(mgfx::theme::background());
     ctx.fillRect(0, 0, w, h);
 
     // Draw title
-    ctx.setFillStyle(0xFFFFFFFF);
+    ctx.setFillStyle(mgfx::theme::text());
     ctx.setFont("bold 20px sans-serif");
     ctx.setTextAlign(mgfx::TextAlign::Left);
     ctx.fillText("MGFX Widget Demo", 30, 38);
@@ -295,7 +296,7 @@ void WidgetDemo::onRender(SkCanvas* skCanvas) {
 
     // Knob labels (above) and values (below)
     ctx.setFont("12px sans-serif");
-    ctx.setFillStyle(0xFF666666);
+    ctx.setFillStyle(mgfx::theme::textDim());
     float knobLabelY = gainKnob_->bounds().top - 8;
     ctx.fillText("GAIN", centerX(gainKnob_), knobLabelY);
     ctx.fillText("PAN", centerX(panKnob_), knobLabelY);

@@ -1,4 +1,5 @@
 #include "example_app.h"
+#include "mgfx_theme.h"
 #include "mgfx_widget_context.h"
 #include "mgfx_trace.h"
 
@@ -42,6 +43,7 @@ ArgParser::ArgParser(const char* appName, const char* description)
     addInt("height", '\0', "Window height", &height_);  // No short flag to avoid -h conflict
     addInt("frames", 'f', "Exit after N frames", &frames_);
     addString("trace", 't', "Perfetto trace output path (.pftrace)", &trace_);
+    addString("theme", '\0', "Color theme: dark, light", &theme_);
     // --region is handled specially in parse() since it needs x,y,w,h parsing
 }
 
@@ -317,6 +319,12 @@ void ArgParser::printHelp(FILE* out) const {
 void ArgParser::applyToConfig(Config& config) const {
     if (width_ > 0) config.width = width_;
     if (height_ > 0) config.height = height_;
+}
+
+void ArgParser::applyTheme() const {
+    if (!theme_.empty()) {
+        theme::setTheme(theme_);
+    }
 }
 
 RunOptions ArgParser::toRunOptions() const {

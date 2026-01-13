@@ -11,14 +11,11 @@ const demos = [
 
 let currentDemo = 0;
 
-// Color palette
+// Color palette from theme (with local additions)
 const COLORS = {
-    background: '#1a1a2e',
-    panel: '#16213e',
-    accent: '#4ECDC4',
-    text: '#FFFFFF',
-    textDim: '#888888',
-    inputBg: '#0f0f1a',
+    ...Theme.colors,
+    panel: Theme.backgroundAlt,
+    inputBg: '#0f0f1a',  // Local addition for input fields
 };
 
 // Global state for each demo page

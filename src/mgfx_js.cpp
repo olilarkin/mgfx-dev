@@ -53,6 +53,10 @@
 #include "include/core/SkColorSpace.h"
 #endif
 
+#ifdef MGFX_HAS_SFX
+#include "mgfx_sfx.h"
+#endif
+
 // Include CHOC QuickJS (this includes the entire QuickJS implementation)
 #ifdef __EMSCRIPTEN__
 // Emscripten needs sys/time.h for struct timeval used in QuickJS
@@ -249,6 +253,13 @@ struct JsContext::Impl {
     int nextCameraId = 1;
 #endif
 
+#ifdef MGFX_HAS_SFX
+    // Sound effects engine and loaded sounds
+    std::unique_ptr<SfxEngine> sfxEngine;
+    std::map<int, std::unique_ptr<SoundEffect>> sounds;
+    int nextSoundId = 1;
+#endif
+
     // File watcher for hot reload
     std::unique_ptr<choc::file::Watcher> fileWatcher;
     std::atomic<bool> needsReload{false};
@@ -439,6 +450,11 @@ struct JsContext::Impl {
 #ifdef MGFX_HAS_CAMERA
         // Camera bindings
         registerCameraBindings();
+#endif
+
+#ifdef MGFX_HAS_SFX
+        // Sound effects bindings
+        registerSfxBindings();
 #endif
     }
 
@@ -3051,6 +3067,114 @@ struct JsContext::Impl {
     }
 #endif // MGFX_HAS_CAMERA
 
+#ifdef MGFX_HAS_SFX
+    void registerSfxBindings()
+    {
+        // Initialize the sound effects engine lazily
+        jsContext.registerFunction("_sfx_init", [this](choc::javascript::ArgumentList) {
+            if (!sfxEngine) {
+                sfxEngine = std::make_unique<SfxEngine>();
+            }
+            return choc::value::createBool(sfxEngine && sfxEngine->isValid());
+        });
+
+        // Load a WAV file and return its ID
+        jsContext.registerFunction("_sfx_load", [this](choc::javascript::ArgumentList args) {
+            auto path = args.get<std::string>(0, "");
+            if (path.empty()) return choc::value::createInt32(-1);
+
+            // Ensure engine is initialized
+            if (!sfxEngine) {
+                sfxEngine = std::make_unique<SfxEngine>();
+            }
+            if (!sfxEngine->isValid()) return choc::value::createInt32(-1);
+
+            // Resolve path relative to script base path
+            std::filesystem::path fullPath = path;
+            if (!fullPath.is_absolute()) {
+                fullPath = basePath_ / path;
+            }
+
+            auto sfx = sfxEngine->loadWAV(fullPath.string());
+            if (!sfx || !sfx->isValid()) {
+                return choc::value::createInt32(-1);
+            }
+
+            int id = nextSoundId++;
+            sounds[id] = std::move(sfx);
+            return choc::value::createInt32(id);
+        });
+
+        // Play a sound by ID
+        jsContext.registerFunction("_sfx_play", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            auto volume = args.get<double>(1, 1.0);
+            if (sfxEngine && sounds.count(id)) {
+                sfxEngine->play(sounds[id].get(), static_cast<float>(volume));
+            }
+            return choc::value::Value();
+        });
+
+        // Check if a sound is valid
+        jsContext.registerFunction("_sfx_isValid", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (sounds.count(id) && sounds[id]) {
+                return choc::value::createBool(sounds[id]->isValid());
+            }
+            return choc::value::createBool(false);
+        });
+
+        // Get sound duration
+        jsContext.registerFunction("_sfx_duration", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (sounds.count(id) && sounds[id]) {
+                return choc::value::createFloat64(sounds[id]->duration());
+            }
+            return choc::value::createFloat64(0);
+        });
+
+        // Set master volume
+        jsContext.registerFunction("_sfx_setMasterVolume", [this](choc::javascript::ArgumentList args) {
+            auto volume = args.get<double>(0, 1.0);
+            if (sfxEngine) {
+                sfxEngine->setMasterVolume(static_cast<float>(volume));
+            }
+            return choc::value::Value();
+        });
+
+        // Get master volume
+        jsContext.registerFunction("_sfx_getMasterVolume", [this](choc::javascript::ArgumentList) {
+            if (sfxEngine) {
+                return choc::value::createFloat64(sfxEngine->masterVolume());
+            }
+            return choc::value::createFloat64(1.0);
+        });
+
+        // Stop all sounds
+        jsContext.registerFunction("_sfx_stopAll", [this](choc::javascript::ArgumentList) {
+            if (sfxEngine) {
+                sfxEngine->stopAll();
+            }
+            return choc::value::Value();
+        });
+
+        // Unload a sound
+        jsContext.registerFunction("_sfx_unload", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            sounds.erase(id);
+            return choc::value::Value();
+        });
+
+        // Get last error
+        jsContext.registerFunction("_sfx_lastError", [this](choc::javascript::ArgumentList) {
+            if (sfxEngine) {
+                return choc::value::createString(sfxEngine->lastError());
+            }
+            return choc::value::createString("Not initialized");
+        });
+    }
+#endif // MGFX_HAS_SFX
+
     void setupFontEnumerationBindings()
     {
         // Enumerate all font families on the system
@@ -3740,6 +3864,87 @@ class CameraCapture {
     // Returns shader ID or -1 on failure
     makeShader() {
         return _camera_makeShader(this._id);
+    }
+}
+
+// Audio class - Simple sound effects for games
+// NOTE: Requires MGFX_HAS_SFX=ON
+class Audio {
+    constructor() {
+        this._id = -1;
+    }
+
+    // Load a WAV file and return an Audio object
+    // Usage: const sound = Audio.load('sound.wav');
+    static load(path) {
+        // Check if SFX support is available
+        if (typeof _sfx_load !== 'function') {
+            console.log('Audio: SFX support not available. Ensure MGFX_ENABLE_SFX=ON');
+            return new Audio();
+        }
+        const audio = new Audio();
+        audio._id = _sfx_load(path);
+        if (audio._id < 0) {
+            console.log('Audio: Failed to load ' + path);
+        }
+        return audio;
+    }
+
+    // Check if sound loaded successfully
+    get isValid() {
+        return this._id >= 0 && (typeof _sfx_isValid === 'function') && _sfx_isValid(this._id);
+    }
+
+    // Get duration in seconds
+    get duration() {
+        if (this._id < 0 || typeof _sfx_duration !== 'function') return 0;
+        return _sfx_duration(this._id);
+    }
+
+    // Play the sound (fire-and-forget)
+    // volume: 0.0 to 1.0 (default 1.0)
+    play(volume = 1.0) {
+        if (this._id >= 0 && typeof _sfx_play === 'function') {
+            _sfx_play(this._id, volume);
+        }
+    }
+
+    // Unload the sound to free memory
+    unload() {
+        if (this._id >= 0 && typeof _sfx_unload === 'function') {
+            _sfx_unload(this._id);
+            this._id = -1;
+        }
+    }
+
+    // Set master volume for all sounds (0.0 to 1.0)
+    static setMasterVolume(volume) {
+        if (typeof _sfx_setMasterVolume === 'function') {
+            _sfx_setMasterVolume(volume);
+        }
+    }
+
+    // Get current master volume
+    static getMasterVolume() {
+        if (typeof _sfx_getMasterVolume === 'function') {
+            return _sfx_getMasterVolume();
+        }
+        return 1.0;
+    }
+
+    // Stop all currently playing sounds
+    static stopAll() {
+        if (typeof _sfx_stopAll === 'function') {
+            _sfx_stopAll();
+        }
+    }
+
+    // Get last error message
+    static getLastError() {
+        if (typeof _sfx_lastError === 'function') {
+            return _sfx_lastError();
+        }
+        return 'SFX not available';
     }
 }
 

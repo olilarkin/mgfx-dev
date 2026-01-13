@@ -979,6 +979,11 @@ mgfx_embed_resources(TARGET shader_demo
         soft_light_blender.sksl
         star_nest.sksl
 )
+mgfx_embed_resources(TARGET shader_demo
+    BASE_DIR examples/shader/resources
+    RESOURCES
+        sloplugins.jpg
+)
 endif()
 # Lygia shader library demo - requires Graphite
 if(MGFX_USE_GRAPHITE OR NOT EMSCRIPTEN)

@@ -94,11 +94,20 @@ ShaderDemo::ShaderDemo(mgfx::Context& ctx, mgfx::ResourceManager& resources)
 ShaderDemo::~ShaderDemo() = default;
 
 void ShaderDemo::createLiquidGlassImage() {
-    // Create a colorful gradient image for the liquid glass effect
+    // Try to load the embedded default image for liquid glass effect
+    auto image = resources_.loadImage("res://sloplugins.jpg");
+    if (image) {
+        printf("Loaded embedded liquid glass image: %dx%d\n",
+               image->width(), image->height());
+        liquidGlassImage_ = image;
+        return;
+    }
+
+    // Fall back to a colorful gradient if embedded image not found
+    printf("Embedded image not found, creating gradient background\n");
     const int width = 800;
     const int height = 600;
 
-    // Create a linear gradient shader
     SkPoint pts[2] = {{0, 0}, {static_cast<float>(width), static_cast<float>(height)}};
     SkColor colors[] = {
         SkColorSetRGB(64, 120, 192),   // Blue
@@ -109,8 +118,6 @@ void ShaderDemo::createLiquidGlassImage() {
 
     liquidGlassImageShader_ = SkGradientShader::MakeLinear(
         pts, colors, nullptr, 4, SkTileMode::kClamp);
-
-    printf("Created liquid glass background shader\n");
 }
 
 void ShaderDemo::loadLiquidGlassImage(const std::string& path) {

@@ -355,6 +355,39 @@ The camera module automatically converts these formats to BGRA for WebGPU:
 - YUY2, UYVY (YUV 4:2:2)
 - NV12 (YUV 4:2:0)
 
+## macOS App Bundles
+
+Certain macOS features (camera, microphone, location) require applications to be proper `.app` bundles with an `Info.plist` file. Raw executables cannot request these permissions.
+
+**When bundling is required:**
+- Camera access (`MGFX_ENABLE_CAMERA=ON`)
+- Microphone access
+- Any privacy-sensitive API
+
+**CMake configuration:**
+
+```cmake
+if(APPLE AND MGFX_ENABLE_CAMERA)
+    set_target_properties(my_app PROPERTIES
+        MACOSX_BUNDLE TRUE
+        MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/Info.plist
+    )
+endif()
+```
+
+**Required Info.plist keys for camera:**
+
+```xml
+<key>NSCameraUsageDescription</key>
+<string>This app requires camera access to display video.</string>
+<key>NSCameraUseContinuityCameraDeviceType</key>
+<true/>
+```
+
+The `js_canvas_demo` and `camera_demo` examples are automatically built as bundles when `MGFX_ENABLE_CAMERA=ON` on macOS.
+
+See [docs/MACOS_APP_BUNDLES.md](docs/MACOS_APP_BUNDLES.md) for complete documentation including bundle structure, CMake integration, and troubleshooting.
+
 ## Build Options
 
 - `MGFX_STATIC` - Static linking for plugin distribution (default: OFF)

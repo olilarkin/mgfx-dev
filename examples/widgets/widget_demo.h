@@ -33,6 +33,7 @@ private:
     void onRender(SkCanvas* canvas);
     void onEvent(const mgfx::Event& event);
     void createWidgets();
+    void relayout();  // Recalculate widget positions on resize
 
     mgfx::Window* window_;
     std::unique_ptr<mgfx::WidgetContext> widgetContext_;

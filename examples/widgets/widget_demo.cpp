@@ -166,70 +166,104 @@ WidgetDemo::WidgetDemo(mgfx::Context& ctx)
 
 WidgetDemo::~WidgetDemo() = default;
 
-void WidgetDemo::createWidgets() {
-    auto* root = widgetContext_->root();
+// Layout constants
+namespace {
+    constexpr float kMargin = 30.0f;
+    constexpr float kTitleHeight = 50.0f;
+    constexpr float kKnobSize = 80.0f;
+    constexpr float kSliderWidth = 26.0f;
+    constexpr float kSliderHeight = 120.0f;
+    constexpr float kButtonWidth = 100.0f;
+    constexpr float kButtonHeight = 36.0f;
+    constexpr float kControlSpacing = 20.0f;
+    constexpr float kLabelSpace = 24.0f;
+    constexpr float kLeftColumnWidth = 220.0f;
+}
 
-    // Get window bounds
+void WidgetDemo::relayout() {
     float w = static_cast<float>(window_->width());
     float h = static_cast<float>(window_->height());
 
-    // ─────────────────────────────────────────────────────────────────────────
-    // Two-Column Layout
-    // ─────────────────────────────────────────────────────────────────────────
-    // Left column: Knobs (top) + Sliders (below)
-    // Right side: Large scroll panel with test pattern
-    // Bottom: Buttons in a row
-
-    const float margin = 30.0f;
-    const float titleHeight = 50.0f;
-    const float knobSize = 80.0f;
-    const float sliderWidth = 26.0f;
-    const float sliderHeight = 120.0f;
-    const float buttonWidth = 100.0f;
-    const float buttonHeight = 36.0f;
-    const float controlSpacing = 20.0f;
-    const float labelSpace = 24.0f;
-
-    // Left column width
-    const float leftColumnWidth = 220.0f;
-    const float leftColumnX = margin;
-
-    // Controls zone
-    float controlsTop = titleHeight + labelSpace;
+    float controlsTop = kTitleHeight + kLabelSpace;
     float knobRowY = controlsTop;
-    float sliderRowY = knobRowY + knobSize + labelSpace + 10.0f;
+    float sliderRowY = knobRowY + kKnobSize + kLabelSpace + 10.0f;
 
     // Knobs: side by side in left column
-    float knobCenterX = leftColumnX + leftColumnWidth / 2.0f;
-    mgfx::Rect knob1Bounds(knobCenterX - knobSize - controlSpacing/2, knobRowY,
-                           knobCenterX - controlSpacing/2, knobRowY + knobSize);
-    mgfx::Rect knob2Bounds(knobCenterX + controlSpacing/2, knobRowY,
-                           knobCenterX + controlSpacing/2 + knobSize, knobRowY + knobSize);
+    float knobCenterX = kMargin + kLeftColumnWidth / 2.0f;
+    gainKnob_->setBounds(mgfx::Rect(knobCenterX - kKnobSize - kControlSpacing/2, knobRowY,
+                                    knobCenterX - kControlSpacing/2, knobRowY + kKnobSize));
+    panKnob_->setBounds(mgfx::Rect(knobCenterX + kControlSpacing/2, knobRowY,
+                                   knobCenterX + kControlSpacing/2 + kKnobSize, knobRowY + kKnobSize));
 
     // Sliders: side by side below knobs
-    float sliderCenterX = leftColumnX + leftColumnWidth / 2.0f;
-    mgfx::Rect slider1Bounds(sliderCenterX - sliderWidth - controlSpacing, sliderRowY,
-                             sliderCenterX - controlSpacing, sliderRowY + sliderHeight);
-    mgfx::Rect slider2Bounds(sliderCenterX + controlSpacing, sliderRowY,
-                             sliderCenterX + controlSpacing + sliderWidth, sliderRowY + sliderHeight);
+    float sliderCenterX = kMargin + kLeftColumnWidth / 2.0f;
+    reverbSlider_->setBounds(mgfx::Rect(sliderCenterX - kSliderWidth - kControlSpacing, sliderRowY,
+                                        sliderCenterX - kControlSpacing, sliderRowY + kSliderHeight));
+    delaySlider_->setBounds(mgfx::Rect(sliderCenterX + kControlSpacing, sliderRowY,
+                                       sliderCenterX + kControlSpacing + kSliderWidth, sliderRowY + kSliderHeight));
 
     // Button row at bottom
-    float buttonRowY = h - margin - buttonHeight - labelSpace;
-    float buttonTotalWidth = 3 * buttonWidth + 2 * controlSpacing;
+    float buttonRowY = h - kMargin - kButtonHeight - kLabelSpace;
+    float buttonTotalWidth = 3 * kButtonWidth + 2 * kControlSpacing;
+    float buttonStartX = (w - buttonTotalWidth) / 2.0f;
+
+    muteButton_->setBounds(mgfx::Rect(buttonStartX, buttonRowY,
+                                      buttonStartX + kButtonWidth, buttonRowY + kButtonHeight));
+    soloButton_->setBounds(mgfx::Rect(buttonStartX + kButtonWidth + kControlSpacing, buttonRowY,
+                                      buttonStartX + 2*kButtonWidth + kControlSpacing, buttonRowY + kButtonHeight));
+    channelSwitch_->setBounds(mgfx::Rect(buttonStartX + 2*kButtonWidth + 2*kControlSpacing, buttonRowY,
+                                         buttonStartX + 3*kButtonWidth + 2*kControlSpacing, buttonRowY + kButtonHeight));
+
+    // Scroll panel: right side, large
+    float scrollX = kMargin + kLeftColumnWidth + kMargin;
+    float scrollY = controlsTop;
+    float scrollWidth = w - scrollX - kMargin;
+    float scrollHeight = buttonRowY - kLabelSpace - scrollY - 20.0f;
+    scrollContainer_->setBounds(mgfx::Rect(scrollX, scrollY, scrollX + scrollWidth, scrollY + scrollHeight));
+}
+
+void WidgetDemo::createWidgets() {
+    auto* root = widgetContext_->root();
+
+    // Get window bounds for initial layout
+    float w = static_cast<float>(window_->width());
+    float h = static_cast<float>(window_->height());
+
+    float controlsTop = kTitleHeight + kLabelSpace;
+    float knobRowY = controlsTop;
+    float sliderRowY = knobRowY + kKnobSize + kLabelSpace + 10.0f;
+
+    // Knobs: side by side in left column
+    float knobCenterX = kMargin + kLeftColumnWidth / 2.0f;
+    mgfx::Rect knob1Bounds(knobCenterX - kKnobSize - kControlSpacing/2, knobRowY,
+                           knobCenterX - kControlSpacing/2, knobRowY + kKnobSize);
+    mgfx::Rect knob2Bounds(knobCenterX + kControlSpacing/2, knobRowY,
+                           knobCenterX + kControlSpacing/2 + kKnobSize, knobRowY + kKnobSize);
+
+    // Sliders: side by side below knobs
+    float sliderCenterX = kMargin + kLeftColumnWidth / 2.0f;
+    mgfx::Rect slider1Bounds(sliderCenterX - kSliderWidth - kControlSpacing, sliderRowY,
+                             sliderCenterX - kControlSpacing, sliderRowY + kSliderHeight);
+    mgfx::Rect slider2Bounds(sliderCenterX + kControlSpacing, sliderRowY,
+                             sliderCenterX + kControlSpacing + kSliderWidth, sliderRowY + kSliderHeight);
+
+    // Button row at bottom
+    float buttonRowY = h - kMargin - kButtonHeight - kLabelSpace;
+    float buttonTotalWidth = 3 * kButtonWidth + 2 * kControlSpacing;
     float buttonStartX = (w - buttonTotalWidth) / 2.0f;
 
     mgfx::Rect btn1Bounds(buttonStartX, buttonRowY,
-                          buttonStartX + buttonWidth, buttonRowY + buttonHeight);
-    mgfx::Rect btn2Bounds(buttonStartX + buttonWidth + controlSpacing, buttonRowY,
-                          buttonStartX + 2*buttonWidth + controlSpacing, buttonRowY + buttonHeight);
-    mgfx::Rect switchBounds(buttonStartX + 2*buttonWidth + 2*controlSpacing, buttonRowY,
-                            buttonStartX + 3*buttonWidth + 2*controlSpacing, buttonRowY + buttonHeight);
+                          buttonStartX + kButtonWidth, buttonRowY + kButtonHeight);
+    mgfx::Rect btn2Bounds(buttonStartX + kButtonWidth + kControlSpacing, buttonRowY,
+                          buttonStartX + 2*kButtonWidth + kControlSpacing, buttonRowY + kButtonHeight);
+    mgfx::Rect switchBounds(buttonStartX + 2*kButtonWidth + 2*kControlSpacing, buttonRowY,
+                            buttonStartX + 3*kButtonWidth + 2*kControlSpacing, buttonRowY + kButtonHeight);
 
     // Scroll panel: right side, large
-    float scrollX = leftColumnX + leftColumnWidth + margin;
+    float scrollX = kMargin + kLeftColumnWidth + kMargin;
     float scrollY = controlsTop;
-    float scrollWidth = w - scrollX - margin;
-    float scrollHeight = buttonRowY - labelSpace - scrollY - 20.0f;
+    float scrollWidth = w - scrollX - kMargin;
+    float scrollHeight = buttonRowY - kLabelSpace - scrollY - 20.0f;
 
     // ─────────────────────────────────────────────────────────────────────────
     // Create Controls
@@ -555,6 +589,9 @@ void WidgetDemo::onEvent(const mgfx::Event& event) {
             );
             break;
         }
+        case mgfx::Event::Type::WindowResized:
+            relayout();
+            break;
         default:
             break;
     }

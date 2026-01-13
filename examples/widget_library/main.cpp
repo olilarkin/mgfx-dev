@@ -19,6 +19,9 @@ int main(int argc, char* argv[]) {
 
     if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
 
+    // Apply theme before creating widgets
+    args.applyTheme();
+
     // Start with --region from command line (if specified)
     mgfx::ScreenshotRegion region = args.region();
 

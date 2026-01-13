@@ -2,6 +2,7 @@
 #include "mgfx_canvas.h"
 #include "mgfx_resources.h"
 #include "mgfx_svg.h"
+#include "mgfx_theme.h"
 
 #include "include/core/SkCanvas.h"
 #include <SDL3/SDL_keycode.h>
@@ -207,35 +208,37 @@ void WidgetLibraryDemo::createWidgets() {
 }
 
 void WidgetLibraryDemo::createPage0Widgets() {
-    // Common styles
+    // Common styles using theme colors
+    const auto& colors = mgfx::theme::current();
+
     mgfx::VectorStyle greenStyle;
-    greenStyle.fgColor = 0xFF2ECC71;
-    greenStyle.bgColor = 0xFF2C3E50;
+    greenStyle.fgColor = colors.green;
+    greenStyle.bgColor = colors.surface;
     greenStyle.roundness = 1.0f;
 
     mgfx::VectorStyle blueStyle;
-    blueStyle.fgColor = 0xFF3498DB;
-    blueStyle.bgColor = 0xFF2C3E50;
+    blueStyle.fgColor = colors.blue;
+    blueStyle.bgColor = colors.surface;
     blueStyle.roundness = 1.0f;
 
     mgfx::VectorStyle redStyle;
-    redStyle.fgColor = 0xFFE74C3C;
-    redStyle.bgColor = 0xFF2C3E50;
+    redStyle.fgColor = colors.red;
+    redStyle.bgColor = colors.surface;
     redStyle.roundness = 0.5f;
 
     mgfx::VectorStyle purpleStyle;
-    purpleStyle.fgColor = 0xFF9B59B6;
-    purpleStyle.bgColor = 0xFF2C3E50;
+    purpleStyle.fgColor = colors.purple;
+    purpleStyle.bgColor = colors.surface;
     purpleStyle.roundness = 0.5f;
 
     mgfx::VectorStyle yellowStyle;
-    yellowStyle.fgColor = 0xFFF1C40F;
-    yellowStyle.bgColor = 0xFF34495E;
+    yellowStyle.fgColor = colors.yellow;
+    yellowStyle.bgColor = colors.surfaceAlt;
     yellowStyle.roundness = 0.3f;
 
     mgfx::VectorStyle tealStyle;
-    tealStyle.fgColor = 0xFF1ABC9C;
-    tealStyle.bgColor = 0xFF34495E;
+    tealStyle.fgColor = colors.cyan;
+    tealStyle.bgColor = colors.surfaceAlt;
     tealStyle.roundness = 0.3f;
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -244,9 +247,8 @@ void WidgetLibraryDemo::createPage0Widgets() {
     titleLabel_ = page0Container_->createChild<mgfx::VectorLabel>(cellBounds(0, 0, 2, 1), "MGFX Widget Library");
     titleLabel_->setFont("bold 18px sans-serif");
     titleLabel_->setName("title-label");
-    greenStyle.textColor = 0xFFFFFFFF;
+    greenStyle.textColor = colors.text;
     titleLabel_->setStyle(greenStyle);
-    greenStyle.textColor = 0xFFFFFFFF;  // Reset for other uses
 
     button_ = page0Container_->createChild<mgfx::VectorButton>(cellBounds(2, 0));
     button_->setStyle(blueStyle);
@@ -261,7 +263,7 @@ void WidgetLibraryDemo::createPage0Widgets() {
     toggle_->setName("toggle");
 
     led_ = page0Container_->createChild<mgfx::VectorLED>(cellBounds(4, 0));
-    led_->setOnColor(0xFF2ECC71);
+    led_->setOnColor(colors.green);
     led_->setOn(true);
     led_->setName("led");
 
@@ -426,10 +428,12 @@ void WidgetLibraryDemo::createPage0Widgets() {
 }
 
 void WidgetLibraryDemo::createPage1Widgets() {
+    const auto& colors = mgfx::theme::current();
+
     mgfx::VectorStyle labelStyle;
-    labelStyle.fgColor = 0xFF3498DB;
-    labelStyle.bgColor = 0xFF2C3E50;
-    labelStyle.textColor = 0xFFFFFFFF;
+    labelStyle.fgColor = colors.blue;
+    labelStyle.bgColor = colors.surface;
+    labelStyle.textColor = colors.text;
 
     // Title label
     page1TitleLabel_ = page1Container_->createChild<mgfx::VectorLabel>(cellBounds(0, 0, 3, 1), "Bitmap & SVG Controls");
@@ -640,6 +644,42 @@ void WidgetLibraryDemo::drawStylePanel() {
     ImGui::SetNextWindowSize(ImVec2(280, 450), ImGuiCond_FirstUseEver);
 
     if (ImGui::Begin("Style Panel")) {
+        // Theme switching
+        ImGui::Text("Theme");
+        ImGui::SameLine();
+        if (ImGui::Button("Dark")) {
+            mgfx::theme::setTheme("dark");
+            // Update color pickers to match theme
+            const auto& c = mgfx::theme::current();
+            fgColor_[0] = ((c.accent >> 16) & 0xFF) / 255.f;
+            fgColor_[1] = ((c.accent >> 8) & 0xFF) / 255.f;
+            fgColor_[2] = (c.accent & 0xFF) / 255.f;
+            bgColor_[0] = ((c.surface >> 16) & 0xFF) / 255.f;
+            bgColor_[1] = ((c.surface >> 8) & 0xFF) / 255.f;
+            bgColor_[2] = (c.surface & 0xFF) / 255.f;
+            textColor_[0] = ((c.text >> 16) & 0xFF) / 255.f;
+            textColor_[1] = ((c.text >> 8) & 0xFF) / 255.f;
+            textColor_[2] = (c.text & 0xFF) / 255.f;
+            applyStyleToAllWidgets();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Light")) {
+            mgfx::theme::setTheme("light");
+            // Update color pickers to match theme
+            const auto& c = mgfx::theme::current();
+            fgColor_[0] = ((c.accent >> 16) & 0xFF) / 255.f;
+            fgColor_[1] = ((c.accent >> 8) & 0xFF) / 255.f;
+            fgColor_[2] = (c.accent & 0xFF) / 255.f;
+            bgColor_[0] = ((c.surface >> 16) & 0xFF) / 255.f;
+            bgColor_[1] = ((c.surface >> 8) & 0xFF) / 255.f;
+            bgColor_[2] = (c.surface & 0xFF) / 255.f;
+            textColor_[0] = ((c.text >> 16) & 0xFF) / 255.f;
+            textColor_[1] = ((c.text >> 8) & 0xFF) / 255.f;
+            textColor_[2] = (c.text & 0xFF) / 255.f;
+            applyStyleToAllWidgets();
+        }
+        ImGui::Separator();
+
         // Page switching
         ImGui::Text("Page");
         ImGui::SameLine();
@@ -750,8 +790,8 @@ void WidgetLibraryDemo::onRender(SkCanvas* skCanvas) {
     float w = static_cast<float>(window_->width());
     float h = static_cast<float>(window_->height());
 
-    // Clear with dark background
-    ctx.setFillStyle(0xFF1A1A2E);
+    // Clear with theme background
+    ctx.setFillStyle(mgfx::theme::background());
     ctx.fillRect(0, 0, w, h);
 
     // Draw all widgets

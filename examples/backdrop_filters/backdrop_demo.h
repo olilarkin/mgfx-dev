@@ -26,9 +26,9 @@ public:
 
     // Filter parameters accessible for ImGui
     float blurSigma = 8.0f;
-    float shadowOffsetX = 8.0f;
-    float shadowOffsetY = 8.0f;
-    float shadowBlur = 12.0f;
+    float shadowOffsetX = 15.0f;
+    float shadowOffsetY = 15.0f;
+    float shadowBlur = 25.0f;
     float saturation = 0.0f;  // 0 = grayscale, 1 = normal
     float brightness = 0.2f;
     float contrast = 1.5f;

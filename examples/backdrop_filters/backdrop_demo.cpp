@@ -18,6 +18,8 @@
 #include "include/core/SkSurface.h"
 #include "include/effects/SkGradientShader.h"
 #include "include/effects/SkImageFilters.h"
+#include "include/core/SkMaskFilter.h"
+#include "include/core/SkBlurTypes.h"
 
 #include <SDL3/SDL_keycode.h>
 #include <cmath>
@@ -479,20 +481,71 @@ void BackdropDemo::onRender(SkCanvas* canvas) {
     sk_sp<SkImageFilter> filter = createFilter(selectedFilter, panelX, panelY, panelW, panelH);
 
     // Draw filtered region with rounded rectangle clip
-    canvas->save();
     SkRRect clipRRect = SkRRect::MakeRectXY(panelRect, 16 * scale, 16 * scale);
-    canvas->clipRRect(clipRRect, true);
 
-    // Apply filter via saveLayer
-    SkPaint layerPaint;
-    layerPaint.setImageFilter(filter);
-    canvas->saveLayer(&panelRect, &layerPaint);
+    // For Drop Shadow (case 1), apply shadow filter to objects inside the panel
+    if (selectedFilter == 1) {
+        // Draw the colorful background first
+        canvas->save();
+        canvas->clipRRect(clipRRect, true);
+        drawColorfulShapes(canvas, width, height, time);
+        canvas->restore();
 
-    // Draw background content that will be filtered
-    drawColorfulShapes(canvas, width, height, time);
+        // Draw shapes with drop shadows on top
+        // Use a dark semi-transparent shadow that's visible on any background
+        canvas->save();
+        canvas->clipRRect(clipRRect, true);
 
-    canvas->restore();  // restore saveLayer
-    canvas->restore();  // restore clip
+        SkPaint shapePaint;
+        shapePaint.setAntiAlias(true);
+        shapePaint.setImageFilter(SkImageFilters::DropShadow(
+            shadowOffsetX * scale, shadowOffsetY * scale,
+            shadowBlur * scale, shadowBlur * scale,
+            SkColorSetARGB(220, 0, 0, 0), nullptr));
+
+        // Draw circles with shadows
+        float cx = panelX + panelW * 0.25f;
+        float cy = panelY + panelH * 0.4f;
+        shapePaint.setColor(SkColorSetRGB(100, 230, 120));
+        canvas->drawCircle(cx, cy, 60 * scale, shapePaint);
+
+        cx = panelX + panelW * 0.5f;
+        cy = panelY + panelH * 0.35f;
+        shapePaint.setColor(SkColorSetRGB(120, 180, 255));
+        canvas->drawCircle(cx, cy, 80 * scale, shapePaint);
+
+        cx = panelX + panelW * 0.75f;
+        cy = panelY + panelH * 0.45f;
+        shapePaint.setColor(SkColorSetRGB(255, 160, 100));
+        canvas->drawCircle(cx, cy, 70 * scale, shapePaint);
+
+        // Draw rectangles with shadows
+        shapePaint.setColor(SkColorSetRGB(220, 120, 220));
+        canvas->drawRoundRect(SkRect::MakeXYWH(
+            panelX + panelW * 0.15f, panelY + panelH * 0.6f,
+            100 * scale, 80 * scale), 10 * scale, 10 * scale, shapePaint);
+
+        shapePaint.setColor(SkColorSetRGB(255, 220, 100));
+        canvas->drawRoundRect(SkRect::MakeXYWH(
+            panelX + panelW * 0.55f, panelY + panelH * 0.55f,
+            120 * scale, 100 * scale), 10 * scale, 10 * scale, shapePaint);
+
+        canvas->restore();
+    } else {
+        // All other filters: apply via saveLayer
+        canvas->save();
+        canvas->clipRRect(clipRRect, true);
+
+        SkPaint layerPaint;
+        layerPaint.setImageFilter(filter);
+        canvas->saveLayer(&panelRect, &layerPaint);
+
+        // Draw background content that will be filtered
+        drawColorfulShapes(canvas, width, height, time);
+
+        canvas->restore();  // restore saveLayer
+        canvas->restore();  // restore clip
+    }
 
     // Draw panel border
     SkPaint borderPaint;

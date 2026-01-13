@@ -7,6 +7,8 @@
 
 int main(int argc, char* argv[]) {
     mgfx::ArgParser args("backdrop_demo", "Skia Image Filters (Backdrop Effects) Demo");
+    int filterIndex = 0;
+    args.addInt("filter", 'e', "Select filter by index (0-20)", &filterIndex);
     if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
 
     mgfx::Config config;
@@ -21,6 +23,11 @@ int main(int argc, char* argv[]) {
 
     mgfx::Context ctx(config);
     BackdropDemo demo(ctx);
+
+    // Apply filter selection from CLI
+    if (filterIndex >= 0 && filterIndex <= 20) {
+        demo.selectedFilter = filterIndex;
+    }
 
 #ifdef MGFX_HAS_IMGUI
     // Filter names for ImGui combo

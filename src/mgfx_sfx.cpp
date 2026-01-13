@@ -39,9 +39,12 @@ float SoundEffect::duration() const {
 // SfxEngine Implementation
 // ============================================================================
 
+static constexpr int NUM_CHANNELS = 8;  // Support up to 8 simultaneous sounds
+
 struct SfxEngine::Impl {
     SDL_AudioDeviceID deviceId = 0;
-    SDL_AudioStream* stream = nullptr;
+    SDL_AudioStream* channels[NUM_CHANNELS] = {};  // Multiple channels for overlapping
+    int nextChannel = 0;
     SDL_AudioSpec deviceSpec = {};
     std::string error;
     float masterVolume = 1.0f;
@@ -60,41 +63,47 @@ struct SfxEngine::Impl {
             return;
         }
 
-        // Create audio stream for playback (same format as device)
-        stream = SDL_CreateAudioStream(&deviceSpec, &deviceSpec);
-        if (!stream) {
-            error = std::string("Failed to create audio stream: ") + SDL_GetError();
-            SDL_Log("SfxEngine: %s", error.c_str());
-            SDL_CloseAudioDevice(deviceId);
-            deviceId = 0;
-            return;
+        // Create multiple audio streams for overlapping sounds
+        for (int i = 0; i < NUM_CHANNELS; ++i) {
+            channels[i] = SDL_CreateAudioStream(&deviceSpec, &deviceSpec);
+            if (!channels[i]) {
+                error = std::string("Failed to create audio stream: ") + SDL_GetError();
+                SDL_Log("SfxEngine: %s", error.c_str());
+                cleanup();
+                return;
+            }
+
+            // Bind each stream to device - SDL3 mixes them automatically
+            if (!SDL_BindAudioStream(deviceId, channels[i])) {
+                error = std::string("Failed to bind audio stream: ") + SDL_GetError();
+                SDL_Log("SfxEngine: %s", error.c_str());
+                cleanup();
+                return;
+            }
         }
 
-        // Bind stream to device
-        if (!SDL_BindAudioStream(deviceId, stream)) {
-            error = std::string("Failed to bind audio stream: ") + SDL_GetError();
-            SDL_Log("SfxEngine: %s", error.c_str());
-            SDL_DestroyAudioStream(stream);
-            SDL_CloseAudioDevice(deviceId);
-            stream = nullptr;
-            deviceId = 0;
-            return;
-        }
-
-        SDL_Log("SfxEngine: Opened audio device (freq=%d, channels=%d)",
-                deviceSpec.freq, deviceSpec.channels);
+        SDL_Log("SfxEngine: Opened audio device (freq=%d, channels=%d, %d mixing channels)",
+                deviceSpec.freq, deviceSpec.channels, NUM_CHANNELS);
     }
 
-    ~Impl() {
-        if (stream) {
-            SDL_DestroyAudioStream(stream);
+    void cleanup() {
+        for (int i = 0; i < NUM_CHANNELS; ++i) {
+            if (channels[i]) {
+                SDL_DestroyAudioStream(channels[i]);
+                channels[i] = nullptr;
+            }
         }
         if (deviceId) {
             SDL_CloseAudioDevice(deviceId);
+            deviceId = 0;
         }
     }
 
-    bool valid() const { return deviceId != 0 && stream != nullptr; }
+    ~Impl() {
+        cleanup();
+    }
+
+    bool valid() const { return deviceId != 0 && channels[0] != nullptr; }
 
     // Convert loaded WAV to device format using SDL_AudioStream
     std::unique_ptr<SoundEffect> loadWAV(const std::string& path) {
@@ -160,6 +169,13 @@ struct SfxEngine::Impl {
 
         std::lock_guard<std::mutex> lock(mutex);
 
+        // Use round-robin channel selection for overlapping sounds
+        SDL_AudioStream* stream = channels[nextChannel];
+        nextChannel = (nextChannel + 1) % NUM_CHANNELS;
+
+        // Clear any existing audio in this channel for immediate playback
+        SDL_ClearAudioStream(stream);
+
         const auto& samples = sfx->impl_->samples;
         float vol = volume * masterVolume;
 
@@ -181,8 +197,10 @@ struct SfxEngine::Impl {
 
     void stopAll() {
         std::lock_guard<std::mutex> lock(mutex);
-        if (stream) {
-            SDL_ClearAudioStream(stream);
+        for (int i = 0; i < NUM_CHANNELS; ++i) {
+            if (channels[i]) {
+                SDL_ClearAudioStream(channels[i]);
+            }
         }
     }
 };

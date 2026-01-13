@@ -178,8 +178,10 @@ inline bool setTheme(std::string_view name) {
 inline uint32_t background() { return current().background; }
 inline uint32_t backgroundAlt() { return current().backgroundAlt; }
 inline uint32_t surface() { return current().surface; }
+inline uint32_t surfaceAlt() { return current().surfaceAlt; }
 inline uint32_t text() { return current().text; }
 inline uint32_t textDim() { return current().textDim; }
+inline uint32_t textDisabled() { return current().textDisabled; }
 inline uint32_t accent() { return current().accent; }
 inline uint32_t accentAlt() { return current().accentAlt; }
 inline uint32_t success() { return current().success; }

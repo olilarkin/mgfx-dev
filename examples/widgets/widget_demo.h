@@ -5,6 +5,7 @@
 #include "mgfx_widget_context.h"
 #include "mgfx_controls.h"
 #include "mgfx_controls_vector.h"
+#include "include/core/SkImage.h"
 #include <functional>
 
 namespace mgfx {
@@ -57,5 +58,5 @@ private:
 
     // Scroll container demo
     mgfx::ScrollContainer* scrollContainer_ = nullptr;
-    std::vector<mgfx::VectorKnob*> scrollKnobs_;
+    sk_sp<SkImage> patternImage_;  // Test pattern for scroll demo
 };

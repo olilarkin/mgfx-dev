@@ -1,10 +1,145 @@
 #include "widget_demo.h"
 #include "mgfx_canvas.h"
 #include "mgfx_theme.h"
+#include "mgfx_paragraph.h"
 
 #include "include/core/SkCanvas.h"
+#include "include/core/SkSurface.h"
 #include <SDL3/SDL_keycode.h>
 #include <iostream>
+#include <cmath>
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ImageWidget - Simple widget to display an SkImage
+// ─────────────────────────────────────────────────────────────────────────────
+
+class ImageWidget : public mgfx::Widget {
+public:
+    explicit ImageWidget(const mgfx::Rect& bounds) : Widget(bounds) {}
+
+    void setImage(sk_sp<SkImage> image) {
+        image_ = std::move(image);
+        setDirty(false);
+    }
+
+    void draw(mgfx::Canvas2D& canvas) override {
+        if (!image_) return;
+        canvas.drawImage(image_.get(), bounds().left, bounds().top);
+    }
+
+    // Forward scroll events to parent (ScrollContainer)
+    bool onMouseWheel(float x, float y, float dx, float dy, mgfx::Modifiers mods) override {
+        if (parent()) {
+            return parent()->onMouseWheel(x, y, dx, dy, mods);
+        }
+        return false;
+    }
+
+private:
+    sk_sp<SkImage> image_;
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Test Pattern Generator - Creates a colorful grid with emojis
+// ─────────────────────────────────────────────────────────────────────────────
+
+static sk_sp<SkImage> createTestPattern(int width, int height) {
+    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(width, height));
+    if (!surface) return nullptr;
+
+    SkCanvas* canvas = surface->getCanvas();
+
+    // Grid configuration
+    const int cols = 8;
+    const int rows = 6;
+    const float cellW = static_cast<float>(width) / cols;
+    const float cellH = static_cast<float>(height) / rows;
+
+    // Emoji array for tiles
+    const char* emojis[] = {
+        "🎨", "🎵", "🎸", "🎹", "🎺", "🎻", "🥁", "🎤",
+        "🌟", "⭐", "✨", "💫", "🌙", "☀️", "🌈", "🔥",
+        "🎯", "🎲", "🎮", "🕹️", "🎰", "🎳", "🎾", "⚽",
+        "🍎", "🍊", "🍋", "🍇", "🍓", "🍑", "🥝", "🍒",
+        "💎", "💠", "🔷", "🔶", "❤️", "💜", "💙", "💚",
+        "🚀", "✈️", "🛸", "🎈", "🎁", "🎀", "🎉", "🎊"
+    };
+    const int numEmojis = sizeof(emojis) / sizeof(emojis[0]);
+
+    // Color palette - HSV to RGB conversion
+    auto hsvToRgb = [](float h, float s, float v) -> SkColor {
+        float c = v * s;
+        float x = c * (1 - std::abs(std::fmod(h / 60.0f, 2.0f) - 1));
+        float m = v - c;
+        float r, g, b;
+        if (h < 60) { r = c; g = x; b = 0; }
+        else if (h < 120) { r = x; g = c; b = 0; }
+        else if (h < 180) { r = 0; g = c; b = x; }
+        else if (h < 240) { r = 0; g = x; b = c; }
+        else if (h < 300) { r = x; g = 0; b = c; }
+        else { r = c; g = 0; b = x; }
+        return SkColorSetARGB(255,
+            static_cast<int>((r + m) * 255),
+            static_cast<int>((g + m) * 255),
+            static_cast<int>((b + m) * 255));
+    };
+
+    SkPaint paint;
+    SkPaint gridPaint;
+    gridPaint.setColor(SkColorSetARGB(100, 255, 255, 255));
+    gridPaint.setStyle(SkPaint::kStroke_Style);
+    gridPaint.setStrokeWidth(2.0f);
+
+    // Draw cells with gradient colors and emojis
+    for (int row = 0; row < rows; ++row) {
+        for (int col = 0; col < cols; ++col) {
+            float x = col * cellW;
+            float y = row * cellH;
+            int idx = row * cols + col;
+
+            // Calculate hue based on position for rainbow effect
+            float hue = std::fmod((col * 45.0f + row * 30.0f), 360.0f);
+            float saturation = 0.6f + (row % 2) * 0.15f;
+            float value = 0.5f + (col % 2) * 0.1f;
+
+            paint.setColor(hsvToRgb(hue, saturation, value));
+            canvas->drawRect(SkRect::MakeXYWH(x, y, cellW, cellH), paint);
+
+            // Draw emoji centered in cell using ParagraphBuilder
+#ifdef MGFX_HAS_SKPARAGRAPH
+            mgfx::ParagraphStyleConfig paraStyle;
+            paraStyle.textAlign = mgfx::ParagraphAlign::Center;
+
+            mgfx::ParagraphBuilder builder(paraStyle);
+            mgfx::TextStyleSpan style;
+            style.fontSize = std::min(cellW, cellH) * 0.5f;
+            style.fontFamily = "Apple Color Emoji";  // macOS emoji font
+            builder.pushStyle(style);
+            builder.addText(emojis[idx % numEmojis]);
+
+            auto paragraph = builder.build();
+            paragraph->layout(cellW);
+
+            // Center vertically
+            float textHeight = paragraph->height();
+            float textY = y + (cellH - textHeight) / 2.0f;
+            paragraph->paint(canvas, x, textY);
+#endif
+        }
+    }
+
+    // Draw grid lines
+    for (int col = 0; col <= cols; ++col) {
+        float gx = col * cellW;
+        canvas->drawLine(gx, 0, gx, static_cast<float>(height), gridPaint);
+    }
+    for (int row = 0; row <= rows; ++row) {
+        float gy = row * cellH;
+        canvas->drawLine(0, gy, static_cast<float>(width), gy, gridPaint);
+    }
+
+    return surface->makeImageSnapshot();
+}
 
 WidgetDemo::WidgetDemo(mgfx::Context& ctx)
     : window_(ctx.windows()[0]) {
@@ -38,59 +173,72 @@ void WidgetDemo::createWidgets() {
     float w = static_cast<float>(window_->width());
     float h = static_cast<float>(window_->height());
 
-    // Layout constants
-    const float margin = 40.0f;
-    const float titleHeight = 60.0f;
-    const float knobSize = 90.0f;
-    const float sliderWidth = 28.0f;
-    const float sliderHeight = 160.0f;
+    // ─────────────────────────────────────────────────────────────────────────
+    // Two-Column Layout
+    // ─────────────────────────────────────────────────────────────────────────
+    // Left column: Knobs (top) + Sliders (below)
+    // Right side: Large scroll panel with test pattern
+    // Bottom: Buttons in a row
+
+    const float margin = 30.0f;
+    const float titleHeight = 50.0f;
+    const float knobSize = 80.0f;
+    const float sliderWidth = 26.0f;
+    const float sliderHeight = 120.0f;
     const float buttonWidth = 100.0f;
-    const float buttonHeight = 38.0f;
-    const float spacing = 50.0f;
-    const float labelSpace = 28.0f;  // Space for labels above/below controls
-    const float scrollKnobSize = 60.0f;  // Size of knobs in scroll container
+    const float buttonHeight = 36.0f;
+    const float controlSpacing = 20.0f;
+    const float labelSpace = 24.0f;
 
-    // Calculate vertical layout zones
-    float controlsTopY = titleHeight + labelSpace;  // Top of controls (after title + label space)
-    float controlsHeight = sliderHeight;  // Sliders are tallest
-    float controlsBottomY = controlsTopY + controlsHeight + labelSpace;  // Bottom including value labels
+    // Left column width
+    const float leftColumnWidth = 220.0f;
+    const float leftColumnX = margin;
 
-    float buttonRowY = h - margin - buttonHeight - labelSpace;  // Button row (with space for labels)
+    // Controls zone
+    float controlsTop = titleHeight + labelSpace;
+    float knobRowY = controlsTop;
+    float sliderRowY = knobRowY + knobSize + labelSpace + 10.0f;
 
-    // Scroll panel sized to fit knobs plus scrollbar
-    float scrollHeight = scrollKnobSize + 24.0f;  // Knob size + padding + scrollbar
-    float scrollY = controlsBottomY + 15.0f;  // Position below controls
+    // Knobs: side by side in left column
+    float knobCenterX = leftColumnX + leftColumnWidth / 2.0f;
+    mgfx::Rect knob1Bounds(knobCenterX - knobSize - controlSpacing/2, knobRowY,
+                           knobCenterX - controlSpacing/2, knobRowY + knobSize);
+    mgfx::Rect knob2Bounds(knobCenterX + controlSpacing/2, knobRowY,
+                           knobCenterX + controlSpacing/2 + knobSize, knobRowY + knobSize);
 
-    // Knobs: left side, vertically centered in controls area
-    float knobRowCenterX = w * 0.3f;
-    float knobY = controlsTopY + (controlsHeight - knobSize) / 2.0f;
+    // Sliders: side by side below knobs
+    float sliderCenterX = leftColumnX + leftColumnWidth / 2.0f;
+    mgfx::Rect slider1Bounds(sliderCenterX - sliderWidth - controlSpacing, sliderRowY,
+                             sliderCenterX - controlSpacing, sliderRowY + sliderHeight);
+    mgfx::Rect slider2Bounds(sliderCenterX + controlSpacing, sliderRowY,
+                             sliderCenterX + controlSpacing + sliderWidth, sliderRowY + sliderHeight);
 
-    mgfx::Rect knob1Bounds(knobRowCenterX - knobSize - spacing/2, knobY,
-                           knobRowCenterX - spacing/2, knobY + knobSize);
-    mgfx::Rect knob2Bounds(knobRowCenterX + spacing/2, knobY,
-                           knobRowCenterX + spacing/2 + knobSize, knobY + knobSize);
+    // Button row at bottom
+    float buttonRowY = h - margin - buttonHeight - labelSpace;
+    float buttonTotalWidth = 3 * buttonWidth + 2 * controlSpacing;
+    float buttonStartX = (w - buttonTotalWidth) / 2.0f;
 
-    // Sliders: right side, full height of controls area
-    float sliderRowCenterX = w * 0.75f;
-    mgfx::Rect slider1Bounds(sliderRowCenterX - sliderWidth - spacing, controlsTopY,
-                             sliderRowCenterX - spacing, controlsTopY + sliderHeight);
-    mgfx::Rect slider2Bounds(sliderRowCenterX + spacing, controlsTopY,
-                             sliderRowCenterX + spacing + sliderWidth, controlsTopY + sliderHeight);
+    mgfx::Rect btn1Bounds(buttonStartX, buttonRowY,
+                          buttonStartX + buttonWidth, buttonRowY + buttonHeight);
+    mgfx::Rect btn2Bounds(buttonStartX + buttonWidth + controlSpacing, buttonRowY,
+                          buttonStartX + 2*buttonWidth + controlSpacing, buttonRowY + buttonHeight);
+    mgfx::Rect switchBounds(buttonStartX + 2*buttonWidth + 2*controlSpacing, buttonRowY,
+                            buttonStartX + 3*buttonWidth + 2*controlSpacing, buttonRowY + buttonHeight);
 
-    // Buttons: bottom row, evenly spaced
-    float buttonSpacing = (w - 2*margin) / 3.0f;
+    // Scroll panel: right side, large
+    float scrollX = leftColumnX + leftColumnWidth + margin;
+    float scrollY = controlsTop;
+    float scrollWidth = w - scrollX - margin;
+    float scrollHeight = buttonRowY - labelSpace - scrollY - 20.0f;
 
-    mgfx::Rect btn1Bounds(margin + buttonSpacing*0.5f - buttonWidth/2, buttonRowY,
-                          margin + buttonSpacing*0.5f + buttonWidth/2, buttonRowY + buttonHeight);
-    mgfx::Rect btn2Bounds(margin + buttonSpacing*1.5f - buttonWidth/2, buttonRowY,
-                          margin + buttonSpacing*1.5f + buttonWidth/2, buttonRowY + buttonHeight);
-    mgfx::Rect switchBounds(margin + buttonSpacing*2.5f - buttonWidth/2, buttonRowY,
-                            margin + buttonSpacing*2.5f + buttonWidth/2, buttonRowY + buttonHeight);
+    // ─────────────────────────────────────────────────────────────────────────
+    // Create Controls
+    // ─────────────────────────────────────────────────────────────────────────
 
-    // Create VectorKnobs with custom styles
+    // VectorKnobs
     mgfx::VectorStyle knobStyle;
-    knobStyle.fgColor = 0xFF2ECC71;  // Green
-    knobStyle.bgColor = 0xFF2C3E50;
+    knobStyle.fgColor = mgfx::theme::success();
+    knobStyle.bgColor = mgfx::theme::surface();
     knobStyle.roundness = 1.0f;
 
     gainKnob_ = root->createChild<mgfx::VectorKnob>(knob1Bounds);
@@ -103,7 +251,7 @@ void WidgetDemo::createWidgets() {
         std::cout << "Gain: " << gainValue_ << "\n";
     });
 
-    knobStyle.fgColor = 0xFF3498DB;  // Blue
+    knobStyle.fgColor = mgfx::theme::info();
     panKnob_ = root->createChild<mgfx::VectorKnob>(knob2Bounds);
     panKnob_->setStyle(knobStyle);
     panKnob_->setValue(panValue_);
@@ -114,10 +262,10 @@ void WidgetDemo::createWidgets() {
         std::cout << "Pan: " << panValue_ << "\n";
     });
 
-    // Create VectorSliders
+    // VectorSliders
     mgfx::VectorStyle sliderStyle;
-    sliderStyle.fgColor = 0xFFE74C3C;  // Red
-    sliderStyle.bgColor = 0xFF2C3E50;
+    sliderStyle.fgColor = mgfx::theme::error();
+    sliderStyle.bgColor = mgfx::theme::surface();
     sliderStyle.roundness = 0.5f;
 
     reverbSlider_ = root->createChild<mgfx::VectorSlider>(slider1Bounds);
@@ -130,7 +278,7 @@ void WidgetDemo::createWidgets() {
         std::cout << "Reverb: " << reverbValue_ << "\n";
     });
 
-    sliderStyle.fgColor = 0xFF9B59B6;  // Purple
+    sliderStyle.fgColor = mgfx::theme::accentAlt();
     delaySlider_ = root->createChild<mgfx::VectorSlider>(slider2Bounds);
     delaySlider_->setStyle(sliderStyle);
     delaySlider_->setValue(delayValue_);
@@ -141,10 +289,10 @@ void WidgetDemo::createWidgets() {
         std::cout << "Delay: " << delayValue_ << "\n";
     });
 
-    // Create VectorButtons
+    // VectorButtons
     mgfx::VectorStyle buttonStyle;
-    buttonStyle.fgColor = 0xFFE74C3C;  // Red for mute
-    buttonStyle.bgColor = 0xFF34495E;
+    buttonStyle.fgColor = mgfx::theme::error();
+    buttonStyle.bgColor = mgfx::theme::surfaceAlt();
     buttonStyle.roundness = 0.2f;
 
     muteButton_ = root->createChild<mgfx::VectorButton>(btn1Bounds);
@@ -156,7 +304,7 @@ void WidgetDemo::createWidgets() {
         std::cout << "Mute: " << (muteEnabled_ ? "ON" : "OFF") << "\n";
     });
 
-    buttonStyle.fgColor = 0xFFF1C40F;  // Yellow for solo
+    buttonStyle.fgColor = mgfx::theme::warning();
     soloButton_ = root->createChild<mgfx::VectorButton>(btn2Bounds);
     soloButton_->setStyle(buttonStyle);
     soloButton_->setName("solo-button");
@@ -166,10 +314,10 @@ void WidgetDemo::createWidgets() {
         std::cout << "Solo: " << (soloEnabled_ ? "ON" : "OFF") << "\n";
     });
 
-    // Create VectorSwitch (3-state for channel mode)
+    // VectorSwitch (3-state for channel mode)
     mgfx::VectorStyle switchStyle;
-    switchStyle.fgColor = 0xFF1ABC9C;  // Teal
-    switchStyle.bgColor = 0xFF34495E;
+    switchStyle.fgColor = mgfx::theme::accent();
+    switchStyle.bgColor = mgfx::theme::surfaceAlt();
     switchStyle.roundness = 0.3f;
 
     channelSwitch_ = root->createChild<mgfx::VectorSwitch>(switchBounds, mgfx::ParameterWidget::kNoParameter, 3);
@@ -183,66 +331,29 @@ void WidgetDemo::createWidgets() {
     });
 
     // ─────────────────────────────────────────────────────────────────────────
-    // ScrollContainer Demo - a scrollable panel with multiple knobs
+    // ScrollContainer with Test Pattern
     // ─────────────────────────────────────────────────────────────────────────
-
-    // Scroll container positioned in the calculated zone between controls and buttons
-    float scrollX = margin;
-    float scrollWidth = w - 2 * margin;
 
     mgfx::Rect scrollBounds(scrollX, scrollY, scrollX + scrollWidth, scrollY + scrollHeight);
     scrollContainer_ = root->createChild<mgfx::ScrollContainer>(scrollBounds);
     scrollContainer_->setName("scroll-container");
     scrollContainer_->setTag(100);
 
-    // Create a row of knobs inside the scroll container (more than fit in viewport)
-    const int numScrollKnobs = 12;
-    const float scrollKnobSpacing = 15.0f;
-    float contentWidth = numScrollKnobs * (scrollKnobSize + scrollKnobSpacing) + scrollKnobSpacing;
+    // Generate test pattern image (larger than viewport for scrolling)
+    const int patternWidth = 1200;
+    const int patternHeight = 800;
+    patternImage_ = createTestPattern(patternWidth, patternHeight);
 
-    // Set content size for scroll bounds
-    scrollContainer_->setContentSize(contentWidth, scrollHeight);
+    // Set content size to image dimensions
+    scrollContainer_->setContentSize(static_cast<float>(patternWidth),
+                                     static_cast<float>(patternHeight));
 
-    // Color palette for the knobs
-    uint32_t colors[] = {
-        0xFFE74C3C,  // Red
-        0xFFE67E22,  // Orange
-        0xFFF1C40F,  // Yellow
-        0xFF2ECC71,  // Green
-        0xFF1ABC9C,  // Teal
-        0xFF3498DB,  // Blue
-        0xFF9B59B6,  // Purple
-        0xFFE91E63,  // Pink
-        0xFF00BCD4,  // Cyan
-        0xFF8BC34A,  // Light Green
-        0xFFFF5722,  // Deep Orange
-        0xFF673AB7,  // Deep Purple
-    };
-
-    mgfx::VectorStyle scrollKnobStyle;
-    scrollKnobStyle.bgColor = 0xFF2C3E50;
-    scrollKnobStyle.roundness = 1.0f;
-
-    for (int i = 0; i < numScrollKnobs; ++i) {
-        float kx = scrollKnobSpacing + i * (scrollKnobSize + scrollKnobSpacing);
-        float ky = (scrollHeight - scrollKnobSize) / 2.0f;  // Center vertically
-
-        mgfx::Rect knobBounds(kx, ky, kx + scrollKnobSize, ky + scrollKnobSize);
-        auto* knob = scrollContainer_->createChild<mgfx::VectorKnob>(knobBounds);
-
-        scrollKnobStyle.fgColor = colors[i % 12];
-        knob->setStyle(scrollKnobStyle);
-        knob->setValue(static_cast<double>(i) / (numScrollKnobs - 1));  // Spread values
-        knob->setTag(200 + i);
-
-        int knobIndex = i;
-        knob->setActionFunc([knobIndex](mgfx::Widget* w) {
-            auto* k = static_cast<mgfx::VectorKnob*>(w);
-            std::cout << "Scroll Knob " << (knobIndex + 1) << ": " << k->value() << "\n";
-        });
-
-        scrollKnobs_.push_back(knob);
-    }
+    // Create ImageWidget to display the pattern inside the scroll container
+    mgfx::Rect imageBounds(0, 0, static_cast<float>(patternWidth),
+                           static_cast<float>(patternHeight));
+    auto* imageWidget = scrollContainer_->createChild<ImageWidget>(imageBounds);
+    imageWidget->setImage(patternImage_);
+    imageWidget->setTag(101);
 
 #ifndef NDEBUG
     std::cout << "Widget demo initialized!\n";
@@ -251,16 +362,7 @@ void WidgetDemo::createWidgets() {
     std::cout << "  - Click switch to cycle modes\n";
     std::cout << "  - Tab to change focus\n";
     std::cout << "  - Arrow keys to adjust focused control\n";
-    std::cout << "  - Scroll wheel over scroll panel to scroll\n";
-
-    // Debug: Print widget bounds
-    auto printBounds = [](const char* name, mgfx::Widget* w) {
-        auto b = w->bounds();
-        std::cout << name << " bounds: " << b.left << "," << b.top << " - " << b.right << "," << b.bottom << "\n";
-    };
-    printBounds("Gain knob", gainKnob_);
-    printBounds("Pan knob", panKnob_);
-    printBounds("Mute button", muteButton_);
+    std::cout << "  - Mouse wheel or drag to scroll the pattern\n";
 #endif
 }
 
@@ -302,7 +404,7 @@ void WidgetDemo::onRender(SkCanvas* skCanvas) {
     ctx.fillText("PAN", centerX(panKnob_), knobLabelY);
 
     ctx.setFont("13px monospace");
-    ctx.setFillStyle(0xFFCCCCCC);
+    ctx.setFillStyle(mgfx::theme::text());
     char buf[64];
     float knobValueY = gainKnob_->bounds().bottom + 16;
     snprintf(buf, sizeof(buf), "%.0f%%", gainValue_ * 100);
@@ -312,13 +414,13 @@ void WidgetDemo::onRender(SkCanvas* skCanvas) {
 
     // Slider labels and values
     ctx.setFont("12px sans-serif");
-    ctx.setFillStyle(0xFF666666);
+    ctx.setFillStyle(mgfx::theme::textDim());
     float sliderLabelY = reverbSlider_->bounds().top - 8;
     ctx.fillText("REVERB", centerX(reverbSlider_), sliderLabelY);
     ctx.fillText("DELAY", centerX(delaySlider_), sliderLabelY);
 
     ctx.setFont("13px monospace");
-    ctx.setFillStyle(0xFFCCCCCC);
+    ctx.setFillStyle(mgfx::theme::text());
     float sliderValueY = reverbSlider_->bounds().bottom + 16;
     snprintf(buf, sizeof(buf), "%.0f%%", reverbValue_ * 100);
     ctx.fillText(buf, centerX(reverbSlider_), sliderValueY);
@@ -327,7 +429,7 @@ void WidgetDemo::onRender(SkCanvas* skCanvas) {
 
     // Button/switch labels and state
     ctx.setFont("12px sans-serif");
-    ctx.setFillStyle(0xFF666666);
+    ctx.setFillStyle(mgfx::theme::textDim());
     float buttonLabelY = muteButton_->bounds().top - 8;
     ctx.fillText("MUTE", centerX(muteButton_), buttonLabelY);
     ctx.fillText("SOLO", centerX(soloButton_), buttonLabelY);
@@ -337,29 +439,29 @@ void WidgetDemo::onRender(SkCanvas* skCanvas) {
     ctx.setFont("11px monospace");
     float stateY = muteButton_->bounds().bottom + 14;
     if (muteEnabled_) {
-        ctx.setFillStyle(0xFFE74C3C);
+        ctx.setFillStyle(mgfx::theme::error());
         ctx.fillText("ON", centerX(muteButton_), stateY);
     } else {
-        ctx.setFillStyle(0xFF444444);
+        ctx.setFillStyle(mgfx::theme::textDisabled());
         ctx.fillText("OFF", centerX(muteButton_), stateY);
     }
     if (soloEnabled_) {
-        ctx.setFillStyle(0xFFF1C40F);
+        ctx.setFillStyle(mgfx::theme::warning());
         ctx.fillText("ON", centerX(soloButton_), stateY);
     } else {
-        ctx.setFillStyle(0xFF444444);
+        ctx.setFillStyle(mgfx::theme::textDisabled());
         ctx.fillText("OFF", centerX(soloButton_), stateY);
     }
     const char* modes[] = {"Stereo", "Mono", "M/S"};
-    ctx.setFillStyle(0xFFCCCCCC);
+    ctx.setFillStyle(mgfx::theme::text());
     ctx.fillText(modes[channelMode_], centerX(channelSwitch_), stateY);
 
     // Scroll container label
     if (scrollContainer_) {
         ctx.setFont("12px sans-serif");
-        ctx.setFillStyle(0xFF666666);
+        ctx.setFillStyle(mgfx::theme::textDim());
         ctx.setTextAlign(mgfx::TextAlign::Left);
-        ctx.fillText("SCROLL PANEL (use mouse wheel)", scrollContainer_->bounds().left, scrollContainer_->bounds().top - 8);
+        ctx.fillText("SCROLL (drag or wheel)", scrollContainer_->bounds().left, scrollContainer_->bounds().top - 8);
     }
 
     // Draw all widgets

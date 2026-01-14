@@ -154,70 +154,11 @@ win1->setEventCallback([](const mgfx::Event& e) { /* handle */ });
 ctx.run();
 ```
 
-### JavaScript Window API
+### JavaScript API
 
-Create and manage multiple windows from JavaScript (requires `MGFX_ENABLE_JS=ON`):
+For JavaScript scripting documentation (Canvas 2D, multi-window, camera capture), see the **mgfx-js** skill in `.claude/skills/mgfx-js/SKILL.md`.
 
-```javascript
-// Create a window with options
-const win = mgfx.createWindow({
-    title: 'My Window',
-    width: 400,
-    height: 300,
-    x: 100,              // Position (optional)
-    y: 100,
-    centered: true,      // Center on screen (overrides x/y)
-    resizable: true,
-    hidden: false,       // Start hidden
-    minimized: false,    // Start minimized
-    maximized: false,    // Start maximized
-    fullscreen: false,   // Start fullscreen
-});
-
-// Window properties (read-only)
-win.id              // Window ID
-win.width           // Current width
-win.height          // Current height
-win.isValid         // Window still exists
-win.isVisible       // Visibility state
-win.isMinimized     // Minimized state
-win.isMaximized     // Maximized state
-win.isFullscreen    // Fullscreen state
-win.hasFocus        // Has keyboard focus
-
-// Window control methods
-win.show()                    // Show window
-win.hide()                    // Hide window
-win.minimize()                // Minimize to dock/taskbar
-win.maximize()                // Maximize window
-win.restore()                 // Restore from minimized/maximized
-win.setFullscreen(true/false) // Toggle fullscreen
-win.focus()                   // Request keyboard focus
-win.invalidate()              // Request redraw
-win.destroy()                 // Close and destroy window
-
-// Render callback (called each frame)
-win.setRenderCallback((timestamp) => {
-    // Draw using ctx (2D canvas context)
-    ctx.fillStyle = '#333';
-    ctx.fillRect(0, 0, win.width, win.height);
-});
-
-// Event callbacks
-win.onClick((x, y) => { });           // Mouse click
-win.onMouseMove((x, y) => { });       // Mouse movement
-win.onKeyDown((event) => { });        // Key pressed (when focused)
-win.onKeyUp((event) => { });          // Key released (when focused)
-win.onFocus(() => { });               // Window gained focus
-win.onBlur(() => { });                // Window lost focus
-
-// Utility
-mgfx.getWindowCount()  // Number of open windows
-```
-
-**Per-window keyboard events:** Each window receives keyboard events only when it has focus. The main window automatically skips keyboard events when unfocused.
-
-**Example:** See `examples/js_canvas/scripts/multiwindow_demo.js` for a complete demo.
+Run scripts with: `./build/release/js_canvas_demo path/to/script.js`
 
 ## Plugin Integration
 
@@ -359,41 +300,7 @@ canvas->drawImage(image, x, y);
 
 ### JavaScript API
 
-When `MGFX_ENABLE_JS=ON`, the `CameraCapture` class is available:
-
-```javascript
-// Enumerate cameras
-const cameras = CameraCapture.enumerate();
-console.log('Found cameras:', cameras.length);
-cameras.forEach(cam => console.log(`  ${cam.name} (id: ${cam.id})`));
-
-// Create and open camera
-const camera = new CameraCapture();
-camera.open();  // Opens first camera
-// Or: camera.open(cameras[0].id);  // Open specific camera
-
-// Check permission state
-console.log('Permission:', camera.permissionState);  // 'pending', 'approved', 'denied'
-console.log('Approved:', camera.isApproved);  // boolean
-
-// In animation loop
-function draw() {
-    if (camera.updateFrame()) {
-        // Frame dimensions
-        console.log(`Frame: ${camera.width}x${camera.height}`);
-
-        // Draw camera to canvas (supports drawImage signatures)
-        camera.draw(0, 0);  // Draw at position
-        camera.draw(0, 0, canvas.width, canvas.height);  // Draw scaled
-        camera.draw(sx, sy, sw, sh, dx, dy, dw, dh);  // Draw region
-    }
-    requestAnimationFrame(draw);
-}
-
-// Cleanup
-camera.close();
-camera.destroy();
-```
+For JavaScript camera API, see the **mgfx-js** skill in `.claude/skills/mgfx-js/SKILL.md`.
 
 ### macOS Permissions
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <climits>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -80,6 +81,17 @@ struct Config {
     bool borderless = false;   // No title bar or window decorations
     bool alwaysOnTop = false;  // Window stays above other windows
     bool popup = false;        // Popup window (implies borderless + alwaysOnTop + skip taskbar)
+
+    // Extended window options
+    bool hidden = false;        // Start hidden, call show() to display
+    bool minimized = false;     // Start minimized
+    bool maximized = false;     // Start maximized
+    bool fullscreen = false;    // Start in fullscreen mode
+    bool utility = false;       // Utility window (skip taskbar/dock, like tool palette)
+    bool notFocusable = false;  // Window cannot receive focus
+    bool centered = false;      // Center window on screen
+    int x = INT_MIN;            // Initial X position (INT_MIN = let OS decide)
+    int y = INT_MIN;            // Initial Y position (INT_MIN = let OS decide)
 
     // Native view attachment (optional - nullptr creates standalone window)
     // On macOS: NSView* to embed into (SDL creates subview for rendering)

@@ -177,7 +177,14 @@ struct Window::Impl {
             if (config.transparent) flags |= SDL_WINDOW_TRANSPARENT;
             if (config.borderless || config.popup) flags |= SDL_WINDOW_BORDERLESS;
             if (config.alwaysOnTop || config.popup) flags |= SDL_WINDOW_ALWAYS_ON_TOP;
-            if (config.popup) flags |= SDL_WINDOW_UTILITY;  // Skip taskbar
+            if (config.popup || config.utility) flags |= SDL_WINDOW_UTILITY;  // Skip taskbar
+
+            // Extended window options
+            if (config.hidden) flags |= SDL_WINDOW_HIDDEN;
+            if (config.minimized) flags |= SDL_WINDOW_MINIMIZED;
+            if (config.maximized) flags |= SDL_WINDOW_MAXIMIZED;
+            if (config.fullscreen) flags |= SDL_WINDOW_FULLSCREEN;
+            if (config.notFocusable) flags |= SDL_WINDOW_NOT_FOCUSABLE;
 
 #ifdef __EMSCRIPTEN__
             // Tell SDL which canvas to use (must be set before window creation)
@@ -217,6 +224,15 @@ struct Window::Impl {
         }
 
         windowId = SDL_GetWindowID(window);
+
+        // Handle initial position
+        if (config.centered) {
+            SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+        } else if (config.x != INT_MIN || config.y != INT_MIN) {
+            int px = (config.x != INT_MIN) ? config.x : SDL_WINDOWPOS_UNDEFINED;
+            int py = (config.y != INT_MIN) ? config.y : SDL_WINDOWPOS_UNDEFINED;
+            SDL_SetWindowPosition(window, px, py);
+        }
 
         // Get initial dimensions
         SDL_GetWindowSizeInPixels(window, &logicalWidth_, &logicalHeight_);
@@ -837,6 +853,79 @@ void Window::close() {
 
 bool Window::shouldClose() const {
     return impl_->shouldClose_;
+}
+
+void Window::show() {
+    if (impl_->window) {
+        SDL_ShowWindow(impl_->window);
+    }
+}
+
+void Window::hide() {
+    if (impl_->window) {
+        SDL_HideWindow(impl_->window);
+    }
+}
+
+bool Window::isVisible() const {
+    if (!impl_->window) return false;
+    return (SDL_GetWindowFlags(impl_->window) & SDL_WINDOW_HIDDEN) == 0;
+}
+
+void Window::minimize() {
+    if (impl_->window) {
+        SDL_MinimizeWindow(impl_->window);
+    }
+}
+
+void Window::maximize() {
+    if (impl_->window) {
+        SDL_MaximizeWindow(impl_->window);
+    }
+}
+
+void Window::restore() {
+    if (impl_->window) {
+        SDL_RestoreWindow(impl_->window);
+    }
+}
+
+bool Window::isMinimized() const {
+    if (!impl_->window) return false;
+    return (SDL_GetWindowFlags(impl_->window) & SDL_WINDOW_MINIMIZED) != 0;
+}
+
+bool Window::isMaximized() const {
+    if (!impl_->window) return false;
+    return (SDL_GetWindowFlags(impl_->window) & SDL_WINDOW_MAXIMIZED) != 0;
+}
+
+void Window::setFullscreen(bool fullscreen) {
+    if (impl_->window) {
+        SDL_SetWindowFullscreen(impl_->window, fullscreen);
+    }
+}
+
+bool Window::isFullscreen() const {
+    if (!impl_->window) return false;
+    return (SDL_GetWindowFlags(impl_->window) & SDL_WINDOW_FULLSCREEN) != 0;
+}
+
+void Window::focus() {
+    if (impl_->window) {
+        SDL_RaiseWindow(impl_->window);
+    }
+}
+
+void Window::raise() {
+    if (impl_->window) {
+        SDL_RaiseWindow(impl_->window);
+    }
+}
+
+bool Window::hasFocus() const {
+    if (!impl_->window) return false;
+    return (SDL_GetWindowFlags(impl_->window) & SDL_WINDOW_INPUT_FOCUS) != 0;
 }
 
 void Window::invalidate() {

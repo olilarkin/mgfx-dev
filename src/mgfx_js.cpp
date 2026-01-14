@@ -1094,6 +1094,10 @@ struct JsContext::Impl {
     std::map<uint32_t, std::string> windowRenderCallbacks;  // Window ID -> JS callback name
     std::map<uint32_t, std::string> windowClickCallbacks;   // Window ID -> JS click callback
     std::map<uint32_t, std::string> windowMouseMoveCallbacks; // Window ID -> JS mousemove callback
+    std::map<uint32_t, std::string> windowKeyDownCallbacks;  // Window ID -> JS keydown callback
+    std::map<uint32_t, std::string> windowKeyUpCallbacks;    // Window ID -> JS keyup callback
+    std::map<uint32_t, std::string> windowFocusCallbacks;    // Window ID -> JS focus callback
+    std::map<uint32_t, std::string> windowBlurCallbacks;     // Window ID -> JS blur callback
     uint32_t nextJsWindowId = 1;
 
     void registerMultiWindowBindings()
@@ -1119,6 +1123,16 @@ struct JsContext::Impl {
                 if (obj.hasObjectMember("resizable")) config.resizable = obj["resizable"].getBool();
                 if (obj.hasObjectMember("borderless")) config.borderless = obj["borderless"].getBool();
                 if (obj.hasObjectMember("alwaysOnTop")) config.alwaysOnTop = obj["alwaysOnTop"].getBool();
+                // Extended window options
+                if (obj.hasObjectMember("hidden")) config.hidden = obj["hidden"].getBool();
+                if (obj.hasObjectMember("minimized")) config.minimized = obj["minimized"].getBool();
+                if (obj.hasObjectMember("maximized")) config.maximized = obj["maximized"].getBool();
+                if (obj.hasObjectMember("fullscreen")) config.fullscreen = obj["fullscreen"].getBool();
+                if (obj.hasObjectMember("utility")) config.utility = obj["utility"].getBool();
+                if (obj.hasObjectMember("notFocusable")) config.notFocusable = obj["notFocusable"].getBool();
+                if (obj.hasObjectMember("centered")) config.centered = obj["centered"].getBool();
+                if (obj.hasObjectMember("x")) config.x = static_cast<int>(obj["x"].getFloat64());
+                if (obj.hasObjectMember("y")) config.y = static_cast<int>(obj["y"].getFloat64());
             }
 
             Window* win = context->createWindow(config);
@@ -1199,6 +1213,74 @@ struct JsContext::Impl {
                                 std::to_string(event.motion.x) + ", " +
                                 std::to_string(event.motion.y) + ")";
                             jsContext.evaluateExpression(code);
+                        } catch (const choc::javascript::Error& e) {
+                            reportError(e.what());
+                        }
+                    }
+                } else if (event.type == Event::Type::KeyDown) {
+                    auto cbIt = windowKeyDownCallbacks.find(id);
+                    if (cbIt != windowKeyDownCallbacks.end() && !cbIt->second.empty()) {
+                        try {
+                            // Simple key string for printable ASCII chars
+                            std::string keyStr;
+                            int32_t kc = event.key.keycode;
+                            if (kc >= 32 && kc < 127) keyStr = std::string(1, static_cast<char>(kc));
+                            else keyStr = std::to_string(kc);
+
+                            std::string eventJson = std::format(
+                                "{{ key: '{}', keyCode: {}, shiftKey: {}, ctrlKey: {}, altKey: {}, metaKey: {}, repeat: {} }}",
+                                keyStr,
+                                event.key.keycode,
+                                !!(event.key.mod & KeyMod::Shift),
+                                !!(event.key.mod & KeyMod::Ctrl),
+                                !!(event.key.mod & KeyMod::Alt),
+                                !!(event.key.mod & KeyMod::Gui),
+                                event.key.repeat);
+                            std::string code = cbIt->second + "(" + eventJson + ")";
+                            jsContext.evaluateExpression(code);
+                        } catch (const choc::javascript::Error& e) {
+                            reportError(e.what());
+                        }
+                    }
+                } else if (event.type == Event::Type::KeyUp) {
+                    auto cbIt = windowKeyUpCallbacks.find(id);
+                    if (cbIt != windowKeyUpCallbacks.end() && !cbIt->second.empty()) {
+                        try {
+                            // Simple key string for printable ASCII chars
+                            std::string keyStr;
+                            int32_t kc = event.key.keycode;
+                            if (kc >= 32 && kc < 127) keyStr = std::string(1, static_cast<char>(kc));
+                            else keyStr = std::to_string(kc);
+
+                            std::string eventJson = std::format(
+                                "{{ key: '{}', keyCode: {}, shiftKey: {}, ctrlKey: {}, altKey: {}, metaKey: {}, repeat: {} }}",
+                                keyStr,
+                                event.key.keycode,
+                                !!(event.key.mod & KeyMod::Shift),
+                                !!(event.key.mod & KeyMod::Ctrl),
+                                !!(event.key.mod & KeyMod::Alt),
+                                !!(event.key.mod & KeyMod::Gui),
+                                event.key.repeat);
+                            std::string code = cbIt->second + "(" + eventJson + ")";
+                            jsContext.evaluateExpression(code);
+                        } catch (const choc::javascript::Error& e) {
+                            reportError(e.what());
+                        }
+                    }
+                } else if (event.type == Event::Type::WindowFocusGained) {
+                    auto cbIt = windowFocusCallbacks.find(id);
+                    if (cbIt != windowFocusCallbacks.end() && !cbIt->second.empty()) {
+                        try {
+                            jsContext.evaluateExpression(cbIt->second + "()");
+                        } catch (const choc::javascript::Error& e) {
+                            reportError(e.what());
+                        }
+                    }
+                } else if (event.type == Event::Type::WindowFocusLost) {
+                    auto cbIt = windowBlurCallbacks.find(id);
+                    if (cbIt != windowBlurCallbacks.end() && !cbIt->second.empty()) {
+                        try {
+                            jsContext.evaluateExpression(cbIt->second + "()");
                         } catch (const choc::javascript::Error& e) {
                             reportError(e.what());
                         }
@@ -1368,6 +1450,158 @@ struct JsContext::Impl {
             auto id = static_cast<uint32_t>(args.get<int>(0, 0));
             auto callbackName = args.get<std::string>(1, "");
             windowMouseMoveCallbacks[id] = callbackName;
+            return choc::value::Value();
+        });
+
+        // Visibility methods
+        jsContext.registerFunction("_mgfx_window_show", [this](choc::javascript::ArgumentList args) {
+            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto it = jsWindows.find(id);
+            if (it != jsWindows.end() && it->second) {
+                it->second->show();
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_mgfx_window_hide", [this](choc::javascript::ArgumentList args) {
+            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto it = jsWindows.find(id);
+            if (it != jsWindows.end() && it->second) {
+                it->second->hide();
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_mgfx_window_isVisible", [this](choc::javascript::ArgumentList args) {
+            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto it = jsWindows.find(id);
+            if (it != jsWindows.end() && it->second) {
+                return choc::value::Value(it->second->isVisible());
+            }
+            return choc::value::Value(false);
+        });
+
+        // Window state methods
+        jsContext.registerFunction("_mgfx_window_minimize", [this](choc::javascript::ArgumentList args) {
+            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto it = jsWindows.find(id);
+            if (it != jsWindows.end() && it->second) {
+                it->second->minimize();
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_mgfx_window_maximize", [this](choc::javascript::ArgumentList args) {
+            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto it = jsWindows.find(id);
+            if (it != jsWindows.end() && it->second) {
+                it->second->maximize();
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_mgfx_window_restore", [this](choc::javascript::ArgumentList args) {
+            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto it = jsWindows.find(id);
+            if (it != jsWindows.end() && it->second) {
+                it->second->restore();
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_mgfx_window_isMinimized", [this](choc::javascript::ArgumentList args) {
+            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto it = jsWindows.find(id);
+            if (it != jsWindows.end() && it->second) {
+                return choc::value::Value(it->second->isMinimized());
+            }
+            return choc::value::Value(false);
+        });
+
+        jsContext.registerFunction("_mgfx_window_isMaximized", [this](choc::javascript::ArgumentList args) {
+            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto it = jsWindows.find(id);
+            if (it != jsWindows.end() && it->second) {
+                return choc::value::Value(it->second->isMaximized());
+            }
+            return choc::value::Value(false);
+        });
+
+        // Fullscreen methods
+        jsContext.registerFunction("_mgfx_window_setFullscreen", [this](choc::javascript::ArgumentList args) {
+            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto fullscreen = args.get<bool>(1, false);
+            auto it = jsWindows.find(id);
+            if (it != jsWindows.end() && it->second) {
+                it->second->setFullscreen(fullscreen);
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_mgfx_window_isFullscreen", [this](choc::javascript::ArgumentList args) {
+            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto it = jsWindows.find(id);
+            if (it != jsWindows.end() && it->second) {
+                return choc::value::Value(it->second->isFullscreen());
+            }
+            return choc::value::Value(false);
+        });
+
+        // Focus methods
+        jsContext.registerFunction("_mgfx_window_focus", [this](choc::javascript::ArgumentList args) {
+            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto it = jsWindows.find(id);
+            if (it != jsWindows.end() && it->second) {
+                it->second->focus();
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_mgfx_window_raise", [this](choc::javascript::ArgumentList args) {
+            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto it = jsWindows.find(id);
+            if (it != jsWindows.end() && it->second) {
+                it->second->raise();
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_mgfx_window_hasFocus", [this](choc::javascript::ArgumentList args) {
+            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto it = jsWindows.find(id);
+            if (it != jsWindows.end() && it->second) {
+                return choc::value::Value(it->second->hasFocus());
+            }
+            return choc::value::Value(false);
+        });
+
+        // Keyboard callbacks
+        jsContext.registerFunction("_mgfx_window_setKeyDownCallback", [this](choc::javascript::ArgumentList args) {
+            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto callbackName = args.get<std::string>(1, "");
+            windowKeyDownCallbacks[id] = callbackName;
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_mgfx_window_setKeyUpCallback", [this](choc::javascript::ArgumentList args) {
+            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto callbackName = args.get<std::string>(1, "");
+            windowKeyUpCallbacks[id] = callbackName;
+            return choc::value::Value();
+        });
+
+        // Focus callbacks
+        jsContext.registerFunction("_mgfx_window_setFocusCallback", [this](choc::javascript::ArgumentList args) {
+            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto callbackName = args.get<std::string>(1, "");
+            windowFocusCallbacks[id] = callbackName;
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_mgfx_window_setBlurCallback", [this](choc::javascript::ArgumentList args) {
+            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto callbackName = args.get<std::string>(1, "");
+            windowBlurCallbacks[id] = callbackName;
             return choc::value::Value();
         });
     }
@@ -5502,12 +5736,181 @@ class MgfxWindow {
         return this;
     }
 
+    /**
+     * Set a keydown callback for this window
+     * @param {Function} callback - Function called on key down: (event) => { ... }
+     */
+    onKeyDown(callback) {
+        if (!callback) {
+            _mgfx_window_setKeyDownCallback(this._id, '');
+            this._keyDownCallback = null;
+            return this;
+        }
+        const fnName = `_windowKeyDown_${this._id}`;
+        this._keyDownCallback = callback;
+        globalThis[fnName] = (event) => {
+            if (this._keyDownCallback) {
+                this._keyDownCallback(event);
+            }
+        };
+        _mgfx_window_setKeyDownCallback(this._id, fnName);
+        return this;
+    }
+
+    /**
+     * Set a keyup callback for this window
+     * @param {Function} callback - Function called on key up: (event) => { ... }
+     */
+    onKeyUp(callback) {
+        if (!callback) {
+            _mgfx_window_setKeyUpCallback(this._id, '');
+            this._keyUpCallback = null;
+            return this;
+        }
+        const fnName = `_windowKeyUp_${this._id}`;
+        this._keyUpCallback = callback;
+        globalThis[fnName] = (event) => {
+            if (this._keyUpCallback) {
+                this._keyUpCallback(event);
+            }
+        };
+        _mgfx_window_setKeyUpCallback(this._id, fnName);
+        return this;
+    }
+
+    /**
+     * Set a focus callback for this window
+     * @param {Function} callback - Function called when window gains focus
+     */
+    onFocus(callback) {
+        if (!callback) {
+            _mgfx_window_setFocusCallback(this._id, '');
+            this._focusCallback = null;
+            return this;
+        }
+        const fnName = `_windowFocus_${this._id}`;
+        this._focusCallback = callback;
+        globalThis[fnName] = () => {
+            if (this._focusCallback) {
+                this._focusCallback();
+            }
+        };
+        _mgfx_window_setFocusCallback(this._id, fnName);
+        return this;
+    }
+
+    /**
+     * Set a blur callback for this window
+     * @param {Function} callback - Function called when window loses focus
+     */
+    onBlur(callback) {
+        if (!callback) {
+            _mgfx_window_setBlurCallback(this._id, '');
+            this._blurCallback = null;
+            return this;
+        }
+        const fnName = `_windowBlur_${this._id}`;
+        this._blurCallback = callback;
+        globalThis[fnName] = () => {
+            if (this._blurCallback) {
+                this._blurCallback();
+            }
+        };
+        _mgfx_window_setBlurCallback(this._id, fnName);
+        return this;
+    }
+
+    // Visibility methods
+
+    /** Show the window */
+    show() {
+        _mgfx_window_show(this._id);
+        return this;
+    }
+
+    /** Hide the window */
+    hide() {
+        _mgfx_window_hide(this._id);
+        return this;
+    }
+
+    /** Check if window is visible */
+    get isVisible() {
+        return _mgfx_window_isVisible(this._id);
+    }
+
+    // Window state methods
+
+    /** Minimize the window */
+    minimize() {
+        _mgfx_window_minimize(this._id);
+        return this;
+    }
+
+    /** Maximize the window */
+    maximize() {
+        _mgfx_window_maximize(this._id);
+        return this;
+    }
+
+    /** Restore the window from minimized/maximized state */
+    restore() {
+        _mgfx_window_restore(this._id);
+        return this;
+    }
+
+    /** Check if window is minimized */
+    get isMinimized() {
+        return _mgfx_window_isMinimized(this._id);
+    }
+
+    /** Check if window is maximized */
+    get isMaximized() {
+        return _mgfx_window_isMaximized(this._id);
+    }
+
+    // Fullscreen methods
+
+    /** Set fullscreen mode */
+    setFullscreen(fullscreen) {
+        _mgfx_window_setFullscreen(this._id, !!fullscreen);
+        return this;
+    }
+
+    /** Check if window is fullscreen */
+    get isFullscreen() {
+        return _mgfx_window_isFullscreen(this._id);
+    }
+
+    // Focus methods
+
+    /** Focus the window (bring to front and give keyboard focus) */
+    focus() {
+        _mgfx_window_focus(this._id);
+        return this;
+    }
+
+    /** Raise the window (bring to front) */
+    raise() {
+        _mgfx_window_raise(this._id);
+        return this;
+    }
+
+    /** Check if window has keyboard focus */
+    get hasFocus() {
+        return _mgfx_window_hasFocus(this._id);
+    }
+
     /** Destroy the window and release resources */
     destroy() {
         // Clean up callbacks
         delete globalThis[`_windowRender_${this._id}`];
         delete globalThis[`_windowClick_${this._id}`];
         delete globalThis[`_windowMouseMove_${this._id}`];
+        delete globalThis[`_windowKeyDown_${this._id}`];
+        delete globalThis[`_windowKeyUp_${this._id}`];
+        delete globalThis[`_windowFocus_${this._id}`];
+        delete globalThis[`_windowBlur_${this._id}`];
         _mgfx_destroyWindow(this._id);
     }
 }
@@ -5521,6 +5924,17 @@ class MgfxWindow {
  * @param {boolean} [options.popup=false] - Create as popup (borderless, always on top)
  * @param {boolean} [options.transparent=false] - Enable transparency
  * @param {boolean} [options.resizable=true] - Allow resizing
+ * @param {boolean} [options.borderless=false] - No title bar or decorations
+ * @param {boolean} [options.alwaysOnTop=false] - Window stays above other windows
+ * @param {boolean} [options.hidden=false] - Start hidden, call show() to display
+ * @param {boolean} [options.minimized=false] - Start minimized
+ * @param {boolean} [options.maximized=false] - Start maximized
+ * @param {boolean} [options.fullscreen=false] - Start fullscreen
+ * @param {boolean} [options.utility=false] - Utility window (skip taskbar/dock)
+ * @param {boolean} [options.notFocusable=false] - Window cannot receive focus
+ * @param {boolean} [options.centered=false] - Center window on screen
+ * @param {number} [options.x] - Initial X position (undefined = let OS decide)
+ * @param {number} [options.y] - Initial Y position (undefined = let OS decide)
  * @returns {MgfxWindow|null} The created window or null on failure
  */
 mgfx.createWindow = function(options = {}) {
@@ -5528,13 +5942,27 @@ mgfx.createWindow = function(options = {}) {
     const width = options.width || 400;
     const height = options.height || 300;
 
-    const id = _mgfx_createWindow(title, width, height, {
+    const configObj = {
         popup: !!options.popup,
         transparent: !!options.transparent,
         resizable: options.resizable !== false,
         borderless: !!options.borderless,
-        alwaysOnTop: !!options.alwaysOnTop
-    });
+        alwaysOnTop: !!options.alwaysOnTop,
+        // Extended options
+        hidden: !!options.hidden,
+        minimized: !!options.minimized,
+        maximized: !!options.maximized,
+        fullscreen: !!options.fullscreen,
+        utility: !!options.utility,
+        notFocusable: !!options.notFocusable,
+        centered: !!options.centered
+    };
+
+    // Only add x/y if explicitly provided (allow undefined to mean "OS decides")
+    if (typeof options.x === 'number') configObj.x = options.x;
+    if (typeof options.y === 'number') configObj.y = options.y;
+
+    const id = _mgfx_createWindow(title, width, height, configObj);
 
     if (id < 0) {
         console.error("Failed to create window - ensure JsContext was created with Context");
@@ -5763,6 +6191,16 @@ static std::string keycodeToKeyString(int32_t keycode)
 void JsContext::dispatchEvent(const Event& event)
 {
     std::lock_guard<std::recursive_mutex> lock(impl_->jsMutex);
+
+    // Skip keyboard events for unfocused main window
+    // This ensures only the focused window receives keyboard input
+    if (impl_->window && !impl_->window->hasFocus()) {
+        if (event.type == Event::Type::KeyDown ||
+            event.type == Event::Type::KeyUp ||
+            event.type == Event::Type::TextInput) {
+            return;
+        }
+    }
 
     // Convert event to JS and dispatch
     // Mouse coordinates are already in logical pixels from SDL, no scaling needed

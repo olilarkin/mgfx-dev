@@ -69,6 +69,27 @@ public:
     void getBounds(int& x, int& y, int& w, int& h) const;
     void setPositionRelativeTo(Window* parent, int offsetX, int offsetY);
 
+    // Visibility
+    void show();
+    void hide();
+    bool isVisible() const;
+
+    // Window state
+    void minimize();
+    void maximize();
+    void restore();
+    bool isMinimized() const;
+    bool isMaximized() const;
+
+    // Fullscreen
+    void setFullscreen(bool fullscreen);
+    bool isFullscreen() const;
+
+    // Focus
+    void focus();
+    void raise();
+    bool hasFocus() const;
+
     // On-demand rendering (power efficiency)
     void invalidate();      // Mark window as needing redraw (thread-safe)
     bool isDirty() const;   // Check if window needs redrawing

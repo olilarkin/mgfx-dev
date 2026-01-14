@@ -154,6 +154,71 @@ win1->setEventCallback([](const mgfx::Event& e) { /* handle */ });
 ctx.run();
 ```
 
+### JavaScript Window API
+
+Create and manage multiple windows from JavaScript (requires `MGFX_ENABLE_JS=ON`):
+
+```javascript
+// Create a window with options
+const win = mgfx.createWindow({
+    title: 'My Window',
+    width: 400,
+    height: 300,
+    x: 100,              // Position (optional)
+    y: 100,
+    centered: true,      // Center on screen (overrides x/y)
+    resizable: true,
+    hidden: false,       // Start hidden
+    minimized: false,    // Start minimized
+    maximized: false,    // Start maximized
+    fullscreen: false,   // Start fullscreen
+});
+
+// Window properties (read-only)
+win.id              // Window ID
+win.width           // Current width
+win.height          // Current height
+win.isValid         // Window still exists
+win.isVisible       // Visibility state
+win.isMinimized     // Minimized state
+win.isMaximized     // Maximized state
+win.isFullscreen    // Fullscreen state
+win.hasFocus        // Has keyboard focus
+
+// Window control methods
+win.show()                    // Show window
+win.hide()                    // Hide window
+win.minimize()                // Minimize to dock/taskbar
+win.maximize()                // Maximize window
+win.restore()                 // Restore from minimized/maximized
+win.setFullscreen(true/false) // Toggle fullscreen
+win.focus()                   // Request keyboard focus
+win.invalidate()              // Request redraw
+win.destroy()                 // Close and destroy window
+
+// Render callback (called each frame)
+win.setRenderCallback((timestamp) => {
+    // Draw using ctx (2D canvas context)
+    ctx.fillStyle = '#333';
+    ctx.fillRect(0, 0, win.width, win.height);
+});
+
+// Event callbacks
+win.onClick((x, y) => { });           // Mouse click
+win.onMouseMove((x, y) => { });       // Mouse movement
+win.onKeyDown((event) => { });        // Key pressed (when focused)
+win.onKeyUp((event) => { });          // Key released (when focused)
+win.onFocus(() => { });               // Window gained focus
+win.onBlur(() => { });                // Window lost focus
+
+// Utility
+mgfx.getWindowCount()  // Number of open windows
+```
+
+**Per-window keyboard events:** Each window receives keyboard events only when it has focus. The main window automatically skips keyboard events when unfocused.
+
+**Example:** See `examples/js_canvas/scripts/multiwindow_demo.js` for a complete demo.
+
 ## Plugin Integration
 
 ```cpp

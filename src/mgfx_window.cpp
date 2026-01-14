@@ -173,8 +173,11 @@ struct Window::Impl {
             // Create standalone window
             Uint32 flags = 0;
             if (config.highDPI) flags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
-            if (config.resizable) flags |= SDL_WINDOW_RESIZABLE;
+            if (config.resizable && !config.popup) flags |= SDL_WINDOW_RESIZABLE;
             if (config.transparent) flags |= SDL_WINDOW_TRANSPARENT;
+            if (config.borderless || config.popup) flags |= SDL_WINDOW_BORDERLESS;
+            if (config.alwaysOnTop || config.popup) flags |= SDL_WINDOW_ALWAYS_ON_TOP;
+            if (config.popup) flags |= SDL_WINDOW_UTILITY;  // Skip taskbar
 
 #ifdef __EMSCRIPTEN__
             // Tell SDL which canvas to use (must be set before window creation)
@@ -795,6 +798,37 @@ void Window::setAspectRatio(int numerator, int denominator) {
             SDL_SetWindowAspectRatio(impl_->window, 0.0f, 0.0f);
         }
     }
+}
+
+void Window::getPosition(int& x, int& y) const {
+    if (impl_->window) {
+        SDL_GetWindowPosition(impl_->window, &x, &y);
+    } else {
+        x = y = 0;
+    }
+}
+
+void Window::setPosition(int x, int y) {
+    if (impl_->window) {
+        SDL_SetWindowPosition(impl_->window, x, y);
+    }
+}
+
+void Window::getBounds(int& x, int& y, int& w, int& h) const {
+    if (impl_->window) {
+        SDL_GetWindowPosition(impl_->window, &x, &y);
+        w = impl_->logicalWidth_;
+        h = impl_->logicalHeight_;
+    } else {
+        x = y = w = h = 0;
+    }
+}
+
+void Window::setPositionRelativeTo(Window* parent, int offsetX, int offsetY) {
+    if (!impl_->window || !parent) return;
+    int px, py;
+    parent->getPosition(px, py);
+    setPosition(px + offsetX, py + offsetY);
 }
 
 void Window::close() {

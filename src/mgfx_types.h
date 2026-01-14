@@ -77,6 +77,9 @@ struct Config {
     bool resizable = true;
     bool highDPI = true;
     bool transparent = false;  // Enable window transparency (see-through background)
+    bool borderless = false;   // No title bar or window decorations
+    bool alwaysOnTop = false;  // Window stays above other windows
+    bool popup = false;        // Popup window (implies borderless + alwaysOnTop + skip taskbar)
 
     // Native view attachment (optional - nullptr creates standalone window)
     // On macOS: NSView* to embed into (SDL creates subview for rendering)

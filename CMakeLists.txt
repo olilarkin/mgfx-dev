@@ -14,7 +14,7 @@ option(MGFX_ENABLE_SVG "Enable SVG support (requires libsvg.a from Skia)" ON)
 option(MGFX_ENABLE_SKPARAGRAPH "Enable SkParagraph rich text layout (requires SKIA_USE_GRAPHITE)" ON)
 option(MGFX_ENABLE_JS "Enable JavaScript support for scripting (uses QuickJS via CHOC)" ON)
 option(MGFX_ENABLE_ACCESSIBILITY "Enable AccessKit accessibility support" OFF)
-option(MGFX_ENABLE_CAMERA "Enable camera capture support via SDL3" ON)
+option(MGFX_ENABLE_CAMERA "Enable camera capture support via SDL3" OFF)
 option(MGFX_ENABLE_SFX "Enable simple sound effects via SDL3 audio" ON)
 option(MGFX_ENABLE_MARKDOWN "Enable Markdown rendering support (requires SkParagraph)" ON)
 option(MGFX_BUILD_EXAMPLES "Build example applications" ON)
@@ -755,6 +755,21 @@ target_copy_webgpu_binaries(multiwindow_demo)
 target_copy_sdl3_binaries(multiwindow_demo)
 target_copy_mgfx_binaries(multiwindow_demo)
 configure_emscripten_target(multiwindow_demo)
+
+# Popup window demo (lightweight popup windows for menus)
+if(MGFX_USE_GRAPHITE OR NOT EMSCRIPTEN)
+add_executable(popup_window_demo
+    examples/popup_window/main.cpp
+    examples/popup_window/popup_window_demo.cpp
+    examples/popup_window/popup_window_demo.h
+)
+target_link_libraries(popup_window_demo PRIVATE mgfx example_common)
+set_target_properties(popup_window_demo PROPERTIES CXX_STANDARD 20)
+target_treat_all_warnings_as_errors(popup_window_demo)
+target_copy_webgpu_binaries(popup_window_demo)
+target_copy_sdl3_binaries(popup_window_demo)
+target_copy_mgfx_binaries(popup_window_demo)
+endif()
 
 # Transparent window demo
 add_executable(transparent_demo

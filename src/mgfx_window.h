@@ -63,6 +63,12 @@ public:
     void close();
     bool shouldClose() const;
 
+    // Window positioning (screen coordinates)
+    void getPosition(int& x, int& y) const;
+    void setPosition(int x, int y);
+    void getBounds(int& x, int& y, int& w, int& h) const;
+    void setPositionRelativeTo(Window* parent, int offsetX, int offsetY);
+
     // On-demand rendering (power efficiency)
     void invalidate();      // Mark window as needing redraw (thread-safe)
     bool isDirty() const;   // Check if window needs redrawing

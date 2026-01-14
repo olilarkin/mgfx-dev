@@ -8,6 +8,7 @@
 
 #ifdef MGFX_HAS_JS
 
+#include "mgfx_context.h"
 #include "mgfx_audio.h"
 #include "mgfx_canvas.h"
 #include "mgfx_dialogs.h"
@@ -23,6 +24,7 @@
 #include "mgfx_controls_vector.h"
 
 #include "include/core/SkCanvas.h"
+#include "include/core/SkFont.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkPath.h"
@@ -140,6 +142,7 @@ struct AnimationFrameCallback {
 
 // Implementation
 struct JsContext::Impl {
+    Context* context = nullptr;  // For multi-window support
     Window* window = nullptr;
     Canvas2D* currentCanvas = nullptr;
     choc::javascript::Context jsContext;
@@ -265,6 +268,12 @@ struct JsContext::Impl {
     std::atomic<bool> needsReload{false};
 
     Impl(Window* win) : window(win)
+    {
+        basePath_ = std::filesystem::current_path();
+        initContext();
+    }
+
+    Impl(Context* ctx, Window* win) : context(ctx), window(win)
     {
         basePath_ = std::filesystem::current_path();
         initContext();
@@ -416,6 +425,9 @@ struct JsContext::Impl {
 
         // Window bindings
         registerWindowBindings();
+
+        // Multi-window bindings (requires context)
+        registerMultiWindowBindings();
 
         // Path2D bindings
         registerPath2DBindings();
@@ -1073,6 +1085,289 @@ struct JsContext::Impl {
                 else if (cursor == "not-allowed") type = CursorType::NotAllowed;
                 window->setCursor(type);
             }
+            return choc::value::Value();
+        });
+    }
+
+    // Multi-window storage
+    std::map<uint32_t, Window*> jsWindows;  // Window ID -> Window*
+    std::map<uint32_t, std::string> windowRenderCallbacks;  // Window ID -> JS callback name
+    std::map<uint32_t, std::string> windowClickCallbacks;   // Window ID -> JS click callback
+    std::map<uint32_t, std::string> windowMouseMoveCallbacks; // Window ID -> JS mousemove callback
+    uint32_t nextJsWindowId = 1;
+
+    void registerMultiWindowBindings()
+    {
+        // Create a new window
+        jsContext.registerFunction("_mgfx_createWindow", [this](choc::javascript::ArgumentList args) {
+            if (!context) {
+                std::cerr << "[JS] mgfx.createWindow requires Context - use JsContext(ctx, window) constructor" << std::endl;
+                return choc::value::Value(-1);
+            }
+
+            Config config;
+            auto titleStr = args.get<std::string>(0, "Window");
+            config.title = titleStr.c_str();
+            config.width = args.get<int>(1, 400);
+            config.height = args.get<int>(2, 300);
+
+            // Optional config from object (4th arg)
+            if (args.size() > 3 && args[3] && args[3]->isObject()) {
+                auto& obj = *args[3];
+                if (obj.hasObjectMember("popup")) config.popup = obj["popup"].getBool();
+                if (obj.hasObjectMember("transparent")) config.transparent = obj["transparent"].getBool();
+                if (obj.hasObjectMember("resizable")) config.resizable = obj["resizable"].getBool();
+                if (obj.hasObjectMember("borderless")) config.borderless = obj["borderless"].getBool();
+                if (obj.hasObjectMember("alwaysOnTop")) config.alwaysOnTop = obj["alwaysOnTop"].getBool();
+            }
+
+            Window* win = context->createWindow(config);
+            if (!win) {
+                return choc::value::Value(-1);
+            }
+
+            uint32_t id = nextJsWindowId++;
+            jsWindows[id] = win;
+
+            // Set a render callback that can call JS if a callback is registered
+            win->setSkiaRenderCallback([this, id, win, titleStr](SkCanvas* canvas) {
+                std::lock_guard<std::recursive_mutex> lock(jsMutex);
+
+                // Check if there's a JS render callback for this window
+                auto cbIt = windowRenderCallbacks.find(id);
+                if (cbIt != windowRenderCallbacks.end() && !cbIt->second.empty()) {
+                    // Create a Canvas2D wrapper for this window
+                    float scale = win->displayScale();
+                    canvas->save();
+                    canvas->scale(scale, scale);
+
+                    Canvas2D windowCanvas(canvas);
+                    Canvas2D* previousCanvas = currentCanvas;
+                    currentCanvas = &windowCanvas;
+
+                    // Call the JS render callback with timestamp
+                    try {
+                        auto now = std::chrono::steady_clock::now();
+                        double timestamp = std::chrono::duration<double, std::milli>(now.time_since_epoch()).count();
+                        std::string code = cbIt->second + "(" + std::to_string(timestamp) + ")";
+                        jsContext.evaluateExpression(code);
+                    } catch (const choc::javascript::Error& e) {
+                        reportError(e.what());
+                    }
+
+                    currentCanvas = previousCanvas;
+                    canvas->restore();
+                } else {
+                    // Default placeholder rendering
+                    canvas->clear(SkColorSetRGB(40, 42, 54));
+
+                    SkPaint paint;
+                    paint.setColor(SK_ColorWHITE);
+                    paint.setAntiAlias(true);
+
+                    float scale = win->displayScale();
+                    SkFont font(nullptr, 16 * scale);
+                    canvas->drawString(titleStr.c_str(), 20 * scale, 30 * scale, font, paint);
+
+                    paint.setColor(SkColorSetRGB(128, 128, 140));
+                    SkFont smallFont(nullptr, 12 * scale);
+                    canvas->drawString("Use window.setRenderCallback(fn) to draw", 20 * scale, 60 * scale, smallFont, paint);
+                }
+            });
+
+            // Set event callback for mouse events
+            win->setEventCallback([this, id, win](const Event& event) {
+                std::lock_guard<std::recursive_mutex> lock(jsMutex);
+
+                if (event.type == Event::Type::MouseButtonDown && event.button.button == 1) {
+                    auto cbIt = windowClickCallbacks.find(id);
+                    if (cbIt != windowClickCallbacks.end() && !cbIt->second.empty()) {
+                        try {
+                            std::string code = cbIt->second + "(" +
+                                std::to_string(event.button.x) + ", " +
+                                std::to_string(event.button.y) + ")";
+                            jsContext.evaluateExpression(code);
+                        } catch (const choc::javascript::Error& e) {
+                            reportError(e.what());
+                        }
+                    }
+                } else if (event.type == Event::Type::MouseMotion) {
+                    auto cbIt = windowMouseMoveCallbacks.find(id);
+                    if (cbIt != windowMouseMoveCallbacks.end() && !cbIt->second.empty()) {
+                        try {
+                            std::string code = cbIt->second + "(" +
+                                std::to_string(event.motion.x) + ", " +
+                                std::to_string(event.motion.y) + ")";
+                            jsContext.evaluateExpression(code);
+                        } catch (const choc::javascript::Error& e) {
+                            reportError(e.what());
+                        }
+                    }
+                }
+            });
+
+            return choc::value::createInt32(static_cast<int32_t>(id));
+        });
+
+        // Destroy a window by ID
+        jsContext.registerFunction("_mgfx_destroyWindow", [this](choc::javascript::ArgumentList args) {
+            if (!context) return choc::value::Value();
+
+            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto it = jsWindows.find(id);
+            if (it != jsWindows.end()) {
+                context->destroyWindow(it->second);
+                jsWindows.erase(it);
+            }
+            return choc::value::Value();
+        });
+
+        // Get window count
+        jsContext.registerFunction("_mgfx_getWindowCount", [this](choc::javascript::ArgumentList) {
+            if (!context) return choc::value::createInt32(0);
+            return choc::value::createInt32(static_cast<int32_t>(context->windows().size()));
+        });
+
+        // Check if a window is still valid (not closed)
+        jsContext.registerFunction("_mgfx_window_isValid", [this](choc::javascript::ArgumentList args) {
+            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto it = jsWindows.find(id);
+            if (it == jsWindows.end()) return choc::value::createBool(false);
+
+            auto* win = it->second;
+            if (!win) {
+                jsWindows.erase(it);
+                return choc::value::createBool(false);
+            }
+
+            // IMPORTANT: Check if window is still in context's list BEFORE dereferencing
+            // (the pointer may be dangling if window was destroyed via native close button)
+            auto& ctxWindows = context->windows();
+            bool found = std::find(ctxWindows.begin(), ctxWindows.end(), win) != ctxWindows.end();
+            if (!found) {
+                jsWindows.erase(it);
+                return choc::value::createBool(false);
+            }
+
+            // Now safe to check shouldClose since we know the pointer is valid
+            if (win->shouldClose()) {
+                jsWindows.erase(it);
+                return choc::value::createBool(false);
+            }
+
+            return choc::value::createBool(true);
+        });
+
+        // Window operations by ID
+        jsContext.registerFunction("_mgfx_window_setPosition", [this](choc::javascript::ArgumentList args) {
+            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto x = args.get<int>(1, 0);
+            auto y = args.get<int>(2, 0);
+
+            auto it = jsWindows.find(id);
+            if (it != jsWindows.end() && it->second) {
+                it->second->setPosition(x, y);
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_mgfx_window_getPosition", [this](choc::javascript::ArgumentList args) {
+            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+
+            auto it = jsWindows.find(id);
+            if (it != jsWindows.end() && it->second) {
+                int x, y;
+                it->second->getPosition(x, y);
+                auto result = choc::value::createObject("Position");
+                result.setMember("x", choc::value::createInt32(x));
+                result.setMember("y", choc::value::createInt32(y));
+                return result;
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_mgfx_window_setSize", [this](choc::javascript::ArgumentList args) {
+            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto width = args.get<int>(1, 400);
+            auto height = args.get<int>(2, 300);
+
+            auto it = jsWindows.find(id);
+            if (it != jsWindows.end() && it->second) {
+                it->second->setSize(width, height);
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_mgfx_window_getSize", [this](choc::javascript::ArgumentList args) {
+            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+
+            auto it = jsWindows.find(id);
+            if (it != jsWindows.end() && it->second) {
+                auto result = choc::value::createObject("Size");
+                result.setMember("width", choc::value::createInt32(it->second->width()));
+                result.setMember("height", choc::value::createInt32(it->second->height()));
+                return result;
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_mgfx_window_setTitle", [this](choc::javascript::ArgumentList args) {
+            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto title = args.get<std::string>(1, "");
+
+            auto it = jsWindows.find(id);
+            if (it != jsWindows.end() && it->second) {
+                it->second->setTitle(title.c_str());
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_mgfx_window_close", [this](choc::javascript::ArgumentList args) {
+            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+
+            auto it = jsWindows.find(id);
+            if (it != jsWindows.end() && it->second) {
+                it->second->close();
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_mgfx_window_invalidate", [this](choc::javascript::ArgumentList args) {
+            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+
+            auto it = jsWindows.find(id);
+            if (it != jsWindows.end() && it->second) {
+                it->second->invalidate();
+            }
+            return choc::value::Value();
+        });
+
+        // Set render callback for a window
+        jsContext.registerFunction("_mgfx_window_setRenderCallback", [this](choc::javascript::ArgumentList args) {
+            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto callbackName = args.get<std::string>(1, "");
+
+            auto it = jsWindows.find(id);
+            if (it != jsWindows.end() && it->second) {
+                windowRenderCallbacks[id] = callbackName;
+                it->second->invalidate();  // Trigger redraw
+            }
+            return choc::value::Value();
+        });
+
+        // Set click callback for a window
+        jsContext.registerFunction("_mgfx_window_setClickCallback", [this](choc::javascript::ArgumentList args) {
+            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto callbackName = args.get<std::string>(1, "");
+            windowClickCallbacks[id] = callbackName;
+            return choc::value::Value();
+        });
+
+        // Set mousemove callback for a window
+        jsContext.registerFunction("_mgfx_window_setMouseMoveCallback", [this](choc::javascript::ArgumentList args) {
+            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto callbackName = args.get<std::string>(1, "");
+            windowMouseMoveCallbacks[id] = callbackName;
             return choc::value::Value();
         });
     }
@@ -5074,6 +5369,197 @@ class TextInput {
         _textInput_destroy(this._id);
     }
 }
+
+// Multi-window support
+globalThis.mgfx = globalThis.mgfx || {};
+
+/**
+ * MgfxWindow - JavaScript wrapper for MGFX windows
+ * Allows creating and controlling additional windows from JavaScript
+ */
+class MgfxWindow {
+    constructor(id) {
+        this._id = id;
+        this._onRender = null;
+        this._eventListeners = {};
+    }
+
+    /** Window ID */
+    get id() { return this._id; }
+
+    /** Get window position */
+    get position() { return _mgfx_window_getPosition(this._id); }
+
+    /** Set window position */
+    setPosition(x, y) {
+        _mgfx_window_setPosition(this._id, x, y);
+        return this;
+    }
+
+    /** Get window size */
+    get size() { return _mgfx_window_getSize(this._id); }
+
+    /** Get window width */
+    get width() {
+        const s = _mgfx_window_getSize(this._id);
+        return s ? s.width : 0;
+    }
+
+    /** Get window height */
+    get height() {
+        const s = _mgfx_window_getSize(this._id);
+        return s ? s.height : 0;
+    }
+
+    /** Set window size */
+    setSize(width, height) {
+        _mgfx_window_setSize(this._id, width, height);
+        return this;
+    }
+
+    /** Set window title */
+    set title(value) {
+        _mgfx_window_setTitle(this._id, String(value));
+    }
+
+    /** Check if window is still valid (not closed) */
+    get isValid() {
+        return _mgfx_window_isValid(this._id);
+    }
+
+    /** Close the window */
+    close() {
+        _mgfx_window_close(this._id);
+    }
+
+    /** Request window redraw */
+    invalidate() {
+        _mgfx_window_invalidate(this._id);
+    }
+
+    /**
+     * Set a render callback for this window
+     * The callback receives a timestamp and can use ctx to draw
+     * @param {Function} callback - Function called each frame: (timestamp) => { ctx.fillRect(...); }
+     */
+    setRenderCallback(callback) {
+        if (!callback) {
+            _mgfx_window_setRenderCallback(this._id, '');
+            this._renderCallback = null;
+            return this;
+        }
+        // Store callback and create a globally accessible function
+        const fnName = `_windowRender_${this._id}`;
+        this._renderCallback = callback;
+        globalThis[fnName] = (timestamp) => {
+            if (this._renderCallback) {
+                this._renderCallback(timestamp);
+            }
+        };
+        _mgfx_window_setRenderCallback(this._id, fnName);
+        return this;
+    }
+
+    /**
+     * Set a click callback for this window
+     * @param {Function} callback - Function called on click: (x, y) => { ... }
+     */
+    onClick(callback) {
+        if (!callback) {
+            _mgfx_window_setClickCallback(this._id, '');
+            this._clickCallback = null;
+            return this;
+        }
+        const fnName = `_windowClick_${this._id}`;
+        this._clickCallback = callback;
+        globalThis[fnName] = (x, y) => {
+            if (this._clickCallback) {
+                this._clickCallback(x, y);
+            }
+        };
+        _mgfx_window_setClickCallback(this._id, fnName);
+        return this;
+    }
+
+    /**
+     * Set a mousemove callback for this window
+     * @param {Function} callback - Function called on mouse move: (x, y) => { ... }
+     */
+    onMouseMove(callback) {
+        if (!callback) {
+            _mgfx_window_setMouseMoveCallback(this._id, '');
+            this._mouseMoveCallback = null;
+            return this;
+        }
+        const fnName = `_windowMouseMove_${this._id}`;
+        this._mouseMoveCallback = callback;
+        globalThis[fnName] = (x, y) => {
+            if (this._mouseMoveCallback) {
+                this._mouseMoveCallback(x, y);
+            }
+        };
+        _mgfx_window_setMouseMoveCallback(this._id, fnName);
+        return this;
+    }
+
+    /** Destroy the window and release resources */
+    destroy() {
+        // Clean up callbacks
+        delete globalThis[`_windowRender_${this._id}`];
+        delete globalThis[`_windowClick_${this._id}`];
+        delete globalThis[`_windowMouseMove_${this._id}`];
+        _mgfx_destroyWindow(this._id);
+    }
+}
+
+/**
+ * Create a new window
+ * @param {Object} options - Window configuration
+ * @param {string} [options.title="Window"] - Window title
+ * @param {number} [options.width=400] - Window width
+ * @param {number} [options.height=300] - Window height
+ * @param {boolean} [options.popup=false] - Create as popup (borderless, always on top)
+ * @param {boolean} [options.transparent=false] - Enable transparency
+ * @param {boolean} [options.resizable=true] - Allow resizing
+ * @returns {MgfxWindow|null} The created window or null on failure
+ */
+mgfx.createWindow = function(options = {}) {
+    const title = options.title || "Window";
+    const width = options.width || 400;
+    const height = options.height || 300;
+
+    const id = _mgfx_createWindow(title, width, height, {
+        popup: !!options.popup,
+        transparent: !!options.transparent,
+        resizable: options.resizable !== false,
+        borderless: !!options.borderless,
+        alwaysOnTop: !!options.alwaysOnTop
+    });
+
+    if (id < 0) {
+        console.error("Failed to create window - ensure JsContext was created with Context");
+        return null;
+    }
+
+    return new MgfxWindow(id);
+};
+
+/**
+ * Destroy a window
+ * @param {MgfxWindow|number} windowOrId - Window object or window ID
+ */
+mgfx.destroyWindow = function(windowOrId) {
+    const id = typeof windowOrId === 'object' ? windowOrId.id : windowOrId;
+    _mgfx_destroyWindow(id);
+};
+
+/**
+ * Get the number of open windows
+ * @returns {number}
+ */
+mgfx.getWindowCount = function() {
+    return _mgfx_getWindowCount();
+};
 )JS";
 
         try {
@@ -5099,6 +5585,11 @@ class TextInput {
 // JsContext implementation
 JsContext::JsContext(Window* window)
     : impl_(std::make_unique<Impl>(window))
+{
+}
+
+JsContext::JsContext(Context* context, Window* primaryWindow)
+    : impl_(std::make_unique<Impl>(context, primaryWindow))
 {
 }
 
@@ -5449,6 +5940,11 @@ const std::filesystem::path& JsContext::basePath() const
 Window* JsContext::window() const
 {
     return impl_->window;
+}
+
+Context* JsContext::context() const
+{
+    return impl_->context;
 }
 
 void JsContext::setCurrentCanvas(Canvas2D* canvas)

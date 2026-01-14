@@ -53,6 +53,7 @@
 namespace mgfx {
 
 // Forward declarations
+class Context;
 class Window;
 class Canvas2D;
 class ResourceManager;
@@ -71,7 +72,12 @@ using JsErrorCallback = std::function<void(const std::string& message, const std
 // - Canvas2D API bindings
 class MGFX_API JsContext {
 public:
+    /// Create JS context with a single window (legacy API)
     explicit JsContext(Window* window);
+
+    /// Create JS context with access to the full context for multi-window support
+    JsContext(Context* context, Window* primaryWindow);
+
     ~JsContext();
 
     // Non-copyable, movable
@@ -118,8 +124,9 @@ public:
     void setBasePath(const std::filesystem::path& path);
     const std::filesystem::path& basePath() const;
 
-    // Access window
+    // Access window and context
     Window* window() const;
+    Context* context() const;
 
     // Set current canvas for rendering (called before processAnimationFrame)
     void setCurrentCanvas(Canvas2D* canvas);

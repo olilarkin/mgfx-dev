@@ -627,20 +627,20 @@ struct Context::Impl {
                 case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
                     event.type = Event::Type::WindowCloseRequested;
                     eventWindowId = sdlEvent.window.windowID;
-                    // Mark the window as should close
+                    // Destroy the window (deferred to end of frame)
                     if (auto it = windowMap.find(eventWindowId); it != windowMap.end()) {
+                        pendingDestroyWindows.push_back(it->second);
                         it->second->close();
                     }
-                    // If this is the last window, stop the run loop
+                    // If this will be the last window, stop the run loop
                     {
-                        bool anyOpen = false;
+                        size_t openCount = 0;
                         for (auto* w : windowPtrs) {
                             if (!w->shouldClose()) {
-                                anyOpen = true;
-                                break;
+                                openCount++;
                             }
                         }
-                        if (!anyOpen) {
+                        if (openCount == 0) {
                             shouldStop = true;
                         }
                     }

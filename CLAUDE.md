@@ -45,6 +45,8 @@ The `minsizerel` preset enables additional size optimizations:
 
 All presets use Ninja generator and ccache for fast rebuilds.
 
+Build only what's needed using the target
+
 ```bash
 # Run examples (path varies by preset, e.g., build/release/, build/minsizerel/)
 ./build/release/triangle_demo      # WebGPU triangle with drag-to-move, scroll-to-zoom

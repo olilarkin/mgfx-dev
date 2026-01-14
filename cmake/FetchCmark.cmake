@@ -21,7 +21,13 @@ FetchContent_Declare(
     GIT_SHALLOW TRUE
 )
 
-FetchContent_MakeAvailable(cmark)
+# Use manual population with EXCLUDE_FROM_ALL to prevent cmark's install() rules
+# from being included when running cmake --install (e.g., for xcframework builds)
+FetchContent_GetProperties(cmark)
+if(NOT cmark_POPULATED)
+    FetchContent_Populate(cmark)
+    add_subdirectory(${cmark_SOURCE_DIR} ${cmark_BINARY_DIR} EXCLUDE_FROM_ALL)
+endif()
 
 # Create alias for consistent naming
 # cmark 0.31+ uses standard BUILD_SHARED_LIBS and creates a single 'cmark' target

@@ -140,6 +140,14 @@ public:
     GraphiteRecorder* graphiteRecorder() const;
 #endif
 
+#ifdef MGFX_HAS_ACCESSIBILITY
+    // Accessibility integration
+    class AccessibilityContext* accessibilityContext() const;
+#endif
+
+    // UI testing integration (requires MGFX_HAS_ACCESSIBILITY)
+    class TestContext* testContext();
+
 private:
     friend class Context;
     Window(Context& ctx, const Config& config);

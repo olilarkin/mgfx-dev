@@ -929,6 +929,218 @@ void AccessibilityContext::announceUrgent(const std::string& message) {
     (void)message;
 }
 
+// === Programmatic Actions (for UI testing) ===
+
+bool AccessibilityContext::performAction(const std::string& name, AccessibilityAction action) {
+    // Find node by name
+    for (const auto& [id, nodeData] : impl_->nodes) {
+        if (nodeData->data.name == name) {
+            return performAction(id, action);
+        }
+    }
+    return false;
+}
+
+bool AccessibilityContext::performAction(const std::string& name, AccessibilityAction action, float value) {
+    for (const auto& [id, nodeData] : impl_->nodes) {
+        if (nodeData->data.name == name) {
+            return performAction(id, action, value);
+        }
+    }
+    return false;
+}
+
+bool AccessibilityContext::performAction(const std::string& name, AccessibilityAction action, const std::string& text) {
+    for (const auto& [id, nodeData] : impl_->nodes) {
+        if (nodeData->data.name == name) {
+            return performAction(id, action, text);
+        }
+    }
+    return false;
+}
+
+bool AccessibilityContext::performAction(NodeId id, AccessibilityAction action) {
+    auto it = impl_->nodes.find(id);
+    if (it == impl_->nodes.end()) return false;
+
+    auto& node = it->second->data;
+
+    switch (action) {
+        case AccessibilityAction::Activate:
+            if (node.onActivate) {
+                node.onActivate();
+                return true;
+            }
+            break;
+        case AccessibilityAction::Focus:
+            if (node.onFocus) {
+                node.onFocus();
+            }
+            impl_->focusedNodeId = id;
+            return true;
+        case AccessibilityAction::Increment:
+            if (node.onIncrement) {
+                node.onIncrement();
+                return true;
+            }
+            break;
+        case AccessibilityAction::Decrement:
+            if (node.onDecrement) {
+                node.onDecrement();
+                return true;
+            }
+            break;
+        case AccessibilityAction::Expand:
+            if (node.onExpand) {
+                node.onExpand();
+                return true;
+            }
+            break;
+        case AccessibilityAction::Collapse:
+            if (node.onCollapse) {
+                node.onCollapse();
+                return true;
+            }
+            break;
+        case AccessibilityAction::ScrollIntoView:
+            if (node.onScrollIntoView) {
+                node.onScrollIntoView();
+                return true;
+            }
+            break;
+        default:
+            break;
+    }
+
+    // Notify custom callback even if no specific handler
+    if (impl_->actionCallback) {
+        impl_->actionCallback(id, action);
+    }
+
+    return false;
+}
+
+bool AccessibilityContext::performAction(NodeId id, AccessibilityAction action, float value) {
+    auto it = impl_->nodes.find(id);
+    if (it == impl_->nodes.end()) return false;
+
+    auto& node = it->second->data;
+
+    if (action == AccessibilityAction::SetValue && node.onSetValue) {
+        node.onSetValue(value);
+        return true;
+    }
+
+    if (impl_->actionCallback) {
+        impl_->actionCallback(id, action);
+    }
+
+    return false;
+}
+
+bool AccessibilityContext::performAction(NodeId id, AccessibilityAction action, const std::string& text) {
+    auto it = impl_->nodes.find(id);
+    if (it == impl_->nodes.end()) return false;
+
+    auto& node = it->second->data;
+
+    if (action == AccessibilityAction::SetTextValue && node.onSetTextValue) {
+        node.onSetTextValue(text);
+        return true;
+    }
+
+    if (impl_->actionCallback) {
+        impl_->actionCallback(id, action);
+    }
+
+    return false;
+}
+
+// === Node Enumeration (for UI testing) ===
+
+std::vector<AccessibilityContext::NodeInfo> AccessibilityContext::listNodes() const {
+    std::vector<NodeInfo> result;
+    result.reserve(impl_->nodes.size());
+
+    for (const auto& [id, nodeData] : impl_->nodes) {
+        NodeInfo info;
+        info.id = id;
+        info.name = nodeData->data.name;
+        info.role = roleToString(nodeData->data.role);
+        info.bounds = nodeData->bounds;
+        info.focusable = nodeData->data.focusable;
+        info.focused = (id == impl_->focusedNodeId);
+        info.disabled = nodeData->data.disabled;
+
+        if (nodeData->data.numericValue) {
+            info.numericValue = *nodeData->data.numericValue;
+        }
+        if (nodeData->data.minValue) {
+            info.minValue = *nodeData->data.minValue;
+        }
+        if (nodeData->data.maxValue) {
+            info.maxValue = *nodeData->data.maxValue;
+        }
+        if (nodeData->data.textValue) {
+            info.textValue = *nodeData->data.textValue;
+        }
+        if (nodeData->data.checked) {
+            info.checked = *nodeData->data.checked;
+        }
+
+        result.push_back(std::move(info));
+    }
+
+    return result;
+}
+
+std::optional<AccessibilityContext::NodeInfo> AccessibilityContext::findNodeByName(const std::string& name) const {
+    for (const auto& [id, nodeData] : impl_->nodes) {
+        if (nodeData->data.name == name) {
+            NodeInfo info;
+            info.id = id;
+            info.name = nodeData->data.name;
+            info.role = roleToString(nodeData->data.role);
+            info.bounds = nodeData->bounds;
+            info.focusable = nodeData->data.focusable;
+            info.focused = (id == impl_->focusedNodeId);
+            info.disabled = nodeData->data.disabled;
+
+            if (nodeData->data.numericValue) info.numericValue = *nodeData->data.numericValue;
+            if (nodeData->data.minValue) info.minValue = *nodeData->data.minValue;
+            if (nodeData->data.maxValue) info.maxValue = *nodeData->data.maxValue;
+            if (nodeData->data.textValue) info.textValue = *nodeData->data.textValue;
+            if (nodeData->data.checked) info.checked = *nodeData->data.checked;
+
+            return info;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<AccessibilityContext::NodeInfo> AccessibilityContext::findNodeById(NodeId id) const {
+    auto it = impl_->nodes.find(id);
+    if (it == impl_->nodes.end()) return std::nullopt;
+
+    const auto& nodeData = it->second;
+    NodeInfo info;
+    info.id = id;
+    info.name = nodeData->data.name;
+    info.role = roleToString(nodeData->data.role);
+    info.bounds = nodeData->bounds;
+    info.focusable = nodeData->data.focusable;
+    info.focused = (id == impl_->focusedNodeId);
+    info.disabled = nodeData->data.disabled;
+
+    if (nodeData->data.numericValue) info.numericValue = *nodeData->data.numericValue;
+    if (nodeData->data.minValue) info.minValue = *nodeData->data.minValue;
+    if (nodeData->data.maxValue) info.maxValue = *nodeData->data.maxValue;
+    if (nodeData->data.textValue) info.textValue = *nodeData->data.textValue;
+    if (nodeData->data.checked) info.checked = *nodeData->data.checked;
+
+    return info;
+}
+
 // === Utility functions ===
 
 const char* roleToString(Role role) {

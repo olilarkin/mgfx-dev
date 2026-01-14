@@ -2,6 +2,11 @@
 #include "mgfx_context.h"
 #include "mgfx_trace.h"
 
+#ifdef MGFX_HAS_ACCESSIBILITY
+#include "mgfx_accessibility.h"
+#include "mgfx_test.h"
+#endif
+
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
 #ifdef MGFX_HAS_GRAPHITE
@@ -128,6 +133,11 @@ struct Window::Impl {
     ImGuiCallback imguiCallback;
     float imguiFontScale = 1.0f;  // Current font scale (for HiDPI rebuild detection)
     bool skipImGuiForScreenshot = false;  // Skip ImGui rendering for clean screenshot capture
+#endif
+
+#ifdef MGFX_HAS_ACCESSIBILITY
+    std::unique_ptr<AccessibilityContext> accessibilityContext;
+    std::unique_ptr<TestContext> testContext;
 #endif
 
     Impl(Context& ctx, const Config& cfg) : context(ctx), config(cfg) {
@@ -1067,6 +1077,29 @@ GraphiteRecorder* Window::graphiteRecorder() const {
     return impl_->graphiteRecorder.get();
 }
 #endif
+
+#ifdef MGFX_HAS_ACCESSIBILITY
+AccessibilityContext* Window::accessibilityContext() const {
+    // Lazy initialization of accessibility context
+    if (!impl_->accessibilityContext) {
+        impl_->accessibilityContext = std::unique_ptr<AccessibilityContext>(
+            new AccessibilityContext(const_cast<Window*>(this)));
+    }
+    return impl_->accessibilityContext.get();
+}
+#endif
+
+TestContext* Window::testContext() {
+#ifdef MGFX_HAS_ACCESSIBILITY
+    // Lazy initialization of test context
+    if (!impl_->testContext) {
+        impl_->testContext = std::unique_ptr<TestContext>(new TestContext(this));
+    }
+    return impl_->testContext.get();
+#else
+    return nullptr;
+#endif
+}
 
 // Internal methods for Context
 void Window::handleResize() {

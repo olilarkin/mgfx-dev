@@ -405,6 +405,8 @@ if(MGFX_ENABLE_ACCESSIBILITY)
   list(APPEND MGFX_SOURCES
     src/mgfx_accessibility.h
     src/mgfx_accessibility.cpp
+    src/mgfx_test.h
+    src/mgfx_test.cpp
   )
   # Platform-specific accessibility adapters
   if(APPLE)
@@ -414,11 +416,13 @@ if(MGFX_ENABLE_ACCESSIBILITY)
   elseif(UNIX AND NOT EMSCRIPTEN)
     list(APPEND MGFX_SOURCES src/mgfx_accessibility_linux.cpp)
   endif()
-  # JS bindings for accessibility
+  # JS bindings for accessibility and testing
   if(MGFX_ENABLE_JS)
     list(APPEND MGFX_SOURCES
       src/mgfx_accessibility_js.h
       src/mgfx_accessibility_js.cpp
+      src/mgfx_test_js.h
+      src/mgfx_test_js.cpp
     )
   endif()
 endif()

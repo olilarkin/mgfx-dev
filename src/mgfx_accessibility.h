@@ -377,6 +377,46 @@ public:
     // Announce a message immediately (assertive/interrupting)
     void announceUrgent(const std::string& message);
 
+    // === Programmatic Actions (for UI testing) ===
+
+    // Perform an action on a node by name
+    // Returns true if the node was found and the action was performed
+    bool performAction(const std::string& name, AccessibilityAction action);
+    bool performAction(const std::string& name, AccessibilityAction action, float value);
+    bool performAction(const std::string& name, AccessibilityAction action, const std::string& text);
+
+    // Perform an action on a node by ID
+    bool performAction(NodeId id, AccessibilityAction action);
+    bool performAction(NodeId id, AccessibilityAction action, float value);
+    bool performAction(NodeId id, AccessibilityAction action, const std::string& text);
+
+    // === Node Enumeration (for UI testing) ===
+
+    // Information about a node (for listing/debugging)
+    struct NodeInfo {
+        NodeId id = 0;
+        std::string name;
+        std::string role;
+        Rect bounds;
+        bool focusable = false;
+        bool focused = false;
+        bool disabled = false;
+        std::optional<float> numericValue;
+        std::optional<float> minValue;
+        std::optional<float> maxValue;
+        std::optional<std::string> textValue;
+        std::optional<bool> checked;
+    };
+
+    // List all nodes in the accessibility tree
+    std::vector<NodeInfo> listNodes() const;
+
+    // Find node by name
+    std::optional<NodeInfo> findNodeByName(const std::string& name) const;
+
+    // Find node by ID
+    std::optional<NodeInfo> findNodeById(NodeId id) const;
+
 private:
     friend class Window;
     explicit AccessibilityContext(Window* window);

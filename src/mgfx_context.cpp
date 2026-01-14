@@ -40,6 +40,10 @@
 #include <emscripten.h>
 #endif
 
+#ifdef __APPLE__
+#include "mgfx_modal_timer.h"
+#endif
+
 namespace mgfx {
 
 // Helper to convert const char* to WGPUStringView
@@ -281,6 +285,11 @@ struct Context::Impl {
 
     // Embedded mode flag - when true, skip SDL event polling (host app handles events)
     bool isEmbedded = false;
+
+#ifdef __APPLE__
+    // Modal timer for rendering during macOS modal loops (menu tracking, window dragging)
+    std::unique_ptr<ModalTimer> modalTimer;
+#endif
 
     Impl() {
         initSDL();
@@ -1378,6 +1387,14 @@ void Context::run(const RunOptions& options) {
     // 0 = use requestAnimationFrame, 1 = simulate infinite loop
     emscripten_set_main_loop(emscriptenMainLoop, 0, 1);
 #else
+#ifdef __APPLE__
+    // Start modal timer for rendering during macOS modal loops (menu tracking, etc.)
+    impl_->modalTimer = std::make_unique<ModalTimer>();
+    impl_->modalTimer->start([this]() {
+        impl_->renderAllWindows();
+    });
+#endif
+
     while (!impl_->shouldStop) {
         MGFX_TRACE_SCOPE("mgfx.frame", "frame");
         MGFX_TRACE_COUNTER("mgfx.frame", "frameCount", frameCount);
@@ -1420,6 +1437,12 @@ void Context::run(const RunOptions& options) {
         }
     }
     impl_->running = false;
+
+#ifdef __APPLE__
+    // Stop modal timer
+    impl_->modalTimer->stop();
+    impl_->modalTimer.reset();
+#endif
 #endif
 
 #ifdef MGFX_HAS_GRAPHITE

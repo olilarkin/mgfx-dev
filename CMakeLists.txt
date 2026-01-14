@@ -316,6 +316,11 @@ if(APPLE)
   list(APPEND MGFX_SOURCES src/mgfx_window_mac.mm)
 endif()
 
+# macOS modal timer for rendering during menu tracking
+if(APPLE)
+  list(APPEND MGFX_SOURCES src/mgfx_modal_timer_mac.mm)
+endif()
+
 # SVG support (optional, requires libsvg.a from Skia GPU build)
 if(MGFX_ENABLE_SVG AND (MGFX_USE_GRAPHITE OR MGFX_USE_GANESH))
   list(APPEND MGFX_SOURCES

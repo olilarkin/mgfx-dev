@@ -216,27 +216,15 @@ private:
 
 // === CLI Integration ===
 
-// Add test-related arguments to ArgParser
-// Call this if your app supports automated testing
-//
-// Arguments added:
-//   --test PATH         Run test script and exit
-//   --list-a11y         List accessible nodes and exit
-//   --a11y-tree         Show accessibility tree (hierarchical)
-//   --test-output PATH  Write test results to file (JSON)
-//
-void addTestArgs(class ArgParser& args,
-                 std::string* testScript,
-                 bool* listA11y,
-                 bool* showTree,
-                 std::string* testOutput);
+// Note: addTestArgs() is in examples/common/example_app.h to avoid
+// circular dependencies with ArgParser
 
 // Print accessible nodes to stdout (for --list-a11y)
 // Format: A11Y:<id>|<role>|<name>|<x>,<y>,<w>,<h>|<value>
-void printAccessibleNodes(Window* window);
+MGFX_API void printAccessibleNodes(Window* window);
 
 // Print accessibility tree (hierarchical) to stdout
-void printAccessibilityTree(Window* window);
+MGFX_API void printAccessibilityTree(Window* window);
 
 // === Test Runner ===
 

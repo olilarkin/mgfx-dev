@@ -13,6 +13,15 @@
 
 namespace mgfx {
 
+// Forward declarations for platform-specific adapter
+// These are implemented in mgfx_accessibility_mac.mm, _win.cpp, _linux.cpp
+// actionCallback is called when assistive tech triggers an action
+using PlatformActionCallback = void(*)(void* userData, accesskit_node_id target,
+                                        accesskit_action action, const accesskit_action_data* data);
+void* createPlatformAdapter(Window* window, PlatformActionCallback callback, void* callbackData);
+void destroyPlatformAdapter(void* adapter);
+void updatePlatformAdapter(void* adapter, accesskit_tree_update* update, bool isInitialTree);
+
 // === AccessibleNodeBuilder Implementation ===
 
 struct AccessibleNodeBuilder::Impl {
@@ -299,7 +308,7 @@ static accesskit_role toAccessKitRole(Role role) {
         case Role::TextInput: return ACCESSKIT_ROLE_TEXT_INPUT;
         case Role::MultilineTextInput: return ACCESSKIT_ROLE_MULTILINE_TEXT_INPUT;
         case Role::Label: return ACCESSKIT_ROLE_LABEL;
-        case Role::StaticText: return ACCESSKIT_ROLE_STATIC_TEXT;
+        case Role::StaticText: return ACCESSKIT_ROLE_LABEL;  // No STATIC_TEXT in AccessKit C API
         case Role::Image: return ACCESSKIT_ROLE_IMAGE;
         case Role::Link: return ACCESSKIT_ROLE_LINK;
         case Role::Heading: return ACCESSKIT_ROLE_HEADING;
@@ -311,7 +320,7 @@ static accesskit_role toAccessKitRole(Role role) {
         case Role::Grid: return ACCESSKIT_ROLE_GRID;
         case Role::GridCell: return ACCESSKIT_ROLE_CELL;
         case Role::Row: return ACCESSKIT_ROLE_ROW;
-        case Role::Column: return ACCESSKIT_ROLE_COLUMN;
+        case Role::Column: return ACCESSKIT_ROLE_COLUMN_HEADER;  // No standalone COLUMN role
         case Role::Menu: return ACCESSKIT_ROLE_MENU;
         case Role::MenuBar: return ACCESSKIT_ROLE_MENU_BAR;
         case Role::MenuItem: return ACCESSKIT_ROLE_MENU_ITEM;
@@ -343,12 +352,59 @@ static accesskit_role toAccessKitRole(Role role) {
 
 // === AccessibilityContext Implementation ===
 
+// Stored node data (copies from AccessibleNodeBuilder::Impl)
 struct NodeData {
-    AccessibleNodeBuilder::Impl data;
+    NodeId id;
+    Role role;
+
+    // Basic properties
+    std::string name;
+    std::string description;
     Rect bounds;
 
-    NodeData(AccessibleNodeBuilder::Impl&& d)
-        : data(std::move(d)), bounds(data.bounds) {}
+    // State flags
+    bool focusable = false;
+    bool focused = false;
+    bool disabled = false;
+    bool hidden = false;
+    std::optional<bool> expanded;
+    bool selected = false;
+    std::optional<bool> checked;
+    std::optional<bool> pressed;
+    bool required = false;
+    bool readOnly = false;
+
+    // Values
+    std::optional<std::string> value;
+    std::optional<float> numericValue;
+    std::optional<float> minValue;
+    std::optional<float> maxValue;
+    std::optional<float> step;
+
+    // Relationships
+    std::optional<NodeId> parent;
+    std::vector<NodeId> children;
+
+    // Text
+    std::optional<std::string> textValue;
+    std::optional<std::string> placeholder;
+
+    // Live regions
+    Live live = Live::Off;
+    bool atomic = false;
+    bool busy = false;
+
+    // Action callbacks
+    std::function<void()> onActivate;
+    std::function<void()> onFocus;
+    std::function<void(float)> onSetValue;
+    std::function<void(const std::string&)> onSetTextValue;
+    std::function<void()> onIncrement;
+    std::function<void()> onDecrement;
+    std::function<void()> onExpand;
+    std::function<void()> onCollapse;
+    std::function<void()> onScrollIntoView;
+
 };
 
 struct AccessibilityContext::Impl {
@@ -373,17 +429,16 @@ struct AccessibilityContext::Impl {
 
     // Build an AccessKit node from our node data
     accesskit_node* buildAccessKitNode(const NodeData& node) {
-        accesskit_node_builder* builder = accesskit_node_builder_new(
-            toAccessKitRole(node.data.role));
+        accesskit_node* akNode = accesskit_node_new(toAccessKitRole(node.role));
 
-        // Name
-        if (!node.data.name.empty()) {
-            accesskit_node_builder_set_name(builder, node.data.name.c_str());
+        // Name (label in AccessKit C API)
+        if (!node.name.empty()) {
+            accesskit_node_set_label(akNode, node.name.c_str());
         }
 
         // Description
-        if (!node.data.description.empty()) {
-            accesskit_node_builder_set_description(builder, node.data.description.c_str());
+        if (!node.description.empty()) {
+            accesskit_node_set_description(akNode, node.description.c_str());
         }
 
         // Bounds
@@ -392,117 +447,109 @@ struct AccessibilityContext::Impl {
         rect.y0 = node.bounds.top;
         rect.x1 = node.bounds.right;
         rect.y1 = node.bounds.bottom;
-        accesskit_node_builder_set_bounds(builder, rect);
+        accesskit_node_set_bounds(akNode, rect);
 
-        // State flags
-        if (node.data.focusable) {
-            accesskit_node_builder_set_focusable(builder);
+        // State flags - focusable nodes support FOCUS action
+        if (node.focusable) {
+            accesskit_node_add_action(akNode, ACCESSKIT_ACTION_FOCUS);
         }
-        if (node.data.disabled) {
-            accesskit_node_builder_set_disabled(builder);
+        if (node.disabled) {
+            accesskit_node_set_disabled(akNode);
         }
-        if (node.data.hidden) {
-            accesskit_node_builder_set_hidden(builder);
+        if (node.hidden) {
+            accesskit_node_set_hidden(akNode);
         }
-        if (node.data.selected) {
-            accesskit_node_builder_set_selected(builder, true);
+        if (node.selected) {
+            accesskit_node_set_selected(akNode, true);
         }
-        if (node.data.expanded.has_value()) {
-            accesskit_node_builder_set_expanded(builder, *node.data.expanded);
+        if (node.expanded.has_value()) {
+            accesskit_node_set_expanded(akNode, *node.expanded);
         }
-        if (node.data.checked.has_value()) {
-            accesskit_node_builder_set_toggled(builder,
-                *node.data.checked ? ACCESSKIT_TOGGLED_TRUE : ACCESSKIT_TOGGLED_FALSE);
+        if (node.checked.has_value()) {
+            accesskit_node_set_toggled(akNode,
+                *node.checked ? ACCESSKIT_TOGGLED_TRUE : ACCESSKIT_TOGGLED_FALSE);
         }
 
         // Value
-        if (node.data.value.has_value()) {
-            accesskit_node_builder_set_value(builder, node.data.value->c_str());
+        if (node.value.has_value()) {
+            accesskit_node_set_value(akNode, node.value->c_str());
         }
-        if (node.data.numericValue.has_value()) {
-            accesskit_node_builder_set_numeric_value(builder, *node.data.numericValue);
+        if (node.numericValue.has_value()) {
+            accesskit_node_set_numeric_value(akNode, *node.numericValue);
         }
-        if (node.data.minValue.has_value()) {
-            accesskit_node_builder_set_min_numeric_value(builder, *node.data.minValue);
+        if (node.minValue.has_value()) {
+            accesskit_node_set_min_numeric_value(akNode, *node.minValue);
         }
-        if (node.data.maxValue.has_value()) {
-            accesskit_node_builder_set_max_numeric_value(builder, *node.data.maxValue);
+        if (node.maxValue.has_value()) {
+            accesskit_node_set_max_numeric_value(akNode, *node.maxValue);
         }
-        if (node.data.step.has_value()) {
-            accesskit_node_builder_set_numeric_value_step(builder, *node.data.step);
+        if (node.step.has_value()) {
+            accesskit_node_set_numeric_value_step(akNode, *node.step);
         }
 
         // Children
-        if (!node.data.children.empty()) {
-            accesskit_node_builder_set_children(builder,
-                node.data.children.data(), node.data.children.size());
+        if (!node.children.empty()) {
+            accesskit_node_set_children(akNode, node.children.size(), node.children.data());
         }
 
         // Text
-        if (node.data.textValue.has_value()) {
-            accesskit_node_builder_set_value(builder, node.data.textValue->c_str());
+        if (node.textValue.has_value()) {
+            accesskit_node_set_value(akNode, node.textValue->c_str());
         }
-        if (node.data.placeholder.has_value()) {
-            accesskit_node_builder_set_placeholder(builder, node.data.placeholder->c_str());
+        if (node.placeholder.has_value()) {
+            accesskit_node_set_placeholder(akNode, node.placeholder->c_str());
         }
 
         // Live regions
-        if (node.data.live != Live::Off) {
-            accesskit_live live = (node.data.live == Live::Assertive)
+        if (node.live != Live::Off) {
+            accesskit_live live = (node.live == Live::Assertive)
                 ? ACCESSKIT_LIVE_ASSERTIVE : ACCESSKIT_LIVE_POLITE;
-            accesskit_node_builder_set_live(builder, live);
+            accesskit_node_set_live(akNode, live);
         }
-        if (node.data.atomic) {
-            accesskit_node_builder_set_live_atomic(builder, true);
+        if (node.atomic) {
+            accesskit_node_set_live_atomic(akNode);
         }
-        if (node.data.busy) {
-            accesskit_node_builder_set_busy(builder, true);
+        if (node.busy) {
+            accesskit_node_set_busy(akNode);
         }
 
         // Actions
-        size_t actionCount = 0;
-        accesskit_action actions[16];
-
-        if (node.data.onActivate) {
-            actions[actionCount++] = ACCESSKIT_ACTION_DEFAULT;
+        if (node.onActivate) {
+            accesskit_node_add_action(akNode, ACCESSKIT_ACTION_CLICK);
         }
-        if (node.data.onFocus) {
-            actions[actionCount++] = ACCESSKIT_ACTION_FOCUS;
+        if (node.onFocus) {
+            accesskit_node_add_action(akNode, ACCESSKIT_ACTION_FOCUS);
         }
-        if (node.data.onSetValue || node.data.onSetTextValue) {
-            actions[actionCount++] = ACCESSKIT_ACTION_SET_VALUE;
+        if (node.onSetValue || node.onSetTextValue) {
+            accesskit_node_add_action(akNode, ACCESSKIT_ACTION_SET_VALUE);
         }
-        if (node.data.onIncrement) {
-            actions[actionCount++] = ACCESSKIT_ACTION_INCREMENT;
+        if (node.onIncrement) {
+            accesskit_node_add_action(akNode, ACCESSKIT_ACTION_INCREMENT);
         }
-        if (node.data.onDecrement) {
-            actions[actionCount++] = ACCESSKIT_ACTION_DECREMENT;
+        if (node.onDecrement) {
+            accesskit_node_add_action(akNode, ACCESSKIT_ACTION_DECREMENT);
         }
-        if (node.data.onExpand) {
-            actions[actionCount++] = ACCESSKIT_ACTION_EXPAND;
+        if (node.onExpand) {
+            accesskit_node_add_action(akNode, ACCESSKIT_ACTION_EXPAND);
         }
-        if (node.data.onCollapse) {
-            actions[actionCount++] = ACCESSKIT_ACTION_COLLAPSE;
+        if (node.onCollapse) {
+            accesskit_node_add_action(akNode, ACCESSKIT_ACTION_COLLAPSE);
         }
-        if (node.data.onScrollIntoView) {
-            actions[actionCount++] = ACCESSKIT_ACTION_SCROLL_INTO_VIEW;
+        if (node.onScrollIntoView) {
+            accesskit_node_add_action(akNode, ACCESSKIT_ACTION_SCROLL_INTO_VIEW);
         }
 
-        if (actionCount > 0) {
-            accesskit_node_builder_add_actions(builder, actions, actionCount);
-        }
-
-        return accesskit_node_builder_build(builder);
+        return akNode;
     }
 
     void handleAction(NodeId targetId, accesskit_action action, const accesskit_action_data* data) {
         auto it = nodes.find(targetId);
         if (it == nodes.end()) return;
 
-        auto& node = it->second->data;
+        auto& node = *it->second;
 
         switch (action) {
-            case ACCESSKIT_ACTION_DEFAULT:
+            case ACCESSKIT_ACTION_CLICK:
                 if (node.onActivate) node.onActivate();
                 break;
             case ACCESSKIT_ACTION_FOCUS:
@@ -540,7 +587,7 @@ struct AccessibilityContext::Impl {
         if (actionCallback) {
             AccessibilityAction a11yAction;
             switch (action) {
-                case ACCESSKIT_ACTION_DEFAULT: a11yAction = AccessibilityAction::Activate; break;
+                case ACCESSKIT_ACTION_CLICK: a11yAction = AccessibilityAction::Activate; break;
                 case ACCESSKIT_ACTION_FOCUS: a11yAction = AccessibilityAction::Focus; break;
                 case ACCESSKIT_ACTION_INCREMENT: a11yAction = AccessibilityAction::Increment; break;
                 case ACCESSKIT_ACTION_DECREMENT: a11yAction = AccessibilityAction::Decrement; break;
@@ -557,18 +604,67 @@ struct AccessibilityContext::Impl {
 
 AccessibilityContext::AccessibilityContext(Window* window)
     : impl_(std::make_unique<Impl>(window)) {
-    // Platform-specific initialization is done in platform files
+    // Create platform-specific adapter with action callback
+    // Use a lambda-style static callback that can access Impl through void*
+    auto callback = [](void* userData, accesskit_node_id target,
+                       accesskit_action action, const accesskit_action_data* data) {
+        static_cast<Impl*>(userData)->handleAction(target, action, data);
+    };
+    impl_->platformAdapter = createPlatformAdapter(window, callback, impl_.get());
 }
 
-AccessibilityContext::~AccessibilityContext() = default;
+AccessibilityContext::~AccessibilityContext() {
+    if (impl_->platformAdapter) {
+        destroyPlatformAdapter(impl_->platformAdapter);
+    }
+}
 
 void AccessibilityContext::beginUpdate() {
     impl_->pendingNodes.clear();
 }
 
 void AccessibilityContext::addNode(AccessibleNodeBuilder&& builder) {
-    impl_->pendingNodes.push_back(
-        std::make_unique<NodeData>(std::move(*builder.impl_)));
+    auto node = std::make_unique<NodeData>();
+    auto& impl = *builder.impl_;
+
+    node->id = impl.id;
+    node->role = impl.role;
+    node->name = std::move(impl.name);
+    node->description = std::move(impl.description);
+    node->bounds = impl.bounds;
+    node->focusable = impl.focusable;
+    node->focused = impl.focused;
+    node->disabled = impl.disabled;
+    node->hidden = impl.hidden;
+    node->expanded = impl.expanded;
+    node->selected = impl.selected;
+    node->checked = impl.checked;
+    node->pressed = impl.pressed;
+    node->required = impl.required;
+    node->readOnly = impl.readOnly;
+    node->value = std::move(impl.value);
+    node->numericValue = impl.numericValue;
+    node->minValue = impl.minValue;
+    node->maxValue = impl.maxValue;
+    node->step = impl.step;
+    node->parent = impl.parent;
+    node->children = std::move(impl.children);
+    node->textValue = std::move(impl.textValue);
+    node->placeholder = std::move(impl.placeholder);
+    node->live = impl.live;
+    node->atomic = impl.atomic;
+    node->busy = impl.busy;
+    node->onActivate = std::move(impl.onActivate);
+    node->onFocus = std::move(impl.onFocus);
+    node->onSetValue = std::move(impl.onSetValue);
+    node->onSetTextValue = std::move(impl.onSetTextValue);
+    node->onIncrement = std::move(impl.onIncrement);
+    node->onDecrement = std::move(impl.onDecrement);
+    node->onExpand = std::move(impl.onExpand);
+    node->onCollapse = std::move(impl.onCollapse);
+    node->onScrollIntoView = std::move(impl.onScrollIntoView);
+
+    impl_->pendingNodes.push_back(std::move(node));
 }
 
 void AccessibilityContext::endUpdate() {
@@ -580,14 +676,14 @@ void AccessibilityContext::endUpdate() {
     std::vector<NodeId> rootChildren;
 
     for (auto& pending : impl_->pendingNodes) {
-        NodeId id = pending->data.id;
+        NodeId id = pending->id;
 
-        if (pending->data.focusable) {
+        if (pending->focusable) {
             impl_->focusOrder.push_back(id);
         }
 
         // If no explicit parent, it's a root child
-        if (!pending->data.parent.has_value()) {
+        if (!pending->parent.has_value()) {
             rootChildren.push_back(id);
         }
 
@@ -600,9 +696,8 @@ void AccessibilityContext::endUpdate() {
     // This is the common tree-building logic
 
     // Create root node
-    accesskit_node_builder* rootBuilder = accesskit_node_builder_new(ACCESSKIT_ROLE_WINDOW);
-    accesskit_node_builder_set_children(rootBuilder, rootChildren.data(), rootChildren.size());
-    accesskit_node* rootNode = accesskit_node_builder_build(rootBuilder);
+    accesskit_node* rootNode = accesskit_node_new(ACCESSKIT_ROLE_WINDOW);
+    accesskit_node_set_children(rootNode, rootChildren.size(), rootChildren.data());
 
     // Build all nodes
     std::vector<accesskit_node_id> nodeIds;
@@ -625,13 +720,32 @@ void AccessibilityContext::endUpdate() {
         accesskit_tree_update_push_node(update, nodeIds[i], nodePointers[i]);
     }
 
-    // Platform-specific: send update to adapter
-    // This would be called from platform-specific code:
-    // accesskit_macos_queued_events* events =
-    //     accesskit_macos_adapter_update(impl_->platformAdapter, update);
-    // accesskit_macos_queued_events_raise(events);
+    // Set tree structure with root node ID
+    // AccessKit requires tree to be set on every update (it handles deduplication internally)
+    accesskit_tree_update_set_tree(update, accesskit_tree_new(kRootNodeId));
 
-    accesskit_tree_update_free(update);
+    // Debug output (first update only to avoid spam)
+    static bool firstUpdate = true;
+    if (firstUpdate) {
+        fprintf(stderr, "[AccessKit] endUpdate: sending %zu nodes, focus=%llu, root has %zu children\n",
+                nodeIds.size(), impl_->focusedNodeId, rootChildren.size());
+        for (const auto& [id, nodeData] : impl_->nodes) {
+            fprintf(stderr, "  Node %llu: role=%d name='%s' bounds=(%.0f,%.0f,%.0f,%.0f)\n",
+                    id, static_cast<int>(nodeData->role), nodeData->name.c_str(),
+                    nodeData->bounds.left, nodeData->bounds.top,
+                    nodeData->bounds.width(), nodeData->bounds.height());
+        }
+        firstUpdate = false;
+    }
+
+    // Send update to platform adapter
+    // Note: updatePlatformAdapter takes ownership of the update and handles freeing it
+    if (impl_->platformAdapter) {
+        updatePlatformAdapter(impl_->platformAdapter, update, true);  // Initial tree update
+    } else {
+        // No platform adapter, we need to free it ourselves
+        accesskit_tree_update_free(update);
+    }
 }
 
 // === Convenience methods ===
@@ -857,6 +971,16 @@ void AccessibilityContext::setFocus(NodeId id) {
     impl_->focusedNodeId = id;
 }
 
+void AccessibilityContext::notifyFocusChange() {
+    // Send a minimal focus-only update (no nodes, just focus change)
+    // This is much lighter than rebuilding the entire tree
+    if (!impl_->platformAdapter) return;
+
+    accesskit_tree_update* update = accesskit_tree_update_with_focus(impl_->focusedNodeId);
+    fprintf(stderr, "[AccessKit] notifyFocusChange: focus=%llu\n", impl_->focusedNodeId);
+    updatePlatformAdapter(impl_->platformAdapter, update, false);  // Focus-only update
+}
+
 NodeId AccessibilityContext::focusedNode() const {
     return impl_->focusedNodeId;
 }
@@ -934,7 +1058,7 @@ void AccessibilityContext::announceUrgent(const std::string& message) {
 bool AccessibilityContext::performAction(const std::string& name, AccessibilityAction action) {
     // Find node by name
     for (const auto& [id, nodeData] : impl_->nodes) {
-        if (nodeData->data.name == name) {
+        if (nodeData->name == name) {
             return performAction(id, action);
         }
     }
@@ -943,7 +1067,7 @@ bool AccessibilityContext::performAction(const std::string& name, AccessibilityA
 
 bool AccessibilityContext::performAction(const std::string& name, AccessibilityAction action, float value) {
     for (const auto& [id, nodeData] : impl_->nodes) {
-        if (nodeData->data.name == name) {
+        if (nodeData->name == name) {
             return performAction(id, action, value);
         }
     }
@@ -952,7 +1076,7 @@ bool AccessibilityContext::performAction(const std::string& name, AccessibilityA
 
 bool AccessibilityContext::performAction(const std::string& name, AccessibilityAction action, const std::string& text) {
     for (const auto& [id, nodeData] : impl_->nodes) {
-        if (nodeData->data.name == name) {
+        if (nodeData->name == name) {
             return performAction(id, action, text);
         }
     }
@@ -963,7 +1087,7 @@ bool AccessibilityContext::performAction(NodeId id, AccessibilityAction action) 
     auto it = impl_->nodes.find(id);
     if (it == impl_->nodes.end()) return false;
 
-    auto& node = it->second->data;
+    auto& node = *it->second;
 
     switch (action) {
         case AccessibilityAction::Activate:
@@ -1024,7 +1148,7 @@ bool AccessibilityContext::performAction(NodeId id, AccessibilityAction action, 
     auto it = impl_->nodes.find(id);
     if (it == impl_->nodes.end()) return false;
 
-    auto& node = it->second->data;
+    auto& node = *it->second;
 
     if (action == AccessibilityAction::SetValue && node.onSetValue) {
         node.onSetValue(value);
@@ -1042,7 +1166,7 @@ bool AccessibilityContext::performAction(NodeId id, AccessibilityAction action, 
     auto it = impl_->nodes.find(id);
     if (it == impl_->nodes.end()) return false;
 
-    auto& node = it->second->data;
+    auto& node = *it->second;
 
     if (action == AccessibilityAction::SetTextValue && node.onSetTextValue) {
         node.onSetTextValue(text);
@@ -1065,27 +1189,27 @@ std::vector<AccessibilityContext::NodeInfo> AccessibilityContext::listNodes() co
     for (const auto& [id, nodeData] : impl_->nodes) {
         NodeInfo info;
         info.id = id;
-        info.name = nodeData->data.name;
-        info.role = roleToString(nodeData->data.role);
+        info.name = nodeData->name;
+        info.role = roleToString(nodeData->role);
         info.bounds = nodeData->bounds;
-        info.focusable = nodeData->data.focusable;
+        info.focusable = nodeData->focusable;
         info.focused = (id == impl_->focusedNodeId);
-        info.disabled = nodeData->data.disabled;
+        info.disabled = nodeData->disabled;
 
-        if (nodeData->data.numericValue) {
-            info.numericValue = *nodeData->data.numericValue;
+        if (nodeData->numericValue) {
+            info.numericValue = *nodeData->numericValue;
         }
-        if (nodeData->data.minValue) {
-            info.minValue = *nodeData->data.minValue;
+        if (nodeData->minValue) {
+            info.minValue = *nodeData->minValue;
         }
-        if (nodeData->data.maxValue) {
-            info.maxValue = *nodeData->data.maxValue;
+        if (nodeData->maxValue) {
+            info.maxValue = *nodeData->maxValue;
         }
-        if (nodeData->data.textValue) {
-            info.textValue = *nodeData->data.textValue;
+        if (nodeData->textValue) {
+            info.textValue = *nodeData->textValue;
         }
-        if (nodeData->data.checked) {
-            info.checked = *nodeData->data.checked;
+        if (nodeData->checked) {
+            info.checked = *nodeData->checked;
         }
 
         result.push_back(std::move(info));
@@ -1096,21 +1220,21 @@ std::vector<AccessibilityContext::NodeInfo> AccessibilityContext::listNodes() co
 
 std::optional<AccessibilityContext::NodeInfo> AccessibilityContext::findNodeByName(const std::string& name) const {
     for (const auto& [id, nodeData] : impl_->nodes) {
-        if (nodeData->data.name == name) {
+        if (nodeData->name == name) {
             NodeInfo info;
             info.id = id;
-            info.name = nodeData->data.name;
-            info.role = roleToString(nodeData->data.role);
+            info.name = nodeData->name;
+            info.role = roleToString(nodeData->role);
             info.bounds = nodeData->bounds;
-            info.focusable = nodeData->data.focusable;
+            info.focusable = nodeData->focusable;
             info.focused = (id == impl_->focusedNodeId);
-            info.disabled = nodeData->data.disabled;
+            info.disabled = nodeData->disabled;
 
-            if (nodeData->data.numericValue) info.numericValue = *nodeData->data.numericValue;
-            if (nodeData->data.minValue) info.minValue = *nodeData->data.minValue;
-            if (nodeData->data.maxValue) info.maxValue = *nodeData->data.maxValue;
-            if (nodeData->data.textValue) info.textValue = *nodeData->data.textValue;
-            if (nodeData->data.checked) info.checked = *nodeData->data.checked;
+            if (nodeData->numericValue) info.numericValue = *nodeData->numericValue;
+            if (nodeData->minValue) info.minValue = *nodeData->minValue;
+            if (nodeData->maxValue) info.maxValue = *nodeData->maxValue;
+            if (nodeData->textValue) info.textValue = *nodeData->textValue;
+            if (nodeData->checked) info.checked = *nodeData->checked;
 
             return info;
         }
@@ -1125,18 +1249,18 @@ std::optional<AccessibilityContext::NodeInfo> AccessibilityContext::findNodeById
     const auto& nodeData = it->second;
     NodeInfo info;
     info.id = id;
-    info.name = nodeData->data.name;
-    info.role = roleToString(nodeData->data.role);
+    info.name = nodeData->name;
+    info.role = roleToString(nodeData->role);
     info.bounds = nodeData->bounds;
-    info.focusable = nodeData->data.focusable;
+    info.focusable = nodeData->focusable;
     info.focused = (id == impl_->focusedNodeId);
-    info.disabled = nodeData->data.disabled;
+    info.disabled = nodeData->disabled;
 
-    if (nodeData->data.numericValue) info.numericValue = *nodeData->data.numericValue;
-    if (nodeData->data.minValue) info.minValue = *nodeData->data.minValue;
-    if (nodeData->data.maxValue) info.maxValue = *nodeData->data.maxValue;
-    if (nodeData->data.textValue) info.textValue = *nodeData->data.textValue;
-    if (nodeData->data.checked) info.checked = *nodeData->data.checked;
+    if (nodeData->numericValue) info.numericValue = *nodeData->numericValue;
+    if (nodeData->minValue) info.minValue = *nodeData->minValue;
+    if (nodeData->maxValue) info.maxValue = *nodeData->maxValue;
+    if (nodeData->textValue) info.textValue = *nodeData->textValue;
+    if (nodeData->checked) info.checked = *nodeData->checked;
 
     return info;
 }
@@ -1221,6 +1345,30 @@ const char* actionToString(AccessibilityAction action) {
         default: return "Unknown";
     }
 }
+
+// === Fallback stubs for unsupported platforms ===
+// These are overridden by platform-specific implementations
+
+#if !defined(__APPLE__) && !defined(_WIN32) && !defined(__linux__)
+
+void* createPlatformAdapter(Window* window, PlatformActionCallback callback, void* callbackData) {
+    (void)window;
+    (void)callback;
+    (void)callbackData;
+    return nullptr;
+}
+
+void destroyPlatformAdapter(void* adapter) {
+    (void)adapter;
+}
+
+void updatePlatformAdapter(void* adapter, accesskit_tree_update* update, bool isInitialTree) {
+    (void)adapter;
+    (void)update;
+    (void)isInitialTree;
+}
+
+#endif // Fallback stubs
 
 } // namespace mgfx
 

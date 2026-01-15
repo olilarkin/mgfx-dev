@@ -1163,6 +1163,48 @@ if(MGFX_ENABLE_CAMERA AND NOT EMSCRIPTEN)
   endif()
 endif()
 
+# Accessibility demo example (only when accessibility is enabled)
+if(MGFX_ENABLE_ACCESSIBILITY)
+  add_executable(accessibility_demo
+      examples/accessibility/main.cpp
+      examples/accessibility/accessibility_demo.cpp
+      examples/accessibility/accessibility_demo.h
+  )
+  target_link_libraries(accessibility_demo PRIVATE mgfx example_common)
+  set_target_properties(accessibility_demo PROPERTIES CXX_STANDARD 20)
+  target_treat_all_warnings_as_errors(accessibility_demo)
+  target_copy_webgpu_binaries(accessibility_demo)
+  target_copy_sdl3_binaries(accessibility_demo)
+  target_copy_mgfx_binaries(accessibility_demo)
+
+  # macOS: Create app bundle for proper accessibility integration
+  if(APPLE)
+    set_target_properties(accessibility_demo PROPERTIES
+      MACOSX_BUNDLE TRUE
+      MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/examples/accessibility/Info.plist
+    )
+    # Copy shared libraries into bundle Frameworks/
+    add_custom_command(TARGET accessibility_demo POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E make_directory
+        $<TARGET_FILE_DIR:accessibility_demo>/../Frameworks
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_FILE:mgfx>
+        $<TARGET_FILE_DIR:accessibility_demo>/../Frameworks/
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_FILE:SDL3::SDL3-shared>
+        $<TARGET_FILE_DIR:accessibility_demo>/../Frameworks/
+      COMMAND install_name_tool -change
+        @rpath/libmgfx.dylib
+        @executable_path/../Frameworks/libmgfx.dylib
+        $<TARGET_FILE:accessibility_demo>
+      COMMAND install_name_tool -change
+        @rpath/libSDL3.0.dylib
+        @executable_path/../Frameworks/libSDL3.0.dylib
+        $<TARGET_FILE:accessibility_demo>
+    )
+  endif()
+endif()
+
 # NanoVG WebGPU demo example
 add_executable(nanovg_demo
     examples/nanovg/main.cpp

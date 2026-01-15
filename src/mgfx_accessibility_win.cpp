@@ -9,27 +9,29 @@
 #include "mgfx_window.h"
 
 #include <windows.h>
+#include <commctrl.h>
 #include <SDL3/SDL.h>
 
 #include <accesskit.h>
 
+#pragma comment(lib, "comctl32.lib")
+
 namespace mgfx {
 
-// Forward declaration of Impl
-struct AccessibilityContext::Impl;
+// Callback type for action handling
+using PlatformActionCallback = void(*)(void* userData, accesskit_node_id target,
+                                        accesskit_action action, const accesskit_action_data* data);
 
 // === Windows Platform Adapter ===
 
 class WindowsAccessibilityAdapter {
 public:
-    WindowsAccessibilityAdapter(Window* window, AccessibilityContext::Impl* context);
+    WindowsAccessibilityAdapter(Window* window, PlatformActionCallback callback, void* callbackData);
     ~WindowsAccessibilityAdapter();
 
     void updateTree(accesskit_tree_update* update);
     void setWindowFocused(bool focused);
-    void announce(const char* message, bool assertive);
 
-    // Window procedure hook for accessibility messages
     static LRESULT CALLBACK subclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam,
                                           UINT_PTR subclassId, DWORD_PTR refData);
 
@@ -37,13 +39,14 @@ private:
     static void handleActionRequest(accesskit_action_request* request, void* userdata);
 
     Window* window_;
-    AccessibilityContext::Impl* context_;
+    PlatformActionCallback actionCallback_;
+    void* callbackData_;
     accesskit_windows_adapter* adapter_ = nullptr;
     HWND hwnd_ = nullptr;
 };
 
-WindowsAccessibilityAdapter::WindowsAccessibilityAdapter(Window* window, AccessibilityContext::Impl* context)
-    : window_(window), context_(context) {
+WindowsAccessibilityAdapter::WindowsAccessibilityAdapter(Window* window, PlatformActionCallback callback, void* callbackData)
+    : window_(window), actionCallback_(callback), callbackData_(callbackData) {
 
     // Get HWND from SDL window
     SDL_PropertiesID props = SDL_GetWindowProperties(window->sdlWindow());
@@ -52,15 +55,13 @@ WindowsAccessibilityAdapter::WindowsAccessibilityAdapter(Window* window, Accessi
 
     if (hwnd_) {
         // Create initial tree with root window node
-        accesskit_node_builder* rootBuilder = accesskit_node_builder_new(ACCESSKIT_ROLE_WINDOW);
+        accesskit_node* rootNode = accesskit_node_new(ACCESSKIT_ROLE_WINDOW);
 
         // Get window title
         char title[256];
         if (GetWindowTextA(hwnd_, title, sizeof(title)) > 0) {
-            accesskit_node_builder_set_name(rootBuilder, title);
+            accesskit_node_set_label(rootNode, title);
         }
-
-        accesskit_node* rootNode = accesskit_node_builder_build(rootBuilder);
 
         // Create tree update
         accesskit_tree_update* initialTree = accesskit_tree_update_with_capacity_and_focus(1, 0);
@@ -115,14 +116,6 @@ void WindowsAccessibilityAdapter::setWindowFocused(bool focused) {
     }
 }
 
-void WindowsAccessibilityAdapter::announce(const char* message, bool assertive) {
-    // Windows doesn't have a direct equivalent to NSAccessibility announcements
-    // Could use UIA LiveRegion or NotifyWinEvent, but that requires more setup
-    // For now, this is a stub
-    (void)message;
-    (void)assertive;
-}
-
 LRESULT CALLBACK WindowsAccessibilityAdapter::subclassProc(
     HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam,
     UINT_PTR subclassId, DWORD_PTR refData) {
@@ -144,22 +137,36 @@ LRESULT CALLBACK WindowsAccessibilityAdapter::subclassProc(
 
 void WindowsAccessibilityAdapter::handleActionRequest(accesskit_action_request* request, void* userdata) {
     auto* self = static_cast<WindowsAccessibilityAdapter*>(userdata);
-    if (!self || !self->context_ || !request) return;
+    if (!self || !request) return;
 
-    accesskit_node_id targetId = accesskit_action_request_target(request);
-    accesskit_action action = accesskit_action_request_action(request);
-    const accesskit_action_data* data = accesskit_action_request_data(request);
+    // Extract fields from the request struct
+    accesskit_node_id targetId = request->target;
+    accesskit_action action = request->action;
+    const accesskit_action_data* data = request->data.has_value ? &request->data.value : nullptr;
 
-    // Dispatch to context's action handler
-    self->context_->handleAction(targetId, action, data);
+    // Forward to the callback
+    if (self->actionCallback_) {
+        self->actionCallback_(self->callbackData_, targetId, action, data);
+    }
 
     accesskit_action_request_free(request);
 }
 
-// Factory function
-std::unique_ptr<WindowsAccessibilityAdapter> createWindowsAdapter(
-    Window* window, AccessibilityContext::Impl* context) {
-    return std::make_unique<WindowsAccessibilityAdapter>(window, context);
+// === Platform adapter interface ===
+
+void* createPlatformAdapter(Window* window, PlatformActionCallback callback, void* callbackData) {
+    return new WindowsAccessibilityAdapter(window, callback, callbackData);
+}
+
+void destroyPlatformAdapter(void* adapter) {
+    delete static_cast<WindowsAccessibilityAdapter*>(adapter);
+}
+
+void updatePlatformAdapter(void* adapter, accesskit_tree_update* update, bool isInitialTree) {
+    (void)isInitialTree;  // Windows doesn't need to distinguish (no pending tree mechanism)
+    if (adapter && update) {
+        static_cast<WindowsAccessibilityAdapter*>(adapter)->updateTree(update);
+    }
 }
 
 } // namespace mgfx

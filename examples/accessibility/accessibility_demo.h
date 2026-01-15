@@ -20,7 +20,7 @@ struct AccessibleButton {
     bool focused = false;
 
     AccessibleButton(mgfx::NodeId id, const std::string& label, float x, float y, float w, float h)
-        : id(id), label(label), bounds{x, y, w, h} {}
+        : id(id), label(label), bounds(mgfx::Rect::xywh(x, y, w, h)) {}
 
     bool hitTest(float x, float y) const {
         return bounds.contains(x, y);
@@ -41,7 +41,7 @@ struct AccessibleSlider {
     bool focused = false;
 
     AccessibleSlider(mgfx::NodeId id, const std::string& label, float x, float y, float w, float h)
-        : id(id), label(label), bounds{x, y, w, h} {}
+        : id(id), label(label), bounds(mgfx::Rect::xywh(x, y, w, h)) {}
 
     bool hitTest(float x, float y) const {
         return bounds.contains(x, y);
@@ -49,7 +49,7 @@ struct AccessibleSlider {
 
     float handleX() const {
         float normalized = (value - min) / (max - min);
-        return bounds.x + normalized * (bounds.width - 20);
+        return bounds.left + normalized * (bounds.width() - 20);
     }
 };
 
@@ -63,7 +63,7 @@ struct AccessibleCheckBox {
     bool focused = false;
 
     AccessibleCheckBox(mgfx::NodeId id, const std::string& label, float x, float y, float w, float h)
-        : id(id), label(label), bounds{x, y, w, h} {}
+        : id(id), label(label), bounds(mgfx::Rect::xywh(x, y, w, h)) {}
 
     bool hitTest(float x, float y) const {
         return bounds.contains(x, y);
@@ -87,6 +87,8 @@ private:
 
 #ifdef MGFX_HAS_ACCESSIBILITY
     void declareAccessibility(mgfx::AccessibilityContext* a11y);
+    void updateAccessibility();  // Full tree update
+    void updateFocusOnly();      // Lightweight focus-only update
 #endif
 
     std::unique_ptr<mgfx::Context> ctx_;

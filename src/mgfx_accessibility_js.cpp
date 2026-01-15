@@ -17,23 +17,6 @@
 
 namespace mgfx {
 
-// Store callbacks by node ID for action handling
-struct JsAccessibilityCallbacks {
-    std::unordered_map<NodeId, choc::javascript::Context::ValuePtr> activateCallbacks;
-    std::unordered_map<NodeId, choc::javascript::Context::ValuePtr> setValueCallbacks;
-    std::unordered_map<NodeId, choc::javascript::Context::ValuePtr> setTextCallbacks;
-    std::unordered_map<NodeId, choc::javascript::Context::ValuePtr> toggleCallbacks;
-
-    void clear() {
-        activateCallbacks.clear();
-        setValueCallbacks.clear();
-        setTextCallbacks.clear();
-        toggleCallbacks.clear();
-    }
-};
-
-static thread_local JsAccessibilityCallbacks* currentCallbacks = nullptr;
-
 void registerAccessibilityBindings(JsContext* jsContext, AccessibilityContext* a11yContext) {
     if (!jsContext || !a11yContext) return;
 

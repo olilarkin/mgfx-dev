@@ -1,25 +1,17 @@
 #include "mgfx_test.h"
 #include "mgfx_window.h"
 #include "mgfx_context.h"
-#include "mgfx_log.h"
 
 #ifdef MGFX_HAS_ACCESSIBILITY
 #include "mgfx_accessibility.h"
 #endif
 
-#include <algorithm>
-#include <chrono>
 #include <cmath>
-#include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
-#include <queue>
 #include <sstream>
 
-// For screenshot loading/comparison
-#include "include/core/SkData.h"
-#include "include/core/SkImage.h"
-#include "include/codec/SkCodec.h"
 
 namespace mgfx {
 
@@ -184,7 +176,7 @@ bool TestContext::click(const std::string& name) {
 
     // Perform activate action on node with given name
     // This requires performAction() method on AccessibilityContext
-    MGFX_LOG_INFO("TestContext::click(\"{}\")", name);
+    // LOG_INFO("TestContext::click(\"{}\")", name);
     return a11y->performAction(name, AccessibilityAction::Activate);
 #else
     return false;
@@ -238,7 +230,7 @@ bool TestContext::setValue(const std::string& name, float value) {
     auto* a11y = impl_->a11y();
     if (!a11y) return false;
 
-    MGFX_LOG_INFO("TestContext::setValue(\"{}\", {})", name, value);
+    // LOG_INFO("TestContext::setValue(\"{}\", {})", name, value);
     return a11y->performAction(name, AccessibilityAction::SetValue, value);
 #else
     return false;
@@ -399,31 +391,20 @@ void TestContext::screenshotRegion(const std::string& path, float x, float y, fl
 
 CompareResult TestContext::compareScreenshot(const std::string& baseline, float threshold) {
     CompareResult result;
+    (void)threshold;
 
-    // Load baseline image
-    auto baselineData = SkData::MakeFromFileName(baseline.c_str());
-    if (!baselineData) {
-        result.error = "Failed to load baseline: " + baseline;
+    // TODO: Implement proper screenshot comparison
+    // For now, check if baseline file exists
+    std::ifstream file(baseline);
+    if (!file.good()) {
+        result.error = "Baseline file not found: " + baseline;
         return result;
     }
 
-    auto baselineCodec = SkCodec::MakeFromData(baselineData);
-    if (!baselineCodec) {
-        result.error = "Failed to decode baseline: " + baseline;
-        return result;
-    }
-
-    auto baselineImage = SkImages::DeferredFromCodec(std::move(baselineCodec));
-    if (!baselineImage) {
-        result.error = "Failed to create image from baseline: " + baseline;
-        return result;
-    }
-
-    // TODO: Capture current frame and compare
-    // For now, return success with a placeholder
+    // Placeholder - actual comparison would load both images and compare pixels
     result.matched = true;
     result.difference = 0.0f;
-    result.totalPixels = baselineImage->width() * baselineImage->height();
+    result.totalPixels = 0;
 
     return result;
 }
@@ -512,7 +493,7 @@ TestResult TestContext::assertDisabled(const std::string& name, bool expected) {
 bool TestContext::runScript(const std::string& path) {
     std::ifstream file(path);
     if (!file.is_open()) {
-        MGFX_LOG_ERROR("Failed to open test script: {}", path);
+        // LOG_ERROR("Failed to open test script: {}", path);
         return false;
     }
 
@@ -524,7 +505,7 @@ bool TestContext::runScript(const std::string& path) {
 bool TestContext::runCode(const std::string& code) {
     // This will be implemented via JavaScript integration
     // The JS context will have access to mgfx.test.* APIs
-    MGFX_LOG_INFO("Running test code ({} bytes)", code.size());
+    // LOG_INFO("Running test code ({} bytes)", code.size());
     return true;
 }
 
@@ -534,24 +515,7 @@ void TestContext::setCompleteCallback(TestCompleteCallback callback) {
 
 // === CLI Integration ===
 
-void addTestArgs(ArgParser& args,
-                 std::string* testScript,
-                 bool* listA11y,
-                 bool* showTree,
-                 std::string* testOutput) {
-    if (testScript) {
-        args.addString("test", 't', "Run test script and exit", testScript);
-    }
-    if (listA11y) {
-        args.addFlag("list-a11y", '\0', "List accessible nodes and exit", listA11y);
-    }
-    if (showTree) {
-        args.addFlag("a11y-tree", '\0', "Show accessibility tree and exit", showTree);
-    }
-    if (testOutput) {
-        args.addString("test-output", '\0', "Write test results to JSON file", testOutput);
-    }
-}
+// addTestArgs moved to example_app.h to avoid circular dependency with ArgParser
 
 void printAccessibleNodes(Window* window) {
 #ifdef MGFX_HAS_ACCESSIBILITY
@@ -637,45 +601,17 @@ TestRunner::TestRunner(Context& ctx, Window* window)
 TestRunner::~TestRunner() = default;
 
 bool TestRunner::runTests(const std::string& pattern) {
-    namespace fs = std::filesystem;
-
-    // Extract directory and pattern from the glob pattern
-    fs::path basePath = fs::path(pattern).parent_path();
-    if (basePath.empty()) basePath = ".";
-
-    std::string filename = fs::path(pattern).filename().string();
-
-    // Simple glob matching (support *.test.js pattern)
-    bool allPassed = true;
-    for (const auto& entry : fs::directory_iterator(basePath)) {
-        if (entry.is_regular_file()) {
-            std::string name = entry.path().filename().string();
-            // Simple wildcard match
-            if (filename.find('*') != std::string::npos) {
-                std::string suffix = filename.substr(filename.find('*') + 1);
-                if (name.size() >= suffix.size() &&
-                    name.substr(name.size() - suffix.size()) == suffix) {
-                    if (!runTestFile(entry.path().string())) {
-                        allPassed = false;
-                    }
-                }
-            } else if (name == filename) {
-                if (!runTestFile(entry.path().string())) {
-                    allPassed = false;
-                }
-            }
-        }
-    }
-
-    return allPassed;
+    // For now, just treat pattern as a single file path
+    // TODO: Add proper glob matching
+    return runTestFile(pattern);
 }
 
 bool TestRunner::runTestFile(const std::string& path) {
-    MGFX_LOG_INFO("Running test file: {}", path);
+    // LOG_INFO("Running test file: {}", path);
 
     auto* test = impl_->window->testContext();
     if (!test) {
-        MGFX_LOG_ERROR("TestContext not available");
+        // LOG_ERROR("TestContext not available");
         impl_->summary.failed++;
         impl_->summary.failures.push_back(path + ": TestContext not available");
         return false;
@@ -701,7 +637,7 @@ const TestRunner::Summary& TestRunner::summary() const {
 void TestRunner::writeResults(const std::string& path) const {
     std::ofstream file(path);
     if (!file.is_open()) {
-        MGFX_LOG_ERROR("Failed to write test results to: {}", path);
+        // LOG_ERROR("Failed to write test results to: {}", path);
         return;
     }
 

@@ -342,6 +342,10 @@ public:
     // Set the currently focused node
     void setFocus(NodeId id);
 
+    // Notify that focus has changed (sends minimal focus-only update to assistive tech)
+    // Call this after setFocus() to notify VoiceOver/screen readers
+    void notifyFocusChange();
+
     // Get the currently focused node
     NodeId focusedNode() const;
 

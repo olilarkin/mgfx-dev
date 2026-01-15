@@ -14,45 +14,41 @@
 
 namespace mgfx {
 
-// Forward declaration of Impl
-struct AccessibilityContext::Impl;
+// Callback type for action handling
+using PlatformActionCallback = void(*)(void* userData, accesskit_node_id target,
+                                        accesskit_action action, const accesskit_action_data* data);
 
 // === Linux/Unix Platform Adapter ===
 
 class LinuxAccessibilityAdapter {
 public:
-    LinuxAccessibilityAdapter(Window* window, AccessibilityContext::Impl* context);
+    LinuxAccessibilityAdapter(Window* window, PlatformActionCallback callback, void* callbackData);
     ~LinuxAccessibilityAdapter();
 
     void updateTree(accesskit_tree_update* update);
     void setWindowFocused(bool focused);
-    void announce(const char* message, bool assertive);
-
-    // Process pending AT-SPI events (call from main loop)
-    void processEvents();
 
 private:
     static void handleActionRequest(accesskit_action_request* request, void* userdata);
     static void handleDeactivation(void* userdata);
 
     Window* window_;
-    AccessibilityContext::Impl* context_;
+    PlatformActionCallback actionCallback_;
+    void* callbackData_;
     accesskit_unix_adapter* adapter_ = nullptr;
 };
 
-LinuxAccessibilityAdapter::LinuxAccessibilityAdapter(Window* window, AccessibilityContext::Impl* context)
-    : window_(window), context_(context) {
+LinuxAccessibilityAdapter::LinuxAccessibilityAdapter(Window* window, PlatformActionCallback callback, void* callbackData)
+    : window_(window), actionCallback_(callback), callbackData_(callbackData) {
 
     // Create initial tree with root window node
-    accesskit_node_builder* rootBuilder = accesskit_node_builder_new(ACCESSKIT_ROLE_WINDOW);
+    accesskit_node* rootNode = accesskit_node_new(ACCESSKIT_ROLE_WINDOW);
 
     // Get window title from SDL
     const char* title = SDL_GetWindowTitle(window->sdlWindow());
     if (title) {
-        accesskit_node_builder_set_name(rootBuilder, title);
+        accesskit_node_set_label(rootNode, title);
     }
-
-    accesskit_node* rootNode = accesskit_node_builder_build(rootBuilder);
 
     // Create tree update
     accesskit_tree_update* initialTree = accesskit_tree_update_with_capacity_and_focus(1, 0);
@@ -60,7 +56,6 @@ LinuxAccessibilityAdapter::LinuxAccessibilityAdapter(Window* window, Accessibili
     accesskit_tree_update_set_tree(initialTree, accesskit_tree_new(0));
 
     // Create Unix adapter
-    // Note: The Unix adapter connects to AT-SPI via D-Bus
     adapter_ = accesskit_unix_adapter_new(
         initialTree,
         false,  // is_window_focused initially
@@ -79,58 +74,50 @@ LinuxAccessibilityAdapter::~LinuxAccessibilityAdapter() {
 
 void LinuxAccessibilityAdapter::updateTree(accesskit_tree_update* update) {
     if (!adapter_ || !update) return;
-
     accesskit_unix_adapter_update(adapter_, update);
 }
 
 void LinuxAccessibilityAdapter::setWindowFocused(bool focused) {
     if (!adapter_) return;
-
     accesskit_unix_adapter_set_window_focus(adapter_, focused);
-}
-
-void LinuxAccessibilityAdapter::announce(const char* message, bool assertive) {
-    // AT-SPI supports announcements through the Document interface
-    // This is a simplified implementation
-    if (!message) return;
-
-    // Create a temporary live region node to announce the message
-    // This is a workaround; proper implementation would use AT-SPI's
-    // Announcement signal if available
-
-    (void)assertive;  // Would set live region to assertive vs polite
-}
-
-void LinuxAccessibilityAdapter::processEvents() {
-    // The Unix adapter handles events internally via the D-Bus connection
-    // No explicit polling needed in most cases
 }
 
 void LinuxAccessibilityAdapter::handleActionRequest(accesskit_action_request* request, void* userdata) {
     auto* self = static_cast<LinuxAccessibilityAdapter*>(userdata);
-    if (!self || !self->context_ || !request) return;
+    if (!self || !request) return;
 
-    accesskit_node_id targetId = accesskit_action_request_target(request);
-    accesskit_action action = accesskit_action_request_action(request);
-    const accesskit_action_data* data = accesskit_action_request_data(request);
+    // Extract fields from the request struct
+    accesskit_node_id targetId = request->target;
+    accesskit_action action = request->action;
+    const accesskit_action_data* data = request->data.has_value ? &request->data.value : nullptr;
 
-    // Dispatch to context's action handler
-    self->context_->handleAction(targetId, action, data);
+    // Forward to the callback
+    if (self->actionCallback_) {
+        self->actionCallback_(self->callbackData_, targetId, action, data);
+    }
 
     accesskit_action_request_free(request);
 }
 
 void LinuxAccessibilityAdapter::handleDeactivation(void* userdata) {
-    // Called when the accessibility connection is deactivated
-    // (e.g., screen reader stopped)
-    auto* self = static_cast<LinuxAccessibilityAdapter*>(userdata);
-    (void)self;
+    (void)userdata;
 }
 
-// Factory function
-std::unique_ptr<LinuxAccessibilityAdapter> createLinuxAdapter(
-    Window* window, AccessibilityContext::Impl* context) {
-    return std::make_unique<LinuxAccessibilityAdapter>(window, context);
+// === Platform adapter interface ===
+
+void* createPlatformAdapter(Window* window, PlatformActionCallback callback, void* callbackData) {
+    return new LinuxAccessibilityAdapter(window, callback, callbackData);
+}
+
+void destroyPlatformAdapter(void* adapter) {
+    delete static_cast<LinuxAccessibilityAdapter*>(adapter);
+}
+
+void updatePlatformAdapter(void* adapter, accesskit_tree_update* update, bool isInitialTree) {
+    (void)isInitialTree;  // Linux doesn't need to distinguish (no pending tree mechanism)
+    if (adapter && update) {
+        static_cast<LinuxAccessibilityAdapter*>(adapter)->updateTree(update);
+    }
 }
 
 } // namespace mgfx

@@ -1,6 +1,11 @@
 // Accessibility Demo Implementation
 
 #include "accessibility_demo.h"
+#include "example_app.h"
+
+#ifdef MGFX_HAS_ACCESSIBILITY
+#include <mgfx_test.h>
+#endif
 
 #ifdef MGFX_HAS_GRAPHITE
 #include <mgfx_canvas.h>
@@ -8,10 +13,38 @@
 
 #include <include/core/SkCanvas.h>
 #include <include/core/SkFont.h>
+#include <include/core/SkFontMgr.h>
+#include <include/core/SkFontStyle.h>
 #include <include/core/SkPaint.h>
 #include <include/core/SkRRect.h>
 
+#ifdef __APPLE__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wimport-preprocessor-directive-pedantic"
+#include "include/ports/SkFontMgr_mac_ct.h"
+#pragma clang diagnostic pop
+#elif defined(_WIN32)
+#include "include/ports/SkFontMgr_directwrite.h"
+#elif defined(__linux__)
+#include "include/ports/SkFontMgr_fontconfig.h"
+#endif
+
+#include <algorithm>
 #include <cstdio>
+
+namespace {
+sk_sp<SkFontMgr> getFontMgr() {
+#ifdef __APPLE__
+    return SkFontMgr_New_CoreText(nullptr);
+#elif defined(_WIN32)
+    return SkFontMgr_New_DirectWrite();
+#elif defined(__linux__)
+    return SkFontMgr_New_FontConfig(nullptr, nullptr);
+#else
+    return SkFontMgr::RefEmpty();
+#endif
+}
+} // namespace
 
 // Node IDs for accessibility (must be stable across frames)
 namespace NodeIds {
@@ -23,7 +56,7 @@ namespace NodeIds {
     constexpr mgfx::NodeId MuteCheckbox = 6;
     constexpr mgfx::NodeId LoopCheckbox = 7;
     constexpr mgfx::NodeId StatusLabel = 8;
-    constexpr mgfx::NodeId ControlsGroup = 9;
+    [[maybe_unused]] constexpr mgfx::NodeId ControlsGroup = 9;
 }
 
 AccessibilityDemo::AccessibilityDemo() {
@@ -63,16 +96,29 @@ AccessibilityDemo::AccessibilityDemo() {
 AccessibilityDemo::~AccessibilityDemo() = default;
 
 int AccessibilityDemo::run(int argc, char* argv[]) {
-    (void)argc;
-    (void)argv;
+    // Parse command-line arguments
+    mgfx::ArgParser args("accessibility_demo", "Accessibility Demo");
+
+    bool listA11y = false;
+    std::string clickTarget;
+    std::string toggleTarget;
+#ifdef MGFX_HAS_ACCESSIBILITY
+    args.addFlag("list-a11y", 'a', "Print accessibility tree and exit", &listA11y);
+    args.addString("click", 'c', "Click a button by name and exit", &clickTarget);
+    args.addString("toggle", 't', "Toggle a checkbox by name and exit", &toggleTarget);
+#endif
+
+    if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
 
     // Create context and window
-    ctx_ = std::make_unique<mgfx::Context>();
-    window_ = ctx_->createWindow({
-        .title = "Accessibility Demo",
-        .width = 420,
-        .height = 300
-    });
+    mgfx::Config config;
+    config.title = "Accessibility Demo";
+    config.width = 420;
+    config.height = 300;
+    args.applyToConfig(config);
+
+    ctx_ = std::make_unique<mgfx::Context>(config);
+    window_ = ctx_->windows()[0];
 
     if (!window_) {
         fprintf(stderr, "Failed to create window\n");
@@ -84,11 +130,12 @@ int AccessibilityDemo::run(int argc, char* argv[]) {
         handleEvent(event);
     });
 
-#ifdef MGFX_HAS_GRAPHITE
-    // Set up Skia rendering
-    window_->setSkiaRenderCallback([this](SkCanvas* canvas) {
-        render(canvas);
-    });
+    // DISABLED: Any rendering causes VoiceOver hangs
+    // TODO: Investigate Dawn/Graphite conflict with AccessKit
+
+#ifdef MGFX_HAS_ACCESSIBILITY
+    // Initialize accessibility tree (must be done before window is shown for VoiceOver)
+    updateAccessibility();
 #endif
 
     // Run the application
@@ -102,12 +149,58 @@ int AccessibilityDemo::run(int argc, char* argv[]) {
 #ifdef MGFX_HAS_ACCESSIBILITY
     printf("Accessibility support is ENABLED.\n");
     printf("Screen reader should announce controls as you navigate.\n");
+
+    // If --list-a11y, run a few frames to build the tree then print it
+    if (listA11y) {
+        mgfx::RunOptions opts;
+        opts.maxFrames = 3;  // Run a few frames to build the tree
+        ctx_->run(opts);
+        mgfx::printAccessibilityTree(window_);
+        return 0;
+    }
+
+    // If --click, perform a click action
+    if (!clickTarget.empty()) {
+        mgfx::RunOptions opts;
+        opts.maxFrames = 3;
+        ctx_->run(opts);
+
+        auto* test = window_->testContext();
+        if (test && test->click(clickTarget)) {
+            printf("Clicked: %s\n", clickTarget.c_str());
+            // Run a few more frames to show the result
+            opts.maxFrames = 5;
+            ctx_->run(opts);
+            mgfx::printAccessibilityTree(window_);
+        } else {
+            printf("Failed to click: %s\n", clickTarget.c_str());
+        }
+        return 0;
+    }
+
+    // If --toggle, toggle a checkbox
+    if (!toggleTarget.empty()) {
+        mgfx::RunOptions opts;
+        opts.maxFrames = 3;
+        ctx_->run(opts);
+
+        auto* test = window_->testContext();
+        if (test && test->toggle(toggleTarget)) {
+            printf("Toggled: %s\n", toggleTarget.c_str());
+            opts.maxFrames = 5;
+            ctx_->run(opts);
+            mgfx::printAccessibilityTree(window_);
+        } else {
+            printf("Failed to toggle: %s\n", toggleTarget.c_str());
+        }
+        return 0;
+    }
 #else
     printf("Accessibility support is DISABLED.\n");
     printf("Build with -DMGFX_ENABLE_ACCESSIBILITY=ON to enable.\n");
 #endif
 
-    ctx_->run();
+    ctx_->run(args.toRunOptions());
     return 0;
 }
 
@@ -116,12 +209,13 @@ void AccessibilityDemo::handleEvent(const mgfx::Event& event) {
         case mgfx::Event::Type::KeyDown: {
             // Tab navigation
             if (event.key.scancode == 43 /* SDL_SCANCODE_TAB */) {
+                fprintf(stderr, "[DEBUG] Tab pressed, current focus=%llu\n", focusedId_);
                 // Find current focus index
                 auto it = std::find(focusOrder_.begin(), focusOrder_.end(), focusedId_);
                 size_t idx = (it != focusOrder_.end()) ? (it - focusOrder_.begin()) : 0;
 
                 // Move focus
-                if (event.key.mod & mgfx::KeyMod::Shift) {
+                if ((event.key.mod & mgfx::KeyMod::Shift) != mgfx::KeyMod::None) {
                     idx = (idx == 0) ? focusOrder_.size() - 1 : idx - 1;
                 } else {
                     idx = (idx + 1) % focusOrder_.size();
@@ -143,6 +237,9 @@ void AccessibilityDemo::handleEvent(const mgfx::Event& event) {
                 for (auto& cb : checkboxes_) {
                     if (cb.id == focusedId_) cb.focused = true;
                 }
+
+                fprintf(stderr, "[DEBUG] Focus changed to %llu\n", focusedId_);
+                updateFocusOnly();  // Use lightweight focus update, not full tree rebuild
             }
 
             // Enter/Space to activate
@@ -172,6 +269,7 @@ void AccessibilityDemo::handleEvent(const mgfx::Event& event) {
                 for (auto& cb : checkboxes_) {
                     if (cb.focused) {
                         cb.checked = !cb.checked;
+                        updateAccessibility();  // Checkbox state changed
                         if (cb.id == NodeIds::MuteCheckbox) {
                             statusMessage_ = cb.checked ? "Muted" : "Unmuted";
                         } else if (cb.id == NodeIds::LoopCheckbox) {
@@ -190,6 +288,7 @@ void AccessibilityDemo::handleEvent(const mgfx::Event& event) {
                     if (slider.focused) {
                         float delta = slider.step * (isRight ? 1 : -1);
                         slider.value = std::clamp(slider.value + delta, slider.min, slider.max);
+                        updateAccessibility();  // Slider value changed
 
                         if (slider.id == NodeIds::VolumeSlider) {
                             char buf[64];
@@ -221,8 +320,8 @@ void AccessibilityDemo::handleEvent(const mgfx::Event& event) {
         }
 
         case mgfx::Event::Type::MouseButtonDown: {
-            float mx = static_cast<float>(event.mouse.x);
-            float my = static_cast<float>(event.mouse.y);
+            float mx = event.button.x;
+            float my = event.button.y;
 
             // Hit test buttons
             for (auto& btn : buttons_) {
@@ -235,6 +334,7 @@ void AccessibilityDemo::handleEvent(const mgfx::Event& event) {
                     for (auto& c : checkboxes_) c.focused = false;
                     btn.focused = true;
                     focusedId_ = btn.id;
+                    updateAccessibility();  // Focus changed
                 }
             }
 
@@ -244,7 +344,7 @@ void AccessibilityDemo::handleEvent(const mgfx::Event& event) {
                     slider.dragging = true;
 
                     // Update value based on click position
-                    float normalized = (mx - slider.bounds.x) / slider.bounds.width;
+                    float normalized = (mx - slider.bounds.left) / slider.bounds.width();
                     slider.value = slider.min + normalized * (slider.max - slider.min);
                     slider.value = std::clamp(slider.value, slider.min, slider.max);
 
@@ -254,6 +354,7 @@ void AccessibilityDemo::handleEvent(const mgfx::Event& event) {
                     for (auto& c : checkboxes_) c.focused = false;
                     slider.focused = true;
                     focusedId_ = slider.id;
+                    updateAccessibility();  // Focus and value changed
                 }
             }
 
@@ -268,6 +369,7 @@ void AccessibilityDemo::handleEvent(const mgfx::Event& event) {
                     for (auto& c : checkboxes_) c.focused = false;
                     cb.focused = true;
                     focusedId_ = cb.id;
+                    updateAccessibility();  // Focus and checked state changed
                 }
             }
             break;
@@ -296,8 +398,8 @@ void AccessibilityDemo::handleEvent(const mgfx::Event& event) {
         }
 
         case mgfx::Event::Type::MouseMotion: {
-            float mx = static_cast<float>(event.mouseMotion.x);
-            float my = static_cast<float>(event.mouseMotion.y);
+            float mx = static_cast<float>(event.motion.x);
+            float my = static_cast<float>(event.motion.y);
 
             // Update hover state
             for (auto& btn : buttons_) {
@@ -308,9 +410,13 @@ void AccessibilityDemo::handleEvent(const mgfx::Event& event) {
 
                 // Update value while dragging
                 if (slider.dragging) {
-                    float normalized = (mx - slider.bounds.x) / slider.bounds.width;
-                    slider.value = slider.min + normalized * (slider.max - slider.min);
-                    slider.value = std::clamp(slider.value, slider.min, slider.max);
+                    float normalized = (mx - slider.bounds.left) / slider.bounds.width();
+                    float newValue = slider.min + normalized * (slider.max - slider.min);
+                    newValue = std::clamp(newValue, slider.min, slider.max);
+                    if (newValue != slider.value) {
+                        slider.value = newValue;
+                        updateAccessibility();  // Slider value changed
+                    }
                 }
             }
             for (auto& cb : checkboxes_) {
@@ -318,6 +424,22 @@ void AccessibilityDemo::handleEvent(const mgfx::Event& event) {
             }
             break;
         }
+
+#ifdef MGFX_HAS_ACCESSIBILITY
+        case mgfx::Event::Type::WindowFocusGained: {
+            if (auto* a11y = window_->accessibilityContext()) {
+                a11y->setWindowFocused(true);
+            }
+            break;
+        }
+
+        case mgfx::Event::Type::WindowFocusLost: {
+            if (auto* a11y = window_->accessibilityContext()) {
+                a11y->setWindowFocused(false);
+            }
+            break;
+        }
+#endif
 
         default:
             break;
@@ -333,12 +455,8 @@ void AccessibilityDemo::render(SkCanvas* canvas) {
     // Clear background
     canvas->clear(SK_ColorWHITE);
 
-#ifdef MGFX_HAS_ACCESSIBILITY
-    // Declare accessibility tree
-    if (auto* a11y = window_->accessibilityContext()) {
-        declareAccessibility(a11y);
-    }
-#endif
+    // NOTE: Accessibility updates are done in event handlers, NOT here
+    // Calling AccessKit from render callback can cause deadlocks with VoiceOver
 
     // Render UI controls
     for (const auto& btn : buttons_) {
@@ -356,8 +474,9 @@ void AccessibilityDemo::render(SkCanvas* canvas) {
     textPaint.setColor(SK_ColorBLACK);
     textPaint.setAntiAlias(true);
 
-    SkFont font;
-    font.setSize(14);
+    auto fontMgr = getFontMgr();
+    auto typeface = fontMgr->matchFamilyStyle(nullptr, SkFontStyle::Normal());
+    SkFont font(typeface, 14);
 
     canvas->drawString(statusMessage_.c_str(), 50, 280, font, textPaint);
 
@@ -384,8 +503,8 @@ void AccessibilityDemo::renderButton(SkCanvas* canvas, const AccessibleButton& b
     }
 
     SkRRect rrect;
-    SkRect rect = SkRect::MakeXYWH(button.bounds.x, button.bounds.y,
-                                    button.bounds.width, button.bounds.height);
+    SkRect rect = SkRect::MakeXYWH(button.bounds.left, button.bounds.top,
+                                    button.bounds.width(), button.bounds.height());
     rrect.setRectXY(rect, 6, 6);
     canvas->drawRRect(rrect, paint);
 
@@ -394,11 +513,15 @@ void AccessibilityDemo::renderButton(SkCanvas* canvas, const AccessibleButton& b
     textPaint.setColor(SK_ColorWHITE);
     textPaint.setAntiAlias(true);
 
-    SkFont font;
-    font.setSize(14);
+    auto fontMgr = getFontMgr();
+    auto typeface = fontMgr->matchFamilyStyle(nullptr, SkFontStyle::Normal());
+    SkFont font(typeface, 14);
 
-    float textX = button.bounds.x + button.bounds.width / 2 - 20;
-    float textY = button.bounds.y + button.bounds.height / 2 + 5;
+    // Measure text width for centering
+    SkRect textBounds;
+    font.measureText(button.label.c_str(), button.label.length(), SkTextEncoding::kUTF8, &textBounds);
+    float textX = button.bounds.left + (button.bounds.width() - textBounds.width()) / 2;
+    float textY = button.bounds.top + button.bounds.height() / 2 + textBounds.height() / 2 - 2;
     canvas->drawString(button.label.c_str(), textX, textY, font, textPaint);
 
     // Focus ring
@@ -413,23 +536,23 @@ void AccessibilityDemo::renderSlider(SkCanvas* canvas, const AccessibleSlider& s
 
     // Slider track
     paint.setColor(SkColorSetRGB(200, 200, 200));
-    float trackY = slider.bounds.y + slider.bounds.height / 2 - 3;
+    float trackY = slider.bounds.top + slider.bounds.height() / 2 - 3;
     SkRRect trackRRect;
-    trackRRect.setRectXY(SkRect::MakeXYWH(slider.bounds.x, trackY,
-                                           slider.bounds.width, 6), 3, 3);
+    trackRRect.setRectXY(SkRect::MakeXYWH(slider.bounds.left, trackY,
+                                           slider.bounds.width(), 6), 3, 3);
     canvas->drawRRect(trackRRect, paint);
 
     // Filled portion
     float normalized = (slider.value - slider.min) / (slider.max - slider.min);
     paint.setColor(SkColorSetRGB(32, 96, 208));
     SkRRect filledRRect;
-    filledRRect.setRectXY(SkRect::MakeXYWH(slider.bounds.x, trackY,
-                                            slider.bounds.width * normalized, 6), 3, 3);
+    filledRRect.setRectXY(SkRect::MakeXYWH(slider.bounds.left, trackY,
+                                            slider.bounds.width() * normalized, 6), 3, 3);
     canvas->drawRRect(filledRRect, paint);
 
     // Handle
-    float handleX = slider.bounds.x + normalized * (slider.bounds.width - 16);
-    float handleY = slider.bounds.y + slider.bounds.height / 2 - 8;
+    float handleX = slider.bounds.left + normalized * (slider.bounds.width() - 16);
+    float handleY = slider.bounds.top + slider.bounds.height() / 2 - 8;
 
     if (slider.dragging) {
         paint.setColor(SkColorSetRGB(64, 128, 255));
@@ -446,8 +569,9 @@ void AccessibilityDemo::renderSlider(SkCanvas* canvas, const AccessibleSlider& s
     textPaint.setColor(SK_ColorBLACK);
     textPaint.setAntiAlias(true);
 
-    SkFont font;
-    font.setSize(12);
+    auto fontMgr = getFontMgr();
+    auto typeface = fontMgr->matchFamilyStyle(nullptr, SkFontStyle::Normal());
+    SkFont font(typeface, 12);
 
     char labelStr[64];
     if (slider.id == NodeIds::PanSlider) {
@@ -455,7 +579,7 @@ void AccessibilityDemo::renderSlider(SkCanvas* canvas, const AccessibleSlider& s
     } else {
         snprintf(labelStr, sizeof(labelStr), "%s: %.0f%%", slider.label.c_str(), slider.value * 100);
     }
-    canvas->drawString(labelStr, slider.bounds.x, slider.bounds.y - 5, font, textPaint);
+    canvas->drawString(labelStr, slider.bounds.left, slider.bounds.top - 5, font, textPaint);
 
     // Focus ring
     if (slider.focused) {
@@ -469,8 +593,8 @@ void AccessibilityDemo::renderCheckBox(SkCanvas* canvas, const AccessibleCheckBo
 
     // Checkbox box
     float boxSize = 20;
-    float boxX = checkbox.bounds.x;
-    float boxY = checkbox.bounds.y + (checkbox.bounds.height - boxSize) / 2;
+    float boxX = checkbox.bounds.left;
+    float boxY = checkbox.bounds.top + (checkbox.bounds.height() - boxSize) / 2;
 
     paint.setStyle(SkPaint::kStroke_Style);
     paint.setStrokeWidth(2);
@@ -495,8 +619,9 @@ void AccessibilityDemo::renderCheckBox(SkCanvas* canvas, const AccessibleCheckBo
     textPaint.setColor(SK_ColorBLACK);
     textPaint.setAntiAlias(true);
 
-    SkFont font;
-    font.setSize(14);
+    auto fontMgr = getFontMgr();
+    auto typeface = fontMgr->matchFamilyStyle(nullptr, SkFontStyle::Normal());
+    SkFont font(typeface, 14);
 
     canvas->drawString(checkbox.label.c_str(), boxX + boxSize + 8,
                        boxY + boxSize / 2 + 5, font, textPaint);
@@ -515,8 +640,8 @@ void AccessibilityDemo::renderFocusRing(SkCanvas* canvas, const mgfx::Rect& boun
     paint.setColor(SkColorSetRGB(0, 122, 255));  // macOS focus ring blue
 
     SkRRect rrect;
-    SkRect rect = SkRect::MakeXYWH(bounds.x - 3, bounds.y - 3,
-                                    bounds.width + 6, bounds.height + 6);
+    SkRect rect = SkRect::MakeXYWH(bounds.left - 3, bounds.top - 3,
+                                    bounds.width() + 6, bounds.height() + 6);
     rrect.setRectXY(rect, 6, 6);
     canvas->drawRRect(rrect, paint);
 }
@@ -538,6 +663,7 @@ void AccessibilityDemo::declareAccessibility(mgfx::AccessibilityContext* a11y) {
                 statusMessage_ = "Reset";
                 clickCount_ = 0;
             }
+            updateAccessibility();  // Rebuild tree to reflect state change
         });
     }
 
@@ -550,6 +676,7 @@ void AccessibilityDemo::declareAccessibility(mgfx::AccessibilityContext* a11y) {
                             for (auto& s : sliders_) {
                                 if (s.id == id) {
                                     s.value = newValue;
+                                    updateAccessibility();
                                     break;
                                 }
                             }
@@ -564,6 +691,7 @@ void AccessibilityDemo::declareAccessibility(mgfx::AccessibilityContext* a11y) {
                               for (auto& c : checkboxes_) {
                                   if (c.id == id) {
                                       c.checked = newValue;
+                                      updateAccessibility();
                                       break;
                                   }
                               }
@@ -572,11 +700,38 @@ void AccessibilityDemo::declareAccessibility(mgfx::AccessibilityContext* a11y) {
 
     // Declare status label (read-only)
     a11y->addLabel(NodeIds::StatusLabel, statusMessage_,
-                   mgfx::Rect{50, 260, 320, 30});
+                   mgfx::Rect::xywh(50, 260, 320, 30));
 
     // Set current focus
     a11y->setFocus(focusedId_);
 
     a11y->endUpdate();
+}
+
+void AccessibilityDemo::updateAccessibility() {
+    // Defer accessibility update to avoid calling AccessKit from within event dispatch
+    // postUpdate queues work to be processed at a safe point in the run loop
+    ctx_->postUpdate([this]() {
+        if (auto* a11y = window_->accessibilityContext()) {
+            declareAccessibility(a11y);
+        }
+    });
+}
+
+void AccessibilityDemo::updateFocusOnly() {
+    // Defer to avoid crash when called from event handler
+    ctx_->postUpdate([this]() {
+        fprintf(stderr, "[DEBUG] updateFocusOnly deferred callback executing\n");
+        auto* a11y = window_->accessibilityContext();
+        if (a11y) {
+            fprintf(stderr, "[DEBUG] accessibilityContext exists, setting focus to %llu\n", focusedId_);
+            a11y->setFocus(focusedId_);
+            fprintf(stderr, "[DEBUG] calling notifyFocusChange\n");
+            a11y->notifyFocusChange();
+            fprintf(stderr, "[DEBUG] notifyFocusChange returned\n");
+        } else {
+            fprintf(stderr, "[DEBUG] ERROR: accessibilityContext is NULL!\n");
+        }
+    });
 }
 #endif

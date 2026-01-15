@@ -718,6 +718,19 @@ target_copy_sdl3_binaries(skia_demo)
 target_copy_mgfx_binaries(skia_demo)
 # configure_emscripten_target(skia_demo)  # TODO: Fix Skia WASM ABI issues
 
+# Bevel and emboss demo (SkSL runtime shaders)
+add_executable(bevel_emboss_demo
+    examples/bevel_emboss/main.cpp
+    examples/bevel_emboss/bevel_emboss_demo.cpp
+    examples/bevel_emboss/bevel_emboss_demo.h
+)
+target_link_libraries(bevel_emboss_demo PRIVATE mgfx example_common)
+set_target_properties(bevel_emboss_demo PROPERTIES CXX_STANDARD 20)
+target_treat_all_warnings_as_errors(bevel_emboss_demo)
+target_copy_webgpu_binaries(bevel_emboss_demo)
+target_copy_sdl3_binaries(bevel_emboss_demo)
+target_copy_mgfx_binaries(bevel_emboss_demo)
+
 # Backdrop filters demo (SkImageFilters)
 add_executable(backdrop_demo
     examples/backdrop_filters/main.cpp

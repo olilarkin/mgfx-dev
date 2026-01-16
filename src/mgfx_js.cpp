@@ -64,6 +64,10 @@
 #include "mgfx_postprocess_effects.h"
 #endif
 
+#ifdef MGFX_HAS_IMGUI
+#include <imgui.h>
+#endif
+
 // Include CHOC QuickJS (this includes the entire QuickJS implementation)
 #ifdef __EMSCRIPTEN__
 // Emscripten needs sys/time.h for struct timeval used in QuickJS
@@ -150,6 +154,7 @@ struct JsContext::Impl {
     Context* context = nullptr;  // For multi-window support
     Window* window = nullptr;
     Canvas2D* currentCanvas = nullptr;
+    Canvas2D* overlayCanvas = nullptr;  // For overlay rendering (after post-processing)
     choc::javascript::Context jsContext;
     JsErrorCallback errorCallback;
     std::filesystem::path basePath_;
@@ -482,6 +487,14 @@ struct JsContext::Impl {
 #ifdef MGFX_HAS_GRAPHITE
         // Post-processing bindings
         registerPostProcessBindings();
+
+        // Overlay canvas bindings (renders after post-processing)
+        registerOverlayCanvasBindings();
+#endif
+
+#ifdef MGFX_HAS_IMGUI
+        // ImGui bindings for JavaScript
+        registerImGuiBindings();
 #endif
     }
 
@@ -3904,7 +3917,603 @@ struct JsContext::Impl {
             return result;
         });
     }
+
+    // Overlay canvas bindings - mirrors Canvas2D API but renders after post-processing
+    void registerOverlayCanvasBindings()
+    {
+        // State
+        jsContext.registerFunction("_overlay_save", [this](choc::javascript::ArgumentList) {
+            if (overlayCanvas) overlayCanvas->save();
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_overlay_restore", [this](choc::javascript::ArgumentList) {
+            if (overlayCanvas) overlayCanvas->restore();
+            return choc::value::Value();
+        });
+
+        // Transform
+        jsContext.registerFunction("_overlay_scale", [this](choc::javascript::ArgumentList args) {
+            if (overlayCanvas) {
+                overlayCanvas->scale(args.get<float>(0, 1.0f), args.get<float>(1, 1.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_overlay_rotate", [this](choc::javascript::ArgumentList args) {
+            if (overlayCanvas) {
+                overlayCanvas->rotate(args.get<float>(0, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_overlay_translate", [this](choc::javascript::ArgumentList args) {
+            if (overlayCanvas) {
+                overlayCanvas->translate(args.get<float>(0, 0.0f), args.get<float>(1, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_overlay_resetTransform", [this](choc::javascript::ArgumentList) {
+            if (overlayCanvas) overlayCanvas->resetTransform();
+            return choc::value::Value();
+        });
+
+        // Drawing rectangles
+        jsContext.registerFunction("_overlay_clearRect", [this](choc::javascript::ArgumentList args) {
+            if (overlayCanvas) {
+                overlayCanvas->clearRect(
+                    args.get<float>(0, 0.0f), args.get<float>(1, 0.0f),
+                    args.get<float>(2, 0.0f), args.get<float>(3, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_overlay_fillRect", [this](choc::javascript::ArgumentList args) {
+            if (overlayCanvas) {
+                overlayCanvas->fillRect(
+                    args.get<float>(0, 0.0f), args.get<float>(1, 0.0f),
+                    args.get<float>(2, 0.0f), args.get<float>(3, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_overlay_strokeRect", [this](choc::javascript::ArgumentList args) {
+            if (overlayCanvas) {
+                overlayCanvas->strokeRect(
+                    args.get<float>(0, 0.0f), args.get<float>(1, 0.0f),
+                    args.get<float>(2, 0.0f), args.get<float>(3, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        // Path operations
+        jsContext.registerFunction("_overlay_beginPath", [this](choc::javascript::ArgumentList) {
+            if (overlayCanvas) overlayCanvas->beginPath();
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_overlay_closePath", [this](choc::javascript::ArgumentList) {
+            if (overlayCanvas) overlayCanvas->closePath();
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_overlay_moveTo", [this](choc::javascript::ArgumentList args) {
+            if (overlayCanvas) {
+                overlayCanvas->moveTo(args.get<float>(0, 0.0f), args.get<float>(1, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_overlay_lineTo", [this](choc::javascript::ArgumentList args) {
+            if (overlayCanvas) {
+                overlayCanvas->lineTo(args.get<float>(0, 0.0f), args.get<float>(1, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_overlay_arc", [this](choc::javascript::ArgumentList args) {
+            if (overlayCanvas) {
+                overlayCanvas->arc(
+                    args.get<float>(0, 0.0f), args.get<float>(1, 0.0f),
+                    args.get<float>(2, 0.0f),
+                    args.get<float>(3, 0.0f), args.get<float>(4, 0.0f),
+                    args.get<bool>(5, false));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_overlay_rect", [this](choc::javascript::ArgumentList args) {
+            if (overlayCanvas) {
+                overlayCanvas->rect(
+                    args.get<float>(0, 0.0f), args.get<float>(1, 0.0f),
+                    args.get<float>(2, 0.0f), args.get<float>(3, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_overlay_roundRect", [this](choc::javascript::ArgumentList args) {
+            if (overlayCanvas) {
+                overlayCanvas->roundRect(
+                    args.get<float>(0, 0.0f), args.get<float>(1, 0.0f),
+                    args.get<float>(2, 0.0f), args.get<float>(3, 0.0f),
+                    args.get<float>(4, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        // Fill and stroke
+        jsContext.registerFunction("_overlay_fill", [this](choc::javascript::ArgumentList) {
+            if (overlayCanvas) overlayCanvas->fill();
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_overlay_stroke", [this](choc::javascript::ArgumentList) {
+            if (overlayCanvas) overlayCanvas->stroke();
+            return choc::value::Value();
+        });
+
+        // Text
+        jsContext.registerFunction("_overlay_fillText", [this](choc::javascript::ArgumentList args) {
+            if (overlayCanvas) {
+                auto text = args.get<std::string>(0, "");
+                overlayCanvas->fillText(
+                    text.c_str(),
+                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_overlay_strokeText", [this](choc::javascript::ArgumentList args) {
+            if (overlayCanvas) {
+                auto text = args.get<std::string>(0, "");
+                overlayCanvas->strokeText(
+                    text.c_str(),
+                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_overlay_measureText", [this](choc::javascript::ArgumentList args) {
+            if (overlayCanvas) {
+                auto text = args.get<std::string>(0, "");
+                auto metrics = overlayCanvas->measureText(text.c_str());
+                auto result = choc::value::createObject("TextMetrics");
+                result.setMember("width", metrics.width);
+                return result;
+            }
+            return choc::value::Value();
+        });
+
+        // Style setters
+        jsContext.registerFunction("_overlay_setFillStyle", [this](choc::javascript::ArgumentList args) {
+            if (overlayCanvas) {
+                auto color = args.get<std::string>(0, "#000000");
+                overlayCanvas->setFillStyle(color.c_str());
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_overlay_setStrokeStyle", [this](choc::javascript::ArgumentList args) {
+            if (overlayCanvas) {
+                auto color = args.get<std::string>(0, "#000000");
+                overlayCanvas->setStrokeStyle(color.c_str());
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_overlay_setLineWidth", [this](choc::javascript::ArgumentList args) {
+            if (overlayCanvas) {
+                overlayCanvas->setLineWidth(args.get<float>(0, 1.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_overlay_setLineCap", [this](choc::javascript::ArgumentList args) {
+            if (overlayCanvas) {
+                auto cap = args.get<std::string>(0, "butt");
+                LineCap lineCap = LineCap::Butt;
+                if (cap == "round") lineCap = LineCap::Round;
+                else if (cap == "square") lineCap = LineCap::Square;
+                overlayCanvas->setLineCap(lineCap);
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_overlay_setLineJoin", [this](choc::javascript::ArgumentList args) {
+            if (overlayCanvas) {
+                auto join = args.get<std::string>(0, "miter");
+                LineJoin lineJoin = LineJoin::Miter;
+                if (join == "round") lineJoin = LineJoin::Round;
+                else if (join == "bevel") lineJoin = LineJoin::Bevel;
+                overlayCanvas->setLineJoin(lineJoin);
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_overlay_setFont", [this](choc::javascript::ArgumentList args) {
+            if (overlayCanvas) {
+                auto font = args.get<std::string>(0, "10px sans-serif");
+                overlayCanvas->setFont(font.c_str());
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_overlay_setTextAlign", [this](choc::javascript::ArgumentList args) {
+            if (overlayCanvas) {
+                auto align = args.get<std::string>(0, "start");
+                TextAlign textAlign = TextAlign::Start;
+                if (align == "left") textAlign = TextAlign::Left;
+                else if (align == "right") textAlign = TextAlign::Right;
+                else if (align == "center") textAlign = TextAlign::Center;
+                else if (align == "end") textAlign = TextAlign::End;
+                overlayCanvas->setTextAlign(textAlign);
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_overlay_setTextBaseline", [this](choc::javascript::ArgumentList args) {
+            if (overlayCanvas) {
+                auto baseline = args.get<std::string>(0, "alphabetic");
+                TextBaseline textBaseline = TextBaseline::Alphabetic;
+                if (baseline == "top") textBaseline = TextBaseline::Top;
+                else if (baseline == "hanging") textBaseline = TextBaseline::Hanging;
+                else if (baseline == "middle") textBaseline = TextBaseline::Middle;
+                else if (baseline == "ideographic") textBaseline = TextBaseline::Ideographic;
+                else if (baseline == "bottom") textBaseline = TextBaseline::Bottom;
+                overlayCanvas->setTextBaseline(textBaseline);
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_overlay_setGlobalAlpha", [this](choc::javascript::ArgumentList args) {
+            if (overlayCanvas) {
+                overlayCanvas->setGlobalAlpha(args.get<float>(0, 1.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_overlay_setGlobalCompositeOperation", [this](choc::javascript::ArgumentList args) {
+            if (overlayCanvas) {
+                auto op = args.get<std::string>(0, "source-over");
+                CompositeOperation compOp = CompositeOperation::SourceOver;
+                if (op == "source-atop") compOp = CompositeOperation::SourceAtop;
+                else if (op == "source-in") compOp = CompositeOperation::SourceIn;
+                else if (op == "source-out") compOp = CompositeOperation::SourceOut;
+                else if (op == "destination-over") compOp = CompositeOperation::DestinationOver;
+                else if (op == "destination-atop") compOp = CompositeOperation::DestinationAtop;
+                else if (op == "destination-in") compOp = CompositeOperation::DestinationIn;
+                else if (op == "destination-out") compOp = CompositeOperation::DestinationOut;
+                else if (op == "lighter") compOp = CompositeOperation::Lighter;
+                else if (op == "copy") compOp = CompositeOperation::Copy;
+                else if (op == "xor") compOp = CompositeOperation::Xor;
+                else if (op == "multiply") compOp = CompositeOperation::Multiply;
+                else if (op == "screen") compOp = CompositeOperation::Screen;
+                else if (op == "overlay") compOp = CompositeOperation::Overlay;
+                else if (op == "darken") compOp = CompositeOperation::Darken;
+                else if (op == "lighten") compOp = CompositeOperation::Lighten;
+                else if (op == "color-dodge") compOp = CompositeOperation::ColorDodge;
+                else if (op == "color-burn") compOp = CompositeOperation::ColorBurn;
+                else if (op == "hard-light") compOp = CompositeOperation::HardLight;
+                else if (op == "soft-light") compOp = CompositeOperation::SoftLight;
+                else if (op == "difference") compOp = CompositeOperation::Difference;
+                else if (op == "exclusion") compOp = CompositeOperation::Exclusion;
+                else if (op == "hue") compOp = CompositeOperation::Hue;
+                else if (op == "saturation") compOp = CompositeOperation::Saturation;
+                else if (op == "color") compOp = CompositeOperation::Color;
+                else if (op == "luminosity") compOp = CompositeOperation::Luminosity;
+                overlayCanvas->setGlobalCompositeOperation(compOp);
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_overlay_setShadowColor", [this](choc::javascript::ArgumentList args) {
+            if (overlayCanvas) {
+                auto color = args.get<std::string>(0, "transparent");
+                overlayCanvas->setShadowColor(color.c_str());
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_overlay_setShadowBlur", [this](choc::javascript::ArgumentList args) {
+            if (overlayCanvas) {
+                overlayCanvas->setShadowBlur(args.get<float>(0, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_overlay_setShadowOffsetX", [this](choc::javascript::ArgumentList args) {
+            if (overlayCanvas) {
+                overlayCanvas->setShadowOffsetX(args.get<float>(0, 0.0f));
+            }
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_overlay_setShadowOffsetY", [this](choc::javascript::ArgumentList args) {
+            if (overlayCanvas) {
+                overlayCanvas->setShadowOffsetY(args.get<float>(0, 0.0f));
+            }
+            return choc::value::Value();
+        });
+    }
 #endif // MGFX_HAS_GRAPHITE
+
+#ifdef MGFX_HAS_IMGUI
+    void registerImGuiBindings()
+    {
+        // Window management
+        jsContext.registerFunction("_imgui_begin", [](choc::javascript::ArgumentList args) {
+            auto name = args.get<std::string>(0, "Window");
+            auto flags = args.get<int>(1, 0);
+            bool open = ImGui::Begin(name.c_str(), nullptr, flags);
+            return choc::value::createBool(open);
+        });
+
+        jsContext.registerFunction("_imgui_end", [](choc::javascript::ArgumentList) {
+            ImGui::End();
+            return choc::value::Value();
+        });
+
+        // Text
+        jsContext.registerFunction("_imgui_text", [](choc::javascript::ArgumentList args) {
+            auto text = args.get<std::string>(0, "");
+            ImGui::TextUnformatted(text.c_str());
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_imgui_textColored", [](choc::javascript::ArgumentList args) {
+            float r = args.get<float>(0, 1.0f);
+            float g = args.get<float>(1, 1.0f);
+            float b = args.get<float>(2, 1.0f);
+            float a = args.get<float>(3, 1.0f);
+            auto text = args.get<std::string>(4, "");
+            ImGui::TextColored(ImVec4(r, g, b, a), "%s", text.c_str());
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_imgui_textDisabled", [](choc::javascript::ArgumentList args) {
+            auto text = args.get<std::string>(0, "");
+            ImGui::TextDisabled("%s", text.c_str());
+            return choc::value::Value();
+        });
+
+        // Buttons
+        jsContext.registerFunction("_imgui_button", [](choc::javascript::ArgumentList args) {
+            auto label = args.get<std::string>(0, "Button");
+            float w = args.get<float>(1, 0.0f);
+            float h = args.get<float>(2, 0.0f);
+            bool clicked = ImGui::Button(label.c_str(), ImVec2(w, h));
+            return choc::value::createBool(clicked);
+        });
+
+        jsContext.registerFunction("_imgui_smallButton", [](choc::javascript::ArgumentList args) {
+            auto label = args.get<std::string>(0, "Button");
+            bool clicked = ImGui::SmallButton(label.c_str());
+            return choc::value::createBool(clicked);
+        });
+
+        // Checkbox
+        jsContext.registerFunction("_imgui_checkbox", [](choc::javascript::ArgumentList args) {
+            auto label = args.get<std::string>(0, "");
+            bool value = args.get<bool>(1, false);
+            ImGui::Checkbox(label.c_str(), &value);
+            return choc::value::createBool(value);
+        });
+
+        // Sliders
+        jsContext.registerFunction("_imgui_sliderFloat", [](choc::javascript::ArgumentList args) {
+            auto label = args.get<std::string>(0, "");
+            float value = args.get<float>(1, 0.0f);
+            float min = args.get<float>(2, 0.0f);
+            float max = args.get<float>(3, 1.0f);
+            ImGui::SliderFloat(label.c_str(), &value, min, max);
+            return choc::value::createFloat64(value);
+        });
+
+        jsContext.registerFunction("_imgui_sliderInt", [](choc::javascript::ArgumentList args) {
+            auto label = args.get<std::string>(0, "");
+            int value = args.get<int>(1, 0);
+            int min = args.get<int>(2, 0);
+            int max = args.get<int>(3, 100);
+            ImGui::SliderInt(label.c_str(), &value, min, max);
+            return choc::value::createInt32(value);
+        });
+
+        // Input text
+        jsContext.registerFunction("_imgui_inputText", [](choc::javascript::ArgumentList args) {
+            auto label = args.get<std::string>(0, "");
+            auto value = args.get<std::string>(1, "");
+            int maxLen = args.get<int>(2, 256);
+
+            // Create buffer for editing
+            std::vector<char> buffer(maxLen + 1);
+            std::strncpy(buffer.data(), value.c_str(), maxLen);
+            buffer[maxLen] = '\0';
+
+            ImGui::InputText(label.c_str(), buffer.data(), maxLen);
+            return choc::value::createString(buffer.data());
+        });
+
+        // Combo box
+        jsContext.registerFunction("_imgui_combo", [](choc::javascript::ArgumentList args) {
+            auto label = args.get<std::string>(0, "");
+            int currentIndex = args.get<int>(1, 0);
+
+            // Get items array
+            std::vector<std::string> items;
+            if (args.size() > 2 && args[2] && args[2]->isArray()) {
+                for (uint32_t i = 0; i < args[2]->size(); ++i) {
+                    items.push_back((*args[2])[i].toString());
+                }
+            }
+
+            // Create preview string
+            std::string preview = currentIndex >= 0 && currentIndex < static_cast<int>(items.size())
+                ? items[currentIndex] : "";
+
+            if (ImGui::BeginCombo(label.c_str(), preview.c_str())) {
+                for (int i = 0; i < static_cast<int>(items.size()); ++i) {
+                    bool isSelected = (i == currentIndex);
+                    if (ImGui::Selectable(items[i].c_str(), isSelected)) {
+                        currentIndex = i;
+                    }
+                    if (isSelected) {
+                        ImGui::SetItemDefaultFocus();
+                    }
+                }
+                ImGui::EndCombo();
+            }
+
+            return choc::value::createInt32(currentIndex);
+        });
+
+        // Color picker
+        jsContext.registerFunction("_imgui_colorEdit3", [](choc::javascript::ArgumentList args) {
+            auto label = args.get<std::string>(0, "");
+            float r = args.get<float>(1, 0.0f);
+            float g = args.get<float>(2, 0.0f);
+            float b = args.get<float>(3, 0.0f);
+
+            float color[3] = {r, g, b};
+            ImGui::ColorEdit3(label.c_str(), color);
+
+            auto result = choc::value::createEmptyArray();
+            result.addArrayElement(choc::value::createFloat64(color[0]));
+            result.addArrayElement(choc::value::createFloat64(color[1]));
+            result.addArrayElement(choc::value::createFloat64(color[2]));
+            return result;
+        });
+
+        jsContext.registerFunction("_imgui_colorEdit4", [](choc::javascript::ArgumentList args) {
+            auto label = args.get<std::string>(0, "");
+            float r = args.get<float>(1, 0.0f);
+            float g = args.get<float>(2, 0.0f);
+            float b = args.get<float>(3, 0.0f);
+            float a = args.get<float>(4, 1.0f);
+
+            float color[4] = {r, g, b, a};
+            ImGui::ColorEdit4(label.c_str(), color);
+
+            auto result = choc::value::createEmptyArray();
+            result.addArrayElement(choc::value::createFloat64(color[0]));
+            result.addArrayElement(choc::value::createFloat64(color[1]));
+            result.addArrayElement(choc::value::createFloat64(color[2]));
+            result.addArrayElement(choc::value::createFloat64(color[3]));
+            return result;
+        });
+
+        // Progress bar
+        jsContext.registerFunction("_imgui_progressBar", [](choc::javascript::ArgumentList args) {
+            float fraction = args.get<float>(0, 0.0f);
+            float w = args.get<float>(1, -1.0f);
+            float h = args.get<float>(2, 0.0f);
+            auto overlay = args.get<std::string>(3, "");
+            ImGui::ProgressBar(fraction, ImVec2(w, h), overlay.empty() ? nullptr : overlay.c_str());
+            return choc::value::Value();
+        });
+
+        // Layout
+        jsContext.registerFunction("_imgui_separator", [](choc::javascript::ArgumentList) {
+            ImGui::Separator();
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_imgui_sameLine", [](choc::javascript::ArgumentList args) {
+            float offset = args.get<float>(0, 0.0f);
+            float spacing = args.get<float>(1, -1.0f);
+            ImGui::SameLine(offset, spacing);
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_imgui_spacing", [](choc::javascript::ArgumentList) {
+            ImGui::Spacing();
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_imgui_newLine", [](choc::javascript::ArgumentList) {
+            ImGui::NewLine();
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_imgui_indent", [](choc::javascript::ArgumentList args) {
+            float width = args.get<float>(0, 0.0f);
+            ImGui::Indent(width);
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_imgui_unindent", [](choc::javascript::ArgumentList args) {
+            float width = args.get<float>(0, 0.0f);
+            ImGui::Unindent(width);
+            return choc::value::Value();
+        });
+
+        // Tree nodes
+        jsContext.registerFunction("_imgui_treeNode", [](choc::javascript::ArgumentList args) {
+            auto label = args.get<std::string>(0, "");
+            bool open = ImGui::TreeNode(label.c_str());
+            return choc::value::createBool(open);
+        });
+
+        jsContext.registerFunction("_imgui_treePop", [](choc::javascript::ArgumentList) {
+            ImGui::TreePop();
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_imgui_collapsingHeader", [](choc::javascript::ArgumentList args) {
+            auto label = args.get<std::string>(0, "");
+            auto flags = args.get<int>(1, 0);
+            bool open = ImGui::CollapsingHeader(label.c_str(), flags);
+            return choc::value::createBool(open);
+        });
+
+        // Window utilities
+        jsContext.registerFunction("_imgui_setNextWindowPos", [](choc::javascript::ArgumentList args) {
+            float x = args.get<float>(0, 0.0f);
+            float y = args.get<float>(1, 0.0f);
+            auto cond = args.get<int>(2, 0);
+            ImGui::SetNextWindowPos(ImVec2(x, y), cond);
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_imgui_setNextWindowSize", [](choc::javascript::ArgumentList args) {
+            float w = args.get<float>(0, 0.0f);
+            float h = args.get<float>(1, 0.0f);
+            auto cond = args.get<int>(2, 0);
+            ImGui::SetNextWindowSize(ImVec2(w, h), cond);
+            return choc::value::Value();
+        });
+
+        // State queries
+        jsContext.registerFunction("_imgui_isItemHovered", [](choc::javascript::ArgumentList) {
+            return choc::value::createBool(ImGui::IsItemHovered());
+        });
+
+        jsContext.registerFunction("_imgui_isItemClicked", [](choc::javascript::ArgumentList args) {
+            int button = args.get<int>(0, 0);
+            return choc::value::createBool(ImGui::IsItemClicked(button));
+        });
+
+        jsContext.registerFunction("_imgui_isItemActive", [](choc::javascript::ArgumentList) {
+            return choc::value::createBool(ImGui::IsItemActive());
+        });
+
+        // Tooltip
+        jsContext.registerFunction("_imgui_beginTooltip", [](choc::javascript::ArgumentList) {
+            return choc::value::createBool(ImGui::BeginTooltip());
+        });
+
+        jsContext.registerFunction("_imgui_endTooltip", [](choc::javascript::ArgumentList) {
+            ImGui::EndTooltip();
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_imgui_setTooltip", [](choc::javascript::ArgumentList args) {
+            auto text = args.get<std::string>(0, "");
+            ImGui::SetTooltip("%s", text.c_str());
+            return choc::value::Value();
+        });
+    }
+#endif // MGFX_HAS_IMGUI
 
     void setupFontEnumerationBindings()
     {
@@ -6352,6 +6961,266 @@ const postprocess = {
         return [];
     }
 };
+
+// Overlay canvas object - mirrors canvas but uses overlay width/height
+const overlay = {
+    get width() { return canvas.width; },
+    get height() { return canvas.height; }
+};
+
+// OverlayRenderingContext2D - same API as ctx but renders after post-processing
+class OverlayRenderingContext2D {
+    constructor() {
+        this._fillStyle = '#000000';
+        this._strokeStyle = '#000000';
+        this._lineWidth = 1;
+        this._lineCap = 'butt';
+        this._lineJoin = 'miter';
+        this._font = '10px sans-serif';
+        this._textAlign = 'start';
+        this._textBaseline = 'alphabetic';
+        this._globalAlpha = 1;
+        this._globalCompositeOperation = 'source-over';
+        this._shadowColor = 'transparent';
+        this._shadowBlur = 0;
+        this._shadowOffsetX = 0;
+        this._shadowOffsetY = 0;
+    }
+
+    get canvas() { return overlay; }
+
+    // State
+    save() { _overlay_save(); }
+    restore() { _overlay_restore(); }
+
+    // Transform
+    scale(x, y) { _overlay_scale(x, y); }
+    rotate(angle) { _overlay_rotate(angle); }
+    translate(x, y) { _overlay_translate(x, y); }
+    resetTransform() { _overlay_resetTransform(); }
+
+    // Rectangles
+    clearRect(x, y, w, h) { _overlay_clearRect(x, y, w, h); }
+    fillRect(x, y, w, h) { _overlay_fillRect(x, y, w, h); }
+    strokeRect(x, y, w, h) { _overlay_strokeRect(x, y, w, h); }
+
+    // Path
+    beginPath() { _overlay_beginPath(); }
+    closePath() { _overlay_closePath(); }
+    moveTo(x, y) { _overlay_moveTo(x, y); }
+    lineTo(x, y) { _overlay_lineTo(x, y); }
+    arc(x, y, radius, startAngle, endAngle, ccw = false) {
+        _overlay_arc(x, y, radius, startAngle, endAngle, ccw);
+    }
+    rect(x, y, w, h) { _overlay_rect(x, y, w, h); }
+    roundRect(x, y, w, h, radii) { _overlay_roundRect(x, y, w, h, radii); }
+
+    // Fill/stroke
+    fill() { _overlay_fill(); }
+    stroke() { _overlay_stroke(); }
+
+    // Text
+    fillText(text, x, y, maxWidth) { _overlay_fillText(text, x, y); }
+    strokeText(text, x, y, maxWidth) { _overlay_strokeText(text, x, y); }
+    measureText(text) { return _overlay_measureText(text); }
+
+    // Style properties
+    get fillStyle() { return this._fillStyle; }
+    set fillStyle(v) { this._fillStyle = v; _overlay_setFillStyle(v); }
+
+    get strokeStyle() { return this._strokeStyle; }
+    set strokeStyle(v) { this._strokeStyle = v; _overlay_setStrokeStyle(v); }
+
+    get lineWidth() { return this._lineWidth; }
+    set lineWidth(v) { this._lineWidth = v; _overlay_setLineWidth(v); }
+
+    get lineCap() { return this._lineCap; }
+    set lineCap(v) { this._lineCap = v; _overlay_setLineCap(v); }
+
+    get lineJoin() { return this._lineJoin; }
+    set lineJoin(v) { this._lineJoin = v; _overlay_setLineJoin(v); }
+
+    get font() { return this._font; }
+    set font(v) { this._font = v; _overlay_setFont(v); }
+
+    get textAlign() { return this._textAlign; }
+    set textAlign(v) { this._textAlign = v; _overlay_setTextAlign(v); }
+
+    get textBaseline() { return this._textBaseline; }
+    set textBaseline(v) { this._textBaseline = v; _overlay_setTextBaseline(v); }
+
+    get globalAlpha() { return this._globalAlpha; }
+    set globalAlpha(v) { this._globalAlpha = v; _overlay_setGlobalAlpha(v); }
+
+    get globalCompositeOperation() { return this._globalCompositeOperation; }
+    set globalCompositeOperation(v) { this._globalCompositeOperation = v; _overlay_setGlobalCompositeOperation(v); }
+
+    get shadowColor() { return this._shadowColor; }
+    set shadowColor(v) { this._shadowColor = v; _overlay_setShadowColor(v); }
+
+    get shadowBlur() { return this._shadowBlur; }
+    set shadowBlur(v) { this._shadowBlur = v; _overlay_setShadowBlur(v); }
+
+    get shadowOffsetX() { return this._shadowOffsetX; }
+    set shadowOffsetX(v) { this._shadowOffsetX = v; _overlay_setShadowOffsetX(v); }
+
+    get shadowOffsetY() { return this._shadowOffsetY; }
+    set shadowOffsetY(v) { this._shadowOffsetY = v; _overlay_setShadowOffsetY(v); }
+}
+
+// Global overlay context instance
+let overlayCtx = new OverlayRenderingContext2D();
+
+// Overlay render callback storage
+var _overlayRenderCallback = null;
+
+/**
+ * Set a callback function to be called for overlay rendering (after post-processing)
+ * Use this for HUD elements that should NOT be affected by CRT/bloom effects
+ * @param {Function} callback - Function to call, receives no arguments
+ * @example
+ * setOverlayRender(function() {
+ *     overlayCtx.font = '24px monospace';
+ *     overlayCtx.fillStyle = '#fff';
+ *     overlayCtx.fillText('SCORE: ' + score, 20, 40);
+ * });
+ */
+function setOverlayRender(callback) {
+    _overlayRenderCallback = callback;
+}
+
+// Internal function called by C++ to invoke overlay render callback
+globalThis._jsOverlayRender = function() {
+    if (_overlayRenderCallback) {
+        _overlayRenderCallback();
+    }
+};
+
+// ImGui bindings - expose Dear ImGui widgets to JavaScript
+const imgui = {
+    // Window management
+    begin(name, flags = 0) { return _imgui_begin(name, flags); },
+    end() { _imgui_end(); },
+
+    // Text
+    text(str) { _imgui_text(String(str)); },
+    textColored(rgba, str) { _imgui_textColored(rgba[0], rgba[1], rgba[2], rgba[3] || 1, String(str)); },
+    textDisabled(str) { _imgui_textDisabled(String(str)); },
+
+    // Buttons
+    button(label, width = 0, height = 0) { return _imgui_button(label, width, height); },
+    smallButton(label) { return _imgui_smallButton(label); },
+
+    // Checkbox
+    checkbox(label, value) { return _imgui_checkbox(label, value); },
+
+    // Sliders
+    sliderFloat(label, value, min, max) { return _imgui_sliderFloat(label, value, min, max); },
+    sliderInt(label, value, min, max) { return _imgui_sliderInt(label, value, min, max); },
+
+    // Input
+    inputText(label, value, maxLen = 256) { return _imgui_inputText(label, value, maxLen); },
+
+    // Combo box
+    combo(label, index, items) { return _imgui_combo(label, index, items); },
+
+    // Color picker
+    colorEdit3(label, rgb) { return _imgui_colorEdit3(label, rgb[0], rgb[1], rgb[2]); },
+    colorEdit4(label, rgba) { return _imgui_colorEdit4(label, rgba[0], rgba[1], rgba[2], rgba[3] || 1); },
+
+    // Progress bar
+    progressBar(fraction, width = -1, height = 0, overlay = '') {
+        _imgui_progressBar(fraction, width, height, overlay);
+    },
+
+    // Layout
+    separator() { _imgui_separator(); },
+    sameLine(offset = 0, spacing = -1) { _imgui_sameLine(offset, spacing); },
+    spacing() { _imgui_spacing(); },
+    newLine() { _imgui_newLine(); },
+    indent(width = 0) { _imgui_indent(width); },
+    unindent(width = 0) { _imgui_unindent(width); },
+
+    // Tree nodes
+    treeNode(label) { return _imgui_treeNode(label); },
+    treePop() { _imgui_treePop(); },
+    collapsingHeader(label, flags = 0) { return _imgui_collapsingHeader(label, flags); },
+
+    // Window utilities
+    setNextWindowPos(x, y, cond = 0) { _imgui_setNextWindowPos(x, y, cond); },
+    setNextWindowSize(w, h, cond = 0) { _imgui_setNextWindowSize(w, h, cond); },
+
+    // State queries
+    isItemHovered() { return _imgui_isItemHovered(); },
+    isItemClicked(button = 0) { return _imgui_isItemClicked(button); },
+    isItemActive() { return _imgui_isItemActive(); },
+
+    // Tooltip
+    beginTooltip() { return _imgui_beginTooltip(); },
+    endTooltip() { _imgui_endTooltip(); },
+    setTooltip(text) { _imgui_setTooltip(String(text)); },
+
+    // Condition constants
+    Cond: {
+        None: 0,
+        Always: 1,
+        Once: 2,
+        FirstUseEver: 4,
+        Appearing: 8
+    },
+
+    // Window flags
+    WindowFlags: {
+        None: 0,
+        NoTitleBar: 1,
+        NoResize: 2,
+        NoMove: 4,
+        NoScrollbar: 8,
+        NoScrollWithMouse: 16,
+        NoCollapse: 32,
+        AlwaysAutoResize: 64,
+        NoBackground: 128,
+        NoSavedSettings: 256,
+        NoMouseInputs: 512,
+        MenuBar: 1024,
+        HorizontalScrollbar: 2048,
+        NoFocusOnAppearing: 4096,
+        NoBringToFrontOnFocus: 8192,
+        AlwaysVerticalScrollbar: 16384,
+        AlwaysHorizontalScrollbar: 32768,
+        NoNavInputs: 65536,
+        NoNavFocus: 131072,
+        UnsavedDocument: 262144,
+        NoNav: 196608,
+        NoDecoration: 43,
+        NoInputs: 197120
+    }
+};
+
+// ImGui render callback storage
+var _imguiRenderCallback = null;
+
+/**
+ * Set a callback function to be called for ImGui rendering
+ * @param {Function} callback - Function to call, receives no arguments
+ * @example
+ * setImGuiRender(function() {
+ *     if (imgui.begin('Settings')) {
+ *         volume = imgui.sliderFloat('Volume', volume, 0, 1);
+ *     }
+ *     imgui.end();
+ * });
+ */
+function setImGuiRender(callback) {
+    _imguiRenderCallback = callback;
+}
+
+// Internal function called by C++ to invoke ImGui render callback
+globalThis._jsImGuiRender = function() {
+    if (_imguiRenderCallback) {
+        _imguiRenderCallback();
+    }
+};
 )JS";
 
         try {
@@ -6813,6 +7682,38 @@ bool JsContext::run(const std::string& code)
             impl_->errorCallback(e.what(), "");
         }
         return false;
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Overlay Canvas
+// ─────────────────────────────────────────────────────────────────────────────
+
+void JsContext::setOverlayCanvas(Canvas2D* canvas)
+{
+    impl_->overlayCanvas = canvas;
+}
+
+Canvas2D* JsContext::overlayCanvas() const
+{
+    return impl_->overlayCanvas;
+}
+
+void JsContext::callOverlayRender()
+{
+    try {
+        impl_->jsContext.evaluateExpression("_jsOverlayRender()");
+    } catch (const choc::javascript::Error& e) {
+        impl_->reportError(e.what());
+    }
+}
+
+void JsContext::callImGuiRender()
+{
+    try {
+        impl_->jsContext.evaluateExpression("_jsImGuiRender()");
+    } catch (const choc::javascript::Error& e) {
+        impl_->reportError(e.what());
     }
 }
 

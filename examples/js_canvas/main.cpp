@@ -335,6 +335,11 @@ int main(int argc, char* argv[]) {
         ImGui::Text("FPS: %.1f", ImGui::GetIO().Framerate);
 
         ImGui::End();
+
+        // Call JavaScript ImGui render callback (for user-defined ImGui UI)
+        if (jsCtx) {
+            jsCtx->callImGuiRender();
+        }
     });
 #endif
 
@@ -510,6 +515,28 @@ int main(int argc, char* argv[]) {
         jsCtx->setCurrentCanvas(nullptr);
 
         // Restore canvas state (undo HiDPI scaling)
+        skCanvas->restore();
+    });
+
+    // Set up overlay render callback (renders AFTER post-processing, BEFORE ImGui)
+    // Use this for HUD elements that should NOT be affected by CRT/bloom effects
+    window->setOverlayRenderCallback([&](SkCanvas* skCanvas) {
+        float scale = window->displayScale();
+        skCanvas->save();
+        skCanvas->scale(scale, scale);
+
+        // Create Canvas2D wrapper for overlay rendering
+        mgfx::Canvas2D overlayCanvas(skCanvas);
+
+        // Set the overlay canvas for JS to use
+        jsCtx->setOverlayCanvas(&overlayCanvas);
+
+        // Call JavaScript overlay render callback
+        jsCtx->callOverlayRender();
+
+        // Clear overlay canvas reference
+        jsCtx->setOverlayCanvas(nullptr);
+
         skCanvas->restore();
     });
 #else

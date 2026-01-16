@@ -139,6 +139,16 @@ public:
     // Execute JavaScript code directly (returns true on success)
     bool run(const std::string& code);
 
+    // Overlay canvas - set the canvas to use for overlay rendering (after post-processing)
+    void setOverlayCanvas(Canvas2D* canvas);
+    Canvas2D* overlayCanvas() const;
+
+    // Call JavaScript overlay render callback (for use in setOverlayRenderCallback)
+    void callOverlayRender();
+
+    // Call JavaScript ImGui render callback (for use in setImGuiCallback)
+    void callImGuiRender();
+
 private:
     // Allow audio bridge bindings to access internal jsContext
     friend void registerAudioBridgeBindings(JsContext& js, class AudioDataBridge& bridge, const char* name);

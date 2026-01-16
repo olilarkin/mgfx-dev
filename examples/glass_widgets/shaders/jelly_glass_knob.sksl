@@ -1,0 +1,76 @@
+// Jelly Glass Knob shader
+// Circular liquid glass effect with magnification and blur
+// Includes press animation for touch feedback
+
+uniform float2 iResolution;
+uniform float2 iCenter;         // Knob center (local coords)
+uniform float iRadius;          // Knob radius
+uniform shader iChannel0;       // Background texture
+uniform float blurIntensity;    // Default: 2.0
+uniform float iPress;           // Press amount 0-1 (animated)
+uniform float iHover;           // Hover amount 0-1 (animated)
+
+vec4 main(vec2 fragCoord) {
+    vec2 uv = fragCoord / iResolution;
+    vec2 pixel_dist = fragCoord - iCenter;
+
+    // Combined interaction amount (hover is subtle, press is stronger)
+    float interact = iHover * 0.4 + iPress * 0.6;
+
+    // Animate radius with interaction
+    float animRadius = iRadius * (1.0 + interact * 0.08);
+
+    // Circular distance (normalized to radius)
+    float dist = length(pixel_dist) / animRadius;
+
+    // Smooth masks using smoothstep (anti-aliased edges)
+    float edgeSoft = 0.75 - interact * 0.05;
+    float innerMask = smoothstep(1.0, edgeSoft, dist);
+    float rimMask = smoothstep(1.0, 0.88, dist) - smoothstep(0.88, edgeSoft, dist);
+    float transition = smoothstep(0.0, 1.0, innerMask + rimMask);
+
+    if (transition > 0.0) {
+        // Stronger lens on interaction
+        float distSq = dist * dist;
+        float lensStrength = 0.35 + interact * 0.15;
+        float zoom = 1.0 - lensStrength * (1.0 - distSq);
+
+        // Stronger refraction on interaction
+        vec2 centerUV = iCenter / iResolution;
+        float refractStrength = 0.08 + interact * 0.06;
+        vec2 refract = normalize(uv - centerUV) * (1.0 - dist) * refractStrength;
+
+        // Subtle wobble on press only
+        float wobble = iPress * sin(dist * 10.0) * 0.005;
+
+        // Apply lens transformation
+        vec2 lens = (uv - centerUV) * zoom + centerUV - refract;
+        lens += vec2(wobble, wobble * 0.7);
+
+        // Sharper on interaction
+        vec4 blurred = vec4(0.0);
+        float blur = blurIntensity * (0.5 + dist * 0.5) * (1.0 - interact * 0.3);
+        for (float x = -2.0; x <= 2.0; x++) {
+            for (float y = -2.0; y <= 2.0; y++) {
+                vec2 offset = vec2(x, y) * blur * 0.02 / iResolution;
+                blurred += iChannel0.eval((offset + lens) * iResolution);
+            }
+        }
+        blurred /= 25.0;
+
+        // Enhanced lighting on interaction
+        float glow = iHover * 0.05 + iPress * 0.1;
+        float topLight = smoothstep(0.5, -0.8, pixel_dist.y / animRadius) * (0.25 + interact * 0.1);
+        float bottomDark = smoothstep(-0.3, 0.8, pixel_dist.y / animRadius) * (0.15 - interact * 0.05);
+        float rimHighlight = rimMask * (0.4 + iHover * 0.15 + iPress * 0.2);
+        float fresnel = pow(dist, 2.0) * (0.2 + interact * 0.1);
+
+        vec4 lighting = blurred;
+        lighting.rgb += topLight - bottomDark + rimHighlight + fresnel + glow;
+        lighting = clamp(lighting, 0.0, 1.0);
+
+        vec4 original = iChannel0.eval(uv * iResolution);
+        return mix(original, lighting, transition);
+    }
+    return iChannel0.eval(uv * iResolution);
+}

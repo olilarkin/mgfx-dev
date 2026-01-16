@@ -1,0 +1,90 @@
+// Glass Button shader - Squidgey rounded rectangle with press animation
+// Features: scale-down on press (squish), hover glow, liquid glass refraction
+
+uniform float2 iResolution;
+uniform float4 iRect;           // Button rect: x, y, width, height
+uniform float iRadius;          // Corner radius
+uniform float iPress;           // Press amount 0-1 (animated)
+uniform float iHover;           // Hover amount 0-1 (animated)
+uniform shader iChannel0;       // Background texture
+
+float roundedBoxSDF(vec2 p, vec2 b, float r) {
+    vec2 q = abs(p) - b + r;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+vec4 main(vec2 fragCoord) {
+    vec2 uv = fragCoord / iResolution;
+
+    // Button center and size
+    vec2 center = iRect.xy + iRect.zw * 0.5;
+    vec2 halfSize = iRect.zw * 0.5;
+
+    // Squish effect: scale down when pressed (squidgey!)
+    float squish = 1.0 - iPress * 0.08;
+    vec2 squishSize = halfSize * squish;
+
+    // Local position relative to center
+    vec2 localPos = fragCoord - center;
+
+    // Signed distance to rounded rect
+    float dist = roundedBoxSDF(localPos, squishSize, iRadius * squish);
+
+    // Soft edge mask
+    float edgeMask = smoothstep(2.0, -2.0, dist);
+
+    if (edgeMask > 0.0) {
+        // Combined interaction
+        float interact = iHover * 0.4 + iPress * 0.6;
+
+        // Lens distortion - stronger when pressed
+        float normDist = dist / max(squishSize.x, squishSize.y);
+        float distortion = 0.12 + interact * 0.08;
+        distortion *= (1.0 - abs(normDist));
+
+        vec2 centerUV = center / iResolution;
+        vec2 toCenter = uv - centerUV;
+        vec2 lens = toCenter * (1.0 - distortion) + centerUV;
+
+        // Wobble on press - gives it that jelly feel
+        float wobble = iPress * sin(length(localPos) * 0.1 - iPress * 3.0) * 0.003;
+        lens += vec2(wobble, wobble * 0.7);
+
+        // Blur amount - less blur when pressed (clearer, more "solid")
+        float blurAmt = 0.004 * (1.0 - interact * 0.3);
+        vec4 blurred = vec4(0.0);
+        for (float x = -1.0; x <= 1.0; x++) {
+            for (float y = -1.0; y <= 1.0; y++) {
+                vec2 offset = vec2(x, y) * blurAmt;
+                blurred += iChannel0.eval((offset + lens) * iResolution);
+            }
+        }
+        blurred /= 9.0;
+
+        // Lighting effects
+        float glow = iHover * 0.1 + iPress * 0.15;
+
+        // Top highlight
+        float topLight = smoothstep(0.3, -0.7, localPos.y / squishSize.y) * (0.2 + interact * 0.1);
+
+        // Bottom shadow (more when pressed - looks "pushed in")
+        float bottomDark = smoothstep(-0.3, 0.5, localPos.y / squishSize.y) * (0.1 + iPress * 0.15);
+
+        // Rim highlight
+        float rim = smoothstep(-2.0, 2.0, dist) * (0.25 + iHover * 0.15);
+
+        // Specular highlight
+        vec2 lightDir = normalize(vec2(-0.4, -0.8));
+        vec2 normPos = localPos / squishSize;
+        float spec = pow(max(0.0, dot(normalize(-normPos), lightDir)), 6.0) * (0.3 + interact * 0.2);
+
+        // Combine
+        vec3 result = blurred.rgb + topLight - bottomDark + rim + spec + glow;
+
+        // Slight color tint when pressed (warmer)
+        result = mix(result, result * vec3(1.02, 1.0, 0.98), iPress * 0.3);
+
+        return vec4(clamp(result, 0.0, 1.0), edgeMask);
+    }
+    return vec4(0.0);
+}

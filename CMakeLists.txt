@@ -891,6 +891,24 @@ mgfx_embed_resources(TARGET widget_library_demo
 )
 endif()
 
+# Glass widgets demo example (shader-based glass controls) - requires Graphite
+if(MGFX_USE_GRAPHITE OR NOT EMSCRIPTEN)
+add_executable(glass_widgets_demo
+    examples/glass_widgets/main.cpp
+    examples/glass_widgets/glass_widgets_demo.cpp
+    examples/glass_widgets/glass_widgets_demo.h
+)
+target_link_libraries(glass_widgets_demo PRIVATE mgfx example_common)
+set_target_properties(glass_widgets_demo PROPERTIES CXX_STANDARD 20)
+target_treat_all_warnings_as_errors(glass_widgets_demo)
+target_copy_webgpu_binaries(glass_widgets_demo)
+target_copy_sdl3_binaries(glass_widgets_demo)
+target_copy_mgfx_binaries(glass_widgets_demo)
+if(MGFX_USE_GRAPHITE)
+  configure_emscripten_target(glass_widgets_demo)
+endif()
+endif()
+
 # Paragraph demo example (only when SkParagraph is enabled) - requires Graphite
 if(MGFX_ENABLE_SKPARAGRAPH AND (MGFX_USE_GRAPHITE OR NOT EMSCRIPTEN))
   add_executable(paragraph_demo

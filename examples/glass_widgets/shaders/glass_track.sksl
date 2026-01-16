@@ -1,0 +1,59 @@
+// Glass Track shader
+// Rounded rectangle liquid glass effect for slider track
+
+uniform float2 iResolution;
+uniform float4 iRect;           // Track rect: x, y, width, height
+uniform float iRadius;          // Corner radius
+uniform shader iChannel0;       // Background texture
+
+float roundedBoxSDF(vec2 p, vec2 b, float r) {
+    vec2 q = abs(p) - b + r;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+vec4 main(vec2 fragCoord) {
+    vec2 uv = fragCoord / iResolution;
+
+    // Convert to rect-local coordinates
+    vec2 center = iRect.xy + iRect.zw * 0.5;
+    vec2 halfSize = iRect.zw * 0.5;
+    vec2 localPos = fragCoord - center;
+
+    // Signed distance to rounded rect
+    float dist = roundedBoxSDF(localPos, halfSize, iRadius);
+
+    // Normalize distance for effects
+    float maxDim = max(halfSize.x, halfSize.y);
+    float normDist = dist / maxDim;
+
+    // Smooth edge mask
+    float edgeMask = smoothstep(2.0, -2.0, dist);
+
+    if (edgeMask > 0.0) {
+        // Subtle lens distortion
+        float distortion = 0.15 * (1.0 - abs(normDist));
+        vec2 centerUV = center / iResolution;
+        vec2 lens = (uv - centerUV) * (1.0 - distortion) + centerUV;
+
+        // Light blur (3x3)
+        vec4 blurred = vec4(0.0);
+        for (float x = -1.0; x <= 1.0; x++) {
+            for (float y = -1.0; y <= 1.0; y++) {
+                vec2 offset = vec2(x, y) * 0.003;
+                blurred += iChannel0.eval((offset + lens) * iResolution);
+            }
+        }
+        blurred /= 9.0;
+
+        // Subtle rim highlight
+        float rim = smoothstep(-2.0, 2.0, dist) * 0.3;
+
+        // Darken slightly for track appearance
+        vec4 result = blurred * 0.7 + vec4(rim);
+        result.a = 1.0;
+
+        vec4 original = iChannel0.eval(uv * iResolution);
+        return mix(original, result, edgeMask);
+    }
+    return iChannel0.eval(uv * iResolution);
+}

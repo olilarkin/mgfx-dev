@@ -1105,7 +1105,7 @@ struct JsContext::Impl {
         // Create a new window
         jsContext.registerFunction("_mgfx_createWindow", [this](choc::javascript::ArgumentList args) {
             if (!context) {
-                std::cerr << "[JS] mgfx.createWindow requires Context - use JsContext(ctx, window) constructor" << std::endl;
+                mgfx::log::error("[JS] mgfx.createWindow requires Context - use JsContext(ctx, window) constructor");
                 return choc::value::Value(-1);
             }
 
@@ -3173,7 +3173,7 @@ struct JsContext::Impl {
             }
 
             if (!resourceManager) {
-                std::cerr << "[JS] Font registration failed: no ResourceManager available" << std::endl;
+                mgfx::log::warn("[JS] Font registration failed: no ResourceManager available");
                 return choc::value::createBool(false);
             }
 
@@ -3190,7 +3190,7 @@ struct JsContext::Impl {
                 *resourceManager, fullPath.string(), familyName);
 
             if (!success) {
-                std::cerr << "[JS] Failed to register font: " << fullPath << " as '" << familyName << "'" << std::endl;
+                mgfx::log::error("[JS] Failed to register font: {} as '{}'", fullPath.string(), familyName);
             }
 
             return choc::value::createBool(success);
@@ -5993,7 +5993,7 @@ mgfx.getWindowCount = function() {
         try {
             jsContext.evaluateExpression(preamble);
         } catch (const choc::javascript::Error& e) {
-            std::cerr << "JS preamble error: " << e.what() << std::endl;
+            mgfx::log::error("JS preamble error: {}", e.what());
         }
     }
 
@@ -6002,9 +6002,9 @@ mgfx.getWindowCount = function() {
         if (errorCallback) {
             errorCallback(message, stack);
         } else {
-            std::cerr << "[JS Error] " << message << std::endl;
-            if (! stack.empty()) {
-                std::cerr << stack << std::endl;
+            mgfx::log::error("[JS Error] {}", message);
+            if (!stack.empty()) {
+                mgfx::log::error("{}", stack);
             }
         }
     }

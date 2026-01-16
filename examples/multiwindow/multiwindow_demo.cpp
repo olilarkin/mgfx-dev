@@ -1,4 +1,5 @@
 #include "multiwindow_demo.h"
+#include "mgfx_log.h"
 #ifdef MGFX_HAS_IMGUI
 #include <imgui.h>
 #endif
@@ -222,11 +223,11 @@ void MultiWindowDemo::onTriangleRender(WGPURenderPassEncoder encoder) {
 
 void MultiWindowDemo::onCubeRender(WGPURenderPassEncoder encoder) {
     if (!cubePipeline_) {
-        fprintf(stderr, "Cube pipeline not created!\n");
+        mgfx::log::error("Cube pipeline not created!");
         return;
     }
     if (!cubeBindGroup_) {
-        fprintf(stderr, "Cube bind group not created!\n");
+        mgfx::log::error("Cube bind group not created!");
         return;
     }
 

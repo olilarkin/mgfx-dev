@@ -1,6 +1,6 @@
 #include "wgpu_demo.h"
 #include "example_app.h"
-#include <cstdio>
+#include "mgfx_log.h"
 
 int main(int argc, char* argv[]) {
     std::string exampleName;
@@ -26,7 +26,7 @@ int main(int argc, char* argv[]) {
     // Select example by name if specified
     if (!exampleName.empty()) {
         if (!demo.selectExampleByName(exampleName)) {
-            fprintf(stderr, "Warning: Example '%s' not found\n", exampleName.c_str());
+            mgfx::log::warn("Example '{}' not found", exampleName);
         }
     }
 

@@ -2,8 +2,8 @@
 #include "nanovg.h"
 #include "nanovg_wgpu.h"
 #include "demo.h"
+#include "mgfx_log.h"
 #include <cmath>
-#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
@@ -17,7 +17,7 @@ NanoVGDemo::NanoVGDemo(mgfx::Context& ctx)
     // Create NanoVG context with WebGPU backend
     vg_ = nvgCreateWGPU(ctx.device(), ctx.queue(), NVG_ANTIALIAS);
     if (!vg_) {
-        fprintf(stderr, "Failed to create NanoVG context\n");
+        mgfx::log::error("Failed to create NanoVG context");
         return;
     }
 
@@ -29,7 +29,7 @@ NanoVGDemo::NanoVGDemo(mgfx::Context& ctx)
     memset(demoData_, 0, sizeof(DemoData));
 
     if (loadAssets() != 0) {
-        fprintf(stderr, "Warning: Failed to load some demo assets, demo may be incomplete\n");
+        mgfx::log::warn("Failed to load some demo assets, demo may be incomplete");
     }
 
     // Initialize FPS graph
@@ -63,7 +63,7 @@ int NanoVGDemo::loadAssets() {
         snprintf(file, sizeof(file), "%s/images/image%d.jpg", basePath, i + 1);
         demoData_->images[i] = nvgCreateImage(vg_, file, 0);
         if (demoData_->images[i] == 0) {
-            printf("Could not load %s.\n", file);
+            mgfx::log::error("Could not load {}", file);
             // Continue loading other assets even if some fail
         }
     }
@@ -74,25 +74,25 @@ int NanoVGDemo::loadAssets() {
     snprintf(fontPath, sizeof(fontPath), "%s/entypo.ttf", basePath);
     demoData_->fontIcons = nvgCreateFont(vg_, "icons", fontPath);
     if (demoData_->fontIcons == -1) {
-        printf("Could not add font icons from %s.\n", fontPath);
+        mgfx::log::error("Could not add font icons from {}", fontPath);
     }
 
     snprintf(fontPath, sizeof(fontPath), "%s/Roboto-Regular.ttf", basePath);
     demoData_->fontNormal = nvgCreateFont(vg_, "sans", fontPath);
     if (demoData_->fontNormal == -1) {
-        printf("Could not add font sans from %s.\n", fontPath);
+        mgfx::log::error("Could not add font sans from {}", fontPath);
     }
 
     snprintf(fontPath, sizeof(fontPath), "%s/Roboto-Bold.ttf", basePath);
     demoData_->fontBold = nvgCreateFont(vg_, "sans-bold", fontPath);
     if (demoData_->fontBold == -1) {
-        printf("Could not add font sans-bold from %s.\n", fontPath);
+        mgfx::log::error("Could not add font sans-bold from {}", fontPath);
     }
 
     snprintf(fontPath, sizeof(fontPath), "%s/NotoEmoji-Regular.ttf", basePath);
     demoData_->fontEmoji = nvgCreateFont(vg_, "emoji", fontPath);
     if (demoData_->fontEmoji == -1) {
-        printf("Could not add font emoji from %s.\n", fontPath);
+        mgfx::log::error("Could not add font emoji from {}", fontPath);
     }
 
     // Add emoji as fallback font for text

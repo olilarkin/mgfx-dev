@@ -311,7 +311,7 @@ function drawUI(width, height) {
     ctx.fillText('[1-9] Segments: ' + params.segments, 15, y1);
     ctx.fillText('[Q/A] Rotation speed: ' + params.rotationSpeed.toFixed(2), 15, y2);
     ctx.fillText('[W/S] Texture scale: ' + params.textureScale.toFixed(1), 15, y3);
-    ctx.fillText('[E/D] Zoom: ' + params.sourceZoom.toFixed(2), 15, y4);
+    ctx.fillText('[Scroll] Zoom: ' + params.sourceZoom.toFixed(2), 15, y4);
 
     const col2 = width / 2 + 30;
     ctx.fillText('[R/F] Grain: ' + params.grainAmount.toFixed(2), col2, y1);
@@ -364,6 +364,13 @@ canvas.addEventListener('keydown', (event) => {
 canvas.addEventListener('click', () => {
     // Cycle palette on click
     params.colormap = (params.colormap + 1) % PALETTE_NAMES.length;
+});
+
+canvas.addEventListener('wheel', (event) => {
+    // Zoom with scroll wheel/trackpad
+    const zoomSpeed = 0.05;
+    const delta = event.deltaY > 0 ? -zoomSpeed : zoomSpeed;
+    params.sourceZoom = Math.max(0.1, Math.min(3.0, params.sourceZoom + delta));
 });
 
 // Initialize

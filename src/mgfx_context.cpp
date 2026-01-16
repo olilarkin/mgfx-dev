@@ -306,7 +306,7 @@ struct Context::Impl {
 
     void initSDL() {
         if (!sdlInitialized) {
-            SDL_Init(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD | SDL_INIT_CAMERA | SDL_INIT_AUDIO);
+            SDL_Init(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO);
             // Register event watcher for live resize handling
             SDL_AddEventWatch(&Impl::eventWatcherCallback, this);
             sdlInitialized = true;

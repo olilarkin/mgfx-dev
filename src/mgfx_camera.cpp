@@ -19,6 +19,16 @@ CameraPosition toMGFXPosition(SDL_CameraPosition pos) {
     }
 }
 
+// Lazy-initialize SDL camera subsystem (avoids AVCaptureDeviceTypeExternal warning
+// when camera isn't used)
+void ensureCameraSubsystemInit() {
+    static bool initialized = false;
+    if (!initialized) {
+        SDL_InitSubSystem(SDL_INIT_CAMERA);
+        initialized = true;
+    }
+}
+
 } // namespace
 
 // Implementation struct containing SDL types
@@ -245,6 +255,7 @@ struct Camera::Impl {
 };
 
 std::vector<Camera::Info> Camera::enumerate() {
+    ensureCameraSubsystemInit();
     std::vector<Info> result;
 
     int count = 0;
@@ -276,6 +287,7 @@ Camera::Camera(Camera&&) noexcept = default;
 Camera& Camera::operator=(Camera&&) noexcept = default;
 
 bool Camera::open(CameraID id) {
+    ensureCameraSubsystemInit();
     close();
 
     SDL_CameraID sdlId = static_cast<SDL_CameraID>(id);

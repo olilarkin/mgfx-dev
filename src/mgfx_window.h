@@ -144,6 +144,10 @@ public:
     void setPostProcessPipeline(PostProcessPipeline* pipeline);
     PostProcessPipeline* postProcessPipeline() const;
     void setPostProcessTime(float time);  // Set time for animated effects
+
+    // Overlay canvas - renders AFTER post-processing, BEFORE ImGui
+    // Use for HUD elements that should not be affected by CRT/bloom effects
+    void setOverlayRenderCallback(SkiaRenderCallback callback);
 #endif
 
 private:

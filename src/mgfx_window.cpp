@@ -125,6 +125,9 @@ struct Window::Impl {
     // Post-processing pipeline (owned externally, we just hold a pointer)
     PostProcessPipeline* postProcessPipeline = nullptr;
     float postProcessTime = 0.0f;
+
+    // Overlay canvas - renders AFTER post-processing, BEFORE ImGui
+    SkiaRenderCallback overlayRenderCallback;
 #endif
 
 #ifdef MGFX_HAS_IMGUI
@@ -657,6 +660,26 @@ struct Window::Impl {
 
             postProcessRenderedToSwapchain = true;
         }
+
+        // Overlay canvas - renders AFTER post-processing, BEFORE ImGui
+        // This is for HUD elements that should NOT be affected by post-processing effects
+        if (overlayRenderCallback && graphiteRecorder) {
+            MGFX_TRACE_SCOPE("mgfx.skia", "OverlayRender");
+
+            // Create SkSurface wrapping the swapchain texture
+            auto overlaySurface = graphiteRecorder->makeSwapchainSurface(
+                surfaceTexture.texture,
+                static_cast<int>(textureWidth), static_cast<int>(textureHeight),
+                surfaceFormat
+            );
+
+            if (overlaySurface) {
+                SkCanvas* overlayCanvas = overlaySurface->getCanvas();
+                overlayRenderCallback(overlayCanvas);
+                graphiteRecorder->snapAndSubmit(true);
+                overlaySurface.reset();
+            }
+        }
 #endif
 
         // Raw WebGPU rendering path (and ImGui overlay)
@@ -1151,6 +1174,18 @@ PostProcessPipeline* Window::postProcessPipeline() const {
 
 void Window::setPostProcessTime(float time) {
     impl_->postProcessTime = time;
+}
+
+void Window::setOverlayRenderCallback(SkiaRenderCallback callback) {
+    impl_->overlayRenderCallback = std::move(callback);
+
+    // Create recorder if we have a callback and don't have one yet
+    if (impl_->overlayRenderCallback && !impl_->graphiteRecorder) {
+        GraphiteContext* graphiteCtx = impl_->context.graphiteContext();
+        if (graphiteCtx) {
+            impl_->graphiteRecorder = graphiteCtx->makeRecorder();
+        }
+    }
 }
 #endif
 

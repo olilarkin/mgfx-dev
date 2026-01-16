@@ -31,11 +31,13 @@ int main(int argc, char* argv[]) {
 #endif
     args.applyToConfig(config);
 
-    mgfx::Context ctx(config);
-    auto* window = ctx.windows()[0];
+    auto ctx = mgfx::Context::Create(config);
+    if (!ctx) return 1;
+
+    auto* window = ctx->windows()[0];
 
     // Create widget demo (sets up widgets with names and tags)
-    WidgetDemo demo(ctx);
+    WidgetDemo demo(*ctx);
 
     // Handle --list-widgets: print all widgets and exit
     if (listWidgets) {
@@ -44,7 +46,7 @@ int main(int argc, char* argv[]) {
     }
 
     // Set up screenshot with visual feedback
-    mgfx::Screenshot screenshot(ctx, window);
+    mgfx::Screenshot screenshot(*ctx, window);
 
     // Configure visual feedback - longer duration so users can see it
     mgfx::ScreenshotFeedback feedback;
@@ -105,9 +107,9 @@ int main(int argc, char* argv[]) {
         mgfx::RunOptions opts = args.toRunOptions();
         opts.screenshotPath.clear();  // Don't use Context's built-in screenshot
         opts.maxFrames = 0;  // Run until window closes
-        ctx.run(opts);
+        ctx->run(opts);
     } else {
-        ctx.run(args.toRunOptions());
+        ctx->run(args.toRunOptions());
     }
 
     return 0;

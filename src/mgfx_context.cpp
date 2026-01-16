@@ -26,6 +26,16 @@
 
 #include "mgfx_log.h"
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 #include <thread>
 #include <algorithm>
 #include <mutex>
@@ -66,6 +76,15 @@ static SystemTheme sdlThemeToMgfx(SDL_SystemTheme sdlTheme) {
 // Async request state (global for callback simplicity)
 static WGPUAdapter g_requestedAdapter = nullptr;
 static WGPUDevice g_requestedDevice = nullptr;
+static bool g_adapterRequestComplete = false;
+static bool g_deviceRequestComplete = false;
+
+#ifdef _WIN32
+// Detect if running in Remote Desktop session
+static bool isRemoteDesktopSession() {
+    return GetSystemMetrics(SM_REMOTESESSION) != 0;
+}
+#endif
 
 static void onAdapterRequestEnded(WGPURequestAdapterStatus status, WGPUAdapter adapter,
                                    WGPUStringView message, void*, void*) {
@@ -75,6 +94,7 @@ static void onAdapterRequestEnded(WGPURequestAdapterStatus status, WGPUAdapter a
         log::error("MGFX: Could not get WebGPU adapter: {}",
                    std::string_view(message.data, message.length));
     }
+    g_adapterRequestComplete = true;
 }
 
 static void onDeviceRequestEnded(WGPURequestDeviceStatus status, WGPUDevice device,
@@ -85,6 +105,7 @@ static void onDeviceRequestEnded(WGPURequestDeviceStatus status, WGPUDevice devi
         log::error("MGFX: Could not get WebGPU device: {}",
                    std::string_view(message.data, message.length));
     }
+    g_deviceRequestComplete = true;
 }
 
 static void onDeviceError(WGPUDevice const*, WGPUErrorType type,
@@ -316,6 +337,18 @@ struct Context::Impl {
 
     void initWebGPU() {
         MGFX_TRACE_SCOPE("mgfx.gpu", "initWebGPU");
+
+#ifdef _WIN32
+        // Check for Remote Desktop early - WebGPU/Dawn crashes without GPU access
+        if (isRemoteDesktopSession()) {
+            log::error("MGFX: Remote Desktop session detected");
+            log::error("MGFX: WebGPU requires direct GPU access which is not available over Remote Desktop");
+            log::error("MGFX: Please run this application locally or use a remote solution with GPU passthrough (e.g., Parsec, Moonlight)");
+            // Don't attempt to initialize Dawn - it will crash without GPU access
+            return;
+        }
+#endif
+
 #ifdef MGFX_HAS_GRAPHITE
 #ifndef __EMSCRIPTEN__
         // Initialize Dawn's proc table for native Dawn usage
@@ -344,17 +377,29 @@ struct Context::Impl {
         WGPURequestAdapterOptions adapterOpts = {};
 
         g_requestedAdapter = nullptr;
+        g_adapterRequestComplete = false;
         WGPURequestAdapterCallbackInfo adapterCbInfo = {};
         adapterCbInfo.mode = WGPUCallbackMode_AllowProcessEvents;
         adapterCbInfo.callback = onAdapterRequestEnded;
         wgpuInstanceRequestAdapter(instance, &adapterOpts, adapterCbInfo);
-        while (!g_requestedAdapter) {
+        while (!g_adapterRequestComplete) {
 #ifdef __EMSCRIPTEN__
             emscripten_sleep(10);
 #endif
             wgpuInstanceProcessEvents(instance);
         }
         adapter = g_requestedAdapter;
+
+        if (!adapter) {
+            log::error("MGFX: Failed to acquire WebGPU adapter - GPU may not be available");
+#ifdef _WIN32
+            if (isRemoteDesktopSession()) {
+                log::error("MGFX: Remote Desktop detected - WebGPU requires direct GPU access");
+                log::error("MGFX: Please run this application locally or use a remote desktop solution with GPU passthrough");
+            }
+#endif
+            return;
+        }
 
         // Request device
         WGPUDeviceDescriptor deviceDesc = {};
@@ -366,17 +411,23 @@ struct Context::Impl {
         deviceDesc.uncapturedErrorCallbackInfo = errorCbInfo;
 
         g_requestedDevice = nullptr;
+        g_deviceRequestComplete = false;
         WGPURequestDeviceCallbackInfo deviceCbInfo = {};
         deviceCbInfo.mode = WGPUCallbackMode_AllowProcessEvents;
         deviceCbInfo.callback = onDeviceRequestEnded;
         wgpuAdapterRequestDevice(adapter, &deviceDesc, deviceCbInfo);
-        while (!g_requestedDevice) {
+        while (!g_deviceRequestComplete) {
 #ifdef __EMSCRIPTEN__
             emscripten_sleep(10);
 #endif
             wgpuInstanceProcessEvents(instance);
         }
         device = g_requestedDevice;
+
+        if (!device) {
+            log::error("MGFX: Failed to acquire WebGPU device");
+            return;
+        }
 
         queue = wgpuDeviceGetQueue(device);
     }
@@ -1216,10 +1267,34 @@ Context::~Context() {
     stop();
 }
 
+// Factory functions
+std::unique_ptr<Context> Context::Create() {
+    auto ctx = std::unique_ptr<Context>(new Context());
+    if (!ctx->isValid()) {
+        return nullptr;
+    }
+    return ctx;
+}
+
+std::unique_ptr<Context> Context::Create(const Config& config) {
+    auto ctx = std::unique_ptr<Context>(new Context());
+    if (!ctx->isValid()) {
+        return nullptr;
+    }
+    if (!ctx->createWindow(config)) {
+        return nullptr;
+    }
+    return ctx;
+}
+
 Context::Context(Context&&) noexcept = default;
 Context& Context::operator=(Context&&) noexcept = default;
 
 Window* Context::createWindow(const Config& config) {
+    if (!isValid()) {
+        log::error("MGFX: Cannot create window - GPU not initialized");
+        return nullptr;
+    }
     return impl_->createWindowInternal(*this, config);
 }
 
@@ -1554,6 +1629,10 @@ WGPUDevice Context::device() const {
 
 WGPUQueue Context::queue() const {
     return impl_->queue;
+}
+
+bool Context::isValid() const {
+    return impl_->instance && impl_->device && impl_->queue;
 }
 
 #ifdef MGFX_HAS_GRAPHITE

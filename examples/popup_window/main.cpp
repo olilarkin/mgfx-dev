@@ -14,10 +14,12 @@ int main(int argc, char* argv[]) {
     config.height = 400;
     args.applyToConfig(config);
 
-    mgfx::Context ctx(config);
-    auto* mainWindow = ctx.windows()[0];
+    auto ctx = mgfx::Context::Create(config);
+    if (!ctx) return 1;
 
-    PopupWindowDemo demo(ctx);
+    auto* mainWindow = ctx->windows()[0];
+
+    PopupWindowDemo demo(*ctx);
 
     // Auto-open popup for testing
     if (autoPopup) {
@@ -34,6 +36,6 @@ int main(int argc, char* argv[]) {
         demo.onMainEvent(event);
     });
 
-    ctx.run(args.toRunOptions());
+    ctx->run(args.toRunOptions());
     return 0;
 }

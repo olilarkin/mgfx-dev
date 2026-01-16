@@ -944,14 +944,15 @@ int main(int argc, char* argv[]) {
 #endif
     args.applyToConfig(config);
 
-    mgfx::Context ctx(config);
+    auto ctx = mgfx::Context::Create(config);
+    if (!ctx) return 1;
 
     // ResourceManager checks embedded resources first, then falls back to file system
     mgfx::ResourceManager resources("examples/offscreen3d/resources");
-    Offscreen3DDemo demo(ctx, resources);
+    Offscreen3DDemo demo(*ctx, resources);
 
 #ifdef MGFX_HAS_IMGUI
-    ctx.windows()[0]->setImGuiCallback([&demo]() {
+    ctx->windows()[0]->setImGuiCallback([&demo]() {
         ImGui::Begin("Offscreen 3D Demo");
         ImGui::Text("FPS: %.1f", ImGui::GetIO().Framerate);
         ImGui::Separator();
@@ -980,6 +981,6 @@ int main(int argc, char* argv[]) {
     });
 #endif
 
-    ctx.run(args.toRunOptions());
+    ctx->run(args.toRunOptions());
     return 0;
 }

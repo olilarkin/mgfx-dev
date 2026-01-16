@@ -24,12 +24,14 @@ int main(int argc, char* argv[]) {
 #endif
     args.applyToConfig(config);
 
-    mgfx::Context ctx(config);
-    auto* window = ctx.windows()[0];
+    auto ctx = mgfx::Context::Create(config);
+    if (!ctx) return 1;
+
+    auto* window = ctx->windows()[0];
 
     // ResourceManager loads embedded shaders, with filesystem fallback
     mgfx::ResourceManager resources("examples/shader/shaders");
-    ShaderDemo demo(ctx, resources);
+    ShaderDemo demo(*ctx, resources);
 
     // Load image for liquid glass if specified
     if (!imagePath.empty()) {
@@ -54,6 +56,6 @@ int main(int argc, char* argv[]) {
     });
 #endif
 
-    ctx.run(args.toRunOptions());
+    ctx->run(args.toRunOptions());
     return 0;
 }

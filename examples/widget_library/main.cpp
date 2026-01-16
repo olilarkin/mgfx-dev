@@ -35,11 +35,13 @@ int main(int argc, char* argv[]) {
 #endif
     args.applyToConfig(config);
 
-    mgfx::Context ctx(config);
-    auto* window = ctx.windows()[0];
+    auto ctx = mgfx::Context::Create(config);
+    if (!ctx) return 1;
+
+    auto* window = ctx->windows()[0];
 
     // Create widget library demo
-    WidgetLibraryDemo demo(ctx);
+    WidgetLibraryDemo demo(*ctx);
 
     // Handle --list-widgets: print all widgets and exit
     if (listWidgets) {
@@ -48,7 +50,7 @@ int main(int argc, char* argv[]) {
     }
 
     // Set up screenshot with visual feedback
-    mgfx::Screenshot screenshot(ctx, window);
+    mgfx::Screenshot screenshot(*ctx, window);
     mgfx::ScreenshotFeedback feedback;
     feedback.enabled = true;
     feedback.crosshairDurationMs = 500;  // Faster for batch
@@ -128,7 +130,7 @@ int main(int argc, char* argv[]) {
         mgfx::RunOptions opts = args.toRunOptions();
         opts.screenshotPath.clear();
         opts.maxFrames = 0;
-        ctx.run(opts);
+        ctx->run(opts);
 
         printf("Done! Captured %zu widgets to %s\n", namedWidgets.size(), captureAllDir.c_str());
     }
@@ -142,9 +144,9 @@ int main(int argc, char* argv[]) {
         mgfx::RunOptions opts = args.toRunOptions();
         opts.screenshotPath.clear();
         opts.maxFrames = 0;
-        ctx.run(opts);
+        ctx->run(opts);
     } else {
-        ctx.run(args.toRunOptions());
+        ctx->run(args.toRunOptions());
     }
 
     return 0;

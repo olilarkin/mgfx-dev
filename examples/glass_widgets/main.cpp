@@ -15,11 +15,12 @@ int main(int argc, char* argv[]) {
     config.resizable = false;
     args.applyToConfig(config);
 
-    mgfx::Context ctx(config);
+    auto ctx = mgfx::Context::Create(config);
+    if (!ctx) return 1;
 
-    GlassWidgetsDemo demo(ctx);
+    GlassWidgetsDemo demo(*ctx);
 
-    ctx.run(args.toRunOptions());
+    ctx->run(args.toRunOptions());
 
     args.stopTracing();
 

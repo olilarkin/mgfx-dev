@@ -14,13 +14,14 @@ int main(int argc, char* argv[]) {
     config.resizable = true;
     args.applyToConfig(config);
 
-    mgfx::Context ctx(config);
+    auto ctx = mgfx::Context::Create(config);
+    if (!ctx) return 1;
 
     // Set up resources - look for fonts in paragraph demo's font directory
     mgfx::ResourceManager resources("examples/paragraph/fonts");
 
-    MarkdownDemo demo(ctx, resources);
-    ctx.run(args.toRunOptions());
+    MarkdownDemo demo(*ctx, resources);
+    ctx->run(args.toRunOptions());
 
     return 0;
 }

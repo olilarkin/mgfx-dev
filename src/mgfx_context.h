@@ -15,11 +15,10 @@ namespace mgfx {
 
 class MGFX_API Context {
 public:
-    // Create context without initial window
-    Context();
-
-    // Create context with initial window (convenience for single-window apps)
-    explicit Context(const Config& config);
+    // Factory functions (recommended) - return nullptr on failure
+    // Error messages are logged automatically
+    static std::unique_ptr<Context> Create();
+    static std::unique_ptr<Context> Create(const Config& config);
 
     ~Context();
 
@@ -63,6 +62,9 @@ public:
     // System theme (light/dark mode)
     SystemTheme systemTheme() const;
 
+    // Check if GPU resources are properly initialized
+    bool isValid() const;
+
     // Shared resources
     WGPUInstance instance() const;
     WGPUAdapter adapter() const;
@@ -76,6 +78,10 @@ public:
 
 private:
     friend class Window;
+
+    // Private constructors - use Create() factory functions instead
+    Context();
+    explicit Context(const Config& config);
 
     // Called by Window::invalidate() to wake render thread
     void notifyDirty();

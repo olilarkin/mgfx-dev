@@ -23,8 +23,10 @@ int main(int argc, char* argv[]) {
     config.resizable = false;
     args.applyToConfig(config);
 
-    mgfx::Context ctx(config);
-    auto* window = ctx.windows()[0];
+    auto ctx = mgfx::Context::Create(config);
+    if (!ctx) return 1;
+
+    auto* window = ctx->windows()[0];
 
     float time = 0.0f;
 
@@ -94,7 +96,7 @@ int main(int argc, char* argv[]) {
         }
     });
 
-    ctx.run(args.toRunOptions());
+    ctx->run(args.toRunOptions());
     return 0;
 }
 

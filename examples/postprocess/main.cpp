@@ -21,17 +21,19 @@ int main(int argc, char* argv[]) {
 
     args.startTracing();
 
-    mgfx::Context ctx(config);
-    PostProcessDemo demo(ctx);
+    auto ctx = mgfx::Context::Create(config);
+    if (!ctx) return 1;
+
+    PostProcessDemo demo(*ctx);
 
 #ifdef MGFX_HAS_IMGUI
-    auto* window = ctx.windows()[0];
+    auto* window = ctx->windows()[0];
     window->setImGuiCallback([&]() {
         demo.onImGui();
     });
 #endif
 
-    ctx.run(args.toRunOptions());
+    ctx->run(args.toRunOptions());
 
     args.stopTracing();
     return 0;

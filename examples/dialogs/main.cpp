@@ -16,8 +16,10 @@ int main(int argc, char* argv[]) {
 #endif
     args.applyToConfig(config);
 
-    mgfx::Context ctx(config);
-    auto* window = ctx.windows()[0];
+    auto ctx = mgfx::Context::Create(config);
+    if (!ctx) return 1;
+
+    auto* window = ctx->windows()[0];
 
     DialogsTest test;
 
@@ -63,7 +65,7 @@ int main(int argc, char* argv[]) {
     std::cout << "=================\n";
     std::cout << "Use the ImGui window to test various dialog functions.\n\n";
 
-    ctx.run(args.toRunOptions());
+    ctx->run(args.toRunOptions());
 
     return 0;
 }

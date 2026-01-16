@@ -19,8 +19,10 @@ int main(int argc, char* argv[]) {
 #endif
     args.applyToConfig(config);
 
-    mgfx::Context ctx(config);
-    BackdropDemo demo(ctx);
+    auto ctx = mgfx::Context::Create(config);
+    if (!ctx) return 1;
+
+    BackdropDemo demo(*ctx);
 
 #ifdef MGFX_HAS_IMGUI
     // Filter names for ImGui combo
@@ -48,7 +50,7 @@ int main(int argc, char* argv[]) {
         "Offset",
     };
 
-    auto* window = ctx.windows()[0];
+    auto* window = ctx->windows()[0];
     window->setImGuiCallback([&]() {
         ImGui::Begin("Backdrop Filters");
         ImGui::Text("FPS: %.1f", ImGui::GetIO().Framerate);
@@ -137,6 +139,6 @@ int main(int argc, char* argv[]) {
     });
 #endif
 
-    ctx.run(args.toRunOptions());
+    ctx->run(args.toRunOptions());
     return 0;
 }

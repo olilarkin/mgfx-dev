@@ -15,13 +15,14 @@ int main(int argc, char* argv[]) {
     config.resizable = true;
     args.applyToConfig(config);
 
-    mgfx::Context ctx(config);
+    auto ctx = mgfx::Context::Create(config);
+    if (!ctx) return 1;
 
     // ResourceManager loads embedded fonts, with filesystem fallback
     mgfx::ResourceManager resources("examples/paragraph/fonts");
-    ParagraphDemo demo(ctx, resources);
+    ParagraphDemo demo(*ctx, resources);
 
-    ctx.run(args.toRunOptions());
+    ctx->run(args.toRunOptions());
 
     return 0;
 }

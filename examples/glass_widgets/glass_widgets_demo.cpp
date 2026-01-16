@@ -40,7 +40,7 @@ JellyGlassKnob::JellyGlassKnob(const mgfx::Rect& bounds, int paramIdx)
             printf("Failed to compile jelly_glass_knob.sksl: %s\n", result.error.c_str());
         }
     } else {
-        printf("Failed to load shader: %s\n", shaderPath.c_str());
+        printf("Failed to load shader: %s\n", shaderPath.string().c_str());
     }
 
     // Default style

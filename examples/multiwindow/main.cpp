@@ -17,9 +17,11 @@ int main(int argc, char* argv[]) {
 #endif
     args.applyToConfig(config);
 
-    mgfx::Context ctx(config);
-    auto* window = ctx.windows()[0];
-    MultiWindowDemo demo(ctx);
+    auto ctx = mgfx::Context::Create(config);
+    if (!ctx) return 1;
+
+    auto* window = ctx->windows()[0];
+    MultiWindowDemo demo(*ctx);
 
     window->setRenderCallback([&](WGPURenderPassEncoder encoder) {
         demo.onTriangleRender(encoder);
@@ -34,7 +36,7 @@ int main(int argc, char* argv[]) {
     (void)window;
 #endif
 
-    ctx.run(args.toRunOptions());
+    ctx->run(args.toRunOptions());
 
     return 0;
 }

@@ -21,11 +21,13 @@ int main(int argc, char* argv[]) {
 
     args.startTracing();  // Start Perfetto trace if --trace was specified
 
-    mgfx::Context ctx(config);
-    SkiaDemo demo(ctx);
+    auto ctx = mgfx::Context::Create(config);
+    if (!ctx) return 1;
+
+    SkiaDemo demo(*ctx);
 
 #ifdef MGFX_HAS_IMGUI
-    auto* window = ctx.windows()[0];
+    auto* window = ctx->windows()[0];
     window->setImGuiCallback([&]() {
         ImGui::Begin("Skia Graphite Demo");
         ImGui::Text("FPS: %.1f", ImGui::GetIO().Framerate);
@@ -34,7 +36,7 @@ int main(int argc, char* argv[]) {
     });
 #endif
 
-    ctx.run(args.toRunOptions());
+    ctx->run(args.toRunOptions());
 
     args.stopTracing();  // Stop Perfetto trace and save file
     return 0;

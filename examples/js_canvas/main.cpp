@@ -180,8 +180,10 @@ int main(int argc, char* argv[]) {
 #endif
     args.applyToConfig(config);
 
-    mgfx::Context ctx(config);
-    auto* window = ctx.windows()[0];
+    auto ctx = mgfx::Context::Create(config);
+    if (!ctx) return 1;
+
+    auto* window = ctx->windows()[0];
 
     // Create JavaScript context, resource manager, and widget context
     std::unique_ptr<mgfx::JsContext> jsCtx;
@@ -195,7 +197,7 @@ int main(int argc, char* argv[]) {
         auto basePath = absolutePath.parent_path();
 
         // Create or reset JavaScript context (with Context* for multi-window support)
-        jsCtx = std::make_unique<mgfx::JsContext>(&ctx, window);
+        jsCtx = std::make_unique<mgfx::JsContext>(ctx.get(), window);
         jsCtx->setBasePath(basePath);
 
         // Create resource manager
@@ -544,7 +546,7 @@ int main(int argc, char* argv[]) {
 #endif
 
     // Run the event loop
-    ctx.run(runOptions);
+    ctx->run(runOptions);
 
     return 0;
 #endif

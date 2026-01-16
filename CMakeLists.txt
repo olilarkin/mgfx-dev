@@ -23,6 +23,12 @@ option(MGFX_ENABLE_WEBVIEW "Enable WebView support (WKWebView on macOS, WebView2
 # Skia backend selection: auto, graphite, ganesh
 set(MGFX_SKIA_BACKEND "auto" CACHE STRING "Skia GPU backend: auto, graphite, ganesh")
 
+# On Windows, use static runtime to match Skia prebuilt libraries
+if(WIN32 AND NOT MSVC)
+    # Clang on Windows: use static runtime to match Skia's /MT build
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
 # Determine which backend to use based on platform and options
 if(MGFX_SKIA_BACKEND STREQUAL "auto")
     if(EMSCRIPTEN)
@@ -1243,10 +1249,13 @@ target_copy_sdl3_binaries(nanovg_demo)
 target_copy_mgfx_binaries(nanovg_demo)
 configure_emscripten_target(nanovg_demo)
 
-# Suppress warnings from nanovg.c and demo.c (third-party code)
+# Suppress warnings from nanovg sources (third-party code and demo helpers)
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
     set_source_files_properties(modules/nanovg/src/nanovg.c examples/nanovg/demo.c PROPERTIES
-        COMPILE_FLAGS "-Wno-sign-compare -Wno-unused-parameter -Wno-float-conversion -Wno-implicit-float-conversion -Wno-double-promotion -Wno-newline-eof -Wno-missing-field-initializers -Wno-misleading-indentation -Wno-shift-negative-value -Wno-implicit-fallthrough"
+        COMPILE_FLAGS "-Wno-sign-compare -Wno-unused-parameter -Wno-float-conversion -Wno-implicit-float-conversion -Wno-double-promotion -Wno-newline-eof -Wno-missing-field-initializers -Wno-misleading-indentation -Wno-shift-negative-value -Wno-implicit-fallthrough -Wno-deprecated-declarations"
+    )
+    set_source_files_properties(examples/nanovg/nanovg_demo.cpp PROPERTIES
+        COMPILE_FLAGS "-Wno-deprecated-declarations"
     )
 elseif(MSVC)
     set_source_files_properties(modules/nanovg/src/nanovg.c examples/nanovg/demo.c PROPERTIES

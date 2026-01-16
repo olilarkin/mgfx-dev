@@ -65,8 +65,10 @@ int main(int argc, char* argv[]) {
     config.height = 768;
     args.applyToConfig(config);
 
-    mgfx::Context ctx(config);
-    auto* window = ctx.windows()[0];
+    auto ctx = mgfx::Context::Create(config);
+    if (!ctx) return 1;
+
+    auto* window = ctx->windows()[0];
 
     // Create WebView with configuration
     mgfx::WebViewConfig wvConfig{
@@ -216,7 +218,7 @@ int main(int argc, char* argv[]) {
     });
 
     std::cout << "WebView demo started. Open Developer Tools with right-click -> Inspect Element\n";
-    ctx.run();
+    ctx->run();
 
     return 0;
 #endif // MGFX_HAS_WEBVIEW

@@ -19,9 +19,11 @@ int main(int argc, char* argv[]) {
 #endif
     args.applyToConfig(config);
 
-    mgfx::Context ctx(config);
-    auto* window = ctx.windows()[0];
-    WgpuDemo demo(ctx);
+    auto ctx = mgfx::Context::Create(config);
+    if (!ctx) return 1;
+
+    auto* window = ctx->windows()[0];
+    WgpuDemo demo(*ctx);
 
     // Select example by name if specified
     if (!exampleName.empty()) {
@@ -44,7 +46,7 @@ int main(int argc, char* argv[]) {
     });
 #endif
 
-    ctx.run(args.toRunOptions());
+    ctx->run(args.toRunOptions());
 
     return 0;
 }

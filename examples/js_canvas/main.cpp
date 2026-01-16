@@ -523,6 +523,9 @@ int main(int argc, char* argv[]) {
     // Set up overlay render callback (renders AFTER post-processing, BEFORE ImGui)
     // Use this for HUD elements that should NOT be affected by CRT/bloom effects
     window->setOverlayRenderCallback([&](SkCanvas* skCanvas) {
+        // Skip if no script is loaded
+        if (!jsCtx) return;
+
         float scale = window->displayScale();
         skCanvas->save();
         skCanvas->scale(scale, scale);

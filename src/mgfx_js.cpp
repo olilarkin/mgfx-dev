@@ -87,6 +87,7 @@
 #include <iostream>
 #include <map>
 #include <queue>
+#include <set>
 #include <sstream>
 
 namespace mgfx {
@@ -1144,6 +1145,7 @@ struct JsContext::Impl {
     std::map<uint32_t, std::string> webViewMessageCallbacks;  // Window ID -> JS message callback
     std::map<uint32_t, std::string> webViewReadyCallbacks;    // Window ID -> JS ready callback
     std::map<uint32_t, std::string> webViewLoadedCallbacks;   // Window ID -> JS loaded callback
+    std::set<uint32_t> webViewReadyFired;  // Track which WebViews have fired ready
 #endif
 
     // Helper to clean up all callbacks for a window
@@ -1161,6 +1163,7 @@ struct JsContext::Impl {
         webViewMessageCallbacks.erase(id);
         webViewReadyCallbacks.erase(id);
         webViewLoadedCallbacks.erase(id);
+        webViewReadyFired.erase(id);
 #endif
     }
 
@@ -4660,16 +4663,10 @@ struct JsContext::Impl {
                 }
             });
 
-            // Set up ready callback
-            wv->setReadyCallback([this, windowId, wv, win]() {
-                // Open the WebView in the window
-                void* nativeHandle = getNativeWindowHandle(win->sdlWindow());
-                if (nativeHandle) {
-                    wv->open(nativeHandle, 0, 0,
-                            static_cast<float>(win->width()),
-                            static_cast<float>(win->height()),
-                            win->displayScale());
-                }
+            // Set up ready callback (called after open())
+            wv->setReadyCallback([this, windowId]() {
+                // Mark that ready has fired (for callbacks set after open())
+                webViewReadyFired.insert(windowId);
 
                 // Call JS ready callback
                 auto cbIt = webViewReadyCallbacks.find(windowId);
@@ -4694,6 +4691,15 @@ struct JsContext::Impl {
                 }
             });
 
+            // Open the WebView in the window (this triggers the ready callback)
+            void* nativeHandle = getNativeWindowHandle(win->sdlWindow());
+            if (nativeHandle) {
+                wv->open(nativeHandle, 0, 0,
+                        static_cast<float>(win->width()),
+                        static_cast<float>(win->height()),
+                        win->displayScale());
+            }
+
             jsWebViews[windowId] = std::move(webView);
             return choc::value::createBool(true);
         });
@@ -4708,6 +4714,7 @@ struct JsContext::Impl {
                 webViewMessageCallbacks.erase(windowId);
                 webViewReadyCallbacks.erase(windowId);
                 webViewLoadedCallbacks.erase(windowId);
+                webViewReadyFired.erase(windowId);
             }
             return choc::value::Value();
         });
@@ -4825,6 +4832,16 @@ struct JsContext::Impl {
             auto windowId = static_cast<uint32_t>(args.get<int>(0, 0));
             auto callbackName = args.get<std::string>(1, "");
             webViewReadyCallbacks[windowId] = callbackName;
+
+            // If ready already fired (synchronous from open()), call the callback now
+            if (webViewReadyFired.count(windowId) > 0 && !callbackName.empty()) {
+                try {
+                    jsContext.evaluateExpression(callbackName + "()");
+                } catch (const choc::javascript::Error& e) {
+                    reportError(e.what());
+                }
+            }
+
             return choc::value::Value();
         });
 
@@ -7187,6 +7204,7 @@ class MgfxWebView {
         this._messageCallback = null;
         this._readyCallback = null;
         this._loadedCallback = null;
+        this._readyFired = false;
 
         // Set up callbacks before creating WebView
         const readyFnName = '_webviewReady_' + this._windowId;
@@ -7194,6 +7212,7 @@ class MgfxWebView {
         const messageFnName = '_webviewMessage_' + this._windowId;
 
         globalThis[readyFnName] = () => {
+            this._readyFired = true;
             if (this._readyCallback) this._readyCallback();
         };
         globalThis[loadedFnName] = () => {
@@ -7303,6 +7322,10 @@ class MgfxWebView {
      */
     onReady(callback) {
         this._readyCallback = callback;
+        // If ready already fired (synchronous from open()), call callback now
+        if (this._readyFired && callback) {
+            callback();
+        }
         return this;
     }
 

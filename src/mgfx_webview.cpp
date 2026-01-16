@@ -99,6 +99,14 @@ void* WebView::nativeHandle() const {
     return impl_->nativeHandle();
 }
 
+void WebView::setInteractionEnabled(bool enabled) {
+    impl_->setInteractionEnabled(enabled);
+}
+
+bool WebView::isInteractionEnabled() const {
+    return impl_->isInteractionEnabled();
+}
+
 // -------------------------------------------------------------------------
 // Event Callbacks
 // -------------------------------------------------------------------------
@@ -121,6 +129,14 @@ void WebView::setNavigationCallback(WebViewNavigationCallback callback) {
 
 void WebView::setKeyCallback(WebViewKeyCallback callback) {
     impl_->setKeyCallback(std::move(callback));
+}
+
+void WebView::setDownloadCallback(WebViewDownloadCallback callback) {
+    impl_->setDownloadCallback(std::move(callback));
+}
+
+void WebView::setDownloadProgressCallback(WebViewDownloadProgressCallback callback) {
+    impl_->setDownloadProgressCallback(std::move(callback));
 }
 
 } // namespace mgfx

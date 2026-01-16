@@ -290,6 +290,92 @@ window.mgfx = (function() {
 @end
 
 // =============================================================================
+// MGFXDownloadDelegate - Handles WKDownload progress and completion (macOS 11.3+)
+// =============================================================================
+
+API_AVAILABLE(macos(11.3))
+@interface MGFXDownloadDelegate : NSObject <WKDownloadDelegate>
+@property (nonatomic, assign) mgfx::WebView::Impl* impl;
+@property (nonatomic, copy) NSString* destinationPath;
+@property (nonatomic, copy) NSString* originalURL;
+@end
+
+API_AVAILABLE(macos(11.3))
+@implementation MGFXDownloadDelegate
+
+- (void)download:(WKDownload*)download
+    decideDestinationUsingResponse:(NSURLResponse*)response
+                 suggestedFilename:(NSString*)suggestedFilename
+                 completionHandler:(void (^)(NSURL* _Nullable destination))completionHandler {
+    if (!_impl) {
+        completionHandler(nil);
+        return;
+    }
+
+    // Build download request info
+    mgfx::WebViewDownloadRequest request;
+    request.url = _originalURL ? [_originalURL UTF8String] : "";
+    request.suggestedFilename = suggestedFilename ? [suggestedFilename UTF8String] : "";
+    request.mimeType = response.MIMEType ? [response.MIMEType UTF8String] : "";
+    request.expectedSize = response.expectedContentLength;
+
+    // Ask the app where to save
+    std::string destPath = _impl->onDownloadRequest(request);
+    if (destPath.empty()) {
+        completionHandler(nil);
+        return;
+    }
+
+    _destinationPath = [NSString stringWithUTF8String:destPath.c_str()];
+
+    // Remove existing file if present
+    [[NSFileManager defaultManager] removeItemAtPath:_destinationPath error:nil];
+
+    NSURL* destURL = [NSURL fileURLWithPath:_destinationPath];
+    completionHandler(destURL);
+}
+
+- (void)download:(WKDownload*)download didReceiveData:(int64_t)length {
+    if (!_impl) return;
+
+    mgfx::WebViewDownloadProgress progress;
+    progress.url = _originalURL ? [_originalURL UTF8String] : "";
+    progress.destinationPath = _destinationPath ? [_destinationPath UTF8String] : "";
+    progress.bytesReceived = download.progress.completedUnitCount;
+    progress.totalBytes = download.progress.totalUnitCount > 0 ? download.progress.totalUnitCount : -1;
+    progress.complete = false;
+
+    _impl->onDownloadProgress(progress);
+}
+
+- (void)downloadDidFinish:(WKDownload*)download {
+    if (!_impl) return;
+
+    mgfx::WebViewDownloadProgress progress;
+    progress.url = _originalURL ? [_originalURL UTF8String] : "";
+    progress.destinationPath = _destinationPath ? [_destinationPath UTF8String] : "";
+    progress.bytesReceived = download.progress.completedUnitCount;
+    progress.totalBytes = download.progress.totalUnitCount;
+    progress.complete = true;
+
+    _impl->onDownloadProgress(progress);
+}
+
+- (void)download:(WKDownload*)download didFailWithError:(NSError*)error resumeData:(NSData*)resumeData {
+    if (!_impl) return;
+
+    mgfx::WebViewDownloadProgress progress;
+    progress.url = _originalURL ? [_originalURL UTF8String] : "";
+    progress.destinationPath = _destinationPath ? [_destinationPath UTF8String] : "";
+    progress.complete = true;
+    progress.error = error.localizedDescription ? [error.localizedDescription UTF8String] : "Download failed";
+
+    _impl->onDownloadProgress(progress);
+}
+
+@end
+
+// =============================================================================
 // MGFXWebViewDelegate - Navigation and UI delegate
 // =============================================================================
 
@@ -321,6 +407,72 @@ window.mgfx = (function() {
     decisionHandler(WKNavigationActionPolicyAllow);
 }
 
+// Detect downloads and initiate them (macOS 11.3+)
+- (void)webView:(WKWebView*)webView
+    decidePolicyForNavigationResponse:(WKNavigationResponse*)navigationResponse
+                      decisionHandler:(void (^)(WKNavigationResponsePolicy))decisionHandler {
+    // Check if this should be a download
+    if (!navigationResponse.canShowMIMEType) {
+        // Can't display this content - treat as download
+        if (@available(macOS 11.3, *)) {
+            decisionHandler(WKNavigationResponsePolicyDownload);
+        } else {
+            // Pre-11.3: just cancel, can't handle downloads
+            decisionHandler(WKNavigationResponsePolicyCancel);
+        }
+        return;
+    }
+
+    // Also check Content-Disposition header for "attachment"
+    if ([navigationResponse.response isKindOfClass:[NSHTTPURLResponse class]]) {
+        NSHTTPURLResponse* httpResponse = (NSHTTPURLResponse*)navigationResponse.response;
+        NSString* contentDisposition = httpResponse.allHeaderFields[@"Content-Disposition"];
+        if (contentDisposition && [contentDisposition.lowercaseString containsString:@"attachment"]) {
+            if (@available(macOS 11.3, *)) {
+                decisionHandler(WKNavigationResponsePolicyDownload);
+            } else {
+                decisionHandler(WKNavigationResponsePolicyCancel);
+            }
+            return;
+        }
+    }
+
+    decisionHandler(WKNavigationResponsePolicyAllow);
+}
+
+// Handle download initiation (macOS 11.3+)
+- (void)webView:(WKWebView*)webView navigationResponse:(WKNavigationResponse*)navigationResponse
+    didBecomeDownload:(WKDownload*)download API_AVAILABLE(macos(11.3)) {
+    if (!_impl) {
+        [download cancel:nil];
+        return;
+    }
+
+    // Create and configure download delegate
+    MGFXDownloadDelegate* downloadDelegate = [[MGFXDownloadDelegate alloc] init];
+    downloadDelegate.impl = _impl;
+    downloadDelegate.originalURL = navigationResponse.response.URL.absoluteString;
+
+    // Store the delegate (the download will retain it)
+    download.delegate = downloadDelegate;
+}
+
+// Handle download from navigation action (e.g., download attribute on links) (macOS 11.3+)
+- (void)webView:(WKWebView*)webView navigationAction:(WKNavigationAction*)navigationAction
+    didBecomeDownload:(WKDownload*)download API_AVAILABLE(macos(11.3)) {
+    if (!_impl) {
+        [download cancel:nil];
+        return;
+    }
+
+    // Create and configure download delegate
+    MGFXDownloadDelegate* downloadDelegate = [[MGFXDownloadDelegate alloc] init];
+    downloadDelegate.impl = _impl;
+    downloadDelegate.originalURL = navigationAction.request.URL.absoluteString;
+
+    download.delegate = downloadDelegate;
+}
+
 // MARK: - WKUIDelegate
 
 - (WKWebView*)webView:(WKWebView*)webView
@@ -333,6 +485,35 @@ window.mgfx = (function() {
         [[NSWorkspace sharedWorkspace] openURL:url];
     }
     return nil;
+}
+
+// Handle <input type="file"> elements
+// Note: Uses NSOpenPanel directly rather than MGFX dialogs because WKWebView's
+// completion handler has strict lifetime requirements that don't work well with
+// the C++ lambda → std::function → ObjC block conversion chain in MGFX dialogs.
+- (void)webView:(WKWebView*)webView
+    runOpenPanelWithParameters:(WKOpenPanelParameters*)parameters
+              initiatedByFrame:(WKFrameInfo*)frame
+             completionHandler:(void (^)(NSArray<NSURL*>* _Nullable URLs))completionHandler {
+    NSWindow* window = webView.window;
+    if (!window) {
+        completionHandler(nil);
+        return;
+    }
+
+    NSOpenPanel* panel = [NSOpenPanel openPanel];
+    panel.allowsMultipleSelection = parameters.allowsMultipleSelection;
+    panel.canChooseDirectories = parameters.allowsDirectories;
+    panel.canChooseFiles = YES;
+    panel.canCreateDirectories = NO;
+
+    [panel beginSheetModalForWindow:window completionHandler:^(NSModalResponse result) {
+        if (result == NSModalResponseOK) {
+            completionHandler(panel.URLs);
+        } else {
+            completionHandler(nil);
+        }
+    }];
 }
 
 @end
@@ -596,6 +777,21 @@ void* WebView::Impl::nativeHandle() const {
     return webView_;
 }
 
+void WebView::Impl::setInteractionEnabled(bool enabled) {
+    if (webView_) {
+        MGFXWebView* webView = (__bridge MGFXWebView*)webView_;
+        webView.interactionEnabled = enabled;
+    }
+}
+
+bool WebView::Impl::isInteractionEnabled() const {
+    if (webView_) {
+        MGFXWebView* webView = (__bridge MGFXWebView*)webView_;
+        return webView.interactionEnabled;
+    }
+    return true;
+}
+
 // -------------------------------------------------------------------------
 // Delegate callbacks
 // -------------------------------------------------------------------------
@@ -643,6 +839,20 @@ bool WebView::Impl::shouldAllowNavigation(const std::string& url) {
         return navigationCallback_(url);
     }
     return true;
+}
+
+std::string WebView::Impl::onDownloadRequest(const WebViewDownloadRequest& request) {
+    if (downloadCallback_) {
+        return downloadCallback_(request);
+    }
+    // No callback set - deny downloads by default
+    return "";
+}
+
+void WebView::Impl::onDownloadProgress(const WebViewDownloadProgress& progress) {
+    if (downloadProgressCallback_) {
+        downloadProgressCallback_(progress);
+    }
 }
 
 void WebView::Impl::resolveInvoke(int requestId, const std::string& result, const std::string& error) {

@@ -18,6 +18,7 @@ option(MGFX_ENABLE_SFX "Enable simple sound effects via SDL3 audio" ON)
 option(MGFX_ENABLE_MARKDOWN "Enable Markdown rendering support (requires SkParagraph)" ON)
 option(MGFX_BUILD_EXAMPLES "Build example applications" ON)
 option(MGFX_ENABLE_TRACING "Enable Perfetto tracing for performance profiling" OFF)
+option(MGFX_ENABLE_WEBVIEW "Enable WebView support (WKWebView on macOS, WebView2 on Windows)" OFF)
 
 # Skia backend selection: auto, graphite, ganesh
 set(MGFX_SKIA_BACKEND "auto" CACHE STRING "Skia GPU backend: auto, graphite, ganesh")
@@ -432,6 +433,26 @@ if(MGFX_ENABLE_TRACING)
   )
 endif()
 
+# WebView support (optional)
+if(MGFX_ENABLE_WEBVIEW AND NOT EMSCRIPTEN)
+  list(APPEND MGFX_SOURCES
+    src/mgfx_webview.h
+    src/mgfx_webview.cpp
+  )
+  if(APPLE)
+    list(APPEND MGFX_SOURCES
+      src/mgfx_webview_mac.h
+      src/mgfx_webview_mac.mm
+    )
+  elseif(WIN32)
+    # TODO: Windows WebView2 implementation
+    # list(APPEND MGFX_SOURCES
+    #   src/mgfx_webview_win.h
+    #   src/mgfx_webview_win.cpp
+    # )
+  endif()
+endif()
+
 # Platform-specific dialog implementations
 if(EMSCRIPTEN)
   list(APPEND MGFX_SOURCES src/mgfx_dialogs_web.cpp)
@@ -547,6 +568,12 @@ if(MGFX_ENABLE_TRACING)
   target_compile_definitions(mgfx PUBLIC MGFX_ENABLE_TRACING)
   target_link_libraries(mgfx PUBLIC perfetto)
 endif()
+if(MGFX_ENABLE_WEBVIEW AND NOT EMSCRIPTEN)
+  target_compile_definitions(mgfx PUBLIC MGFX_HAS_WEBVIEW)
+  if(APPLE)
+    target_link_libraries(mgfx PRIVATE "-framework WebKit")
+  endif()
+endif()
 
 # Platform-specific dialog linking
 if(WIN32)
@@ -622,6 +649,9 @@ if(MGFX_ENABLE_CAMERA AND NOT EMSCRIPTEN)
 endif()
 if(MGFX_ENABLE_SFX AND NOT EMSCRIPTEN)
     list(APPEND MGFX_PUBLIC_HEADERS src/mgfx_sfx.h)
+endif()
+if(MGFX_ENABLE_WEBVIEW AND NOT EMSCRIPTEN)
+    list(APPEND MGFX_PUBLIC_HEADERS src/mgfx_webview.h)
 endif()
 # Widget system headers
 list(APPEND MGFX_PUBLIC_HEADERS
@@ -1168,6 +1198,27 @@ if(MGFX_ENABLE_CAMERA AND NOT EMSCRIPTEN)
     target_copy_sdl3_binaries(camera_demo)
     target_copy_mgfx_binaries(camera_demo)
   endif()
+endif()
+
+# WebView demo example (only when webview is enabled)
+if(MGFX_ENABLE_WEBVIEW AND NOT EMSCRIPTEN)
+  add_executable(webview_demo
+      examples/webview/main.cpp
+  )
+  target_link_libraries(webview_demo PRIVATE mgfx example_common)
+  set_target_properties(webview_demo PROPERTIES CXX_STANDARD 20)
+  target_treat_all_warnings_as_errors(webview_demo)
+  target_copy_webgpu_binaries(webview_demo)
+  target_copy_sdl3_binaries(webview_demo)
+  target_copy_mgfx_binaries(webview_demo)
+
+  # Copy web content to build directory
+  add_custom_command(TARGET webview_demo POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+      ${CMAKE_SOURCE_DIR}/examples/webview/web
+      $<TARGET_FILE_DIR:webview_demo>/webview_web
+    COMMENT "Copying web content to build directory"
+  )
 endif()
 
 # NanoVG WebGPU demo example

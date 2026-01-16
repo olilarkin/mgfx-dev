@@ -68,6 +68,10 @@
 #include <imgui.h>
 #endif
 
+#ifdef MGFX_HAS_WEBVIEW
+#include "mgfx_webview.h"
+#endif
+
 // Include CHOC QuickJS (this includes the entire QuickJS implementation)
 #ifdef __EMSCRIPTEN__
 // Emscripten needs sys/time.h for struct timeval used in QuickJS
@@ -495,6 +499,11 @@ struct JsContext::Impl {
 #ifdef MGFX_HAS_IMGUI
         // ImGui bindings for JavaScript
         registerImGuiBindings();
+#endif
+
+#ifdef MGFX_HAS_WEBVIEW
+        // WebView bindings
+        registerWebViewBindings();
 #endif
     }
 
@@ -1126,7 +1135,16 @@ struct JsContext::Impl {
     std::map<uint32_t, std::string> windowKeyUpCallbacks;    // Window ID -> JS keyup callback
     std::map<uint32_t, std::string> windowFocusCallbacks;    // Window ID -> JS focus callback
     std::map<uint32_t, std::string> windowBlurCallbacks;     // Window ID -> JS blur callback
+    std::map<uint32_t, std::string> windowResizeCallbacks;   // Window ID -> JS resize callback
     uint32_t nextJsWindowId = 1;
+
+#ifdef MGFX_HAS_WEBVIEW
+    // WebView storage - maps window ID to WebView
+    std::map<uint32_t, std::unique_ptr<WebView>> jsWebViews;
+    std::map<uint32_t, std::string> webViewMessageCallbacks;  // Window ID -> JS message callback
+    std::map<uint32_t, std::string> webViewReadyCallbacks;    // Window ID -> JS ready callback
+    std::map<uint32_t, std::string> webViewLoadedCallbacks;   // Window ID -> JS loaded callback
+#endif
 
     // Helper to clean up all callbacks for a window
     void cleanupWindowCallbacks(uint32_t id) {
@@ -1137,6 +1155,13 @@ struct JsContext::Impl {
         windowKeyUpCallbacks.erase(id);
         windowFocusCallbacks.erase(id);
         windowBlurCallbacks.erase(id);
+        windowResizeCallbacks.erase(id);
+#ifdef MGFX_HAS_WEBVIEW
+        jsWebViews.erase(id);
+        webViewMessageCallbacks.erase(id);
+        webViewReadyCallbacks.erase(id);
+        webViewLoadedCallbacks.erase(id);
+#endif
     }
 
     void registerMultiWindowBindings()
@@ -1324,6 +1349,18 @@ struct JsContext::Impl {
                             reportError(e.what());
                         }
                     }
+                } else if (event.type == Event::Type::WindowResized) {
+                    auto cbIt = windowResizeCallbacks.find(id);
+                    if (cbIt != windowResizeCallbacks.end() && !cbIt->second.empty()) {
+                        try {
+                            std::string code = cbIt->second + "(" +
+                                std::to_string(event.window.data1) + ", " +
+                                std::to_string(event.window.data2) + ")";
+                            jsContext.evaluateExpression(code);
+                        } catch (const choc::javascript::Error& e) {
+                            reportError(e.what());
+                        }
+                    }
                 }
             });
 
@@ -1434,6 +1471,16 @@ struct JsContext::Impl {
                 return result;
             }
             return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_mgfx_window_getDisplayScale", [this](choc::javascript::ArgumentList args) {
+            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+
+            auto it = jsWindows.find(id);
+            if (it != jsWindows.end() && it->second) {
+                return choc::value::createFloat64(it->second->displayScale());
+            }
+            return choc::value::createFloat64(1.0);
         });
 
         jsContext.registerFunction("_mgfx_window_setTitle", [this](choc::javascript::ArgumentList args) {
@@ -1645,6 +1692,13 @@ struct JsContext::Impl {
             auto id = static_cast<uint32_t>(args.get<int>(0, 0));
             auto callbackName = args.get<std::string>(1, "");
             windowBlurCallbacks[id] = callbackName;
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_mgfx_window_setResizeCallback", [this](choc::javascript::ArgumentList args) {
+            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto callbackName = args.get<std::string>(1, "");
+            windowResizeCallbacks[id] = callbackName;
             return choc::value::Value();
         });
     }
@@ -4530,6 +4584,265 @@ struct JsContext::Impl {
     }
 #endif // MGFX_HAS_IMGUI
 
+#ifdef MGFX_HAS_WEBVIEW
+    // Helper to get native window handle from SDL_Window
+    static void* getNativeWindowHandle(SDL_Window* sdlWindow) {
+        if (!sdlWindow) return nullptr;
+#ifdef __APPLE__
+        return SDL_GetPointerProperty(
+            SDL_GetWindowProperties(sdlWindow),
+            SDL_PROP_WINDOW_COCOA_WINDOW_POINTER,
+            nullptr
+        );
+#elif defined(_WIN32)
+        return SDL_GetPointerProperty(
+            SDL_GetWindowProperties(sdlWindow),
+            SDL_PROP_WINDOW_WIN32_HWND_POINTER,
+            nullptr
+        );
+#else
+        return nullptr;
+#endif
+    }
+
+    void registerWebViewBindings()
+    {
+        // Create a WebView for a window
+        // Args: windowId, opaque, enableDevTools, customUrlScheme, webRoot
+        jsContext.registerFunction("_webview_create", [this](choc::javascript::ArgumentList args) {
+            auto windowId = static_cast<uint32_t>(args.get<int>(0, 0));
+
+            // Find the window
+            auto winIt = jsWindows.find(windowId);
+            if (winIt == jsWindows.end() || !winIt->second) {
+                mgfx::log::error("[JS] WebView: invalid window ID {}", windowId);
+                return choc::value::createBool(false);
+            }
+
+            // Check if webview already exists for this window
+            if (jsWebViews.count(windowId)) {
+                mgfx::log::warn("[JS] WebView already exists for window {}", windowId);
+                return choc::value::createBool(true);
+            }
+
+            // Get config options from separate arguments
+            WebViewConfig config;
+            config.opaque = args.get<bool>(1, true);
+            config.enableDevTools = args.get<bool>(2, false);
+            config.customUrlScheme = args.get<std::string>(3, "mgfx");
+            config.webRoot = args.get<std::string>(4, "");
+
+            // Create WebView
+            auto webView = std::make_unique<WebView>(config);
+            auto* wv = webView.get();
+            auto* win = winIt->second;
+
+            // Set up message callback
+            wv->setMessageCallback([this, windowId](const std::string& json) {
+                auto cbIt = webViewMessageCallbacks.find(windowId);
+                if (cbIt != webViewMessageCallbacks.end() && !cbIt->second.empty()) {
+                    try {
+                        // Escape the JSON string for embedding in JS
+                        std::string escaped;
+                        for (char c : json) {
+                            if (c == '\\') escaped += "\\\\";
+                            else if (c == '"') escaped += "\\\"";
+                            else if (c == '\n') escaped += "\\n";
+                            else if (c == '\r') escaped += "\\r";
+                            else if (c == '\t') escaped += "\\t";
+                            else escaped += c;
+                        }
+                        std::string code = cbIt->second + "(\"" + escaped + "\")";
+                        jsContext.evaluateExpression(code);
+                    } catch (const choc::javascript::Error& e) {
+                        reportError(e.what());
+                    }
+                }
+            });
+
+            // Set up ready callback
+            wv->setReadyCallback([this, windowId, wv, win]() {
+                // Open the WebView in the window
+                void* nativeHandle = getNativeWindowHandle(win->sdlWindow());
+                if (nativeHandle) {
+                    wv->open(nativeHandle, 0, 0,
+                            static_cast<float>(win->width()),
+                            static_cast<float>(win->height()),
+                            win->displayScale());
+                }
+
+                // Call JS ready callback
+                auto cbIt = webViewReadyCallbacks.find(windowId);
+                if (cbIt != webViewReadyCallbacks.end() && !cbIt->second.empty()) {
+                    try {
+                        jsContext.evaluateExpression(cbIt->second + "()");
+                    } catch (const choc::javascript::Error& e) {
+                        reportError(e.what());
+                    }
+                }
+            });
+
+            // Set up content loaded callback
+            wv->setContentLoadedCallback([this, windowId]() {
+                auto cbIt = webViewLoadedCallbacks.find(windowId);
+                if (cbIt != webViewLoadedCallbacks.end() && !cbIt->second.empty()) {
+                    try {
+                        jsContext.evaluateExpression(cbIt->second + "()");
+                    } catch (const choc::javascript::Error& e) {
+                        reportError(e.what());
+                    }
+                }
+            });
+
+            jsWebViews[windowId] = std::move(webView);
+            return choc::value::createBool(true);
+        });
+
+        // Destroy WebView for a window
+        jsContext.registerFunction("_webview_destroy", [this](choc::javascript::ArgumentList args) {
+            auto windowId = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto it = jsWebViews.find(windowId);
+            if (it != jsWebViews.end()) {
+                it->second->close();
+                jsWebViews.erase(it);
+                webViewMessageCallbacks.erase(windowId);
+                webViewReadyCallbacks.erase(windowId);
+                webViewLoadedCallbacks.erase(windowId);
+            }
+            return choc::value::Value();
+        });
+
+        // Load HTML content
+        jsContext.registerFunction("_webview_loadHTML", [this](choc::javascript::ArgumentList args) {
+            auto windowId = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto html = args.get<std::string>(1, "");
+            auto it = jsWebViews.find(windowId);
+            if (it != jsWebViews.end()) {
+                it->second->loadHTML(html);
+            }
+            return choc::value::Value();
+        });
+
+        // Load URL
+        jsContext.registerFunction("_webview_loadURL", [this](choc::javascript::ArgumentList args) {
+            auto windowId = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto url = args.get<std::string>(1, "");
+            auto it = jsWebViews.find(windowId);
+            if (it != jsWebViews.end()) {
+                it->second->loadURL(url);
+            }
+            return choc::value::Value();
+        });
+
+        // Load file (relative to webRoot)
+        jsContext.registerFunction("_webview_loadFile", [this](choc::javascript::ArgumentList args) {
+            auto windowId = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto path = args.get<std::string>(1, "");
+            auto it = jsWebViews.find(windowId);
+            if (it != jsWebViews.end()) {
+                it->second->loadFile(path);
+            }
+            return choc::value::Value();
+        });
+
+        // Reload
+        jsContext.registerFunction("_webview_reload", [this](choc::javascript::ArgumentList args) {
+            auto windowId = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto it = jsWebViews.find(windowId);
+            if (it != jsWebViews.end()) {
+                it->second->reload();
+            }
+            return choc::value::Value();
+        });
+
+        // Evaluate JavaScript in WebView
+        jsContext.registerFunction("_webview_evaluateJS", [this](choc::javascript::ArgumentList args) {
+            auto windowId = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto script = args.get<std::string>(1, "");
+            auto callbackName = args.get<std::string>(2, "");
+            auto it = jsWebViews.find(windowId);
+            if (it != jsWebViews.end()) {
+                if (callbackName.empty()) {
+                    it->second->evaluateJS(script);
+                } else {
+                    it->second->evaluateJS(script, [this, callbackName](const std::string& result) {
+                        try {
+                            std::string escaped;
+                            for (char c : result) {
+                                if (c == '\\') escaped += "\\\\";
+                                else if (c == '"') escaped += "\\\"";
+                                else if (c == '\n') escaped += "\\n";
+                                else if (c == '\r') escaped += "\\r";
+                                else if (c == '\t') escaped += "\\t";
+                                else escaped += c;
+                            }
+                            std::string code = callbackName + "(\"" + escaped + "\")";
+                            jsContext.evaluateExpression(code);
+                        } catch (const choc::javascript::Error& e) {
+                            reportError(e.what());
+                        }
+                    });
+                }
+            }
+            return choc::value::Value();
+        });
+
+        // Set bounds
+        jsContext.registerFunction("_webview_setBounds", [this](choc::javascript::ArgumentList args) {
+            auto windowId = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto x = args.get<float>(1, 0);
+            auto y = args.get<float>(2, 0);
+            auto w = args.get<float>(3, 0);
+            auto h = args.get<float>(4, 0);
+            auto scale = args.get<float>(5, 1.0f);
+            auto it = jsWebViews.find(windowId);
+            if (it != jsWebViews.end()) {
+                it->second->setBounds(x, y, w, h, scale);
+            }
+            return choc::value::Value();
+        });
+
+        // Hide/show
+        jsContext.registerFunction("_webview_hide", [this](choc::javascript::ArgumentList args) {
+            auto windowId = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto hidden = args.get<bool>(1, true);
+            auto it = jsWebViews.find(windowId);
+            if (it != jsWebViews.end()) {
+                it->second->hide(hidden);
+            }
+            return choc::value::Value();
+        });
+
+        // Set callbacks
+        jsContext.registerFunction("_webview_setMessageCallback", [this](choc::javascript::ArgumentList args) {
+            auto windowId = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto callbackName = args.get<std::string>(1, "");
+            webViewMessageCallbacks[windowId] = callbackName;
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_webview_setReadyCallback", [this](choc::javascript::ArgumentList args) {
+            auto windowId = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto callbackName = args.get<std::string>(1, "");
+            webViewReadyCallbacks[windowId] = callbackName;
+            return choc::value::Value();
+        });
+
+        jsContext.registerFunction("_webview_setLoadedCallback", [this](choc::javascript::ArgumentList args) {
+            auto windowId = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto callbackName = args.get<std::string>(1, "");
+            webViewLoadedCallbacks[windowId] = callbackName;
+            return choc::value::Value();
+        });
+
+        // Check if WebView exists for window
+        jsContext.registerFunction("_webview_exists", [this](choc::javascript::ArgumentList args) {
+            auto windowId = static_cast<uint32_t>(args.get<int>(0, 0));
+            return choc::value::createBool(jsWebViews.count(windowId) > 0);
+        });
+    }
+#endif // MGFX_HAS_WEBVIEW
+
     void setupFontEnumerationBindings()
     {
         // Enumerate all font families on the system
@@ -6646,6 +6959,32 @@ class MgfxWindow {
         return this;
     }
 
+    /**
+     * Set a resize callback for this window
+     * @param {Function} callback - Function called on resize: (width, height) => { ... }
+     */
+    onResize(callback) {
+        if (!callback) {
+            _mgfx_window_setResizeCallback(this._id, '');
+            this._resizeCallback = null;
+            return this;
+        }
+        const fnName = `_windowResize_${this._id}`;
+        this._resizeCallback = callback;
+        globalThis[fnName] = (width, height) => {
+            if (this._resizeCallback) {
+                this._resizeCallback(width, height);
+            }
+        };
+        _mgfx_window_setResizeCallback(this._id, fnName);
+        return this;
+    }
+
+    /** Get the display scale factor (e.g., 2.0 for Retina) */
+    get displayScale() {
+        return _mgfx_window_getDisplayScale(this._id);
+    }
+
     // Visibility methods
 
     /** Show the window */
@@ -6737,6 +7076,7 @@ class MgfxWindow {
         delete globalThis[`_windowKeyUp_${this._id}`];
         delete globalThis[`_windowFocus_${this._id}`];
         delete globalThis[`_windowBlur_${this._id}`];
+        delete globalThis[`_windowResize_${this._id}`];
         _mgfx_destroyWindow(this._id);
     }
 }
@@ -6813,6 +7153,227 @@ mgfx.destroyWindow = function(windowOrId) {
  */
 mgfx.getWindowCount = function() {
     return _mgfx_getWindowCount();
+};
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// WebView API - Embed web content in windows
+// ═══════════════════════════════════════════════════════════════════════════════
+
+/**
+ * WebView class for embedding web content in a window
+ * @example
+ * const win = mgfx.createWindow({ title: 'WebView', width: 800, height: 600 });
+ * const webView = new MgfxWebView(win);
+ * webView.onReady(() => {
+ *     webView.loadHTML('<h1>Hello World</h1>');
+ * });
+ * webView.onMessage((json) => {
+ *     console.log('Message from WebView:', json);
+ * });
+ */
+class MgfxWebView {
+    /**
+     * Create a WebView attached to a window
+     * @param {MgfxWindow} window - The window to attach to
+     * @param {Object} [config] - WebView configuration
+     * @param {boolean} [config.opaque=true] - Opaque background (false for transparency)
+     * @param {boolean} [config.enableDevTools=false] - Enable developer tools
+     * @param {string} [config.customUrlScheme='mgfx'] - Custom URL scheme
+     * @param {string} [config.webRoot=''] - Root directory for local files
+     */
+    constructor(window, config = {}) {
+        this._window = window;
+        this._windowId = window.id;
+        this._messageCallback = null;
+        this._readyCallback = null;
+        this._loadedCallback = null;
+
+        // Set up callbacks before creating WebView
+        const readyFnName = '_webviewReady_' + this._windowId;
+        const loadedFnName = '_webviewLoaded_' + this._windowId;
+        const messageFnName = '_webviewMessage_' + this._windowId;
+
+        globalThis[readyFnName] = () => {
+            if (this._readyCallback) this._readyCallback();
+        };
+        globalThis[loadedFnName] = () => {
+            if (this._loadedCallback) this._loadedCallback();
+        };
+        globalThis[messageFnName] = (json) => {
+            if (this._messageCallback) this._messageCallback(json);
+        };
+
+        if (typeof _webview_setReadyCallback === 'function') {
+            _webview_setReadyCallback(this._windowId, readyFnName);
+            _webview_setLoadedCallback(this._windowId, loadedFnName);
+            _webview_setMessageCallback(this._windowId, messageFnName);
+        }
+
+        // Create the WebView (pass config as separate args)
+        if (typeof _webview_create === 'function') {
+            const opaque = config.opaque !== false;
+            const enableDevTools = !!config.enableDevTools;
+            const customUrlScheme = config.customUrlScheme || 'mgfx';
+            const webRoot = config.webRoot || '';
+            this._created = _webview_create(this._windowId, opaque, enableDevTools, customUrlScheme, webRoot);
+        } else {
+            console.warn('WebView not available - build with MGFX_ENABLE_WEBVIEW=ON');
+            this._created = false;
+        }
+
+        // Handle window resize
+        window.onResize((width, height) => {
+            if (typeof _webview_setBounds === 'function') {
+                _webview_setBounds(this._windowId, 0, 0, width, height, window.displayScale);
+            }
+        });
+    }
+
+    /** Window ID this WebView is attached to */
+    get windowId() { return this._windowId; }
+
+    /** Whether the WebView was created successfully */
+    get isValid() { return this._created; }
+
+    /**
+     * Load HTML content directly
+     * @param {string} html - HTML string to load
+     */
+    loadHTML(html) {
+        if (typeof _webview_loadHTML === 'function') {
+            _webview_loadHTML(this._windowId, html);
+        }
+        return this;
+    }
+
+    /**
+     * Navigate to a URL
+     * @param {string} url - URL to load
+     */
+    loadURL(url) {
+        if (typeof _webview_loadURL === 'function') {
+            _webview_loadURL(this._windowId, url);
+        }
+        return this;
+    }
+
+    /**
+     * Load a local file (relative to webRoot)
+     * @param {string} path - File path relative to webRoot
+     */
+    loadFile(path) {
+        if (typeof _webview_loadFile === 'function') {
+            _webview_loadFile(this._windowId, path);
+        }
+        return this;
+    }
+
+    /** Reload the current page */
+    reload() {
+        if (typeof _webview_reload === 'function') {
+            _webview_reload(this._windowId);
+        }
+        return this;
+    }
+
+    /**
+     * Execute JavaScript in the WebView
+     * @param {string} script - JavaScript code to execute
+     * @param {Function} [callback] - Optional callback for result
+     */
+    evaluateJS(script, callback) {
+        if (typeof _webview_evaluateJS === 'function') {
+            if (callback) {
+                const cbName = '_webviewEvalCb_' + this._windowId + '_' + Date.now();
+                globalThis[cbName] = (result) => {
+                    delete globalThis[cbName];
+                    callback(result);
+                };
+                _webview_evaluateJS(this._windowId, script, cbName);
+            } else {
+                _webview_evaluateJS(this._windowId, script, '');
+            }
+        }
+        return this;
+    }
+
+    /**
+     * Set callback for when WebView is ready
+     * @param {Function} callback - Called when WebView is ready to load content
+     */
+    onReady(callback) {
+        this._readyCallback = callback;
+        return this;
+    }
+
+    /**
+     * Set callback for when page content has loaded
+     * @param {Function} callback - Called when page finishes loading
+     */
+    onLoaded(callback) {
+        this._loadedCallback = callback;
+        return this;
+    }
+
+    /**
+     * Set callback for messages from JavaScript in the WebView
+     * @param {Function} callback - Called with JSON string from mgfx.send()
+     */
+    onMessage(callback) {
+        this._messageCallback = callback;
+        return this;
+    }
+
+    /**
+     * Update WebView bounds
+     * @param {number} x - Left position
+     * @param {number} y - Top position
+     * @param {number} width - Width
+     * @param {number} height - Height
+     */
+    setBounds(x, y, width, height) {
+        if (typeof _webview_setBounds === 'function') {
+            _webview_setBounds(this._windowId, x, y, width, height, this._window.displayScale);
+        }
+        return this;
+    }
+
+    /**
+     * Show or hide the WebView
+     * @param {boolean} hidden - true to hide, false to show
+     */
+    hide(hidden = true) {
+        if (typeof _webview_hide === 'function') {
+            _webview_hide(this._windowId, hidden);
+        }
+        return this;
+    }
+
+    /** Show the WebView */
+    show() {
+        return this.hide(false);
+    }
+
+    /** Destroy the WebView and release resources */
+    destroy() {
+        // Clean up global callbacks
+        delete globalThis['_webviewReady_' + this._windowId];
+        delete globalThis['_webviewLoaded_' + this._windowId];
+        delete globalThis['_webviewMessage_' + this._windowId];
+
+        if (typeof _webview_destroy === 'function') {
+            _webview_destroy(this._windowId);
+        }
+        this._created = false;
+    }
+}
+
+/**
+ * Check if WebView support is available
+ * @returns {boolean}
+ */
+mgfx.hasWebView = function() {
+    return typeof _webview_create === 'function';
 };
 
 // ═══════════════════════════════════════════════════════════════════════════════

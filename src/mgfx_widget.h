@@ -6,7 +6,7 @@
  *
  * A retained-mode widget library for building plugin UIs with MGFX.
  * Inspired by iPlug2's IControl system, modernized with proper focus
- * management and accessibility support.
+ * management.
  *
  * Example usage:
  * @code
@@ -49,11 +49,6 @@ class Canvas2D;
 class Container;
 class WidgetContext;
 class Widget;
-
-#ifdef MGFX_HAS_ACCESSIBILITY
-class AccessibilityContext;
-using AccessibilityNodeId = uint64_t;
-#endif
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Input Types
@@ -358,22 +353,6 @@ public:
     void setAnimationEndFunc(ActionFunc func) { mAnimationEndFunc = std::move(func); }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // Accessibility
-    // ─────────────────────────────────────────────────────────────────────────
-
-#ifdef MGFX_HAS_ACCESSIBILITY
-    /// Declare this widget's accessibility properties
-    /// Override to provide custom accessibility information
-    virtual void declareAccessibility(AccessibilityContext& a11y);
-
-    /// Get the accessibility node ID
-    AccessibilityNodeId accessibilityId() const { return mAccessibilityId; }
-
-    /// Set the accessibility node ID
-    void setAccessibilityId(AccessibilityNodeId id) { mAccessibilityId = id; }
-#endif
-
-    // ─────────────────────────────────────────────────────────────────────────
     // Tooltip
     // ─────────────────────────────────────────────────────────────────────────
 
@@ -427,10 +406,6 @@ protected:
     ActionFunc mAnimationEndFunc;
     std::chrono::steady_clock::time_point mAnimationStartTime;
     double mAnimationDurationMs = 0;
-
-#ifdef MGFX_HAS_ACCESSIBILITY
-    AccessibilityNodeId mAccessibilityId = 0;
-#endif
 };
 
 // ─────────────────────────────────────────────────────────────────────────────

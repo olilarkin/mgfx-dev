@@ -13,7 +13,6 @@ option(SKIA_USE_GRAPHITE "Use Skia Graphite GPU backend with Dawn" ON)
 option(MGFX_ENABLE_SVG "Enable SVG support (requires libsvg.a from Skia)" ON)
 option(MGFX_ENABLE_SKPARAGRAPH "Enable SkParagraph rich text layout (requires SKIA_USE_GRAPHITE)" ON)
 option(MGFX_ENABLE_JS "Enable JavaScript support for scripting (uses QuickJS via CHOC)" ON)
-option(MGFX_ENABLE_ACCESSIBILITY "Enable AccessKit accessibility support" OFF)
 option(MGFX_ENABLE_CAMERA "Enable camera capture support via SDL3" OFF)
 option(MGFX_ENABLE_SFX "Enable simple sound effects via SDL3 audio" ON)
 option(MGFX_ENABLE_MARKDOWN "Enable Markdown rendering support (requires SkParagraph)" ON)
@@ -399,30 +398,6 @@ if(MGFX_ENABLE_JS)
   )
 endif()
 
-# AccessKit accessibility support (optional)
-if(MGFX_ENABLE_ACCESSIBILITY)
-  include(cmake/FetchAccessKit.cmake)
-  list(APPEND MGFX_SOURCES
-    src/mgfx_accessibility.h
-    src/mgfx_accessibility.cpp
-  )
-  # Platform-specific accessibility adapters
-  if(APPLE)
-    list(APPEND MGFX_SOURCES src/mgfx_accessibility_mac.mm)
-  elseif(WIN32)
-    list(APPEND MGFX_SOURCES src/mgfx_accessibility_win.cpp)
-  elseif(UNIX AND NOT EMSCRIPTEN)
-    list(APPEND MGFX_SOURCES src/mgfx_accessibility_linux.cpp)
-  endif()
-  # JS bindings for accessibility
-  if(MGFX_ENABLE_JS)
-    list(APPEND MGFX_SOURCES
-      src/mgfx_accessibility_js.h
-      src/mgfx_accessibility_js.cpp
-    )
-  endif()
-endif()
-
 # Camera capture support (optional, uses SDL3 camera API)
 if(MGFX_ENABLE_CAMERA AND NOT EMSCRIPTEN)
   list(APPEND MGFX_SOURCES
@@ -552,10 +527,6 @@ if(MGFX_ENABLE_JS)
   target_include_directories(mgfx PRIVATE ${CHOC_INCLUDE_DIR})
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_JS)
 endif()
-if(MGFX_ENABLE_ACCESSIBILITY)
-  target_compile_definitions(mgfx PUBLIC MGFX_HAS_ACCESSIBILITY)
-  target_link_libraries(mgfx PRIVATE accesskit)
-endif()
 if(MGFX_ENABLE_CAMERA AND NOT EMSCRIPTEN)
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_CAMERA)
 endif()
@@ -642,10 +613,6 @@ endif()
 if(MGFX_ENABLE_SFX AND NOT EMSCRIPTEN)
     list(APPEND MGFX_PUBLIC_HEADERS src/mgfx_sfx.h)
 endif()
-if(MGFX_ENABLE_ACCESSIBILITY)
-    list(APPEND MGFX_PUBLIC_HEADERS src/mgfx_accessibility.h)
-endif()
-
 # Widget system headers
 list(APPEND MGFX_PUBLIC_HEADERS
     src/mgfx_widget.h

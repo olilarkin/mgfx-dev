@@ -40,10 +40,6 @@ namespace mgfx {
 class Window;
 class Canvas2D;
 
-#ifdef MGFX_HAS_ACCESSIBILITY
-class AccessibilityContext;
-#endif
-
 /// Manages the widget tree, focus, capture, and event dispatch for a window.
 class MGFX_API WidgetContext {
 public:
@@ -218,18 +214,6 @@ public:
     void processPostedUpdates();
 
     // ─────────────────────────────────────────────────────────────────────────
-    // Accessibility
-    // ─────────────────────────────────────────────────────────────────────────
-
-#ifdef MGFX_HAS_ACCESSIBILITY
-    /// Get the accessibility context
-    AccessibilityContext* accessibility() { return mAccessibility.get(); }
-
-    /// Update the accessibility tree
-    void updateAccessibilityTree();
-#endif
-
-    // ─────────────────────────────────────────────────────────────────────────
     // Window Access
     // ─────────────────────────────────────────────────────────────────────────
 
@@ -278,10 +262,6 @@ private:
     // Thread-safe update queue
     std::mutex mPostedMutex;
     std::queue<std::function<void()>> mPostedUpdates;
-
-#ifdef MGFX_HAS_ACCESSIBILITY
-    std::unique_ptr<AccessibilityContext> mAccessibility;
-#endif
 };
 
 } // namespace mgfx

@@ -239,17 +239,6 @@ void Widget::animate() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Widget - Accessibility
-// ─────────────────────────────────────────────────────────────────────────────
-
-#ifdef MGFX_HAS_ACCESSIBILITY
-void Widget::declareAccessibility(AccessibilityContext& /*a11y*/) {
-    // Default implementation does nothing
-    // Subclasses override to declare their accessibility properties
-}
-#endif
-
-// ─────────────────────────────────────────────────────────────────────────────
 // Container
 // ─────────────────────────────────────────────────────────────────────────────
 

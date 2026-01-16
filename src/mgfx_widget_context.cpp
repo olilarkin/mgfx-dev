@@ -2,10 +2,6 @@
 #include "mgfx_canvas.h"
 #include "mgfx_window.h"
 
-#ifdef MGFX_HAS_ACCESSIBILITY
-#include "mgfx_accessibility.h"
-#endif
-
 namespace mgfx {
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -524,28 +520,5 @@ void WidgetContext::processPostedUpdates() {
         updates.pop();
     }
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Accessibility
-// ─────────────────────────────────────────────────────────────────────────────
-
-#ifdef MGFX_HAS_ACCESSIBILITY
-void WidgetContext::updateAccessibilityTree() {
-    if (!mAccessibility) {
-        return;
-    }
-
-    mAccessibility->beginUpdate();
-
-    // Walk the widget tree and declare accessibility nodes
-    forEachWidget([this](Widget* widget) {
-        if (!widget->isHidden()) {
-            widget->declareAccessibility(*mAccessibility);
-        }
-    });
-
-    mAccessibility->endUpdate();
-}
-#endif
 
 } // namespace mgfx

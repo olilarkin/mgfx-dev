@@ -2,6 +2,11 @@
 
 #include "mgfx.h"
 #include <webgpu/webgpu.h>
+#include <memory>
+
+#ifdef MGFX_HAS_WEBVIEW
+namespace mgfx { class WebView; }
+#endif
 
 class MultiWindowDemo {
 public:
@@ -21,6 +26,13 @@ private:
     mgfx::Context& ctx_;
     mgfx::Window* mainWindow_ = nullptr;
     mgfx::Window* cubeWindow_ = nullptr;
+
+#ifdef MGFX_HAS_WEBVIEW
+    mgfx::Window* webViewWindow_ = nullptr;
+    std::unique_ptr<mgfx::WebView> webView_;
+    void openWebViewWindow();
+    void closeWebViewWindow();
+#endif
 
     // Triangle resources
     WGPUShaderModule triangleShader_ = nullptr;

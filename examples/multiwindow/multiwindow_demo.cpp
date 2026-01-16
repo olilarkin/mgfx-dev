@@ -3,6 +3,10 @@
 #ifdef MGFX_HAS_IMGUI
 #include <imgui.h>
 #endif
+#ifdef MGFX_HAS_WEBVIEW
+#include "mgfx_webview.h"
+#include <SDL3/SDL.h>
+#endif
 #include <cstring>
 #include <cmath>
 
@@ -211,6 +215,9 @@ MultiWindowDemo::MultiWindowDemo(mgfx::Context& ctx) : ctx_(ctx), mainWindow_(ct
 
 MultiWindowDemo::~MultiWindowDemo() {
     closeCubeWindow();
+#ifdef MGFX_HAS_WEBVIEW
+    closeWebViewWindow();
+#endif
 
     if (trianglePipeline_) wgpuRenderPipelineRelease(trianglePipeline_);
     if (triangleShader_) wgpuShaderModuleRelease(triangleShader_);
@@ -254,6 +261,19 @@ void MultiWindowDemo::onImGui() {
         ImGui::SliderFloat("Rotation Speed", &cubeRotation_, 0.0f, 10.0f);
     }
 
+#ifdef MGFX_HAS_WEBVIEW
+    ImGui::Separator();
+    if (webViewWindow_ == nullptr) {
+        if (ImGui::Button("Open WebView Window")) {
+            openWebViewWindow();
+        }
+    } else {
+        if (ImGui::Button("Close WebView Window")) {
+            closeWebViewWindow();
+        }
+    }
+#endif
+
     ImGui::End();
 #endif
 }
@@ -264,6 +284,12 @@ void MultiWindowDemo::update() {
     } else if (cubeWindow_ && cubeWindow_->shouldClose()) {
         closeCubeWindow();
     }
+
+#ifdef MGFX_HAS_WEBVIEW
+    if (webViewWindow_ && webViewWindow_->shouldClose()) {
+        closeWebViewWindow();
+    }
+#endif
 }
 
 void MultiWindowDemo::createTrianglePipeline() {
@@ -468,3 +494,153 @@ void MultiWindowDemo::closeCubeWindow() {
     ctx_.destroyWindow(cubeWindow_);
     cubeWindow_ = nullptr;
 }
+
+#ifdef MGFX_HAS_WEBVIEW
+
+namespace {
+void* getNativeWindowHandle(SDL_Window* sdlWindow) {
+    if (!sdlWindow) return nullptr;
+#ifdef __APPLE__
+    return SDL_GetPointerProperty(
+        SDL_GetWindowProperties(sdlWindow),
+        SDL_PROP_WINDOW_COCOA_WINDOW_POINTER,
+        nullptr
+    );
+#elif defined(_WIN32)
+    return SDL_GetPointerProperty(
+        SDL_GetWindowProperties(sdlWindow),
+        SDL_PROP_WINDOW_WIN32_HWND_POINTER,
+        nullptr
+    );
+#else
+    return nullptr;
+#endif
+}
+} // namespace
+
+void MultiWindowDemo::openWebViewWindow() {
+    if (webViewWindow_) return;
+
+    // Create a window for the WebView
+    mgfx::Config config;
+    config.title = "WebView Window";
+    config.width = 500;
+    config.height = 400;
+
+    webViewWindow_ = ctx_.createWindow(config);
+
+    // Create WebView (no custom scheme needed for inline HTML)
+    mgfx::WebViewConfig wvConfig{
+        .opaque = true,
+        .enableDevTools = true,
+    };
+
+    webView_ = std::make_unique<mgfx::WebView>(wvConfig);
+
+    // Set up message callback
+    webView_->setMessageCallback([](const std::string& json) {
+        mgfx::log::info("WebView message: {}", json);
+    });
+
+    // Load inline HTML when ready
+    webView_->setReadyCallback([this]() {
+        webView_->loadHTML(R"HTML(
+<!DOCTYPE html>
+<html>
+<head>
+    <title>WebView in Multi-Window Demo</title>
+    <style>
+        body {
+            font-family: -apple-system, system-ui, sans-serif;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            background: linear-gradient(135deg, #74ebd5 0%, #acb6e5 100%);
+            color: #333;
+        }
+        .container { text-align: center; padding: 20px; }
+        h1 { font-size: 1.5em; margin-bottom: 0.5em; color: #2c3e50; }
+        p { font-size: 0.9em; color: #555; margin: 10px 0; }
+        button {
+            padding: 10px 20px;
+            font-size: 14px;
+            border: none;
+            border-radius: 6px;
+            background: #3498db;
+            color: white;
+            cursor: pointer;
+            margin: 5px;
+            transition: background 0.2s;
+        }
+        button:hover { background: #2980b9; }
+        #counter { font-size: 2em; color: #2c3e50; margin: 20px 0; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>WebView Window</h1>
+        <p>This is inline HTML loaded in a separate MGFX window</p>
+        <div id="counter">0</div>
+        <button onclick="increment()">Increment</button>
+        <button onclick="decrement()">Decrement</button>
+        <button onclick="sendToApp()">Send to C++</button>
+    </div>
+    <script>
+        let count = 0;
+        function increment() {
+            count++;
+            document.getElementById('counter').textContent = count;
+        }
+        function decrement() {
+            count--;
+            document.getElementById('counter').textContent = count;
+        }
+        function sendToApp() {
+            mgfx.send({ type: 'counter', value: count });
+        }
+    </script>
+</body>
+</html>
+)HTML");
+    });
+
+    // Get native handle and open WebView
+    void* nativeHandle = getNativeWindowHandle(webViewWindow_->sdlWindow());
+    if (nativeHandle) {
+        webView_->open(nativeHandle, 0, 0,
+                      static_cast<float>(webViewWindow_->width()),
+                      static_cast<float>(webViewWindow_->height()),
+                      webViewWindow_->displayScale());
+    }
+
+    // WebView covers the whole window, but we need a render callback for MGFX
+    webViewWindow_->setRenderCallback([](WGPURenderPassEncoder) {
+        // WebView handles its own rendering
+    });
+
+    // Handle window resize
+    webViewWindow_->setEventCallback([this](const mgfx::Event& event) {
+        if (event.type == mgfx::Event::Type::WindowResized && webView_) {
+            webView_->setBounds(0, 0,
+                               static_cast<float>(webViewWindow_->width()),
+                               static_cast<float>(webViewWindow_->height()),
+                               webViewWindow_->displayScale());
+        }
+    });
+}
+
+void MultiWindowDemo::closeWebViewWindow() {
+    if (!webViewWindow_) return;
+
+    // Just destroy the window - don't touch WebView yet
+    ctx_.destroyWindow(webViewWindow_);
+    webViewWindow_ = nullptr;
+
+    // Don't reset webView_ for now to test if that's the issue
+    // webView_.reset();
+}
+
+#endif // MGFX_HAS_WEBVIEW

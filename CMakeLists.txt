@@ -350,6 +350,16 @@ list(APPEND MGFX_SOURCES
   src/mgfx_bloom.cpp
 )
 
+# Post-processing pipeline and effects (Graphite only - requires WebGPU)
+if(MGFX_USE_GRAPHITE)
+  list(APPEND MGFX_SOURCES
+    src/mgfx_postprocess.h
+    src/mgfx_postprocess.cpp
+    src/mgfx_postprocess_effects.h
+    src/mgfx_postprocess_effects.cpp
+  )
+endif()
+
 # Runtime shader support (SkSL)
 if(MGFX_USE_GRAPHITE OR MGFX_USE_GANESH)
   list(APPEND MGFX_SOURCES
@@ -1004,6 +1014,22 @@ mgfx_embed_resources(TARGET lygia_demo
         worley_texture.sksl
 )
 endif()
+
+# Post-processing demo (requires Graphite)
+if(MGFX_USE_GRAPHITE)
+  add_executable(postprocess_demo
+      examples/postprocess/main.cpp
+      examples/postprocess/postprocess_demo.cpp
+      examples/postprocess/postprocess_demo.h
+  )
+  target_link_libraries(postprocess_demo PRIVATE mgfx example_common)
+  set_target_properties(postprocess_demo PROPERTIES CXX_STANDARD 20)
+  target_treat_all_warnings_as_errors(postprocess_demo)
+  target_copy_webgpu_binaries(postprocess_demo)
+  target_copy_sdl3_binaries(postprocess_demo)
+  target_copy_mgfx_binaries(postprocess_demo)
+endif()
+
 # Offscreen 3D to Skia example (requires Graphite)
 if(MGFX_USE_GRAPHITE)
   add_executable(offscreen3d_demo

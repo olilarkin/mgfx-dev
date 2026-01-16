@@ -59,6 +59,11 @@
 #include "mgfx_sfx.h"
 #endif
 
+#ifdef MGFX_HAS_GRAPHITE
+#include "mgfx_postprocess.h"
+#include "mgfx_postprocess_effects.h"
+#endif
+
 // Include CHOC QuickJS (this includes the entire QuickJS implementation)
 #ifdef __EMSCRIPTEN__
 // Emscripten needs sys/time.h for struct timeval used in QuickJS
@@ -261,6 +266,11 @@ struct JsContext::Impl {
     std::unique_ptr<SfxEngine> sfxEngine;
     std::map<int, std::unique_ptr<SoundEffect>> sounds;
     int nextSoundId = 1;
+#endif
+
+#ifdef MGFX_HAS_GRAPHITE
+    // Post-processing pipeline
+    std::unique_ptr<PostProcessPipeline> postProcessPipeline;
 #endif
 
     // File watcher for hot reload
@@ -467,6 +477,11 @@ struct JsContext::Impl {
 #ifdef MGFX_HAS_SFX
         // Sound effects bindings
         registerSfxBindings();
+#endif
+
+#ifdef MGFX_HAS_GRAPHITE
+        // Post-processing bindings
+        registerPostProcessBindings();
 #endif
     }
 
@@ -3704,6 +3719,193 @@ struct JsContext::Impl {
     }
 #endif // MGFX_HAS_SFX
 
+#ifdef MGFX_HAS_GRAPHITE
+    void registerPostProcessBindings()
+    {
+        // Initialize/get post-processing pipeline
+        // This creates the pipeline lazily on first use
+        jsContext.registerFunction("_postprocess_init", [this](choc::javascript::ArgumentList) {
+            if (!window) return choc::value::createBool(false);
+
+            if (!postProcessPipeline) {
+                postProcessPipeline = PostProcessPipeline::Create(
+                    window->device(),
+                    window->queue(),
+                    window->pixelWidth(),
+                    window->pixelHeight(),
+                    window->surfaceFormat()
+                );
+                if (postProcessPipeline) {
+                    window->setPostProcessPipeline(postProcessPipeline.get());
+                }
+            }
+            return choc::value::createBool(postProcessPipeline != nullptr);
+        });
+
+        // Check if post-processing is available
+        jsContext.registerFunction("_postprocess_isAvailable", [this](choc::javascript::ArgumentList) {
+            return choc::value::createBool(postProcessPipeline != nullptr);
+        });
+
+        // Enable/disable the entire pipeline
+        jsContext.registerFunction("_postprocess_setEnabled", [this](choc::javascript::ArgumentList args) {
+            auto enabled = args.get<bool>(0, true);
+            if (postProcessPipeline) {
+                postProcessPipeline->setEnabled(enabled);
+            }
+            return choc::value::Value();
+        });
+
+        // Get enabled state
+        jsContext.registerFunction("_postprocess_isEnabled", [this](choc::javascript::ArgumentList) {
+            if (postProcessPipeline) {
+                return choc::value::createBool(postProcessPipeline->isEnabled());
+            }
+            return choc::value::createBool(false);
+        });
+
+        // Add effect by name with optional parameters
+        jsContext.registerFunction("_postprocess_addEffect", [this](choc::javascript::ArgumentList args) {
+            auto name = args.get<std::string>(0, "");
+            if (name.empty()) return choc::value::createBool(false);
+
+            // Auto-initialize pipeline if needed
+            if (!postProcessPipeline && window) {
+                postProcessPipeline = PostProcessPipeline::Create(
+                    window->device(),
+                    window->queue(),
+                    window->pixelWidth(),
+                    window->pixelHeight(),
+                    window->surfaceFormat()
+                );
+                if (postProcessPipeline) {
+                    window->setPostProcessPipeline(postProcessPipeline.get());
+                }
+            }
+
+            if (!postProcessPipeline) return choc::value::createBool(false);
+
+            // Check if effect already exists
+            if (postProcessPipeline->getEffect(name)) {
+                return choc::value::createBool(true); // Already exists
+            }
+
+            auto effect = createEffect(name);
+            if (!effect) return choc::value::createBool(false);
+
+            // Apply initial parameters if provided
+            if (args.size() > 1 && args[1]) {
+                auto& params = *args[1];
+                // Iterate through the object members
+                for (uint32_t i = 0; i < params.size(); i++) {
+                    auto memberName = params.getObjectMemberAt(i).name;
+                    auto value = params[memberName];
+                    if (value.isFloat() || value.isInt()) {
+                        effect->setFloat(memberName, static_cast<float>(value.getWithDefault(0.0)));
+                    } else if (value.isBool()) {
+                        effect->setFloat(memberName, value.getWithDefault(false) ? 1.0f : 0.0f);
+                    }
+                }
+            }
+
+            postProcessPipeline->addEffect(std::move(effect));
+            return choc::value::createBool(true);
+        });
+
+        // Remove effect by name
+        jsContext.registerFunction("_postprocess_removeEffect", [this](choc::javascript::ArgumentList args) {
+            auto name = args.get<std::string>(0, "");
+            if (!name.empty() && postProcessPipeline) {
+                postProcessPipeline->removeEffect(name);
+            }
+            return choc::value::Value();
+        });
+
+        // Clear all effects
+        jsContext.registerFunction("_postprocess_clearEffects", [this](choc::javascript::ArgumentList) {
+            if (postProcessPipeline) {
+                postProcessPipeline->clearEffects();
+            }
+            return choc::value::Value();
+        });
+
+        // Set effect parameter (float)
+        jsContext.registerFunction("_postprocess_setEffectParam", [this](choc::javascript::ArgumentList args) {
+            auto effectName = args.get<std::string>(0, "");
+            auto paramName = args.get<std::string>(1, "");
+            auto value = args.get<double>(2, 0.0);
+
+            if (!effectName.empty() && !paramName.empty() && postProcessPipeline) {
+                auto* effect = postProcessPipeline->getEffect(effectName);
+                if (effect) {
+                    effect->setFloat(paramName, static_cast<float>(value));
+                }
+            }
+            return choc::value::Value();
+        });
+
+        // Enable/disable specific effect
+        jsContext.registerFunction("_postprocess_setEffectEnabled", [this](choc::javascript::ArgumentList args) {
+            auto effectName = args.get<std::string>(0, "");
+            auto enabled = args.get<bool>(1, true);
+
+            if (!effectName.empty() && postProcessPipeline) {
+                auto* effect = postProcessPipeline->getEffect(effectName);
+                if (effect) {
+                    effect->setEnabled(enabled);
+                }
+            }
+            return choc::value::Value();
+        });
+
+        // Check if effect is enabled
+        jsContext.registerFunction("_postprocess_isEffectEnabled", [this](choc::javascript::ArgumentList args) {
+            auto effectName = args.get<std::string>(0, "");
+
+            if (!effectName.empty() && postProcessPipeline) {
+                auto* effect = postProcessPipeline->getEffect(effectName);
+                if (effect) {
+                    return choc::value::createBool(effect->isEnabled());
+                }
+            }
+            return choc::value::createBool(false);
+        });
+
+        // Set animation time (for animated effects like CRT flicker, film grain)
+        jsContext.registerFunction("_postprocess_setTime", [this](choc::javascript::ArgumentList args) {
+            auto time = args.get<double>(0, 0.0);
+            if (window) {
+                window->setPostProcessTime(static_cast<float>(time));
+            }
+            return choc::value::Value();
+        });
+
+        // Get list of available effect names
+        jsContext.registerFunction("_postprocess_getAvailableEffects", [](choc::javascript::ArgumentList) {
+            auto result = choc::value::createEmptyArray();
+            result.addArrayElement(choc::value::createString("vignette"));
+            result.addArrayElement(choc::value::createString("pixelate"));
+            result.addArrayElement(choc::value::createString("chromatic"));
+            result.addArrayElement(choc::value::createString("colorgrade"));
+            result.addArrayElement(choc::value::createString("crt"));
+            result.addArrayElement(choc::value::createString("filmgrain"));
+            result.addArrayElement(choc::value::createString("bloom"));
+            return result;
+        });
+
+        // Get list of active effects
+        jsContext.registerFunction("_postprocess_getActiveEffects", [this](choc::javascript::ArgumentList) {
+            auto result = choc::value::createEmptyArray();
+            if (postProcessPipeline) {
+                for (const auto& effect : postProcessPipeline->effects()) {
+                    result.addArrayElement(choc::value::createString(effect->name()));
+                }
+            }
+            return result;
+        });
+    }
+#endif // MGFX_HAS_GRAPHITE
+
     void setupFontEnumerationBindings()
     {
         // Enumerate all font families on the system
@@ -5987,6 +6189,168 @@ mgfx.destroyWindow = function(windowOrId) {
  */
 mgfx.getWindowCount = function() {
     return _mgfx_getWindowCount();
+};
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Post-Processing API - Apply visual effects to canvas output
+// ═══════════════════════════════════════════════════════════════════════════════
+
+/**
+ * Post-processing singleton for applying visual effects
+ * @example
+ * // Add a CRT monitor effect
+ * postprocess.addEffect('crt', {
+ *     scanlineIntensity: 0.3,
+ *     curvature: 0.02,
+ *     chromaticAberration: 0.003
+ * });
+ *
+ * // Add vignette
+ * postprocess.addEffect('vignette', { intensity: 0.5 });
+ *
+ * // Toggle effect
+ * postprocess.setEffectEnabled('vignette', false);
+ *
+ * // Disable all effects
+ * postprocess.enabled = false;
+ */
+const postprocess = {
+    _initialized: false,
+
+    /**
+     * Initialize post-processing pipeline (called automatically on first use)
+     */
+    _init() {
+        if (!this._initialized && typeof _postprocess_init === 'function') {
+            this._initialized = _postprocess_init();
+        }
+        return this._initialized;
+    },
+
+    /**
+     * Get/set whether post-processing is enabled
+     */
+    get enabled() {
+        if (typeof _postprocess_isEnabled === 'function') {
+            return _postprocess_isEnabled();
+        }
+        return false;
+    },
+    set enabled(value) {
+        this._init();
+        if (typeof _postprocess_setEnabled === 'function') {
+            _postprocess_setEnabled(value);
+        }
+    },
+
+    /**
+     * Add an effect by name with optional parameters
+     * @param {string} name - Effect name: vignette, pixelate, chromatic, colorgrade, crt, filmgrain, bloom
+     * @param {Object} [params] - Initial effect parameters
+     * @returns {boolean} True if effect was added successfully
+     *
+     * Effect parameters:
+     * - vignette: intensity (0-1), radius (0-1), softness (0-1)
+     * - pixelate: pixelSize (e.g., 8)
+     * - chromatic: amount (0-0.1), angle (radians)
+     * - colorgrade: saturation, contrast, brightness (-1 to 1), gamma, temperature (-1 to 1)
+     * - crt: scanlineIntensity, curvature, chromaticAberration, vignetteIntensity, flickerIntensity, noiseIntensity
+     * - filmgrain: intensity (0-1), speed, colored (bool)
+     * - bloom: threshold (0-1), intensity, blurPasses (int)
+     */
+    addEffect(name, params = {}) {
+        if (typeof _postprocess_addEffect === 'function') {
+            return _postprocess_addEffect(name, params);
+        }
+        return false;
+    },
+
+    /**
+     * Remove an effect by name
+     * @param {string} name - Effect name
+     */
+    removeEffect(name) {
+        if (typeof _postprocess_removeEffect === 'function') {
+            _postprocess_removeEffect(name);
+        }
+    },
+
+    /**
+     * Remove all effects
+     */
+    clearEffects() {
+        if (typeof _postprocess_clearEffects === 'function') {
+            _postprocess_clearEffects();
+        }
+    },
+
+    /**
+     * Set a parameter on an effect
+     * @param {string} effectName - Name of the effect
+     * @param {string} paramName - Parameter name
+     * @param {number} value - Parameter value
+     */
+    setEffectParam(effectName, paramName, value) {
+        if (typeof _postprocess_setEffectParam === 'function') {
+            _postprocess_setEffectParam(effectName, paramName, value);
+        }
+    },
+
+    /**
+     * Enable or disable a specific effect
+     * @param {string} effectName - Name of the effect
+     * @param {boolean} enabled - Whether to enable or disable
+     */
+    setEffectEnabled(effectName, enabled) {
+        if (typeof _postprocess_setEffectEnabled === 'function') {
+            _postprocess_setEffectEnabled(effectName, enabled);
+        }
+    },
+
+    /**
+     * Check if a specific effect is enabled
+     * @param {string} effectName - Name of the effect
+     * @returns {boolean}
+     */
+    isEffectEnabled(effectName) {
+        if (typeof _postprocess_isEffectEnabled === 'function') {
+            return _postprocess_isEffectEnabled(effectName);
+        }
+        return false;
+    },
+
+    /**
+     * Set animation time for animated effects (CRT flicker, film grain)
+     * Typically called with the frame timestamp
+     * @param {number} time - Time in seconds
+     */
+    setTime(time) {
+        if (typeof _postprocess_setTime === 'function') {
+            _postprocess_setTime(time);
+        }
+    },
+
+    /**
+     * Get list of available effect names
+     * @returns {string[]}
+     */
+    getAvailableEffects() {
+        if (typeof _postprocess_getAvailableEffects === 'function') {
+            return _postprocess_getAvailableEffects();
+        }
+        return [];
+    },
+
+    /**
+     * Get list of currently active effects
+     * @returns {string[]}
+     */
+    getActiveEffects() {
+        if (typeof _postprocess_getActiveEffects === 'function') {
+            return _postprocess_getActiveEffects();
+        }
+        return [];
+    }
 };
 )JS";
 

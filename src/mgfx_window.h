@@ -16,6 +16,7 @@ union SDL_Event;
 namespace mgfx {
 
 class GraphiteRecorder;
+class PostProcessPipeline;
 
 class MGFX_API Window {
 public:
@@ -138,6 +139,11 @@ public:
     void setSkiaRenderCallback(SkiaRenderCallback callback);
     bool skiaEnabled() const;
     GraphiteRecorder* graphiteRecorder() const;
+
+    // Post-processing pipeline
+    void setPostProcessPipeline(PostProcessPipeline* pipeline);
+    PostProcessPipeline* postProcessPipeline() const;
+    void setPostProcessTime(float time);  // Set time for animated effects
 #endif
 
 private:

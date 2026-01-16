@@ -63,6 +63,7 @@ Build only what's needed using the target
 ./build/release/js_canvas_demo     # JavaScript canvas scripting
 ./build/release/wgpu_demo          # WebGPU example browser
 ./build/release/camera_demo        # Camera capture to WebGPU texture
+./build/release/postprocess_demo   # Post-processing effects demo
 ```
 
 ## Architecture
@@ -90,6 +91,8 @@ MGFX is a multi-window WebGPU graphics framework using SDL3 for window managemen
 - `mgfx_skia.h/.cpp` - Skia backend abstraction
 - `mgfx_skia_graphite.h/.cpp` - Graphite-specific Skia backend
 - `mgfx_skia_ganesh.h/.cpp` - Ganesh-specific Skia backend (WebGL for WASM)
+- `mgfx_postprocess.h/.cpp` - WebGPU post-processing pipeline
+- `mgfx_postprocess_effects.h/.cpp` - Built-in post-processing effects
 
 **Optional modules:**
 - `mgfx_js.h/.cpp` - JavaScript scripting via QuickJS (requires `MGFX_ENABLE_JS=ON`)
@@ -104,6 +107,7 @@ MGFX is a multi-window WebGPU graphics framework using SDL3 for window managemen
 - `mgfx::Canvas` - HTML5-like 2D drawing API
 - `mgfx::Paragraph` - Rich text layout and rendering
 - `mgfx::Camera` - Camera capture with WebGPU texture output
+- `mgfx::PostProcessPipeline` - Chainable post-processing effects
 
 **Run Modes:**
 - `run()` - Blocking event loop for standalone apps (main thread, required on macOS)
@@ -125,6 +129,7 @@ MGFX is a multi-window WebGPU graphics framework using SDL3 for window managemen
 - `offscreen3d/` - 3D rendering to texture with hybrid 2D/3D
 - `js_canvas/` - JavaScript canvas scripting
 - `example_browser/` - WebGPU example browser (wgpu_demo)
+- `postprocess/` - Post-processing effects with ImGui controls
 - `common/` - Shared example utilities
 
 **Dependencies (git submodules in `modules/`):**
@@ -225,6 +230,46 @@ auto result = mgfx::RuntimeShader::MakeShaderFromFile("shaders/plasma.sksl");
 ```
 
 **Supported uniform types:** `float`, `float2`, `float3`, `float4`, `float2x2`, `float3x3`, `float4x4`, `int`, `int2`, `int3`, `int4`, and arrays.
+
+## Post-Processing
+
+MGFX includes a WebGPU-based post-processing pipeline that applies full-screen effects on top of Skia canvas output.
+
+**Built-in effects:** vignette, pixelate, chromatic aberration, color grade, CRT simulation, film grain, bloom
+
+### C++ API
+
+```cpp
+#include "mgfx_postprocess.h"
+#include "mgfx_postprocess_effects.h"
+
+// Create and attach pipeline
+auto pipeline = mgfx::PostProcessPipeline::Create(
+    window->device(), window->queue(),
+    window->pixelWidth(), window->pixelHeight(),
+    window->surfaceFormat()
+);
+window->setPostProcessPipeline(pipeline.get());
+
+// Add effects
+auto bloom = mgfx::createEffect("bloom");
+bloom->setFloat("threshold", 0.7f);
+bloom->setFloat("intensity", 1.5f);
+pipeline->addEffect(std::move(bloom));
+```
+
+### JavaScript API
+
+```javascript
+postprocess.addEffect('bloom', { threshold: 0.6, intensity: 2.0, blurPasses: 4 });
+postprocess.addEffect('crt', { scanlineIntensity: 0.3, curvature: 0.02 });
+postprocess.setEffectParam('bloom', 'intensity', 1.5);
+postprocess.setEffectEnabled('crt', false);
+postprocess.removeEffect('bloom');
+postprocess.enabled = false;  // Bypass all effects
+```
+
+See [docs/POST_PROCESSING.md](docs/POST_PROCESSING.md) for full documentation.
 
 ## Camera Capture
 

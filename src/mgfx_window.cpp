@@ -16,6 +16,7 @@
 
 #ifdef MGFX_HAS_GRAPHITE
 #include "mgfx_graphite.h"
+#include "mgfx_postprocess.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkSurface.h"
 #endif
@@ -120,6 +121,10 @@ struct Window::Impl {
 #ifdef MGFX_HAS_GRAPHITE
     std::unique_ptr<GraphiteRecorder> graphiteRecorder;
     SkiaRenderCallback skiaRenderCallback;
+
+    // Post-processing pipeline (owned externally, we just hold a pointer)
+    PostProcessPipeline* postProcessPipeline = nullptr;
+    float postProcessTime = 0.0f;
 #endif
 
 #ifdef MGFX_HAS_IMGUI
@@ -545,15 +550,33 @@ struct Window::Impl {
 #endif
 
 #ifdef MGFX_HAS_GRAPHITE
+        // Post-processing: check if we should resize the pipeline
+        bool usePostProcess = postProcessPipeline != nullptr &&
+                              postProcessPipeline->isEnabled() &&
+                              skiaRenderCallback && graphiteRecorder;
+        if (usePostProcess) {
+            if (postProcessPipeline->width() != static_cast<int>(textureWidth) ||
+                postProcessPipeline->height() != static_cast<int>(textureHeight)) {
+                postProcessPipeline->resize(static_cast<int>(textureWidth),
+                                            static_cast<int>(textureHeight));
+            }
+        }
+
         // Skia Graphite rendering path
         std::unique_ptr<SkSurface> skSurface;
         if (skiaRenderCallback && graphiteRecorder) {
             MGFX_TRACE_SCOPE("mgfx.skia", "GraphiteRender");
-            // Create SkSurface wrapping the swapchain texture
+
+            // Choose render target: post-process scene texture or swapchain
+            WGPUTexture renderTarget = usePostProcess
+                ? postProcessPipeline->sceneTexture()
+                : surfaceTexture.texture;
+
+            // Create SkSurface wrapping the render target
             {
                 MGFX_TRACE_SCOPE("mgfx.skia", "makeSwapchainSurface");
                 skSurface = graphiteRecorder->makeSwapchainSurface(
-                    surfaceTexture.texture,
+                    renderTarget,
                     static_cast<int>(textureWidth), static_cast<int>(textureHeight),
                     surfaceFormat
                 );
@@ -584,6 +607,53 @@ struct Window::Impl {
                 log::warn("MGFX: makeSwapchainSurface failed (texture: {}x{})",
                           textureWidth, textureHeight);
             }
+        }
+
+        // Process post-processing effects and blit to swapchain
+        bool postProcessRenderedToSwapchain = false;
+        if (usePostProcess) {
+            MGFX_TRACE_SCOPE("mgfx.postprocess", "PostProcessPipeline::process");
+
+            // Create render pass targeting swapchain
+            WGPUTextureViewDescriptor viewDesc = {};
+            viewDesc.format = surfaceFormat;
+            viewDesc.dimension = WGPUTextureViewDimension_2D;
+            viewDesc.mipLevelCount = 1;
+            viewDesc.arrayLayerCount = 1;
+            WGPUTextureView swapchainView = wgpuTextureCreateView(surfaceTexture.texture, &viewDesc);
+
+            WGPUCommandEncoderDescriptor encoderDesc = {};
+            WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(context.device(), &encoderDesc);
+
+            // Create render pass for post-process output
+            WGPURenderPassColorAttachment colorAttachment = {};
+            colorAttachment.view = swapchainView;
+            colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+            colorAttachment.loadOp = WGPULoadOp_Clear;
+            colorAttachment.storeOp = WGPUStoreOp_Store;
+            colorAttachment.clearValue = {0.0, 0.0, 0.0, 1.0};
+
+            WGPURenderPassDescriptor passDesc = {};
+            passDesc.colorAttachmentCount = 1;
+            passDesc.colorAttachments = &colorAttachment;
+
+            WGPURenderPassEncoder renderPass = wgpuCommandEncoderBeginRenderPass(encoder, &passDesc);
+
+            // Process effect chain and blit to swapchain
+            postProcessPipeline->process(renderPass, postProcessTime);
+
+            wgpuRenderPassEncoderEnd(renderPass);
+            wgpuRenderPassEncoderRelease(renderPass);
+
+            // Submit
+            WGPUCommandBufferDescriptor cmdBufDesc = {};
+            WGPUCommandBuffer cmdBuffer = wgpuCommandEncoderFinish(encoder, &cmdBufDesc);
+            wgpuQueueSubmit(context.queue(), 1, &cmdBuffer);
+            wgpuCommandBufferRelease(cmdBuffer);
+            wgpuCommandEncoderRelease(encoder);
+            wgpuTextureViewRelease(swapchainView);
+
+            postProcessRenderedToSwapchain = true;
         }
 #endif
 
@@ -624,9 +694,11 @@ struct Window::Impl {
                 colorAttachment.view = targetView;
                 colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
 #ifdef MGFX_HAS_GRAPHITE
-                // If Skia already rendered, or raw callback ran, load the content instead of clearing
-                colorAttachment.loadOp = ((skiaRenderCallback && graphiteRecorder) || rawWgpuRenderCallback)
-                    ? WGPULoadOp_Load : WGPULoadOp_Clear;
+                // If Skia/post-process already rendered, or raw callback ran, load the content
+                bool contentAlreadyPresent = (skiaRenderCallback && graphiteRecorder) ||
+                                             postProcessRenderedToSwapchain ||
+                                             rawWgpuRenderCallback;
+                colorAttachment.loadOp = contentAlreadyPresent ? WGPULoadOp_Load : WGPULoadOp_Clear;
 #else
                 colorAttachment.loadOp = rawWgpuRenderCallback ? WGPULoadOp_Load : WGPULoadOp_Clear;
 #endif
@@ -1065,6 +1137,18 @@ bool Window::skiaEnabled() const {
 
 GraphiteRecorder* Window::graphiteRecorder() const {
     return impl_->graphiteRecorder.get();
+}
+
+void Window::setPostProcessPipeline(PostProcessPipeline* pipeline) {
+    impl_->postProcessPipeline = pipeline;
+}
+
+PostProcessPipeline* Window::postProcessPipeline() const {
+    return impl_->postProcessPipeline;
+}
+
+void Window::setPostProcessTime(float time) {
+    impl_->postProcessTime = time;
 }
 #endif
 

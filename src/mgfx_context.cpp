@@ -1226,6 +1226,9 @@ Window* Context::createWindow(const Config& config) {
 void Context::destroyWindow(Window* window) {
     if (!window) return;
 
+    // Skip if already marked for destruction (avoids double-destroy)
+    if (window->shouldClose()) return;
+
     // Mark window as should close (stops rendering)
     window->close();
 

@@ -183,6 +183,21 @@
                 <p>External links should be blocked by navigation filter.</p>
                 <button onclick="tryNavigate()">Try External Link (Blocked)</button>
             </div>
+
+            <div class="card">
+                <h2>File Picker Test</h2>
+                <p>Test native file picker for &lt;input type="file"&gt;</p>
+                <input type="file" id="fileInput" onchange="onFileSelected(event)">
+                <input type="file" id="multiFileInput" multiple onchange="onFilesSelected(event)">
+                <div id="fileResult" class="status"></div>
+            </div>
+
+            <div class="card">
+                <h2>Download Test</h2>
+                <p>Test file downloads (requires download callback in C++)</p>
+                <a href="https://httpbin.org/robots.txt" download>Download robots.txt</a>
+                <a href="https://httpbin.org/image/png" download="test.png">Download PNG</a>
+            </div>
         </div>
 
         <div class="right-column">
@@ -283,6 +298,24 @@
         function tryNavigate() {
             log('Attempting to navigate to external URL (should be blocked)...', 'invoke');
             window.location.href = 'https://example.com';
+        }
+
+        // File picker tests
+        function onFileSelected(event) {
+            const file = event.target.files[0];
+            if (file) {
+                log('File selected: ' + file.name + ' (' + file.size + ' bytes)', 'response');
+                document.getElementById('fileResult').textContent = 'Selected: ' + file.name;
+            }
+        }
+
+        function onFilesSelected(event) {
+            const files = event.target.files;
+            if (files.length > 0) {
+                const names = Array.from(files).map(f => f.name).join(', ');
+                log('Files selected: ' + names, 'response');
+                document.getElementById('fileResult').textContent = 'Selected: ' + names;
+            }
         }
 
         // Log initial ready state

@@ -128,6 +128,38 @@ int main(int argc, char* argv[]) {
         std::cout << "\n";
     });
 
+    // Download handling - return path to save to, or empty string to deny
+    webView.setDownloadCallback([](const mgfx::WebViewDownloadRequest& request) {
+        std::cout << "[C++] Download request:\n"
+                  << "  URL: " << request.url << "\n"
+                  << "  Suggested filename: " << request.suggestedFilename << "\n"
+                  << "  MIME type: " << request.mimeType << "\n"
+                  << "  Expected size: " << request.expectedSize << " bytes\n";
+
+        // Save to /tmp with the suggested filename
+        std::string destPath = "/tmp/" + request.suggestedFilename;
+        std::cout << "[C++] Saving to: " << destPath << "\n";
+        return destPath;
+    });
+
+    // Download progress updates
+    webView.setDownloadProgressCallback([](const mgfx::WebViewDownloadProgress& progress) {
+        if (progress.complete) {
+            if (progress.error.empty()) {
+                std::cout << "[C++] Download complete: " << progress.destinationPath << "\n";
+            } else {
+                std::cout << "[C++] Download failed: " << progress.error << "\n";
+            }
+        } else {
+            std::cout << "[C++] Download progress: " << progress.bytesReceived;
+            if (progress.totalBytes > 0) {
+                std::cout << "/" << progress.totalBytes << " ("
+                          << (progress.bytesReceived * 100 / progress.totalBytes) << "%)";
+            }
+            std::cout << "\n";
+        }
+    });
+
     // Called when page content has finished loading
     webView.setContentLoadedCallback([&webView]() {
         std::cout << "[C++] Content loaded\n";

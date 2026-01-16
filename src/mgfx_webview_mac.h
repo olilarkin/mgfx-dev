@@ -18,11 +18,13 @@
 @class MGFXWebViewDelegate;
 @class MGFXScriptMessageHandler;
 @class MGFXURLSchemeHandler;
+@class MGFXDownloadDelegate;
 #else
 typedef void WKWebView;
 typedef void MGFXWebViewDelegate;
 typedef void MGFXScriptMessageHandler;
 typedef void MGFXURLSchemeHandler;
+typedef void MGFXDownloadDelegate;
 #endif
 
 namespace mgfx {
@@ -55,12 +57,18 @@ struct WebView::Impl {
     const WebViewConfig& config() const { return config_; }
     void* nativeHandle() const;
 
+    // Interaction control
+    void setInteractionEnabled(bool enabled);
+    bool isInteractionEnabled() const;
+
     // Callbacks
     void setReadyCallback(std::function<void()> callback) { readyCallback_ = std::move(callback); }
     void setContentLoadedCallback(std::function<void()> callback) { contentLoadedCallback_ = std::move(callback); }
     void setMessageCallback(WebViewMessageCallback callback) { messageCallback_ = std::move(callback); }
     void setNavigationCallback(WebViewNavigationCallback callback) { navigationCallback_ = std::move(callback); }
     void setKeyCallback(WebViewKeyCallback callback) { keyCallback_ = std::move(callback); }
+    void setDownloadCallback(WebViewDownloadCallback callback) { downloadCallback_ = std::move(callback); }
+    void setDownloadProgressCallback(WebViewDownloadProgressCallback callback) { downloadProgressCallback_ = std::move(callback); }
 
     // Called by Objective-C delegates
     void onReady();
@@ -70,6 +78,10 @@ struct WebView::Impl {
     void onKeyEvent(const WebViewKeyEvent& event);
     bool shouldAllowNavigation(const std::string& url);
 
+    // Download handling
+    std::string onDownloadRequest(const WebViewDownloadRequest& request);
+    void onDownloadProgress(const WebViewDownloadProgress& progress);
+
 private:
     WebViewConfig config_;
 
@@ -78,6 +90,7 @@ private:
     void* delegate_ = nullptr;          // MGFXWebViewDelegate*
     void* messageHandler_ = nullptr;    // MGFXScriptMessageHandler*
     void* schemeHandler_ = nullptr;     // MGFXURLSchemeHandler*
+    void* downloadDelegate_ = nullptr;  // MGFXDownloadDelegate*
 
     // Callbacks
     std::function<void()> readyCallback_;
@@ -85,6 +98,8 @@ private:
     WebViewMessageCallback messageCallback_;
     WebViewNavigationCallback navigationCallback_;
     WebViewKeyCallback keyCallback_;
+    WebViewDownloadCallback downloadCallback_;
+    WebViewDownloadProgressCallback downloadProgressCallback_;
 
     // Request handlers
     std::unordered_map<std::string, WebViewRequestHandler> handlers_;

@@ -60,6 +60,30 @@ using WebViewKeyCallback = std::function<void(const WebViewKeyEvent& event)>;
 /// @return JSON string response to send back to JavaScript
 using WebViewRequestHandler = std::function<std::string(const std::string& args)>;
 
+/// Information about a pending download
+struct WebViewDownloadRequest {
+    std::string url;                ///< URL being downloaded
+    std::string suggestedFilename;  ///< Suggested filename from server
+    std::string mimeType;           ///< MIME type if available
+    int64_t expectedSize = -1;      ///< Expected file size (-1 if unknown)
+};
+
+/// Download progress information
+struct WebViewDownloadProgress {
+    std::string url;              ///< URL being downloaded
+    std::string destinationPath;  ///< Where the file is being saved
+    int64_t bytesReceived = 0;    ///< Bytes downloaded so far
+    int64_t totalBytes = -1;      ///< Total expected bytes (-1 if unknown)
+    bool complete = false;        ///< True when download finished
+    std::string error;            ///< Error message if download failed
+};
+
+/// Callback for download requests - return destination path, or empty string to deny
+using WebViewDownloadCallback = std::function<std::string(const WebViewDownloadRequest& request)>;
+
+/// Callback for download progress updates
+using WebViewDownloadProgressCallback = std::function<void(const WebViewDownloadProgress& progress)>;
+
 /**
  * @brief Cross-platform WebView wrapper
  *
@@ -173,6 +197,13 @@ public:
     /// Get the native WebView handle (WKWebView* on macOS, ICoreWebView2* on Windows)
     void* nativeHandle() const;
 
+    /// Enable or disable mouse/keyboard interaction with the WebView
+    /// When disabled, the WebView is rendered but doesn't receive input events
+    void setInteractionEnabled(bool enabled);
+
+    /// Check if interaction is currently enabled
+    bool isInteractionEnabled() const;
+
     // -------------------------------------------------------------------------
     // Event Callbacks
     // -------------------------------------------------------------------------
@@ -191,6 +222,13 @@ public:
 
     /// Called when keyboard events occur (unless in INPUT/TEXTAREA)
     void setKeyCallback(WebViewKeyCallback callback);
+
+    /// Called when a download is about to start - return destination path or empty to deny
+    /// If no callback is set, downloads are denied by default
+    void setDownloadCallback(WebViewDownloadCallback callback);
+
+    /// Called with progress updates during downloads
+    void setDownloadProgressCallback(WebViewDownloadProgressCallback callback);
 
     // Internal - implementation details
     struct Impl;

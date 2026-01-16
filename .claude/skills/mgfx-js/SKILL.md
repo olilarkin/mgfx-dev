@@ -21,6 +21,10 @@ Press `Cmd+R` (Mac) or `Ctrl+R` to hot-reload the script during development.
 |--------|-------------|
 | `ctx` | CanvasRenderingContext2D for the main window |
 | `canvas` | Main canvas element with `width` and `height` |
+| `overlayCtx` | Overlay CanvasRenderingContext2D (renders after post-processing) |
+| `overlay` | Overlay canvas element with `width` and `height` |
+| `imgui` | ImGui widget API (begin, end, button, slider, etc.) |
+| `postprocess` | Post-processing effect API |
 | `mgfx` | MGFX API for windows, utilities |
 | `console` | Logging (`log`, `warn`, `error`) |
 
@@ -213,6 +217,169 @@ canvas.addEventListener('keydown', (e) => {
 });
 ```
 
+## Overlay Canvas (HUD Rendering)
+
+When using post-processing effects (CRT, bloom, etc.), the main canvas is processed through the effect chain. The **overlay canvas** renders *after* post-processing, keeping HUD elements crisp and undistorted.
+
+```javascript
+// Main canvas - affected by post-processing
+postprocess.addEffect('crt', { scanlineIntensity: 0.4, curvature: 0.06 });
+
+function draw(t) {
+    // Game rendering - goes through CRT effect
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    drawGameScene();
+    requestAnimationFrame(draw);
+}
+
+// Overlay rendering - NOT affected by post-processing
+setOverlayRender(function() {
+    // HUD stays crisp even with CRT distortion
+    overlayCtx.font = '24px monospace';
+    overlayCtx.fillStyle = '#fff';
+    overlayCtx.fillText('SCORE: ' + score, 20, 40);
+    overlayCtx.fillText('LIVES: ' + lives, 20, 70);
+});
+
+requestAnimationFrame(draw);
+```
+
+### Overlay Global Objects
+
+| Object | Description |
+|--------|-------------|
+| `overlayCtx` | CanvasRenderingContext2D for overlay (same API as `ctx`) |
+| `overlay` | Overlay canvas element with `width` and `height` |
+| `setOverlayRender(fn)` | Register overlay render callback |
+
+The `overlayCtx` object has the **identical API** to `ctx` - all Canvas 2D methods and properties work the same way.
+
+### Render Order
+
+```
+Canvas (ctx) → Post-Processing → Overlay (overlayCtx) → ImGui → Screen
+```
+
+## ImGui Bindings
+
+Dear ImGui widgets are available for quick UI creation. ImGui renders on top of everything (after overlay canvas).
+
+```javascript
+setImGuiRender(function() {
+    if (imgui.begin('Settings')) {
+        imgui.text('Game Settings');
+
+        // Sliders return new values
+        volume = imgui.sliderFloat('Volume', volume, 0, 1);
+        difficulty = imgui.sliderInt('Difficulty', difficulty, 1, 10);
+
+        // Buttons return true when clicked
+        if (imgui.button('Restart Game')) {
+            restartGame();
+        }
+
+        // Checkboxes return new boolean value
+        musicEnabled = imgui.checkbox('Music', musicEnabled);
+
+        // Combos return new index
+        weaponType = imgui.combo('Weapon', weaponType, ['Laser', 'Missile', 'Plasma']);
+
+        // Color pickers return [r,g,b] or [r,g,b,a] arrays (0-1 range)
+        bgColor = imgui.colorEdit3('Background', bgColor);
+    }
+    imgui.end();
+});
+```
+
+### Window Functions
+
+| Function | Description |
+|----------|-------------|
+| `imgui.begin(name, flags?)` | Begin window, returns bool (visible) |
+| `imgui.end()` | End window (always call after begin) |
+| `imgui.setNextWindowPos(x, y, cond?)` | Set next window position |
+| `imgui.setNextWindowSize(w, h, cond?)` | Set next window size |
+
+Window flags (combine with `|`):
+- `imgui.WindowFlags.NoTitleBar`
+- `imgui.WindowFlags.NoResize`
+- `imgui.WindowFlags.NoMove`
+- `imgui.WindowFlags.NoBackground`
+- `imgui.WindowFlags.AlwaysAutoResize`
+
+Condition flags for position/size:
+- `imgui.Cond.Always` - Set every frame
+- `imgui.Cond.Once` - Set once per session
+- `imgui.Cond.FirstUseEver` - Set only if never used before
+
+### Widget Functions
+
+| Function | Returns | Description |
+|----------|---------|-------------|
+| `imgui.text(str)` | void | Static text |
+| `imgui.textColored([r,g,b,a], str)` | void | Colored text (0-1 range) |
+| `imgui.button(label, w?, h?)` | bool | Button, true when clicked |
+| `imgui.checkbox(label, value)` | bool | Checkbox, returns new value |
+| `imgui.sliderFloat(label, value, min, max)` | number | Float slider |
+| `imgui.sliderInt(label, value, min, max)` | number | Integer slider |
+| `imgui.inputText(label, value, maxLen?)` | string | Text input |
+| `imgui.combo(label, index, items[])` | number | Dropdown, returns index |
+| `imgui.colorEdit3(label, [r,g,b])` | array | RGB picker (0-1 range) |
+| `imgui.colorEdit4(label, [r,g,b,a])` | array | RGBA picker (0-1 range) |
+| `imgui.progressBar(fraction, w?, h?)` | void | Progress bar (0-1) |
+
+### Layout Functions
+
+| Function | Description |
+|----------|-------------|
+| `imgui.separator()` | Horizontal line |
+| `imgui.sameLine(offset?, spacing?)` | Next widget on same line |
+| `imgui.spacing()` | Vertical spacing |
+| `imgui.collapsingHeader(label)` | Collapsible section, returns bool |
+| `imgui.treeNode(label)` | Tree node, returns bool (call treePop if true) |
+| `imgui.treePop()` | End tree node |
+
+### ImGui Example
+
+```javascript
+let showSettings = true;
+let volume = 0.8;
+let difficulty = 5;
+let bgColor = [0.1, 0.1, 0.2];
+
+setImGuiRender(function() {
+    // Info overlay (no title bar, auto-size)
+    imgui.setNextWindowPos(10, 10, imgui.Cond.Always);
+    if (imgui.begin('##info', imgui.WindowFlags.NoTitleBar |
+                              imgui.WindowFlags.AlwaysAutoResize |
+                              imgui.WindowFlags.NoBackground)) {
+        imgui.textColored([1, 1, 1, 0.7], 'FPS: 60');
+        showSettings = imgui.checkbox('Settings', showSettings);
+    }
+    imgui.end();
+
+    // Settings window
+    if (showSettings) {
+        imgui.setNextWindowPos(20, 100, imgui.Cond.FirstUseEver);
+        imgui.setNextWindowSize(300, 200, imgui.Cond.FirstUseEver);
+
+        if (imgui.begin('Game Settings')) {
+            if (imgui.collapsingHeader('Audio')) {
+                volume = imgui.sliderFloat('Volume', volume, 0, 1);
+            }
+            if (imgui.collapsingHeader('Gameplay')) {
+                difficulty = imgui.sliderInt('Difficulty', difficulty, 1, 10);
+            }
+            if (imgui.collapsingHeader('Visual')) {
+                bgColor = imgui.colorEdit3('Background', bgColor);
+            }
+        }
+        imgui.end();
+    }
+});
+```
+
 ## Camera Capture
 
 Access webcam and draw frames to canvas:
@@ -269,6 +436,8 @@ Located in `examples/js_canvas/scripts/`:
 
 | Script | Description |
 |--------|-------------|
+| `crt_space_invaders.js` | Space Invaders with CRT effects and overlay HUD |
+| `imgui_demo.js` | ImGui widgets controlling canvas rendering |
 | `multiwindow_demo.js` | Multi-window with per-window keyboard events |
 | `camera_demo.js` | Webcam capture and display |
 | `particles.js` | Particle system animation |

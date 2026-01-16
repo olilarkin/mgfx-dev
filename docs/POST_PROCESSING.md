@@ -5,7 +5,7 @@ MGFX includes a WebGPU-based post-processing pipeline that applies full-screen e
 ## Architecture
 
 ```
-Skia Canvas → Scene Texture → Effect Chain → Swapchain → Screen
+Skia Canvas → Scene Texture → Effect Chain → Swapchain → Overlay Canvas → ImGui → Screen
                                    │
                         ┌──────────┴──────────┐
                         │  Ping-Pong Buffers  │
@@ -13,7 +13,44 @@ Skia Canvas → Scene Texture → Effect Chain → Swapchain → Screen
                         └─────────────────────┘
 ```
 
-The pipeline renders Skia content to an intermediate texture, processes it through a chain of effects using ping-pong buffers, then outputs to the swapchain.
+The pipeline renders Skia content to an intermediate texture, processes it through a chain of effects using ping-pong buffers, then outputs to the swapchain. The **overlay canvas** renders after post-processing for crisp HUD elements, followed by ImGui.
+
+### HUD Rendering (Overlay Canvas)
+
+When using post-processing effects like CRT or bloom, HUD elements (score, lives, text) can become distorted. The overlay canvas solves this by rendering *after* effects are applied:
+
+**JavaScript:**
+```javascript
+// Game scene - affected by CRT shader
+postprocess.addEffect('crt', { scanlineIntensity: 0.4, curvature: 0.06 });
+
+function draw(t) {
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    drawGameScene();  // Goes through post-processing
+    requestAnimationFrame(draw);
+}
+
+// HUD - NOT affected by post-processing (crisp text)
+setOverlayRender(function() {
+    overlayCtx.font = '24px monospace';
+    overlayCtx.fillStyle = '#fff';
+    overlayCtx.fillText('SCORE: ' + score, 20, 40);
+});
+
+requestAnimationFrame(draw);
+```
+
+**C++:**
+```cpp
+window->setOverlayRenderCallback([](SkCanvas* canvas) {
+    // Render crisp HUD elements here
+    SkPaint paint;
+    paint.setColor(SK_ColorWHITE);
+    canvas->drawString("SCORE: 1000", 20, 40, font, paint);
+});
+```
+
+See the JavaScript scripting documentation for full overlay canvas and ImGui API reference.
 
 ## Built-in Effects
 

@@ -23,6 +23,7 @@ const ALIEN_MOVE_INTERVAL_START = 1200;  // ms between alien moves (slower start
 const ALIEN_MOVE_INTERVAL_MIN = 150;
 const ALIEN_DROP_DISTANCE = PIXEL_SIZE * 3;
 const ALIEN_FIRE_CHANCE = 0.001;  // per alien per frame (much lower)
+const PLAYER_FIRE_COOLDOWN = 250;  // ms between player shots
 
 // ============================================================================
 // AUDIO (optional - game works without sound files)
@@ -171,6 +172,7 @@ let player = {
 // Bullets
 let playerBullet = null;
 let alienBullets = [];
+let playerFireCooldown = 0;
 
 // Invaders
 let invaders = [];
@@ -255,6 +257,7 @@ function initGame() {
     // Clear bullets
     playerBullet = null;
     alienBullets = [];
+    playerFireCooldown = 0;
 
     // Clear particles
     particles = [];
@@ -387,8 +390,11 @@ function update(timestamp) {
         // Bounds checking
         player.x = Math.max(10, Math.min(WIDTH - player.width - 10, player.x));
 
-        // Fire bullet
-        if (keys[' '] && !playerBullet) {
+        // Fire bullet (with cooldown to prevent rapid sound spam)
+        if (playerFireCooldown > 0) {
+            playerFireCooldown -= dt;
+        }
+        if (keys[' '] && !playerBullet && playerFireCooldown <= 0) {
             shootSound.play(0.5);
             playerBullet = {
                 x: player.x + player.width / 2 - PIXEL_SIZE / 2,
@@ -396,6 +402,7 @@ function update(timestamp) {
                 width: PIXEL_SIZE,
                 height: PIXEL_SIZE * 4,
             };
+            playerFireCooldown = PLAYER_FIRE_COOLDOWN;
         }
     } else {
         // Respawn timer

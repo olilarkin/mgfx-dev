@@ -289,6 +289,7 @@ struct Context::Impl {
 #ifdef __APPLE__
     // Modal timer for rendering during macOS modal loops (menu tracking, window dragging)
     std::unique_ptr<ModalTimer> modalTimer;
+    std::atomic<bool> isRendering{false};  // Guard against concurrent rendering
 #endif
 
     Impl() {
@@ -1391,13 +1392,20 @@ void Context::run(const RunOptions& options) {
     // Start modal timer for rendering during macOS modal loops (menu tracking, etc.)
     impl_->modalTimer = std::make_unique<ModalTimer>();
     impl_->modalTimer->start([this]() {
+        // Skip if main loop is already rendering (prevents concurrent render during fullscreen)
+        if (impl_->isRendering.exchange(true)) return;
         impl_->renderAllWindows();
+        impl_->isRendering = false;
     });
 #endif
 
     while (!impl_->shouldStop) {
         MGFX_TRACE_SCOPE("mgfx.frame", "frame");
         MGFX_TRACE_COUNTER("mgfx.frame", "frameCount", frameCount);
+
+#ifdef __APPLE__
+        impl_->isRendering = true;
+#endif
         impl_->processUpdates();
         impl_->processEvents();
 
@@ -1409,6 +1417,9 @@ void Context::run(const RunOptions& options) {
 #endif
 
         impl_->renderAllWindows();
+#ifdef __APPLE__
+        impl_->isRendering = false;
+#endif
 
 #ifdef MGFX_HAS_IMGUI
         // Reset skip flag after screenshot frame
@@ -1446,9 +1457,13 @@ void Context::run(const RunOptions& options) {
 #endif
 
 #ifdef MGFX_HAS_GRAPHITE
-    // Cleanup screenshot resources
+    // Cleanup screenshot resources - verify window is still valid
     if (win) {
-        win->setPostRenderCallback(nullptr);
+        bool winStillValid = std::find(impl_->windowPtrs.begin(), impl_->windowPtrs.end(), win)
+                            != impl_->windowPtrs.end();
+        if (winStillValid) {
+            win->setPostRenderCallback(nullptr);
+        }
     }
     if (stagingBuffer) {
         wgpuBufferRelease(stagingBuffer);

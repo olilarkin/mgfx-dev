@@ -1128,6 +1128,17 @@ struct JsContext::Impl {
     std::map<uint32_t, std::string> windowBlurCallbacks;     // Window ID -> JS blur callback
     uint32_t nextJsWindowId = 1;
 
+    // Helper to clean up all callbacks for a window
+    void cleanupWindowCallbacks(uint32_t id) {
+        windowRenderCallbacks.erase(id);
+        windowClickCallbacks.erase(id);
+        windowMouseMoveCallbacks.erase(id);
+        windowKeyDownCallbacks.erase(id);
+        windowKeyUpCallbacks.erase(id);
+        windowFocusCallbacks.erase(id);
+        windowBlurCallbacks.erase(id);
+    }
+
     void registerMultiWindowBindings()
     {
         // Create a new window
@@ -1327,6 +1338,7 @@ struct JsContext::Impl {
             auto it = jsWindows.find(id);
             if (it != jsWindows.end()) {
                 context->destroyWindow(it->second);
+                cleanupWindowCallbacks(id);
                 jsWindows.erase(it);
             }
             return choc::value::Value();
@@ -1346,6 +1358,7 @@ struct JsContext::Impl {
 
             auto* win = it->second;
             if (!win) {
+                cleanupWindowCallbacks(id);
                 jsWindows.erase(it);
                 return choc::value::createBool(false);
             }
@@ -1355,12 +1368,14 @@ struct JsContext::Impl {
             auto& ctxWindows = context->windows();
             bool found = std::find(ctxWindows.begin(), ctxWindows.end(), win) != ctxWindows.end();
             if (!found) {
+                cleanupWindowCallbacks(id);
                 jsWindows.erase(it);
                 return choc::value::createBool(false);
             }
 
             // Now safe to check shouldClose since we know the pointer is valid
             if (win->shouldClose()) {
+                cleanupWindowCallbacks(id);
                 jsWindows.erase(it);
                 return choc::value::createBool(false);
             }

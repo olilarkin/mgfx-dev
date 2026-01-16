@@ -4,7 +4,7 @@
 // Enable CRT arcade effects
 postprocess.addEffect('crt', {
     scanlineIntensity: 0.3,
-    curvature: 0.025,
+    curvature: 0.06,
     chromaticAberration: 0.003,
     vignetteIntensity: 0.25,
     flickerIntensity: 0.015,
@@ -83,6 +83,7 @@ canvas.addEventListener('keydown', function(e) {
     // F1 toggles effects
     if (e.key === 'F1') {
         postprocess.enabled = !postprocess.enabled;
+        console.log('Effects: ' + (postprocess.enabled ? 'ON' : 'OFF'));
     }
 });
 canvas.addEventListener('keyup', function(e) { keys[e.key] = false; });
@@ -316,7 +317,7 @@ function draw(t) {
     ctx.textAlign = 'left';
     ctx.font = '12px monospace';
     ctx.fillStyle = '#666';
-    ctx.fillText(`F1: Toggle CRT Effects (${postprocess.enabled ? 'ON' : 'OFF'})`, 20, h - 15);
+    ctx.fillText('F1: Toggle CRT Effects (' + (postprocess.enabled ? 'ON' : 'OFF') + ')', 20, h - 15);
 
     requestAnimationFrame(draw);
 }

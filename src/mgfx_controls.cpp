@@ -357,6 +357,7 @@ bool SliderBase::onMouseDown(float x, float y, MouseButton btn, Modifiers /*mods
     beginEdit();
 
     // Check if clicking on handle or track
+    // (x, y are in parent-content space, same as bounds()/handleBounds())
     if (handleBounds().contains(x, y)) {
         mDraggingHandle = true;
     } else {
@@ -414,6 +415,34 @@ bool SliderBase::onMouseWheel(float /*x*/, float /*y*/, float /*dx*/, float dy, 
 
     setValue(value() + dy * step);
     return true;
+}
+
+bool SliderBase::onKeyDown(WidgetKey key, Modifiers mods)
+{
+    float step = 0.01f;
+    if (isFineControl(mods)) {
+        step /= static_cast<float>(mGearing);
+    }
+
+    switch (key) {
+        case WidgetKey::Up:
+        case WidgetKey::Right:
+            setValue(value() + step);
+            return true;
+        case WidgetKey::Down:
+        case WidgetKey::Left:
+            setValue(value() - step);
+            return true;
+        case WidgetKey::Home:
+            // Reset to default
+            if (auto* param = parameter()) {
+                setValue(param->normalizedDefault());
+            }
+            return true;
+        default:
+            break;
+    }
+    return false;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -648,6 +677,7 @@ bool RangeSliderBase::onMouseDown(float x, float y, MouseButton btn, Modifiers /
         return false;
 
     // Determine which handle to drag
+    // (x, y are in parent-content space, same as bounds())
     Rect lowRect = lowHandleBounds();
     Rect highRect = highHandleBounds();
 

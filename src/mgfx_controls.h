@@ -241,6 +241,7 @@ public:
     bool onMouseUp(float x, float y, MouseButton btn, Modifiers mods) override;
     void onMouseDrag(float x, float y, float dx, float dy, Modifiers mods) override;
     bool onMouseWheel(float x, float y, float dx, float dy, Modifiers mods) override;
+    bool onKeyDown(WidgetKey key, Modifiers mods) override;
 
 protected:
     /// Convert point to normalized value.

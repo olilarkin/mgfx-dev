@@ -6385,7 +6385,16 @@ JsContext::JsContext(Context* context, Window* primaryWindow)
 {
 }
 
-JsContext::~JsContext() = default;
+JsContext::~JsContext()
+{
+    // Clear window's post-process pipeline before destroying impl
+    // (otherwise window holds a dangling pointer after impl is destroyed)
+#ifdef MGFX_HAS_GRAPHITE
+    if (impl_ && impl_->window) {
+        impl_->window->setPostProcessPipeline(nullptr);
+    }
+#endif
+}
 
 JsContext::JsContext(JsContext&&) noexcept = default;
 JsContext& JsContext::operator=(JsContext&&) noexcept = default;
@@ -6465,6 +6474,14 @@ void JsContext::reload()
     auto win = impl_->window;
     bool watcherWasEnabled = impl_->fileWatcher != nullptr;
 
+    // Clear window's post-process pipeline before destroying impl
+    // (otherwise window holds a dangling pointer)
+#ifdef MGFX_HAS_GRAPHITE
+    if (win) {
+        win->setPostProcessPipeline(nullptr);
+    }
+#endif
+
     // Recreate context
     impl_ = std::make_unique<Impl>(win);
     impl_->basePath_ = basePath;
@@ -6542,6 +6559,19 @@ static std::string keycodeToKeyString(int32_t keycode)
         case 0x400000E1: return "Shift";
         case 0x400000E2: return "Alt";
         case 0x400000E3: case 0x400000E7: return "Meta";
+        // Function keys F1-F12
+        case 0x4000003A: return "F1";
+        case 0x4000003B: return "F2";
+        case 0x4000003C: return "F3";
+        case 0x4000003D: return "F4";
+        case 0x4000003E: return "F5";
+        case 0x4000003F: return "F6";
+        case 0x40000040: return "F7";
+        case 0x40000041: return "F8";
+        case 0x40000042: return "F9";
+        case 0x40000043: return "F10";
+        case 0x40000044: return "F11";
+        case 0x40000045: return "F12";
         default:
             // For printable ASCII characters
             if (keycode >= 32 && keycode < 127) {

@@ -610,8 +610,10 @@ struct Window::Impl {
         }
 
         // Process post-processing effects and blit to swapchain
+        // Re-check postProcessPipeline since it may have been cleared during skiaRenderCallback
+        // (e.g., when JS context is reloaded via loadScript)
         bool postProcessRenderedToSwapchain = false;
-        if (usePostProcess) {
+        if (usePostProcess && postProcessPipeline != nullptr) {
             MGFX_TRACE_SCOPE("mgfx.postprocess", "PostProcessPipeline::process");
 
             // Create render pass targeting swapchain

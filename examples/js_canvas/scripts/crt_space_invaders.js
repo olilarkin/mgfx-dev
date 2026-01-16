@@ -289,38 +289,47 @@ function draw(t) {
         ctx.fillRect(b.x - 2, b.y - 4, 4, 8);
     }
 
-    // UI
-    ctx.font = '20px monospace';
-    ctx.fillStyle = '#ffffff';
-    ctx.textAlign = 'left';
-    ctx.fillText(`SCORE: ${score}`, 20, 30);
-    ctx.textAlign = 'right';
-    ctx.fillText(`LIVES: ${'♥'.repeat(lives)}`, w - 20, 30);
-
-    // Game over / win screen
-    if (gameState !== 'playing') {
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
-        ctx.fillRect(0, 0, w, h);
-
-        ctx.textAlign = 'center';
-        ctx.font = '48px monospace';
-        ctx.fillStyle = gameState === 'win' ? '#00ff00' : '#ff0000';
-        ctx.fillText(gameState === 'win' ? 'YOU WIN!' : 'GAME OVER', w/2, h/2 - 20);
-
-        ctx.font = '24px monospace';
-        ctx.fillStyle = '#ffffff';
-        ctx.fillText(`Final Score: ${score}`, w/2, h/2 + 30);
-        ctx.fillText('Press ENTER to play again', w/2, h/2 + 70);
-    }
-
-    // Effect status
-    ctx.textAlign = 'left';
-    ctx.font = '12px monospace';
-    ctx.fillStyle = '#666';
-    ctx.fillText('F1: Toggle CRT Effects (' + (postprocess.enabled ? 'ON' : 'OFF') + ')', 20, h - 15);
+    // Note: HUD is now rendered via setOverlayRender() to bypass CRT effects
 
     requestAnimationFrame(draw);
 }
+
+// HUD rendering - uses overlay canvas which renders AFTER post-processing
+// This keeps score/lives/game-over text crisp and unaffected by CRT distortion
+setOverlayRender(function() {
+    const w = overlay.width;
+    const h = overlay.height;
+
+    // Score and lives (crisp, not affected by CRT)
+    overlayCtx.font = '20px monospace';
+    overlayCtx.fillStyle = '#ffffff';
+    overlayCtx.textAlign = 'left';
+    overlayCtx.fillText(`SCORE: ${score}`, 20, 30);
+    overlayCtx.textAlign = 'right';
+    overlayCtx.fillText(`LIVES: ${'♥'.repeat(lives)}`, w - 20, 30);
+
+    // Game over / win screen
+    if (gameState !== 'playing') {
+        overlayCtx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+        overlayCtx.fillRect(0, 0, w, h);
+
+        overlayCtx.textAlign = 'center';
+        overlayCtx.font = '48px monospace';
+        overlayCtx.fillStyle = gameState === 'win' ? '#00ff00' : '#ff0000';
+        overlayCtx.fillText(gameState === 'win' ? 'YOU WIN!' : 'GAME OVER', w/2, h/2 - 20);
+
+        overlayCtx.font = '24px monospace';
+        overlayCtx.fillStyle = '#ffffff';
+        overlayCtx.fillText(`Final Score: ${score}`, w/2, h/2 + 30);
+        overlayCtx.fillText('Press ENTER to play again', w/2, h/2 + 70);
+    }
+
+    // Effect status
+    overlayCtx.textAlign = 'left';
+    overlayCtx.font = '12px monospace';
+    overlayCtx.fillStyle = '#888';
+    overlayCtx.fillText('F1: Toggle CRT Effects (' + (postprocess.enabled ? 'ON' : 'OFF') + ')', 20, h - 15);
+});
 
 // Start
 initInvaders();

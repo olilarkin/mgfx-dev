@@ -1,96 +1,459 @@
-/* MGFX Documentation Custom Styles */
+/* MGFX Documentation - Clean Neutral Theme */
 
-/* Code snippet readability */
-div.line {
-    line-height: 1.5;
+/* ============================================================================
+   Light Mode (default)
+   ============================================================================ */
+html {
+  /* Page colors - clean white/gray */
+  --page-background-color: #ffffff;
+  --page-foreground-color: #1a1a1a;
+  --page-link-color: #0066cc;
+  --page-visited-link-color: #551a8b;
+  --page-external-link-color: #0066cc;
+
+  /* Index */
+  --index-odd-item-bg-color: #f7f7f7;
+  --index-even-item-bg-color: #ffffff;
+  --index-header-color: #1a1a1a;
+  --index-separator-color: #d0d0d0;
+
+  /* Header */
+  --header-background-color: #f5f5f5;
+  --header-separator-color: #e0e0e0;
+  --group-header-separator-color: #e5e5e5;
+  --group-header-color: #333333;
+  --inherit-header-color: #666666;
+
+  --footer-foreground-color: #666666;
+  --title-background-color: #ffffff;
+  --title-separator-color: #e0e0e0;
+  --directory-separator-color: #d0d0d0;
+  --separator-color: #c0c0c0;
+
+  --blockquote-background-color: #f5f5f5;
+  --blockquote-border-color: #d0d0d0;
+
+  --scrollbar-thumb-color: #c0c0c0;
+  --scrollbar-background-color: #f5f5f5;
+
+  /* Icons */
+  --icon-background-color: #666666;
+  --icon-foreground-color: #ffffff;
+  --icon-folder-open-fill-color: #e0e0e0;
+  --icon-folder-fill-color: #d0d0d0;
+  --icon-folder-border-color: #888888;
+  --icon-doc-fill-color: #e8e8e8;
+  --icon-doc-border-color: #888888;
+
+  /* Member declarations */
+  --memdecl-background-color: #f8f8f8;
+  --memdecl-separator-color: #e5e5e5;
+  --memdecl-foreground-color: #444444;
+  --memdecl-template-color: #666666;
+  --memdecl-border-color: #e0e0e0;
+
+  /* Member definitions */
+  --memdef-border-color: #d0d0d0;
+  --memdef-title-background-color: #f0f0f0;
+  --memdef-proto-background-color: #f5f5f5;
+  --memdef-proto-text-color: #333333;
+  --memdef-doc-background-color: #ffffff;
+  --memdef-param-name-color: #994500;
+  --memdef-template-color: #666666;
+
+  /* Tables */
+  --table-cell-border-color: #d0d0d0;
+  --table-header-background-color: #505050;
+  --table-header-foreground-color: #ffffff;
+
+  /* Labels */
+  --label-background-color: #606060;
+  --label-left-top-border-color: #505050;
+  --label-right-bottom-border-color: #808080;
+  --label-foreground-color: #ffffff;
+
+  /* Navigation */
+  --nav-background-color: #f5f5f5;
+  --nav-foreground-color: #333333;
+  --nav-border-color: #e0e0e0;
+  --nav-breadcrumb-separator-color: #d0d0d0;
+  --nav-breadcrumb-active-bg: #e8e8e8;
+  --nav-breadcrumb-color: #333333;
+  --nav-breadcrumb-border-color: #e0e0e0;
+  --nav-splitbar-bg-color: #e0e0e0;
+  --nav-splitbar-handle-color: #a0a0a0;
+  --nav-text-normal-color: #333333;
+  --nav-text-hover-color: #ffffff;
+  --nav-text-active-color: #ffffff;
+  --nav-menu-button-color: #333333;
+  --nav-menu-background-color: #ffffff;
+  --nav-menu-foreground-color: #444444;
+  --nav-menu-active-bg: #e0e0e0;
+  --nav-menu-active-color: #a0a0a0;
+  --nav-arrow-color: #a0a0a0;
+  --nav-arrow-selected-color: #666666;
+
+  /* Search */
+  --search-background-color: #ffffff;
+  --search-foreground-color: #888888;
+  --search-active-color: #1a1a1a;
+  --search-filter-background-color: rgba(255,255,255,0.95);
+  --search-filter-foreground-color: #1a1a1a;
+  --search-filter-border-color: #d0d0d0;
+  --search-filter-highlight-text-color: #ffffff;
+  --search-filter-highlight-bg-color: #0066cc;
+  --search-results-foreground-color: #333333;
+  --search-results-background-color: rgba(255,255,255,0.95);
+  --search-results-border-color: #d0d0d0;
+  --search-box-border-color: #c0c0c0;
+  --search-close-icon-bg-color: #888888;
+  --search-close-icon-fg-color: #ffffff;
+
+  /* Code */
+  --code-keyword-color: #0000ff;
+  --code-type-keyword-color: #2b91af;
+  --code-flow-keyword-color: #af00db;
+  --code-comment-color: #008000;
+  --code-preprocessor-color: #808080;
+  --code-string-literal-color: #a31515;
+  --code-char-literal-color: #a31515;
+  --code-link-color: #0066cc;
+  --code-external-link-color: #0066cc;
+  --fragment-foreground-color: #1a1a1a;
+  --fragment-background-color: #f8f8f8;
+  --fragment-border-color: #e0e0e0;
+  --fragment-lineno-border-color: #e0e0e0;
+  --fragment-lineno-background-color: #f0f0f0;
+  --fragment-lineno-foreground-color: #888888;
+  --fragment-lineno-link-fg-color: #0066cc;
+  --fragment-lineno-link-bg-color: #e8e8e8;
+
+  /* Tooltips */
+  --tooltip-foreground-color: #1a1a1a;
+  --tooltip-background-color: rgba(255,255,255,0.95);
+  --tooltip-border-color: #d0d0d0;
+  --tooltip-doc-color: #666666;
+  --tooltip-declaration-color: #006600;
+  --tooltip-link-color: #0066cc;
+
+  /* TOC */
+  --toc-background-color: #f8f8f8;
+  --toc-border-color: #e0e0e0;
+  --toc-header-color: #333333;
+
+  /* Sync icon */
+  --sync-icon-border-color: #d0d0d0;
+  --sync-icon-background-color: #f5f5f5;
+  --sync-icon-selected-background-color: #e8e8e8;
+  --sync-icon-color: #a0a0a0;
+  --sync-icon-selected-color: #666666;
+
+  /* Special sections */
+  --warning-color-bg: #fff3cd;
+  --warning-color-hl: #856404;
+  --warning-color-text: #856404;
+  --note-color-bg: #cce5ff;
+  --note-color-hl: #004085;
+  --note-color-text: #004085;
+  --todo-color-bg: #d4edda;
+  --todo-color-hl: #155724;
+  --todo-color-text: #155724;
+  --deprecated-color-bg: #e2e3e5;
+  --deprecated-color-hl: #383d41;
+  --deprecated-color-text: #383d41;
+  --bug-color-bg: #f8d7da;
+  --bug-color-hl: #721c24;
+  --bug-color-text: #721c24;
 }
 
-/* Improve code block styling */
+/* ============================================================================
+   Dark Mode
+   ============================================================================ */
+@media (prefers-color-scheme: dark) {
+  html:not(.light-mode) {
+    color-scheme: dark;
+
+    /* Page colors */
+    --page-background-color: #1a1a1a;
+    --page-foreground-color: #e0e0e0;
+    --page-link-color: #6db3f2;
+    --page-visited-link-color: #b794f6;
+    --page-external-link-color: #6db3f2;
+
+    /* Index */
+    --index-odd-item-bg-color: #222222;
+    --index-even-item-bg-color: #1a1a1a;
+    --index-header-color: #e0e0e0;
+    --index-separator-color: #444444;
+
+    /* Header */
+    --header-background-color: #252525;
+    --header-separator-color: #333333;
+    --group-header-separator-color: #383838;
+    --group-header-color: #d0d0d0;
+    --inherit-header-color: #909090;
+
+    --footer-foreground-color: #909090;
+    --title-background-color: #1a1a1a;
+    --title-separator-color: #333333;
+    --directory-separator-color: #404040;
+    --separator-color: #505050;
+
+    --blockquote-background-color: #252525;
+    --blockquote-border-color: #404040;
+
+    --scrollbar-thumb-color: #505050;
+    --scrollbar-background-color: #252525;
+
+    /* Icons */
+    --icon-background-color: #606060;
+    --icon-foreground-color: #e0e0e0;
+    --icon-folder-open-fill-color: #404040;
+    --icon-folder-fill-color: #505050;
+    --icon-folder-border-color: #909090;
+    --icon-doc-fill-color: #404040;
+    --icon-doc-border-color: #909090;
+
+    /* Member declarations */
+    --memdecl-background-color: #222222;
+    --memdecl-separator-color: #383838;
+    --memdecl-foreground-color: #b0b0b0;
+    --memdecl-template-color: #909090;
+    --memdecl-border-color: #333333;
+
+    /* Member definitions */
+    --memdef-border-color: #404040;
+    --memdef-title-background-color: #2a2a2a;
+    --memdef-proto-background-color: #252525;
+    --memdef-proto-text-color: #d0d0d0;
+    --memdef-doc-background-color: #1a1a1a;
+    --memdef-param-name-color: #e0a060;
+    --memdef-template-color: #909090;
+
+    /* Tables */
+    --table-cell-border-color: #404040;
+    --table-header-background-color: #383838;
+    --table-header-foreground-color: #e0e0e0;
+
+    /* Labels */
+    --label-background-color: #505050;
+    --label-left-top-border-color: #606060;
+    --label-right-bottom-border-color: #404040;
+    --label-foreground-color: #e0e0e0;
+
+    /* Navigation */
+    --nav-background-color: #252525;
+    --nav-foreground-color: #d0d0d0;
+    --nav-border-color: #333333;
+    --nav-breadcrumb-separator-color: #404040;
+    --nav-breadcrumb-active-bg: #333333;
+    --nav-breadcrumb-color: #d0d0d0;
+    --nav-breadcrumb-border-color: #404040;
+    --nav-splitbar-bg-color: #333333;
+    --nav-splitbar-handle-color: #606060;
+    --nav-text-normal-color: #c0c0c0;
+    --nav-text-hover-color: #ffffff;
+    --nav-text-active-color: #ffffff;
+    --nav-menu-button-color: #c0c0c0;
+    --nav-menu-background-color: #252525;
+    --nav-menu-foreground-color: #c0c0c0;
+    --nav-menu-active-bg: #383838;
+    --nav-menu-active-color: #808080;
+    --nav-arrow-color: #606060;
+    --nav-arrow-selected-color: #909090;
+
+    /* Search */
+    --search-background-color: #2a2a2a;
+    --search-foreground-color: #808080;
+    --search-active-color: #e0e0e0;
+    --search-filter-background-color: rgba(40,40,40,0.95);
+    --search-filter-foreground-color: #e0e0e0;
+    --search-filter-border-color: #505050;
+    --search-filter-highlight-text-color: #ffffff;
+    --search-filter-highlight-bg-color: #0066cc;
+    --search-results-foreground-color: #d0d0d0;
+    --search-results-background-color: rgba(40,40,40,0.95);
+    --search-results-border-color: #505050;
+    --search-box-border-color: #505050;
+    --search-close-icon-bg-color: #606060;
+    --search-close-icon-fg-color: #e0e0e0;
+
+    /* Code - dark mode syntax colors */
+    --code-keyword-color: #569cd6;
+    --code-type-keyword-color: #4ec9b0;
+    --code-flow-keyword-color: #c586c0;
+    --code-comment-color: #6a9955;
+    --code-preprocessor-color: #808080;
+    --code-string-literal-color: #ce9178;
+    --code-char-literal-color: #ce9178;
+    --code-link-color: #6db3f2;
+    --code-external-link-color: #6db3f2;
+    --fragment-foreground-color: #d4d4d4;
+    --fragment-background-color: #252525;
+    --fragment-border-color: #404040;
+    --fragment-lineno-border-color: #404040;
+    --fragment-lineno-background-color: #2a2a2a;
+    --fragment-lineno-foreground-color: #606060;
+    --fragment-lineno-link-fg-color: #6db3f2;
+    --fragment-lineno-link-bg-color: #333333;
+
+    /* Tooltips */
+    --tooltip-foreground-color: #e0e0e0;
+    --tooltip-background-color: rgba(40,40,40,0.95);
+    --tooltip-border-color: #505050;
+    --tooltip-doc-color: #909090;
+    --tooltip-declaration-color: #4ec9b0;
+    --tooltip-link-color: #6db3f2;
+
+    /* TOC */
+    --toc-background-color: #252525;
+    --toc-border-color: #404040;
+    --toc-header-color: #d0d0d0;
+
+    /* Sync icon */
+    --sync-icon-border-color: #404040;
+    --sync-icon-background-color: #252525;
+    --sync-icon-selected-background-color: #333333;
+    --sync-icon-color: #606060;
+    --sync-icon-selected-color: #909090;
+
+    /* Special sections - darker variants */
+    --warning-color-bg: #433516;
+    --warning-color-hl: #ffc107;
+    --warning-color-text: #ffd866;
+    --note-color-bg: #1a3a5c;
+    --note-color-hl: #6db3f2;
+    --note-color-text: #a0cfff;
+    --todo-color-bg: #1a3a2a;
+    --todo-color-hl: #28a745;
+    --todo-color-text: #7dcea0;
+    --deprecated-color-bg: #333333;
+    --deprecated-color-hl: #909090;
+    --deprecated-color-text: #b0b0b0;
+    --bug-color-bg: #4a1a1a;
+    --bug-color-hl: #dc3545;
+    --bug-color-text: #f5a0a0;
+  }
+}
+
+/* Also support explicit dark-mode class */
+html.dark-mode {
+  color-scheme: dark;
+
+  --page-background-color: #1a1a1a;
+  --page-foreground-color: #e0e0e0;
+  --page-link-color: #6db3f2;
+  --page-visited-link-color: #b794f6;
+  --page-external-link-color: #6db3f2;
+  --index-odd-item-bg-color: #222222;
+  --index-even-item-bg-color: #1a1a1a;
+  --index-header-color: #e0e0e0;
+  --index-separator-color: #444444;
+  --header-background-color: #252525;
+  --header-separator-color: #333333;
+  --group-header-separator-color: #383838;
+  --group-header-color: #d0d0d0;
+  --inherit-header-color: #909090;
+  --footer-foreground-color: #909090;
+  --title-background-color: #1a1a1a;
+  --title-separator-color: #333333;
+  --directory-separator-color: #404040;
+  --separator-color: #505050;
+  --blockquote-background-color: #252525;
+  --blockquote-border-color: #404040;
+  --scrollbar-thumb-color: #505050;
+  --scrollbar-background-color: #252525;
+  --icon-background-color: #606060;
+  --icon-foreground-color: #e0e0e0;
+  --memdecl-background-color: #222222;
+  --memdecl-separator-color: #383838;
+  --memdecl-foreground-color: #b0b0b0;
+  --memdef-border-color: #404040;
+  --memdef-title-background-color: #2a2a2a;
+  --memdef-proto-background-color: #252525;
+  --memdef-proto-text-color: #d0d0d0;
+  --memdef-doc-background-color: #1a1a1a;
+  --memdef-param-name-color: #e0a060;
+  --table-cell-border-color: #404040;
+  --table-header-background-color: #383838;
+  --table-header-foreground-color: #e0e0e0;
+  --nav-background-color: #252525;
+  --nav-foreground-color: #d0d0d0;
+  --nav-text-normal-color: #c0c0c0;
+  --code-keyword-color: #569cd6;
+  --code-type-keyword-color: #4ec9b0;
+  --code-flow-keyword-color: #c586c0;
+  --code-comment-color: #6a9955;
+  --code-string-literal-color: #ce9178;
+  --fragment-foreground-color: #d4d4d4;
+  --fragment-background-color: #252525;
+  --fragment-border-color: #404040;
+  --toc-background-color: #252525;
+  --toc-border-color: #404040;
+  --toc-header-color: #d0d0d0;
+}
+
+/* ============================================================================
+   Additional styling improvements
+   ============================================================================ */
+
+/* Better code block styling */
 div.fragment {
-    background-color: #f8f9fa;
-    border: 1px solid #e9ecef;
-    border-radius: 4px;
-    padding: 12px;
+  border-radius: 6px;
+  padding: 12px 16px;
+  margin: 8px 0;
 }
 
-/* Dark mode code blocks */
-html.dark-mode div.fragment {
-    background-color: #2d2d2d;
-    border-color: #404040;
+div.line {
+  line-height: 1.6;
 }
 
-/* Table styling improvements */
+/* Table improvements */
 table.markdownTable {
-    border-collapse: collapse;
-    width: 100%;
+  border-collapse: collapse;
+  width: 100%;
+  margin: 16px 0;
 }
 
-table.markdownTable th {
-    background-color: #f1f3f5;
-    font-weight: 600;
+table.markdownTable th,
+table.markdownTable td {
+  padding: 8px 12px;
 }
 
-html.dark-mode table.markdownTable th {
-    background-color: #3d3d3d;
-}
-
-/* Navigation improvements */
+/* Navigation tree */
 #nav-tree {
-    background-color: #fafafa;
+  font-size: 13px;
 }
 
-html.dark-mode #nav-tree {
-    background-color: #252525;
-}
-
-/* Class diagram SVG improvements */
-.center {
-    text-align: center;
-}
-
-/* Inheritance diagram styling */
-div.center > div.zoom {
-    display: inline-block;
-}
-
-/* Search box styling */
+/* Search box */
 #MSearchBox {
-    border-radius: 4px;
+  border-radius: 6px;
 }
 
-/* Module/group page styling */
-div.groupHeader {
-    font-size: 1.2em;
-    font-weight: 600;
-    margin-top: 1.5em;
-}
-
-/* Brief description emphasis */
-.mdescLeft, .mdescRight {
-    background-color: #fafbfc;
-}
-
-html.dark-mode .mdescLeft,
-html.dark-mode .mdescRight {
-    background-color: #2a2a2a;
-}
-
-/* Member documentation styling */
+/* Member titles */
 .memtitle {
-    border-radius: 4px 4px 0 0;
+  border-radius: 6px 6px 0 0;
 }
 
 .memproto {
-    border-radius: 0 0 4px 4px;
+  border-radius: 0 0 6px 6px;
 }
 
-/* Responsive improvements */
-@media (max-width: 768px) {
-    div.contents {
-        padding: 10px;
-    }
+/* Group headers */
+div.groupHeader {
+  font-size: 1.1em;
+  font-weight: 600;
+  margin-top: 24px;
+  margin-bottom: 8px;
+}
 
-    table.markdownTable {
-        font-size: 0.9em;
-    }
+/* Responsive */
+@media (max-width: 768px) {
+  div.contents {
+    padding: 12px;
+  }
+
+  table.markdownTable {
+    font-size: 0.9em;
+  }
 }

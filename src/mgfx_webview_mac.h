@@ -81,6 +81,7 @@ struct WebView::Impl {
     // Download handling
     std::string onDownloadRequest(const WebViewDownloadRequest& request);
     void onDownloadProgress(const WebViewDownloadProgress& progress);
+    void* activeDownloadsSet() const { return activeDownloads_; }
 
 private:
     WebViewConfig config_;
@@ -90,7 +91,7 @@ private:
     void* delegate_ = nullptr;          // MGFXWebViewDelegate*
     void* messageHandler_ = nullptr;    // MGFXScriptMessageHandler*
     void* schemeHandler_ = nullptr;     // MGFXURLSchemeHandler*
-    void* downloadDelegate_ = nullptr;  // MGFXDownloadDelegate*
+    void* activeDownloads_ = nullptr;   // NSMutableSet* of MGFXDownloadDelegate*
 
     // Callbacks
     std::function<void()> readyCallback_;

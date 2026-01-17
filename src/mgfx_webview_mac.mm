@@ -298,6 +298,7 @@ API_AVAILABLE(macos(11.3))
 @property (nonatomic, assign) mgfx::WebView::Impl* impl;
 @property (nonatomic, copy) NSString* destinationPath;
 @property (nonatomic, copy) NSString* originalURL;
+@property (nonatomic, assign) NSMutableSet* parentSet;  // For removing self when done
 @end
 
 API_AVAILABLE(macos(11.3))
@@ -326,7 +327,8 @@ API_AVAILABLE(macos(11.3))
         return;
     }
 
-    _destinationPath = [NSString stringWithUTF8String:destPath.c_str()];
+    // Use property accessor to ensure copy semantics
+    self.destinationPath = [NSString stringWithUTF8String:destPath.c_str()];
 
     // Remove existing file if present
     [[NSFileManager defaultManager] removeItemAtPath:_destinationPath error:nil];
@@ -341,36 +343,40 @@ API_AVAILABLE(macos(11.3))
     mgfx::WebViewDownloadProgress progress;
     progress.url = _originalURL ? [_originalURL UTF8String] : "";
     progress.destinationPath = _destinationPath ? [_destinationPath UTF8String] : "";
-    progress.bytesReceived = download.progress.completedUnitCount;
-    progress.totalBytes = download.progress.totalUnitCount > 0 ? download.progress.totalUnitCount : -1;
+    NSProgress* p = download.progress;
+    progress.bytesReceived = p ? p.completedUnitCount : length;
+    progress.totalBytes = (p && p.totalUnitCount > 0) ? p.totalUnitCount : -1;
     progress.complete = false;
 
     _impl->onDownloadProgress(progress);
 }
 
 - (void)downloadDidFinish:(WKDownload*)download {
-    if (!_impl) return;
-
-    mgfx::WebViewDownloadProgress progress;
-    progress.url = _originalURL ? [_originalURL UTF8String] : "";
-    progress.destinationPath = _destinationPath ? [_destinationPath UTF8String] : "";
-    progress.bytesReceived = download.progress.completedUnitCount;
-    progress.totalBytes = download.progress.totalUnitCount;
-    progress.complete = true;
-
-    _impl->onDownloadProgress(progress);
+    if (_impl) {
+        mgfx::WebViewDownloadProgress progress;
+        progress.url = _originalURL ? [_originalURL UTF8String] : "";
+        progress.destinationPath = _destinationPath ? [_destinationPath UTF8String] : "";
+        NSProgress* p = download.progress;
+        progress.bytesReceived = p ? p.completedUnitCount : 0;
+        progress.totalBytes = p ? p.totalUnitCount : -1;
+        progress.complete = true;
+        _impl->onDownloadProgress(progress);
+    }
+    // Remove self from parent set (releases strong reference)
+    [_parentSet removeObject:self];
 }
 
 - (void)download:(WKDownload*)download didFailWithError:(NSError*)error resumeData:(NSData*)resumeData {
-    if (!_impl) return;
-
-    mgfx::WebViewDownloadProgress progress;
-    progress.url = _originalURL ? [_originalURL UTF8String] : "";
-    progress.destinationPath = _destinationPath ? [_destinationPath UTF8String] : "";
-    progress.complete = true;
-    progress.error = error.localizedDescription ? [error.localizedDescription UTF8String] : "Download failed";
-
-    _impl->onDownloadProgress(progress);
+    if (_impl) {
+        mgfx::WebViewDownloadProgress progress;
+        progress.url = _originalURL ? [_originalURL UTF8String] : "";
+        progress.destinationPath = _destinationPath ? [_destinationPath UTF8String] : "";
+        progress.complete = true;
+        progress.error = error.localizedDescription ? [error.localizedDescription UTF8String] : "Download failed";
+        _impl->onDownloadProgress(progress);
+    }
+    // Remove self from parent set (releases strong reference)
+    [_parentSet removeObject:self];
 }
 
 @end
@@ -396,6 +402,14 @@ API_AVAILABLE(macos(11.3))
 - (void)webView:(WKWebView*)webView
     decidePolicyForNavigationAction:(WKNavigationAction*)navigationAction
                     decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
+    // Check if this is a download link (e.g., <a download="...">)
+    if (@available(macOS 11.3, *)) {
+        if (navigationAction.shouldPerformDownload) {
+            decisionHandler(WKNavigationActionPolicyDownload);
+            return;
+        }
+    }
+
     NSURL* url = navigationAction.request.URL;
     std::string urlStr = url.absoluteString ? [url.absoluteString UTF8String] : "";
 
@@ -442,8 +456,15 @@ API_AVAILABLE(macos(11.3))
 
 // Handle download initiation (macOS 11.3+)
 - (void)webView:(WKWebView*)webView navigationResponse:(WKNavigationResponse*)navigationResponse
-    didBecomeDownload:(WKDownload*)download API_AVAILABLE(macos(11.3)) {
+    didBecomeDownload:(WKDownload*)download {
     if (!_impl) {
+        [download cancel:nil];
+        return;
+    }
+
+    // Get the active downloads set from impl
+    NSMutableSet* activeDownloads = (__bridge NSMutableSet*)_impl->activeDownloadsSet();
+    if (!activeDownloads) {
         [download cancel:nil];
         return;
     }
@@ -452,15 +473,24 @@ API_AVAILABLE(macos(11.3))
     MGFXDownloadDelegate* downloadDelegate = [[MGFXDownloadDelegate alloc] init];
     downloadDelegate.impl = _impl;
     downloadDelegate.originalURL = navigationResponse.response.URL.absoluteString;
+    downloadDelegate.parentSet = activeDownloads;
 
-    // Store the delegate (the download will retain it)
+    // Store strong reference to prevent deallocation (WKDownload.delegate is weak)
+    [activeDownloads addObject:downloadDelegate];
     download.delegate = downloadDelegate;
 }
 
 // Handle download from navigation action (e.g., download attribute on links) (macOS 11.3+)
 - (void)webView:(WKWebView*)webView navigationAction:(WKNavigationAction*)navigationAction
-    didBecomeDownload:(WKDownload*)download API_AVAILABLE(macos(11.3)) {
+    didBecomeDownload:(WKDownload*)download {
     if (!_impl) {
+        [download cancel:nil];
+        return;
+    }
+
+    // Get the active downloads set from impl
+    NSMutableSet* activeDownloads = (__bridge NSMutableSet*)_impl->activeDownloadsSet();
+    if (!activeDownloads) {
         [download cancel:nil];
         return;
     }
@@ -469,6 +499,10 @@ API_AVAILABLE(macos(11.3))
     MGFXDownloadDelegate* downloadDelegate = [[MGFXDownloadDelegate alloc] init];
     downloadDelegate.impl = _impl;
     downloadDelegate.originalURL = navigationAction.request.URL.absoluteString;
+    downloadDelegate.parentSet = activeDownloads;
+
+    // Store strong reference to prevent deallocation
+    [activeDownloads addObject:downloadDelegate];
 
     download.delegate = downloadDelegate;
 }
@@ -625,6 +659,11 @@ bool WebView::Impl::open(void* parentView, float x, float y, float w, float h, f
         webView.navigationDelegate = delegate;
         webView.UIDelegate = delegate;
 
+        // Create set to hold active download delegates (prevents deallocation)
+        if (@available(macOS 11.3, *)) {
+            activeDownloads_ = (void*)CFBridgingRetain([NSMutableSet set]);
+        }
+
         // Auto-resize with parent
         webView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
 
@@ -670,6 +709,11 @@ void WebView::Impl::close() {
         if (schemeHandler_) {
             CFBridgingRelease(schemeHandler_);
             schemeHandler_ = nullptr;
+        }
+
+        if (activeDownloads_) {
+            CFBridgingRelease(activeDownloads_);
+            activeDownloads_ = nullptr;
         }
     }
 }

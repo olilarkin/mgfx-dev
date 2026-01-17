@@ -107,10 +107,11 @@ int main(int argc, char* argv[]) {
         std::cout << "[C++] Message from JS: " << json << "\n";
     });
 
-    // Navigation filtering - only allow our custom scheme and about:blank
+    // Navigation filtering - allow custom scheme, about:blank, and httpbin.org (for download testing)
     webView.setNavigationCallback([&wvConfig](const std::string& url) {
         bool allowed = url.starts_with(wvConfig.customUrlScheme + "://") ||
-                      url.starts_with("about:");
+                      url.starts_with("about:") ||
+                      url.starts_with("https://httpbin.org/");  // Allow for download testing
         if (!allowed) {
             std::cout << "[C++] Blocked navigation to: " << url << "\n";
         }

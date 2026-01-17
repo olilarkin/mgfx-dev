@@ -1238,8 +1238,8 @@ void GlassWidgetsDemo::onRender(SkCanvas* skCanvas) {
     float w = static_cast<float>(window_->width());
     float h = static_cast<float>(window_->height());
 
-    // Update time for animation
-    time_ += 0.016f;  // ~60fps
+    // Update time for animation (slower for subtle effect)
+    time_ += 0.005f;
 
     // Create animated background shader from current selection
     if (!backgroundShaders_.empty() && backgroundShaders_[currentShaderIndex_].isValid()) {
@@ -1455,8 +1455,9 @@ void GlassWidgetsDemo::onEvent(const mgfx::Event& event) {
                 return;
             }
             // Handle number keys 1-6 for direct shader selection
-            if (event.key.keycode >= SDLK_1 && event.key.keycode <= SDLK_6) {
-                int idx = event.key.keycode - SDLK_1;
+            auto keycode = static_cast<uint32_t>(event.key.keycode);
+            if (keycode >= SDLK_1 && keycode <= SDLK_6) {
+                int idx = static_cast<int>(keycode - SDLK_1);
                 if (idx < static_cast<int>(backgroundShaders_.size())) {
                     currentShaderIndex_ = idx;
                 }

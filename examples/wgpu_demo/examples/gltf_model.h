@@ -1109,13 +1109,14 @@ private:
 
     void createBindGroup() {
         if (!uniformBuffer_) return;
+        if (!envCubemapView_ || !irradianceCubemapView_ || !brdfLutView_ || !iblSampler_) return;
 
         // If no textures loaded, create placeholders
         if (!albedoTextureView_) {
             createPlaceholderTextures();
         }
 
-        WGPUBindGroupEntry bgEntries[7] = {};
+        WGPUBindGroupEntry bgEntries[11] = {};
 
         bgEntries[0].binding = 0;
         bgEntries[0].buffer = uniformBuffer_;
@@ -1139,9 +1140,21 @@ private:
         bgEntries[6].binding = 6;
         bgEntries[6].sampler = modelSampler_;
 
+        bgEntries[7].binding = 7;
+        bgEntries[7].textureView = envCubemapView_;
+
+        bgEntries[8].binding = 8;
+        bgEntries[8].textureView = irradianceCubemapView_;
+
+        bgEntries[9].binding = 9;
+        bgEntries[9].textureView = brdfLutView_;
+
+        bgEntries[10].binding = 10;
+        bgEntries[10].sampler = iblSampler_;
+
         WGPUBindGroupDescriptor bgDesc = {};
         bgDesc.layout = bindGroupLayout_;
-        bgDesc.entryCount = 7;
+        bgDesc.entryCount = 11;
         bgDesc.entries = bgEntries;
         bindGroup_ = wgpuDeviceCreateBindGroup(ctx_.device(), &bgDesc);
     }
@@ -1439,7 +1452,7 @@ private:
     }
 
     void renderOffscreen() {
-        if (!vertexBuffer_ || !indexBuffer_) return;
+        if (!vertexBuffer_ || !indexBuffer_ || !bindGroup_) return;
 
         WGPURenderPassColorAttachment colorAttachment = {};
         colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;

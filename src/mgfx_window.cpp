@@ -367,7 +367,11 @@ struct Window::Impl {
     }
 
     void rebuildImGuiFonts() {
-        float scale = SDL_GetWindowDisplayScale(window);
+        // Use actual pixel/logical ratio instead of displayScale to handle
+        // Windows DPI virtualization (where pixel size == logical size)
+        int pw = pixelWidth_.load();
+        int lw = logicalWidth_;
+        float scale = (lw > 0) ? static_cast<float>(pw) / static_cast<float>(lw) : 1.0f;
         if (scale <= 0.0f) scale = 1.0f;
 
         // Skip rebuild if scale hasn't changed significantly
@@ -380,11 +384,9 @@ struct Window::Impl {
         io.Fonts->Clear();
 
         // Load default font at scaled size for crisp HiDPI rendering
-        // The SDL3 backend sets DisplayFramebufferScale, so we just need
-        // crisp font textures at native resolution
         ImFontConfig fontConfig;
         fontConfig.SizePixels = 13.0f * scale;
-        fontConfig.OversampleH = 1;  // No oversampling needed at native DPI
+        fontConfig.OversampleH = 1;
         fontConfig.OversampleV = 1;
         fontConfig.PixelSnapH = true;
         io.Fonts->AddFontDefault(&fontConfig);
@@ -397,12 +399,8 @@ struct Window::Impl {
 
         // Tell ImGui the fonts are pre-scaled, so render them at 1/scale
         // in logical coordinates. This compensates for the scaled font atlas.
-        // Note: FontGlobalScale moved to style.FontScaleMain in ImGui 1.92
         ImGuiStyle& style = ImGui::GetStyle();
         style.FontScaleMain = 1.0f / scale;
-
-        // DON'T call ScaleAllSizes() - the SDL3 backend sets
-        // DisplayFramebufferScale which handles layout scaling automatically
     }
 
     void shutdownImGui() {
@@ -535,14 +533,14 @@ struct Window::Impl {
             ImGui_ImplSDL3_NewFrame();
 
             // Override ImGui's display size with actual texture dimensions
-            // This is critical during fullscreen transitions when SDL may report
-            // stale dimensions but the swapchain texture has already resized
+            // Use actual pixel/logical ratio instead of displayScale to handle
+            // Windows DPI virtualization (where pixel size == logical size)
             ImGuiIO& io = ImGui::GetIO();
-            float scale = SDL_GetWindowDisplayScale(window);
-            if (scale <= 0.0f) scale = 1.0f;
-            io.DisplaySize = ImVec2(static_cast<float>(textureWidth) / scale,
-                                    static_cast<float>(textureHeight) / scale);
-            io.DisplayFramebufferScale = ImVec2(scale, scale);
+            float actualScale = static_cast<float>(textureWidth) / static_cast<float>(logicalWidth_);
+            if (actualScale <= 0.0f || logicalWidth_ <= 0) actualScale = 1.0f;
+            io.DisplaySize = ImVec2(static_cast<float>(logicalWidth_),
+                                    static_cast<float>(logicalHeight_));
+            io.DisplayFramebufferScale = ImVec2(actualScale, actualScale);
 
             ImGui::NewFrame();
             if (imguiCallback) {

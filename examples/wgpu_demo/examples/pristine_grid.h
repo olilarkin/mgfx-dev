@@ -83,6 +83,15 @@ public:
         ImGui::ColorEdit3("Background", backgroundColor_);
         ImGui::SliderFloat("Fade Distance", &fadeDistance_, 10.0f, 200.0f);
 
+        ImGui::Separator();
+        ImGui::Checkbox("Show Axis Lines", &showAxisLines_);
+        if (showAxisLines_) {
+            ImGui::SliderFloat("Axis Line Width", &axisLineWidth_, 0.01f, 0.2f, "%.3f");
+            ImGui::ColorEdit3("X Axis (Red)", xAxisColor_);
+            ImGui::ColorEdit3("Z Axis (Blue)", zAxisColor_);
+        }
+
+        ImGui::Separator();
         if (ImGui::Button("Reset View")) {
             orbitControls_.setTarget(glm::vec3(0.0f));
             orbitControls_.setDistance(8.0f);
@@ -99,6 +108,10 @@ public:
             majorLineColor_[0] = 0.5f; majorLineColor_[1] = 0.5f; majorLineColor_[2] = 0.5f;
             backgroundColor_[0] = 0.1f; backgroundColor_[1] = 0.1f; backgroundColor_[2] = 0.15f;
             fadeDistance_ = 50.0f;
+            axisLineWidth_ = 0.04f;
+            xAxisColor_[0] = 0.8f; xAxisColor_[1] = 0.2f; xAxisColor_[2] = 0.2f;
+            zAxisColor_[0] = 0.2f; zAxisColor_[1] = 0.4f; zAxisColor_[2] = 0.8f;
+            showAxisLines_ = true;
         }
 #endif
     }
@@ -151,6 +164,10 @@ private:
     float majorLineColor_[3] = {0.5f, 0.5f, 0.5f};
     float backgroundColor_[3] = {0.1f, 0.1f, 0.15f};
     float fadeDistance_ = 50.0f;
+    float axisLineWidth_ = 0.04f;
+    float xAxisColor_[3] = {0.8f, 0.2f, 0.2f};  // Red for X
+    float zAxisColor_[3] = {0.2f, 0.4f, 0.8f};  // Blue for Z
+    bool showAxisLines_ = true;
 
     struct GridVertex {
         float position[3];
@@ -164,12 +181,16 @@ private:
         float lineColor[4];
         float majorLineColor[4];
         float backgroundColor[4];
+        float xAxisColor[4];
+        float zAxisColor[4];
         float gridScale;
         float lineWidth;
         float majorLineWidth;
         float majorGridEvery;
         float fadeDistance;
-        float padding[3];
+        float axisLineWidth;
+        float showAxisLines;
+        float padding[2];
     };
 
     void releaseOffscreenResources() {
@@ -310,11 +331,21 @@ private:
         uniforms.backgroundColor[1] = backgroundColor_[1];
         uniforms.backgroundColor[2] = backgroundColor_[2];
         uniforms.backgroundColor[3] = 1.0f;
+        uniforms.xAxisColor[0] = xAxisColor_[0];
+        uniforms.xAxisColor[1] = xAxisColor_[1];
+        uniforms.xAxisColor[2] = xAxisColor_[2];
+        uniforms.xAxisColor[3] = 1.0f;
+        uniforms.zAxisColor[0] = zAxisColor_[0];
+        uniforms.zAxisColor[1] = zAxisColor_[1];
+        uniforms.zAxisColor[2] = zAxisColor_[2];
+        uniforms.zAxisColor[3] = 1.0f;
         uniforms.gridScale = gridScale_;
         uniforms.lineWidth = lineWidth_;
         uniforms.majorLineWidth = majorLineWidth_;
         uniforms.majorGridEvery = static_cast<float>(majorGridEvery_);
         uniforms.fadeDistance = fadeDistance_;
+        uniforms.axisLineWidth = axisLineWidth_;
+        uniforms.showAxisLines = showAxisLines_ ? 1.0f : 0.0f;
 
         wgpuQueueWriteBuffer(ctx_.queue(), uniformBuffer_, 0, &uniforms, sizeof(Uniforms));
     }
@@ -331,11 +362,15 @@ struct Uniforms {
     lineColor: vec4f,
     majorLineColor: vec4f,
     backgroundColor: vec4f,
+    xAxisColor: vec4f,
+    zAxisColor: vec4f,
     gridScale: f32,
     lineWidth: f32,
     majorLineWidth: f32,
     majorGridEvery: f32,
     fadeDistance: f32,
+    axisLineWidth: f32,
+    showAxisLines: f32,
 }
 
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
@@ -395,6 +430,14 @@ fn pristineGrid(uv: vec2f, lineWidth: vec2f) -> f32 {
     return mix(grid2.x, 1.0, grid2.y);
 }
 
+// Compute anti-aliased axis line
+fn axisLine(coord: f32, lineWidth: f32) -> f32 {
+    let coordDeriv = fwidth(coord);
+    let halfWidth = lineWidth * 0.5;
+    let aa = coordDeriv * 1.5;
+    return smoothstep(halfWidth + aa, halfWidth - aa, abs(coord));
+}
+
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4f {
     // Calculate UV coordinates based on world position
@@ -416,6 +459,18 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
     var color = uniforms.backgroundColor.rgb;
     color = mix(color, uniforms.lineColor.rgb, minorGrid * fadePow);
     color = mix(color, uniforms.majorLineColor.rgb, majorGrid * fadePow);
+
+    // Colored axis lines (like Blender)
+    if (uniforms.showAxisLines > 0.5) {
+        // X axis (red) - where Z == 0
+        let xAxisLine = axisLine(in.worldPos.z, uniforms.axisLineWidth);
+        // Z axis (blue) - where X == 0
+        let zAxisLine = axisLine(in.worldPos.x, uniforms.axisLineWidth);
+
+        // Apply axis colors with fade
+        color = mix(color, uniforms.xAxisColor.rgb, xAxisLine * fadePow);
+        color = mix(color, uniforms.zAxisColor.rgb, zAxisLine * fadePow);
+    }
 
     // Alpha fade at distance
     let alpha = mix(0.0, 1.0, fadePow);

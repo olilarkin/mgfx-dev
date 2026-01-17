@@ -202,6 +202,10 @@ void StbVoxelDemo::buildMesh() {
     // Set up input data
     stbvox_input_description* input = stbvox_get_input_description(&mm);
 
+    // Create blocktype array (1 = solid, 0 = air)
+    // This is required even when using explicit geometry
+    std::vector<uint8_t> blocktype(CHUNK_SIZE_X * CHUNK_SIZE_Y * CHUNK_SIZE_Z, 0);
+
     // Create geometry array (solid cubes)
     std::vector<uint8_t> geometry(CHUNK_SIZE_X * CHUNK_SIZE_Y * CHUNK_SIZE_Z, 0);
 
@@ -215,6 +219,7 @@ void StbVoxelDemo::buildMesh() {
                 BlockType bt = static_cast<BlockType>(blockTypes_[idx]);
 
                 if (bt != BlockType::Air) {
+                    blocktype[idx] = 1;  // Mark as solid
                     geometry[idx] = STBVOX_GEOM_solid;
                     const BlockColor& col = BLOCK_COLORS[static_cast<int>(bt)];
                     rgb[idx].r = col.r;
@@ -225,7 +230,7 @@ void StbVoxelDemo::buildMesh() {
         }
     }
 
-    input->blocktype = nullptr;  // Not using blocktype palette
+    input->blocktype = blocktype.data();
     input->geometry = geometry.data();
     input->rgb = rgb.data();
     input->lighting = nullptr;  // We'll compute lighting in shader
@@ -847,18 +852,7 @@ void StbVoxelDemo::onRender(WGPURenderPassEncoder encoder) {
     wgpuRenderPassEncoderDraw(encoder, 6, 1, 0, 0);
 }
 
-void StbVoxelDemo::onResize(int width, int height) {
-    width_ = width;
-    height_ = height;
-}
-
 bool StbVoxelDemo::onEvent(const mgfx::Event& event) {
-    if (event.type == mgfx::Event::Type::KeyDown) {
-        if (event.key.keycode == SDLK_ESCAPE) {
-            shouldClose_ = true;
-            return true;
-        }
-    }
     return orbitControls_.onEvent(event);
 }
 

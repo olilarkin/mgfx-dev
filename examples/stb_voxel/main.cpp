@@ -1,6 +1,7 @@
 #include "stb_voxel_demo.h"
 #include "example_app.h"
 #include <memory>
+#include <chrono>
 
 int main(int argc, char* argv[]) {
     mgfx::ArgParser args("stb_voxel_demo", "Minecraft-like voxel rendering using stb_voxel_render");
@@ -12,21 +13,27 @@ int main(int argc, char* argv[]) {
     config.title = "STB Voxel Demo - Minecraft-like Terrain";
     config.width = 1280;
     config.height = 720;
+#ifdef MGFX_HAS_IMGUI
     config.enableImGui = true;
+#endif
     args.applyToConfig(config);
 
-    auto ctxResult = mgfx::Context::Create(config);
-    if (!ctxResult) {
-        fprintf(stderr, "Failed to create context: %s\n", ctxResult.error().c_str());
-        return 1;
-    }
+    auto ctx = mgfx::Context::Create(config);
+    if (!ctx) return 1;
 
-    auto& ctx = *ctxResult;
-    auto* window = ctx.windows()[0];
+    auto* window = ctx->windows()[0];
+    auto demo = std::make_unique<StbVoxelDemo>(*ctx);
 
-    auto demo = std::make_unique<StbVoxelDemo>(ctx);
+    // Track time for deltaTime calculation
+    auto lastFrameTime = std::chrono::steady_clock::now();
 
     window->setRenderCallback([&](WGPURenderPassEncoder encoder) {
+        // Calculate delta time
+        auto now = std::chrono::steady_clock::now();
+        float deltaTime = std::chrono::duration<float>(now - lastFrameTime).count();
+        lastFrameTime = now;
+
+        demo->onUpdate(deltaTime);
         demo->onRender(encoder);
     });
 
@@ -34,21 +41,14 @@ int main(int argc, char* argv[]) {
         demo->onEvent(event);
     });
 
-    window->setResizeCallback([&](int width, int height) {
-        demo->onResize(width, height);
-    });
-
+#ifdef MGFX_HAS_IMGUI
     window->setImGuiCallback([&]() {
         demo->onImGui();
     });
-
-    ctx.setUpdateCallback([&](float deltaTime) {
-        demo->onUpdate(deltaTime);
-        return !demo->shouldClose();
-    });
+#endif
 
     args.startTracing();
-    ctx.run(args.toRunOptions());
+    ctx->run(args.toRunOptions());
     args.stopTracing();
 
     return 0;

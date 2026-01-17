@@ -23,10 +23,8 @@ public:
 
     void onUpdate(float deltaTime);
     void onRender(WGPURenderPassEncoder encoder);
-    void onResize(int width, int height);
     bool onEvent(const mgfx::Event& event);
     void onImGui();
-    bool shouldClose() const { return shouldClose_; }
 
 private:
     // Constants
@@ -83,7 +81,6 @@ private:
     mgfx::Context& ctx_;
     mgfx::Window* window_;
     OrbitControls orbitControls_;
-    bool shouldClose_ = false;
 
     // Voxel data
     std::vector<uint8_t> blockTypes_;
@@ -122,8 +119,6 @@ private:
     uint32_t pendingSampleCount_ = 4;
     uint32_t textureWidth_ = 0;
     uint32_t textureHeight_ = 0;
-    int width_ = 800;
-    int height_ = 600;
 
     // Terrain generation parameters
     float terrainScale_ = 0.03f;

@@ -343,15 +343,11 @@ sk_sp<SkImageFilter> BackdropDemo::createFilter(int filterIndex, float x, float 
             break;
 
         case 8:  // Dilate
-            filter = SkImageFilters::Dilate(
-                static_cast<int>(dilateRadius),
-                static_cast<int>(dilateRadius), nullptr);
+            filter = SkImageFilters::Dilate(dilateRadius, dilateRadius, nullptr);
             break;
 
         case 9:  // Erode
-            filter = SkImageFilters::Erode(
-                static_cast<int>(erodeRadius),
-                static_cast<int>(erodeRadius), nullptr);
+            filter = SkImageFilters::Erode(erodeRadius, erodeRadius, nullptr);
             break;
 
         case 10:  // Displacement Map

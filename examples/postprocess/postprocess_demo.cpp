@@ -76,12 +76,12 @@ void PostProcessDemo::drawScene(SkCanvas* canvas) {
     // Draw gradient background
     SkPaint bgPaint;
     for (int y = 0; y < h; y += 4) {
-        float t = static_cast<float>(y) / h;
+        float t = static_cast<float>(y) / static_cast<float>(h);
         uint8_t r = static_cast<uint8_t>(20 + 30 * t);
         uint8_t g = static_cast<uint8_t>(30 + 40 * t);
         uint8_t b = static_cast<uint8_t>(60 + 60 * t);
         bgPaint.setColor(SkColorSetARGB(255, r, g, b));
-        canvas->drawRect(SkRect::MakeXYWH(0, y, w, 4), bgPaint);
+        canvas->drawRect(SkRect::MakeXYWH(0, static_cast<float>(y), static_cast<float>(w), 4), bgPaint);
     }
 
     // Draw animated shapes
@@ -91,21 +91,21 @@ void PostProcessDemo::drawScene(SkCanvas* canvas) {
 
     // Rotating squares
     for (int i = 0; i < 5; i++) {
-        float angle = t * 0.5f + i * M_PI * 0.4f;
-        float x = w * 0.5f + cosf(angle) * w * 0.2f;
-        float y = h * 0.5f + sinf(angle) * h * 0.2f;
-        float size = 40 + 20 * sinf(t + i);
+        float angle = t * 0.5f + static_cast<float>(i) * static_cast<float>(M_PI) * 0.4f;
+        float x = static_cast<float>(w) * 0.5f + cosf(angle) * static_cast<float>(w) * 0.2f;
+        float y = static_cast<float>(h) * 0.5f + sinf(angle) * static_cast<float>(h) * 0.2f;
+        float size = 40 + 20 * sinf(t + static_cast<float>(i));
 
         canvas->save();
         canvas->translate(x, y);
-        canvas->rotate(angle * 180.0f / M_PI);
+        canvas->rotate(angle * 180.0f / static_cast<float>(M_PI));
 
         // Glow effect (bright colors for bloom to catch)
         uint8_t hue = static_cast<uint8_t>((i * 51 + static_cast<int>(t * 20)) % 256);
         paint.setColor(SkColorSetARGB(255,
-            128 + 127 * sinf(hue * 0.0245f),
-            128 + 127 * sinf(hue * 0.0245f + 2.094f),
-            128 + 127 * sinf(hue * 0.0245f + 4.189f)));
+            static_cast<U8CPU>(128 + 127 * sinf(hue * 0.0245f)),
+            static_cast<U8CPU>(128 + 127 * sinf(hue * 0.0245f + 2.094f)),
+            static_cast<U8CPU>(128 + 127 * sinf(hue * 0.0245f + 4.189f))));
         canvas->drawRect(SkRect::MakeXYWH(-size/2, -size/2, size, size), paint);
 
         canvas->restore();
@@ -113,27 +113,27 @@ void PostProcessDemo::drawScene(SkCanvas* canvas) {
 
     // Bright circles (good for bloom testing)
     for (int i = 0; i < 8; i++) {
-        float angle = t * 0.3f + i * M_PI * 0.25f;
-        float radius = w * 0.3f + sinf(t * 0.7f + i) * w * 0.1f;
-        float x = w * 0.5f + cosf(angle) * radius;
-        float y = h * 0.5f + sinf(angle) * radius;
+        float angle = t * 0.3f + static_cast<float>(i) * static_cast<float>(M_PI) * 0.25f;
+        float radius = static_cast<float>(w) * 0.3f + sinf(t * 0.7f + static_cast<float>(i)) * static_cast<float>(w) * 0.1f;
+        float x = static_cast<float>(w) * 0.5f + cosf(angle) * radius;
+        float y = static_cast<float>(h) * 0.5f + sinf(angle) * radius;
 
         // Bright white/yellow for bloom
         paint.setColor(SkColorSetARGB(200, 255, 255, 200));
-        canvas->drawCircle(x, y, 15 + 5 * sinf(t * 2 + i), paint);
+        canvas->drawCircle(x, y, 15 + 5 * sinf(t * 2 + static_cast<float>(i)), paint);
     }
 
     // Central pulsing circle (very bright for bloom)
     paint.setColor(SK_ColorWHITE);
     float starSize = 30 + 20 * sinf(t * 1.5f);
-    canvas->drawCircle(w * 0.5f, h * 0.5f, starSize, paint);
+    canvas->drawCircle(static_cast<float>(w) * 0.5f, static_cast<float>(h) * 0.5f, starSize, paint);
 
     // Smaller orbiting bright dots
     for (int i = 0; i < 6; i++) {
-        float angle = t * 0.8f + i * M_PI / 3.0f;
+        float angle = t * 0.8f + static_cast<float>(i) * static_cast<float>(M_PI) / 3.0f;
         float orbitRadius = starSize * 1.5f;
-        float px = w * 0.5f + cosf(angle) * orbitRadius;
-        float py = h * 0.5f + sinf(angle) * orbitRadius;
+        float px = static_cast<float>(w) * 0.5f + cosf(angle) * orbitRadius;
+        float py = static_cast<float>(h) * 0.5f + sinf(angle) * orbitRadius;
         canvas->drawCircle(px, py, 8, paint);
     }
 
@@ -142,10 +142,10 @@ void PostProcessDemo::drawScene(SkCanvas* canvas) {
     paint.setStrokeWidth(1);
     paint.setStyle(SkPaint::kStroke_Style);
     for (int x = 100; x < w; x += 100) {
-        canvas->drawLine(x, 0, x, h, paint);
+        canvas->drawLine(static_cast<SkScalar>(x), 0, static_cast<SkScalar>(x), static_cast<SkScalar>(h), paint);
     }
     for (int y = 100; y < h; y += 100) {
-        canvas->drawLine(0, y, w, y, paint);
+        canvas->drawLine(0, static_cast<SkScalar>(y), static_cast<SkScalar>(w), static_cast<SkScalar>(y), paint);
     }
     paint.setStyle(SkPaint::kFill_Style);
 
@@ -263,9 +263,9 @@ void PostProcessDemo::onImGui() {
             if (ImGui::SliderFloat("Amount", &effect->amount, 0.0f, 0.05f)) {
                 effect->setFloat("amount", effect->amount);
             }
-            float angleDeg = effect->angle * 180.0f / M_PI;
+            float angleDeg = effect->angle * 180.0f / static_cast<float>(M_PI);
             if (ImGui::SliderFloat("Angle", &angleDeg, 0.0f, 360.0f)) {
-                effect->angle = angleDeg * M_PI / 180.0f;
+                effect->angle = angleDeg * static_cast<float>(M_PI) / 180.0f;
                 effect->setFloat("angle", effect->angle);
             }
         }

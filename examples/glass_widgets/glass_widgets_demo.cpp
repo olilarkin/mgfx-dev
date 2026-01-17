@@ -349,8 +349,8 @@ void JellyGlassSlider::drawGlassTrack(mgfx::Canvas2D& canvas) {
     float trackY = r.midY() - trackHeight / 2.0f;
     float cornerRadius = trackHeight / 2.0f;
 
-    float windowWidth = skCanvas->imageInfo().width();
-    float windowHeight = skCanvas->imageInfo().height();
+    float windowWidth = static_cast<float>(skCanvas->imageInfo().width());
+    float windowHeight = static_cast<float>(skCanvas->imageInfo().height());
     float scale = skCanvas->getTotalMatrix().getScaleX();
     windowWidth /= scale;
     windowHeight /= scale;
@@ -396,8 +396,8 @@ void JellyGlassSlider::drawGlassHandle(mgfx::Canvas2D& canvas) {
     float cy = hb.midY();
     float radius = std::min(hb.width(), hb.height()) / 2.0f;
 
-    float windowWidth = skCanvas->imageInfo().width();
-    float windowHeight = skCanvas->imageInfo().height();
+    float windowWidth = static_cast<float>(skCanvas->imageInfo().width());
+    float windowHeight = static_cast<float>(skCanvas->imageInfo().height());
     float scale = skCanvas->getTotalMatrix().getScaleX();
     windowWidth /= scale;
     windowHeight /= scale;
@@ -552,8 +552,8 @@ void JellyGlassSwitch::drawGlassTrack(mgfx::Canvas2D& canvas) {
     mgfx::Rect r = bounds();
     float cornerRadius = r.height() / 2.0f;
 
-    float windowWidth = skCanvas->imageInfo().width();
-    float windowHeight = skCanvas->imageInfo().height();
+    float windowWidth = static_cast<float>(skCanvas->imageInfo().width());
+    float windowHeight = static_cast<float>(skCanvas->imageInfo().height());
     float scale = skCanvas->getTotalMatrix().getScaleX();
     windowWidth /= scale;
     windowHeight /= scale;
@@ -613,8 +613,8 @@ void JellyGlassSwitch::drawGlassThumb(mgfx::Canvas2D& canvas) {
     float interact = hoverAmount_ * 0.5f + pressAmount_ * 0.5f;
     float drawRadius = thumbRadius * (1.0f + interact * 0.1f);
 
-    float windowWidth = skCanvas->imageInfo().width();
-    float windowHeight = skCanvas->imageInfo().height();
+    float windowWidth = static_cast<float>(skCanvas->imageInfo().width());
+    float windowHeight = static_cast<float>(skCanvas->imageInfo().height());
     float scale = skCanvas->getTotalMatrix().getScaleX();
     windowWidth /= scale;
     windowHeight /= scale;
@@ -779,8 +779,8 @@ void JellyGlassButton::drawGlassBody(mgfx::Canvas2D& canvas) {
     mgfx::Rect r = bounds();
     float cornerRadius = std::min(r.width(), r.height()) * 0.25f;
 
-    float windowWidth = skCanvas->imageInfo().width();
-    float windowHeight = skCanvas->imageInfo().height();
+    float windowWidth = static_cast<float>(skCanvas->imageInfo().width());
+    float windowHeight = static_cast<float>(skCanvas->imageInfo().height());
     float scale = skCanvas->getTotalMatrix().getScaleX();
     windowWidth /= scale;
     windowHeight /= scale;

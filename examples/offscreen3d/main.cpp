@@ -925,7 +925,7 @@ private:
             builder.addText("Space: spin | Drag/Arrows: orbit | W/S/Scroll: zoom");
             auto para = builder.build();
             para->layout(10000.0f);
-            para->paint(canvas, 20, canvasHeight - 35);
+            para->paint(canvas, 20.0f, static_cast<float>(canvasHeight - 35));
         }
     }
 };

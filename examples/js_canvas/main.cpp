@@ -482,7 +482,7 @@ int main(int argc, char* argv[]) {
             float scale = window->displayScale();
             skCanvas->save();
             skCanvas->scale(scale, scale);
-            drawLauncherUI(skCanvas, window->width(), window->height(), isDragOver);
+            drawLauncherUI(skCanvas, static_cast<float>(window->width()), static_cast<float>(window->height()), isDragOver);
             skCanvas->restore();
             return;
         }

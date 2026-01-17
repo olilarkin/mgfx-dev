@@ -196,8 +196,10 @@ private:
     mgfx::Window* window_;
     std::unique_ptr<mgfx::WidgetContext> widgetContext_;
 
-    // Animated background for glass effect
-    mgfx::RuntimeShader backgroundEffect_;
+    // Animated background for glass effect - multiple shader options
+    std::vector<mgfx::RuntimeShader> backgroundShaders_;
+    std::vector<std::string> shaderNames_;
+    int currentShaderIndex_ = 0;
     sk_sp<SkShader> backgroundShader_;
     float time_ = 0.0f;
 

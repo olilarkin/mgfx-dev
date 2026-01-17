@@ -30,14 +30,25 @@ set(SKIA_LOCAL_DIR "" CACHE PATH "Path to local Skia build directory (skips down
 # SHA256 hashes for prebuilt archives (prevents unnecessary re-downloads)
 # Update these when SKIA_VERSION changes
 # Note: Archive names now include build type suffix (e.g., -release or -debug)
+# Release builds
 set(SKIA_HASH_mac-universal-gpu-release "90560cbef9f43015248eefe58de10748b57db82e09f4f3b6fc92f8de09fb48da")
 set(SKIA_HASH_mac-arm64-gpu-release "aa70409a66a752cd3e6de6e35c2ca218dbe3fca071068c9d0047371746dae5f4")
 set(SKIA_HASH_win-x64-gpu-release "7abccf5c8df4b121d991c359fa4421ad9e9699675785ae5205b9b6d9a3bb16f5")
 set(SKIA_HASH_linux-x64-gpu-release "e7a9d41d05efc4356efd6283d1d702f4a82dd768821d006778e40650ccba714b")
 set(SKIA_HASH_wasm-wasm32-gpu-release "7adeb041bb4cc1db72483a9b1034f6affb682c033f3285f7265f1f96c2399ba7")
 set(SKIA_HASH_ios-gpu-release "f59c5ba344d08f6b105225f61fd416a8cd03a9bb1783e693d02e485e51512f38")
+# Debug builds (for Windows /MTd compatibility)
+set(SKIA_HASH_win-x64-gpu-debug "40672e531c6eb3f7884c17fd5289807794ed9fc0654271f1460e3acef5468ba0")
 option(SKIA_USE_GRAPHITE "Use Skia Graphite GPU backend with Dawn" ON)
-set(SKIA_BUILD_TYPE "release" CACHE STRING "Skia build type (release or debug)")
+
+# Auto-select Skia build type to match project build type (for runtime library compatibility)
+# On Windows, Debug builds use /MTd and Release builds use /MT - must match Skia
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set(SKIA_BUILD_TYPE_DEFAULT "debug")
+else()
+    set(SKIA_BUILD_TYPE_DEFAULT "release")
+endif()
+set(SKIA_BUILD_TYPE "${SKIA_BUILD_TYPE_DEFAULT}" CACHE STRING "Skia build type (release or debug)")
 
 # Determine platform and architecture
 # Archive naming: skia-build-<platform>-<arch>-<variant>-<build_type>.zip
@@ -139,18 +150,26 @@ endif()
 set(SKIA_INCLUDE_DIR ${SKIA_SOURCE_DIR}/include)
 
 # Build library directory path - try multiple naming conventions:
-# 1. New: <platform>-<arch>-<variant>/lib/Release (e.g., win-arm64-gpu/lib/Release)
-# 2. Old: <platform>-<variant>/lib/Release/<arch> (e.g., win-gpu/lib/Release/arm64)
-# 3. Old: <platform>-<variant>/lib/Release (e.g., mac-gpu/lib/Release for universal)
+# 1. New: <platform>-<arch>-<variant>/lib/<BuildType> (e.g., win-arm64-gpu/lib/Release)
+# 2. Old: <platform>-<variant>/lib/<BuildType>/<arch> (e.g., win-gpu/lib/Debug/x64)
+# 3. Old: <platform>-<variant>/lib/<BuildType> (e.g., mac-gpu/lib/Release for universal)
 # Note: iOS uses SKIA_LIB_ARCH for the subdirectory since SKIA_ARCH is empty in filename
 if(SKIA_LIB_ARCH)
     set(SKIA_ARCH_FOR_LIB "${SKIA_LIB_ARCH}")
 else()
     set(SKIA_ARCH_FOR_LIB "${SKIA_ARCH}")
 endif()
-set(SKIA_LIB_DIR_NEW "${SKIA_SOURCE_DIR}/${SKIA_PLATFORM}-${SKIA_ARCH_FOR_LIB}-${SKIA_VARIANT}/lib/Release")
-set(SKIA_LIB_DIR_OLD_ARCH "${SKIA_SOURCE_DIR}/${SKIA_PLATFORM}-${SKIA_VARIANT}/lib/Release/${SKIA_ARCH_FOR_LIB}")
-set(SKIA_LIB_DIR_OLD "${SKIA_SOURCE_DIR}/${SKIA_PLATFORM}-${SKIA_VARIANT}/lib/Release")
+
+# Map build type to lib subdirectory (Release or Debug)
+if(SKIA_BUILD_TYPE STREQUAL "debug")
+    set(SKIA_LIB_BUILD_DIR "Debug")
+else()
+    set(SKIA_LIB_BUILD_DIR "Release")
+endif()
+
+set(SKIA_LIB_DIR_NEW "${SKIA_SOURCE_DIR}/${SKIA_PLATFORM}-${SKIA_ARCH_FOR_LIB}-${SKIA_VARIANT}/lib/${SKIA_LIB_BUILD_DIR}")
+set(SKIA_LIB_DIR_OLD_ARCH "${SKIA_SOURCE_DIR}/${SKIA_PLATFORM}-${SKIA_VARIANT}/lib/${SKIA_LIB_BUILD_DIR}/${SKIA_ARCH_FOR_LIB}")
+set(SKIA_LIB_DIR_OLD "${SKIA_SOURCE_DIR}/${SKIA_PLATFORM}-${SKIA_VARIANT}/lib/${SKIA_LIB_BUILD_DIR}")
 
 if(EXISTS "${SKIA_LIB_DIR_NEW}")
     set(SKIA_LIB_DIR "${SKIA_LIB_DIR_NEW}")
@@ -188,14 +207,14 @@ set_target_properties(skia_lib PROPERTIES
 add_library(skia INTERFACE)
 add_library(skia::skia ALIAS skia)
 
-target_include_directories(skia INTERFACE
+target_include_directories(skia SYSTEM INTERFACE
     ${SKIA_INCLUDE_DIR}
     ${SKIA_INCLUDE_DIR}/include  # Headers use #include "include/core/..."
 )
 
 # Add Dawn headers for Graphite builds (NOT for Emscripten - uses emdawnwebgpu)
 if(SKIA_USE_GRAPHITE AND EXISTS "${SKIA_DAWN_INCLUDE_DIR}" AND NOT EMSCRIPTEN)
-    target_include_directories(skia INTERFACE ${SKIA_DAWN_INCLUDE_DIR})
+    target_include_directories(skia SYSTEM INTERFACE ${SKIA_DAWN_INCLUDE_DIR})
     message(STATUS "Skia Dawn include dir: ${SKIA_DAWN_INCLUDE_DIR}")
 endif()
 
@@ -368,7 +387,7 @@ if(SKIA_USE_GRAPHITE AND NOT EMSCRIPTEN)
         # Dawn headers:
         # - webgpu/webgpu.h from third_party/externals/dawn/include
         # - dawn/webgpu.h (generated) from include/dawn
-        target_include_directories(webgpu INTERFACE
+        target_include_directories(webgpu SYSTEM INTERFACE
             ${SKIA_DAWN_INCLUDE_DIR}
             ${SKIA_INCLUDE_DIR}
         )

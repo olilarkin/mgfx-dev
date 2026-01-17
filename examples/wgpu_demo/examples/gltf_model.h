@@ -334,30 +334,44 @@ private:
     }
 
     void loadModel() {
-        // Use embedded Box.glb model data
-        modelName_ = "Box.glb (embedded)";
-
         cgltf_options options = {};
         cgltf_data* data = nullptr;
+        cgltf_result result;
+        bool fromFile = false;
 
-        // Parse from embedded memory buffer
-        cgltf_result result = cgltf_parse(&options, kBoxGlbData, kBoxGlbSize, &data);
-        if (result != cgltf_result_success) {
-            loadError_ = "Failed to parse embedded GLTF";
-            createFallbackCube();
-            return;
+        // Try to load DamagedHelmet from resources directory
+        const char* modelPath = "examples/wgpu_demo/resources/DamagedHelmet/DamagedHelmet.gltf";
+        result = cgltf_parse_file(&options, modelPath, &data);
+
+        if (result == cgltf_result_success) {
+            // Load external buffers (.bin file)
+            result = cgltf_load_buffers(&options, data, modelPath);
+            if (result == cgltf_result_success) {
+                modelName_ = "DamagedHelmet.gltf";
+                fromFile = true;
+            } else {
+                cgltf_free(data);
+                data = nullptr;
+            }
         }
 
-        // For GLB files parsed from memory, we need to set the buffer data pointer
-        // to the binary chunk DATA (not the start of the file).
-        // GLB layout: 12-byte header + JSON chunk (8-byte header + content) + BIN chunk (8-byte header + data)
-        // The BIN data offset = 12 + 8 + JSON_length + 8 = 28 + JSON_length
-        // From kBoxGlbData bytes 12-15: JSON chunk length = 0x3dc = 988 bytes
-        // So BIN data offset = 12 + 8 + 988 + 8 = 1016
-        if (data->buffers_count > 0 && data->buffers[0].data == nullptr) {
-            const size_t binDataOffset = 1016;  // Pre-calculated for Box.glb
-            data->buffers[0].data = const_cast<void*>(static_cast<const void*>(kBoxGlbData + binDataOffset));
-            data->buffers[0].data_free_method = cgltf_data_free_method_none;
+        // Fall back to embedded Box.glb if file loading failed
+        if (!fromFile) {
+            result = cgltf_parse(&options, kBoxGlbData, kBoxGlbSize, &data);
+            if (result != cgltf_result_success) {
+                loadError_ = "Failed to parse embedded GLTF";
+                createFallbackCube();
+                return;
+            }
+
+            modelName_ = "Box.glb (embedded)";
+
+            // For GLB files parsed from memory, set buffer data pointer to binary chunk
+            if (data->buffers_count > 0 && data->buffers[0].data == nullptr) {
+                const size_t binDataOffset = 1016;  // Pre-calculated for Box.glb
+                data->buffers[0].data = const_cast<void*>(static_cast<const void*>(kBoxGlbData + binDataOffset));
+                data->buffers[0].data_free_method = cgltf_data_free_method_none;
+            }
         }
 
         // Extract geometry from the first mesh

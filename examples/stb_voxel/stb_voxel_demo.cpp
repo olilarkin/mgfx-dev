@@ -1,13 +1,18 @@
 #define STB_VOXEL_RENDER_IMPLEMENTATION
 #define STBVOX_CONFIG_MODE 20  // Untextured, 32-byte quads with face attributes
 
+#define OGT_VOX_IMPLEMENTATION
+#include "ogt_vox.h"
+
 #include "stb_voxel_demo.h"
 #include "stb_voxel_render.h"
 #include "wgpu_utils.h"
+#include "mgfx_dialogs.h"
 #include <SDL3/SDL_keycode.h>
 #include <imgui.h>
 #include <cmath>
 #include <algorithm>
+#include <fstream>
 
 // Block colors (Minecraft-style)
 const StbVoxelDemo::BlockColor StbVoxelDemo::BLOCK_COLORS[] = {
@@ -71,7 +76,7 @@ StbVoxelDemo::StbVoxelDemo(mgfx::Context& ctx)
     orbitControls_.setDistance(80.0f);
     orbitControls_.setPitch(0.5f);
     orbitControls_.setYaw(-0.7f);
-    orbitControls_.setDistanceLimits(10.0f, 200.0f);
+    orbitControls_.setDistanceLimits(2.0f, 300.0f);
 
     // Generate terrain
     generateTerrain();
@@ -87,6 +92,7 @@ StbVoxelDemo::StbVoxelDemo(mgfx::Context& ctx)
 StbVoxelDemo::~StbVoxelDemo() {
     releaseBlitResources();
     releaseOffscreenResources();
+    releaseTexturedResources();
     if (bindGroup_) wgpuBindGroupRelease(bindGroup_);
     if (bindGroupLayout_) wgpuBindGroupLayoutRelease(bindGroupLayout_);
     if (normalBuffer_) wgpuBufferRelease(normalBuffer_);
@@ -94,6 +100,128 @@ StbVoxelDemo::~StbVoxelDemo() {
     if (vertexBuffer_) wgpuBufferRelease(vertexBuffer_);
     if (pipeline_) wgpuRenderPipelineRelease(pipeline_);
     if (shaderModule_) wgpuShaderModuleRelease(shaderModule_);
+}
+
+void StbVoxelDemo::releaseTexturedResources() {
+    if (texturedBindGroup_) { wgpuBindGroupRelease(texturedBindGroup_); texturedBindGroup_ = nullptr; }
+    if (texturedBindGroupLayout_) { wgpuBindGroupLayoutRelease(texturedBindGroupLayout_); texturedBindGroupLayout_ = nullptr; }
+    if (texturedVertexBuffer_) { wgpuBufferRelease(texturedVertexBuffer_); texturedVertexBuffer_ = nullptr; }
+    if (texturedPipeline_) { wgpuRenderPipelineRelease(texturedPipeline_); texturedPipeline_ = nullptr; }
+    if (texturedShaderModule_) { wgpuShaderModuleRelease(texturedShaderModule_); texturedShaderModule_ = nullptr; }
+    if (blockTextureView_) { wgpuTextureViewRelease(blockTextureView_); blockTextureView_ = nullptr; }
+    if (blockTextureArray_) { wgpuTextureRelease(blockTextureArray_); blockTextureArray_ = nullptr; }
+    if (blockSampler_) { wgpuSamplerRelease(blockSampler_); blockSampler_ = nullptr; }
+}
+
+void StbVoxelDemo::setRenderMode(RenderMode mode) {
+    if (mode == renderMode_) return;
+    renderMode_ = mode;
+
+    // Recreate appropriate resources
+    if (mode == RenderMode::VoxTextured && loadedModel_.voxelCount > 0) {
+        if (!texturedPipeline_) {
+            createTextureResources();
+            createTexturedPipeline();
+        }
+        if (texturedQuadCount_ == 0) {
+            buildMeshFromVox();
+            createTexturedBuffers();
+        }
+    }
+}
+
+bool StbVoxelDemo::loadVoxFile(const std::string& path) {
+    // Read file into memory
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    if (!file.is_open()) {
+        printf("Failed to open .vox file: %s\n", path.c_str());
+        return false;
+    }
+
+    auto size = file.tellg();
+    file.seekg(0, std::ios::beg);
+
+    std::vector<uint8_t> buffer(size);
+    if (!file.read(reinterpret_cast<char*>(buffer.data()), size)) {
+        printf("Failed to read .vox file: %s\n", path.c_str());
+        return false;
+    }
+
+    // Parse with ogt_vox
+    const ogt_vox_scene* scene = ogt_vox_read_scene(buffer.data(), static_cast<uint32_t>(buffer.size()));
+    if (!scene) {
+        printf("Failed to parse .vox file: %s\n", path.c_str());
+        return false;
+    }
+
+    // Get the first model (or merge all models later)
+    if (scene->num_models == 0) {
+        printf("No models in .vox file: %s\n", path.c_str());
+        ogt_vox_destroy_scene(scene);
+        return false;
+    }
+
+    const ogt_vox_model* model = scene->models[0];
+
+    // Store model data
+    loadedModel_.sizeX = model->size_x;
+    loadedModel_.sizeY = model->size_y;
+    loadedModel_.sizeZ = model->size_z;
+    loadedModel_.voxelCount = 0;
+
+    size_t totalVoxels = model->size_x * model->size_y * model->size_z;
+    loadedModel_.voxelData.resize(totalVoxels);
+    loadedModel_.textureIds.resize(totalVoxels);
+
+    // Convert voxel data and map colors to textures
+    for (size_t i = 0; i < totalVoxels; ++i) {
+        uint8_t colorIdx = model->voxel_data[i];
+        loadedModel_.voxelData[i] = colorIdx;
+
+        if (colorIdx != 0) {
+            loadedModel_.voxelCount++;
+            // Map palette color to texture ID
+            const ogt_vox_rgba& color = scene->palette.color[colorIdx];
+            loadedModel_.textureIds[i] = static_cast<uint8_t>(
+                BlockTextures::colorToTextureID(color.r, color.g, color.b));
+        } else {
+            loadedModel_.textureIds[i] = 0;
+        }
+    }
+
+    // Extract filename for display
+    size_t lastSlash = path.find_last_of("/\\");
+    loadedModel_.filename = (lastSlash != std::string::npos) ? path.substr(lastSlash + 1) : path;
+
+    printf("Loaded .vox file: %s (%ux%ux%u, %u voxels)\n",
+           loadedModel_.filename.c_str(),
+           loadedModel_.sizeX, loadedModel_.sizeY, loadedModel_.sizeZ,
+           loadedModel_.voxelCount);
+
+    ogt_vox_destroy_scene(scene);
+
+    // Update camera for loaded model
+    glm::vec3 center(loadedModel_.sizeX / 2.0f, loadedModel_.sizeZ / 2.0f, loadedModel_.sizeY / 2.0f);
+    orbitControls_.setTarget(center);
+    float maxDim = std::max({loadedModel_.sizeX, loadedModel_.sizeY, loadedModel_.sizeZ});
+    orbitControls_.setDistance(maxDim * 1.5f);
+
+    // Create resources if needed
+    if (!blockTextureArray_) {
+        createTextureResources();
+    }
+    if (!texturedPipeline_) {
+        createTexturedPipeline();
+    }
+
+    // Build mesh
+    buildMeshFromVox();
+    createTexturedBuffers();
+
+    // Switch to textured mode
+    renderMode_ = RenderMode::VoxTextured;
+
+    return true;
 }
 
 // Simple 2D value noise
@@ -257,6 +385,468 @@ void StbVoxelDemo::buildMesh() {
     meshBuffer_.resize(quadCount_ * 32);
 
     printf("Generated %u quads (%zu bytes)\n", quadCount_, meshBuffer_.size());
+}
+
+void StbVoxelDemo::buildMeshFromVox() {
+    if (loadedModel_.voxelCount == 0) return;
+
+    stbvox_mesh_maker mm;
+    stbvox_init_mesh_maker(&mm);
+
+    stbvox_input_description* input = stbvox_get_input_description(&mm);
+
+    uint32_t sizeX = loadedModel_.sizeX;
+    uint32_t sizeY = loadedModel_.sizeY;
+    uint32_t sizeZ = loadedModel_.sizeZ;
+    size_t totalVoxels = sizeX * sizeY * sizeZ;
+
+    // Create arrays for stb_voxel_render
+    std::vector<uint8_t> blocktype(totalVoxels, 0);
+    std::vector<uint8_t> geometry(totalVoxels, 0);
+    std::vector<stbvox_rgb> rgb(totalVoxels);
+
+    // For textured rendering, we use the original palette colors
+    // but also track texture IDs for the shader
+    for (size_t i = 0; i < totalVoxels; ++i) {
+        if (loadedModel_.voxelData[i] != 0) {
+            blocktype[i] = 1;
+            geometry[i] = STBVOX_GEOM_solid;
+            // Use texture ID as color hint (shader will use this for texture selection)
+            BlockTextures::RGB col = BlockTextures::getTextureColor(
+                static_cast<BlockTextures::TextureID>(loadedModel_.textureIds[i]));
+            rgb[i].r = col.r;
+            rgb[i].g = col.g;
+            rgb[i].b = col.b;
+        }
+    }
+
+    input->blocktype = blocktype.data();
+    input->geometry = geometry.data();
+    input->rgb = rgb.data();
+    input->lighting = nullptr;
+
+    stbvox_set_input_stride(&mm, sizeX, sizeX * sizeY);
+
+    // Set range (with border for neighbors)
+    int x0 = std::min(1u, sizeX - 1);
+    int y0 = std::min(1u, sizeY - 1);
+    int z0 = std::min(1u, sizeZ - 1);
+    int x1 = std::max(1u, sizeX - 1);
+    int y1 = std::max(1u, sizeY - 1);
+    int z1 = std::max(1u, sizeZ - 1);
+    stbvox_set_input_range(&mm, x0, y0, z0, x1, y1, z1);
+
+    // Allocate output buffer
+    size_t maxQuads = sizeX * sizeY * sizeZ * 3;
+    texturedMeshBuffer_.resize(maxQuads * 32);
+
+    stbvox_set_buffer(&mm, 0, 0, texturedMeshBuffer_.data(), texturedMeshBuffer_.size());
+
+    // Generate mesh
+    stbvox_make_mesh(&mm);
+
+    texturedQuadCount_ = static_cast<uint32_t>(stbvox_get_quad_count(&mm, 0));
+    texturedMeshBuffer_.resize(texturedQuadCount_ * 32);
+
+    printf("Generated %u quads from .vox model (%zu bytes)\n", texturedQuadCount_, texturedMeshBuffer_.size());
+}
+
+void StbVoxelDemo::createTextureResources() {
+    WGPUDevice device = ctx_.device();
+    WGPUQueue queue = ctx_.queue();
+
+    // Create the block texture array
+    blockTextureArray_ = BlockTextures::createTextureArray(device, queue);
+
+    // Create texture view
+    WGPUTextureViewDescriptor viewDesc = {};
+    viewDesc.format = WGPUTextureFormat_RGBA8Unorm;
+    viewDesc.dimension = WGPUTextureViewDimension_2DArray;
+    viewDesc.baseMipLevel = 0;
+    viewDesc.mipLevelCount = 1;
+    viewDesc.baseArrayLayer = 0;
+    viewDesc.arrayLayerCount = BlockTextures::TEXTURE_COUNT;
+    blockTextureView_ = wgpuTextureCreateView(blockTextureArray_, &viewDesc);
+
+    // Create sampler
+    blockSampler_ = BlockTextures::createSampler(device);
+
+    printf("Created block texture array (%d textures, %dx%d)\n",
+           BlockTextures::TEXTURE_COUNT, BlockTextures::TEXTURE_SIZE, BlockTextures::TEXTURE_SIZE);
+}
+
+void StbVoxelDemo::createTexturedPipeline() {
+    WGPUDevice device = ctx_.device();
+
+    // WGSL shader for textured voxel rendering
+    // Uses the same vertex format but adds texture sampling
+    const char* texturedShaderSource = R"(
+struct Uniforms {
+    viewProj: mat4x4f,
+    model: mat4x4f,
+    cameraPos: vec4f,
+    lightDir: vec4f,
+    ambientColor: vec4f,
+    sunColor: vec4f,
+}
+
+@group(0) @binding(0) var<uniform> uniforms: Uniforms;
+@group(0) @binding(1) var<storage, read> normals: array<vec4f, 32>;
+@group(0) @binding(2) var blockTextures: texture_2d_array<f32>;
+@group(0) @binding(3) var blockSampler: sampler;
+
+struct VertexInput {
+    @location(0) vertexData: u32,
+    @location(1) faceData: u32,
+}
+
+struct VertexOutput {
+    @builtin(position) position: vec4f,
+    @location(0) worldPos: vec3f,
+    @location(1) normal: vec3f,
+    @location(2) color: vec3f,
+    @location(3) ao: f32,
+    @location(4) texCoord: vec2f,
+    @location(5) @interpolate(flat) textureIdx: u32,
+}
+
+@vertex
+fn vs_main(in: VertexInput) -> VertexOutput {
+    var output: VertexOutput;
+
+    // Decode vertex position from packed uint32
+    let x = f32(in.vertexData & 0x7Fu);
+    let y = f32((in.vertexData >> 7u) & 0x7Fu);
+    let z = f32((in.vertexData >> 14u) & 0x1FFu);
+    let ao = f32((in.vertexData >> 23u) & 0x3Fu) / 63.0;
+
+    // Decode face data
+    let r = f32(in.faceData & 0xFFu) / 255.0;
+    let g = f32((in.faceData >> 8u) & 0xFFu) / 255.0;
+    let b = f32((in.faceData >> 16u) & 0xFFu) / 255.0;
+    let faceInfo = (in.faceData >> 24u) & 0xFFu;
+    let normalIdx = (faceInfo >> 2u) & 0x1Fu;
+
+    // Get normal from table
+    let normal = normals[normalIdx].xyz;
+
+    // Transform position
+    let localPos = vec3f(x, z, y);  // Swap Y and Z for standard up axis
+    let worldPos = (uniforms.model * vec4f(localPos, 1.0)).xyz;
+
+    // Calculate texture coordinates based on face normal (texgen projection)
+    var texCoord: vec2f;
+    let absNormal = abs(normal);
+    if (absNormal.z > 0.5) {
+        // Top/bottom face - use XY
+        texCoord = fract(vec2f(x, y));
+    } else if (absNormal.x > 0.5) {
+        // East/west face - use YZ
+        texCoord = fract(vec2f(y, z));
+    } else {
+        // North/south face - use XZ
+        texCoord = fract(vec2f(x, z));
+    }
+
+    // Map color to texture index (approximate by luminance/hue)
+    // This is a simple mapping - grass-green -> grass texture, etc.
+    var texIdx: u32 = 3u;  // Default to stone
+    let brightness = r * 0.3 + g * 0.59 + b * 0.11;
+
+    // Color-based texture selection
+    if (g > r + 0.1 && g > b + 0.1) {
+        // Green tones -> grass or leaves
+        if (brightness > 0.5) {
+            texIdx = 0u;  // Grass top
+        } else {
+            texIdx = 8u;  // Leaves
+        }
+    } else if (r > g && r > b) {
+        // Red/brown tones -> dirt, wood, brick
+        if (brightness > 0.6) {
+            texIdx = 4u;  // Sand
+        } else if (brightness > 0.4) {
+            texIdx = 6u;  // Wood
+        } else {
+            texIdx = 2u;  // Dirt
+        }
+    } else if (b > r && b > g) {
+        // Blue tones -> water
+        texIdx = 5u;  // Water
+    } else if (brightness > 0.9) {
+        // Very bright -> snow
+        texIdx = 9u;  // Snow
+    } else if (brightness < 0.3) {
+        // Very dark -> bedrock
+        texIdx = 10u;  // Bedrock
+    } else {
+        // Gray tones -> stone or cobblestone
+        texIdx = 3u;  // Stone
+    }
+
+    output.position = uniforms.viewProj * vec4f(worldPos, 1.0);
+    output.worldPos = worldPos;
+    output.normal = normal;
+    output.color = vec3f(r, g, b);
+    output.ao = ao;
+    output.texCoord = texCoord;
+    output.textureIdx = texIdx;
+
+    return output;
+}
+
+@fragment
+fn fs_main(in: VertexOutput) -> @location(0) vec4f {
+    // Sample texture
+    let texColor = textureSample(blockTextures, blockSampler, in.texCoord, in.textureIdx);
+
+    // Transform normal to world space (swap Y and Z to match position transform)
+    let worldNormal = normalize(vec3f(in.normal.x, in.normal.z, in.normal.y));
+
+    // Simple directional lighting
+    let lightDir = normalize(uniforms.lightDir.xyz);
+    let NdotL = max(dot(worldNormal, lightDir), 0.0);
+
+    // Half-lambert for softer lighting
+    let halfLambert = NdotL * 0.5 + 0.5;
+
+    // Combine lighting with AO
+    let ao = mix(0.3, 1.0, in.ao);
+    let ambient = uniforms.ambientColor.xyz * ao;
+    let diffuse = uniforms.sunColor.xyz * halfLambert * ao;
+
+    // Mix texture color with vertex color for variety
+    let baseColor = mix(texColor.rgb, in.color, 0.3);
+
+    // Final color
+    let lit = baseColor * (ambient + diffuse);
+
+    // Simple fog based on distance
+    let dist = length(in.worldPos - uniforms.cameraPos.xyz);
+    let fogFactor = clamp(1.0 - exp(-dist * 0.008), 0.0, 1.0);
+    let fogColor = vec3f(0.7, 0.8, 0.95);
+    let finalColor = mix(lit, fogColor, fogFactor);
+
+    return vec4f(finalColor, texColor.a);
+}
+)";
+
+    WGPUShaderSourceWGSL wgslSource = {};
+    wgslSource.chain.sType = WGPUSType_ShaderSourceWGSL;
+    wgslSource.code = toStringView(texturedShaderSource);
+
+    WGPUShaderModuleDescriptor shaderDesc = {};
+    shaderDesc.nextInChain = &wgslSource.chain;
+    shaderDesc.label = toStringView("Textured Voxel Shader");
+    texturedShaderModule_ = wgpuDeviceCreateShaderModule(device, &shaderDesc);
+
+    // Bind group layout with textures
+    WGPUBindGroupLayoutEntry bglEntries[4] = {};
+
+    // Uniform buffer
+    bglEntries[0].binding = 0;
+    bglEntries[0].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
+    bglEntries[0].buffer.type = WGPUBufferBindingType_Uniform;
+    bglEntries[0].buffer.minBindingSize = sizeof(float) * (16 + 16 + 4 + 4 + 4 + 4);
+
+    // Normal table storage buffer
+    bglEntries[1].binding = 1;
+    bglEntries[1].visibility = WGPUShaderStage_Vertex;
+    bglEntries[1].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
+    bglEntries[1].buffer.minBindingSize = sizeof(float) * 4 * 32;
+
+    // Texture array
+    bglEntries[2].binding = 2;
+    bglEntries[2].visibility = WGPUShaderStage_Fragment;
+    bglEntries[2].texture.sampleType = WGPUTextureSampleType_Float;
+    bglEntries[2].texture.viewDimension = WGPUTextureViewDimension_2DArray;
+
+    // Sampler
+    bglEntries[3].binding = 3;
+    bglEntries[3].visibility = WGPUShaderStage_Fragment;
+    bglEntries[3].sampler.type = WGPUSamplerBindingType_Filtering;
+
+    WGPUBindGroupLayoutDescriptor bglDesc = {};
+    bglDesc.entryCount = 4;
+    bglDesc.entries = bglEntries;
+    texturedBindGroupLayout_ = wgpuDeviceCreateBindGroupLayout(device, &bglDesc);
+
+    // Pipeline layout
+    WGPUPipelineLayoutDescriptor plDesc = {};
+    plDesc.bindGroupLayoutCount = 1;
+    plDesc.bindGroupLayouts = &texturedBindGroupLayout_;
+    WGPUPipelineLayout pipelineLayout = wgpuDeviceCreatePipelineLayout(device, &plDesc);
+
+    // Vertex attributes (same as solid color pipeline)
+    WGPUVertexAttribute attrs[2] = {};
+    attrs[0].format = WGPUVertexFormat_Uint32;
+    attrs[0].offset = 0;
+    attrs[0].shaderLocation = 0;
+
+    attrs[1].format = WGPUVertexFormat_Uint32;
+    attrs[1].offset = 4;
+    attrs[1].shaderLocation = 1;
+
+    WGPUVertexBufferLayout vertexLayout = {};
+    vertexLayout.arrayStride = 8;
+    vertexLayout.stepMode = WGPUVertexStepMode_Vertex;
+    vertexLayout.attributeCount = 2;
+    vertexLayout.attributes = attrs;
+
+    WGPUColorTargetState colorTarget = {};
+    colorTarget.format = WGPUTextureFormat_BGRA8Unorm;
+    colorTarget.writeMask = WGPUColorWriteMask_All;
+
+    // Enable alpha blending for transparency
+    WGPUBlendState blendState = {};
+    blendState.color.srcFactor = WGPUBlendFactor_SrcAlpha;
+    blendState.color.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha;
+    blendState.color.operation = WGPUBlendOperation_Add;
+    blendState.alpha.srcFactor = WGPUBlendFactor_One;
+    blendState.alpha.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha;
+    blendState.alpha.operation = WGPUBlendOperation_Add;
+    colorTarget.blend = &blendState;
+
+    WGPUFragmentState fragmentState = {};
+    fragmentState.module = texturedShaderModule_;
+    fragmentState.entryPoint = toStringView("fs_main");
+    fragmentState.targetCount = 1;
+    fragmentState.targets = &colorTarget;
+
+    WGPUDepthStencilState depthStencil = {};
+    depthStencil.format = WGPUTextureFormat_Depth24Plus;
+    depthStencil.depthWriteEnabled = WGPUOptionalBool_True;
+    depthStencil.depthCompare = WGPUCompareFunction_Less;
+
+    WGPURenderPipelineDescriptor pipelineDesc = {};
+    pipelineDesc.label = toStringView("Textured Voxel Pipeline");
+    pipelineDesc.layout = pipelineLayout;
+    pipelineDesc.vertex.module = texturedShaderModule_;
+    pipelineDesc.vertex.entryPoint = toStringView("vs_main");
+    pipelineDesc.vertex.bufferCount = 1;
+    pipelineDesc.vertex.buffers = &vertexLayout;
+    pipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+    pipelineDesc.primitive.frontFace = WGPUFrontFace_CCW;
+    pipelineDesc.primitive.cullMode = WGPUCullMode_Back;
+    pipelineDesc.multisample.count = sampleCount_;
+    pipelineDesc.multisample.mask = ~0u;
+    pipelineDesc.fragment = &fragmentState;
+    pipelineDesc.depthStencil = &depthStencil;
+
+    texturedPipeline_ = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
+    wgpuPipelineLayoutRelease(pipelineLayout);
+}
+
+void StbVoxelDemo::createTexturedBuffers() {
+    WGPUDevice device = ctx_.device();
+
+    // Convert quads to triangles
+    std::vector<uint8_t> triangleBuffer;
+    triangleBuffer.reserve(texturedQuadCount_ * 6 * 8);
+
+    for (uint32_t q = 0; q < texturedQuadCount_; ++q) {
+        const uint8_t* quad = texturedMeshBuffer_.data() + q * 32;
+        const uint8_t* v0 = quad;
+        const uint8_t* v1 = quad + 8;
+        const uint8_t* v2 = quad + 16;
+        const uint8_t* v3 = quad + 24;
+
+        triangleBuffer.insert(triangleBuffer.end(), v0, v0 + 8);
+        triangleBuffer.insert(triangleBuffer.end(), v1, v1 + 8);
+        triangleBuffer.insert(triangleBuffer.end(), v2, v2 + 8);
+
+        triangleBuffer.insert(triangleBuffer.end(), v0, v0 + 8);
+        triangleBuffer.insert(triangleBuffer.end(), v2, v2 + 8);
+        triangleBuffer.insert(triangleBuffer.end(), v3, v3 + 8);
+    }
+
+    // Release old buffer
+    if (texturedVertexBuffer_) {
+        wgpuBufferRelease(texturedVertexBuffer_);
+        texturedVertexBuffer_ = nullptr;
+    }
+
+    if (!triangleBuffer.empty()) {
+        WGPUBufferDescriptor vbDesc = {};
+        vbDesc.size = triangleBuffer.size();
+        vbDesc.usage = WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst;
+        texturedVertexBuffer_ = wgpuDeviceCreateBuffer(device, &vbDesc);
+        wgpuQueueWriteBuffer(ctx_.queue(), texturedVertexBuffer_, 0, triangleBuffer.data(), triangleBuffer.size());
+    }
+
+    // Release old bind group
+    if (texturedBindGroup_) {
+        wgpuBindGroupRelease(texturedBindGroup_);
+        texturedBindGroup_ = nullptr;
+    }
+
+    // Create bind group
+    WGPUBindGroupEntry bgEntries[4] = {};
+    bgEntries[0].binding = 0;
+    bgEntries[0].buffer = uniformBuffer_;
+    bgEntries[0].size = sizeof(float) * (16 + 16 + 4 + 4 + 4 + 4);
+
+    bgEntries[1].binding = 1;
+    bgEntries[1].buffer = normalBuffer_;
+    bgEntries[1].size = sizeof(float) * 4 * 32;
+
+    bgEntries[2].binding = 2;
+    bgEntries[2].textureView = blockTextureView_;
+
+    bgEntries[3].binding = 3;
+    bgEntries[3].sampler = blockSampler_;
+
+    WGPUBindGroupDescriptor bgDesc = {};
+    bgDesc.layout = texturedBindGroupLayout_;
+    bgDesc.entryCount = 4;
+    bgDesc.entries = bgEntries;
+    texturedBindGroup_ = wgpuDeviceCreateBindGroup(device, &bgDesc);
+}
+
+void StbVoxelDemo::renderTexturedOffscreen() {
+    if (texturedQuadCount_ == 0) return;
+
+    WGPURenderPassColorAttachment colorAttachment = {};
+    colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+    colorAttachment.loadOp = WGPULoadOp_Clear;
+    colorAttachment.clearValue = {0.5f, 0.65f, 0.9f, 1.0f};
+
+    if (sampleCount_ > 1) {
+        colorAttachment.view = msaaTextureView_;
+        colorAttachment.resolveTarget = resolveTextureView_;
+        colorAttachment.storeOp = WGPUStoreOp_Discard;
+    } else {
+        colorAttachment.view = resolveTextureView_;
+        colorAttachment.storeOp = WGPUStoreOp_Store;
+    }
+
+    WGPURenderPassDepthStencilAttachment depthAttachment = {};
+    depthAttachment.view = depthTextureView_;
+    depthAttachment.depthLoadOp = WGPULoadOp_Clear;
+    depthAttachment.depthStoreOp = WGPUStoreOp_Discard;
+    depthAttachment.depthClearValue = 1.0f;
+
+    WGPURenderPassDescriptor renderPassDesc = {};
+    renderPassDesc.colorAttachmentCount = 1;
+    renderPassDesc.colorAttachments = &colorAttachment;
+    renderPassDesc.depthStencilAttachment = &depthAttachment;
+
+    WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(ctx_.device(), nullptr);
+    WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(encoder, &renderPassDesc);
+
+    wgpuRenderPassEncoderSetPipeline(pass, texturedPipeline_);
+    wgpuRenderPassEncoderSetBindGroup(pass, 0, texturedBindGroup_, 0, nullptr);
+    wgpuRenderPassEncoderSetVertexBuffer(pass, 0, texturedVertexBuffer_, 0, texturedQuadCount_ * 6 * 8);
+    wgpuRenderPassEncoderDraw(pass, texturedQuadCount_ * 6, 1, 0, 0);
+
+    wgpuRenderPassEncoderEnd(pass);
+    wgpuRenderPassEncoderRelease(pass);
+
+    WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(encoder, nullptr);
+    wgpuCommandEncoderRelease(encoder);
+
+    wgpuQueueSubmit(ctx_.queue(), 1, &cmd);
+    wgpuCommandBufferRelease(cmd);
 }
 
 void StbVoxelDemo::createPipeline() {
@@ -842,7 +1432,13 @@ void StbVoxelDemo::onUpdate(float /*deltaTime*/) {
     }
 
     updateUniforms();
-    renderOffscreen();
+
+    // Render based on mode
+    if (renderMode_ == RenderMode::VoxTextured && texturedQuadCount_ > 0) {
+        renderTexturedOffscreen();
+    } else {
+        renderOffscreen();
+    }
 }
 
 void StbVoxelDemo::onRender(WGPURenderPassEncoder encoder) {
@@ -860,7 +1456,48 @@ void StbVoxelDemo::onImGui() {
 #ifdef MGFX_HAS_IMGUI
     ImGui::Begin("Voxel Settings");
 
+    // Render Mode
+    ImGui::Text("Render Mode");
+    int modeIdx = (renderMode_ == RenderMode::VoxTextured) ? 1 : 0;
+    if (ImGui::RadioButton("Procedural Terrain", &modeIdx, 0)) {
+        setRenderMode(RenderMode::ProceduralColored);
+        // Reset camera for terrain
+        orbitControls_.setTarget(glm::vec3(CHUNK_SIZE_X / 2.0f, CHUNK_SIZE_Z / 4.0f, CHUNK_SIZE_Y / 2.0f));
+        orbitControls_.setDistance(80.0f);
+    }
+    ImGui::SameLine();
+    bool hasModel = loadedModel_.voxelCount > 0;
+    if (!hasModel) ImGui::BeginDisabled();
+    if (ImGui::RadioButton("Loaded Model", &modeIdx, 1)) {
+        setRenderMode(RenderMode::VoxTextured);
+        // Reset camera for model
+        glm::vec3 center(loadedModel_.sizeX / 2.0f, loadedModel_.sizeZ / 2.0f, loadedModel_.sizeY / 2.0f);
+        orbitControls_.setTarget(center);
+        float maxDim = std::max({loadedModel_.sizeX, loadedModel_.sizeY, loadedModel_.sizeZ});
+        orbitControls_.setDistance(maxDim * 1.5f);
+    }
+    if (!hasModel) ImGui::EndDisabled();
+
+    // Load .vox File
+    ImGui::Separator();
+    if (ImGui::Button("Load .vox File...")) {
+        mgfx::dialogs::DialogContext dialogs(nullptr);
+        auto result = dialogs.promptForFile(
+            mgfx::dialogs::FileDialogMode::Open,
+            "vox"
+        );
+        if (result) {
+            loadVoxFile(result->string());
+        }
+    }
+    if (hasModel) {
+        ImGui::Text("File: %s", loadedModel_.filename.c_str());
+        ImGui::Text("Size: %u x %u x %u", loadedModel_.sizeX, loadedModel_.sizeY, loadedModel_.sizeZ);
+        ImGui::Text("Voxels: %u", loadedModel_.voxelCount);
+    }
+
     // MSAA
+    ImGui::Separator();
     const char* msaaOptions[] = { "1x (Off)", "4x" };
     int msaaIndex = (pendingSampleCount_ == 4) ? 1 : 0;
     if (ImGui::Combo("MSAA", &msaaIndex, msaaOptions, 2)) {
@@ -869,18 +1506,21 @@ void StbVoxelDemo::onImGui() {
 
     // Stats
     ImGui::Separator();
-    ImGui::Text("Quads: %u", quadCount_);
-    ImGui::Text("Triangles: %u", quadCount_ * 2);
-    ImGui::Text("Vertices: %u", quadCount_ * 6);
+    uint32_t displayQuadCount = (renderMode_ == RenderMode::VoxTextured) ? texturedQuadCount_ : quadCount_;
+    ImGui::Text("Quads: %u", displayQuadCount);
+    ImGui::Text("Triangles: %u", displayQuadCount * 2);
+    ImGui::Text("Vertices: %u", displayQuadCount * 6);
 
-    // Terrain generation
-    ImGui::Separator();
-    ImGui::Text("Terrain Generation");
-    ImGui::SliderFloat("Scale", &terrainScale_, 0.01f, 0.1f);
-    ImGui::SliderFloat("Height", &terrainHeight_, 5.0f, 50.0f);
-    ImGui::InputInt("Seed", &terrainSeed_);
-    if (ImGui::Button("Regenerate Terrain")) {
-        regenerateTerrain_ = true;
+    // Terrain generation (only for procedural mode)
+    if (renderMode_ == RenderMode::ProceduralColored) {
+        ImGui::Separator();
+        ImGui::Text("Terrain Generation");
+        ImGui::SliderFloat("Scale", &terrainScale_, 0.01f, 0.1f);
+        ImGui::SliderFloat("Height", &terrainHeight_, 5.0f, 50.0f);
+        ImGui::InputInt("Seed", &terrainSeed_);
+        if (ImGui::Button("Regenerate Terrain")) {
+            regenerateTerrain_ = true;
+        }
     }
 
     // Lighting

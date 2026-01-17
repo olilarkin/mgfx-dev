@@ -147,6 +147,35 @@ public:
                     distance_ = std::clamp(distance_, minDistance_, maxDistance_);
                     return true;
                 }
+
+                // WASD keys: move target (fly-style movement)
+                {
+                    glm::vec3 forward = getDirection();
+                    forward.y = 0;  // Keep movement horizontal
+                    if (glm::length(forward) > 0.001f) forward = glm::normalize(forward);
+                    glm::vec3 right = glm::normalize(glm::cross(forward, up_));
+                    float moveAmount = distance_ * wasdSpeed_;
+
+                    if (keycode == SDLK_W) {
+                        target_ += forward * moveAmount;
+                        return true;
+                    } else if (keycode == SDLK_S) {
+                        target_ -= forward * moveAmount;
+                        return true;
+                    } else if (keycode == SDLK_A) {
+                        target_ -= right * moveAmount;
+                        return true;
+                    } else if (keycode == SDLK_D) {
+                        target_ += right * moveAmount;
+                        return true;
+                    } else if (keycode == SDLK_Q || keycode == SDLK_SPACE) {
+                        target_.y += moveAmount;  // Move up
+                        return true;
+                    } else if (keycode == SDLK_E || keycode == SDLK_LCTRL) {
+                        target_.y -= moveAmount;  // Move down
+                        return true;
+                    }
+                }
                 break;
             }
 
@@ -216,6 +245,7 @@ private:
     float keyboardRotateSpeed_ = 0.05f;  // radians per key press
     float keyboardZoomSpeed_ = 0.1f;     // fraction of distance per key press
     float keyboardPanSpeed_ = 0.1f;      // fraction of distance per key press
+    float wasdSpeed_ = 0.15f;            // fraction of distance per key press
 
     // Interaction state
     bool rotating_ = false;

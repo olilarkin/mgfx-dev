@@ -1189,14 +1189,17 @@ elseif(MSVC)
     )
 endif()
 
-# STB Voxel render demo (Minecraft-like terrain)
+# STB Voxel render demo (Minecraft-like terrain with MagicaVoxel support)
 add_executable(stb_voxel_demo
     examples/stb_voxel/main.cpp
     examples/stb_voxel/stb_voxel_demo.cpp
     examples/stb_voxel/stb_voxel_demo.h
+    examples/stb_voxel/block_textures.cpp
+    examples/stb_voxel/block_textures.h
 )
 target_include_directories(stb_voxel_demo PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/modules/stb
+    ${CMAKE_CURRENT_SOURCE_DIR}/modules/ogt
 )
 target_link_libraries(stb_voxel_demo PRIVATE mgfx example_common glm::glm)
 set_target_properties(stb_voxel_demo PROPERTIES CXX_STANDARD 20)
@@ -1205,10 +1208,10 @@ target_copy_sdl3_binaries(stb_voxel_demo)
 target_copy_mgfx_binaries(stb_voxel_demo)
 configure_emscripten_target(stb_voxel_demo)
 
-# Suppress warnings from stb_voxel_render.h (third-party single-header library)
+# Suppress warnings from stb_voxel_render.h and ogt_vox.h (third-party single-header libraries)
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
     set_source_files_properties(examples/stb_voxel/stb_voxel_demo.cpp PROPERTIES
-        COMPILE_FLAGS "-Wno-sign-compare -Wno-unused-parameter -Wno-missing-field-initializers -Wno-unused-function"
+        COMPILE_FLAGS "-Wno-sign-compare -Wno-unused-parameter -Wno-missing-field-initializers -Wno-unused-function -Wno-extra-semi"
     )
 endif()
 

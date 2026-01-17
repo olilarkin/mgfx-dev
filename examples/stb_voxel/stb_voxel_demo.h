@@ -2,17 +2,23 @@
 
 #include "mgfx.h"
 #include "orbit_controls.h"
+#include "block_textures.h"
 #include <webgpu/webgpu.h>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <vector>
 #include <cstdint>
+#include <string>
 
-// Forward declaration
+// Forward declarations
 struct stbvox_mesh_maker;
+struct ogt_vox_scene;
 
 // Minecraft-like voxel demo using stb_voxel_render
+// Supports:
+// - Procedural terrain with solid colors
+// - MagicaVoxel .vox file loading with textures
 class StbVoxelDemo {
 public:
     explicit StbVoxelDemo(mgfx::Context& ctx);
@@ -25,6 +31,18 @@ public:
     void onRender(WGPURenderPassEncoder encoder);
     bool onEvent(const mgfx::Event& event);
     void onImGui();
+
+    // Load a .vox file
+    bool loadVoxFile(const std::string& path);
+
+    // Rendering modes
+    enum class RenderMode {
+        ProceduralColored,  // Original solid-color procedural terrain
+        VoxTextured         // Loaded .vox model with textures
+    };
+
+    void setRenderMode(RenderMode mode);
+    RenderMode renderMode() const { return renderMode_; }
 
 private:
     // Constants
@@ -61,20 +79,26 @@ private:
 
     // Mesh generation
     void buildMesh();
+    void buildMeshFromVox();
 
     // Pipeline creation
     void createPipeline();
+    void createTexturedPipeline();
     void createOffscreenResources();
     void createBlitPipeline();
     void createBuffers();
+    void createTexturedBuffers();
+    void createTextureResources();
 
     // Rendering
     void updateUniforms();
     void renderOffscreen();
+    void renderTexturedOffscreen();
 
     // Cleanup
     void releaseOffscreenResources();
     void releaseBlitResources();
+    void releaseTexturedResources();
     void recreateForMSAA();
 
     // Context
@@ -82,15 +106,32 @@ private:
     mgfx::Window* window_;
     OrbitControls orbitControls_;
 
-    // Voxel data
+    // Render mode
+    RenderMode renderMode_ = RenderMode::ProceduralColored;
+
+    // Voxel data (procedural)
     std::vector<uint8_t> blockTypes_;
     std::vector<uint8_t> blockColors_; // RGB per block
+
+    // Loaded .vox model data
+    struct VoxModel {
+        uint32_t sizeX = 0, sizeY = 0, sizeZ = 0;
+        std::vector<uint8_t> voxelData;    // Color indices
+        std::vector<uint8_t> textureIds;   // Texture ID per voxel
+        uint32_t voxelCount = 0;
+        std::string filename;
+    };
+    VoxModel loadedModel_;
 
     // Mesh data from stb_voxel_render
     std::vector<uint8_t> meshBuffer_;
     uint32_t quadCount_ = 0;
 
-    // WebGPU resources
+    // Textured mesh data (for .vox models)
+    std::vector<uint8_t> texturedMeshBuffer_;
+    uint32_t texturedQuadCount_ = 0;
+
+    // WebGPU resources (solid color pipeline)
     WGPUShaderModule shaderModule_ = nullptr;
     WGPURenderPipeline pipeline_ = nullptr;
     WGPUBuffer vertexBuffer_ = nullptr;
@@ -98,6 +139,16 @@ private:
     WGPUBuffer normalBuffer_ = nullptr;
     WGPUBindGroupLayout bindGroupLayout_ = nullptr;
     WGPUBindGroup bindGroup_ = nullptr;
+
+    // WebGPU resources (textured pipeline)
+    WGPUShaderModule texturedShaderModule_ = nullptr;
+    WGPURenderPipeline texturedPipeline_ = nullptr;
+    WGPUBuffer texturedVertexBuffer_ = nullptr;
+    WGPUBindGroupLayout texturedBindGroupLayout_ = nullptr;
+    WGPUBindGroup texturedBindGroup_ = nullptr;
+    WGPUTexture blockTextureArray_ = nullptr;
+    WGPUTextureView blockTextureView_ = nullptr;
+    WGPUSampler blockSampler_ = nullptr;
 
     // Offscreen resources for MSAA
     WGPUTexture msaaTexture_ = nullptr;

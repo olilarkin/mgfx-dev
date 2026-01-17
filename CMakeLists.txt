@@ -1231,6 +1231,20 @@ if(MGFX_ENABLE_WEBVIEW AND NOT EMSCRIPTEN)
   )
 endif()
 
+# Audio Visualizer demo (requires SFX, Graphite, and ImGui)
+if(MGFX_ENABLE_SFX AND MGFX_USE_GRAPHITE AND MGFX_ENABLE_IMGUI AND NOT EMSCRIPTEN)
+  add_executable(audio_visualizer
+      examples/audio_visualizer/main.cpp
+      examples/audio_visualizer/audio_player.cpp
+  )
+  target_link_libraries(audio_visualizer PRIVATE mgfx example_common)
+  set_target_properties(audio_visualizer PROPERTIES CXX_STANDARD 20)
+  target_treat_all_warnings_as_errors(audio_visualizer)
+  target_copy_webgpu_binaries(audio_visualizer)
+  target_copy_sdl3_binaries(audio_visualizer)
+  target_copy_mgfx_binaries(audio_visualizer)
+endif()
+
 # NanoVG WebGPU demo example
 add_executable(nanovg_demo
     examples/nanovg/main.cpp

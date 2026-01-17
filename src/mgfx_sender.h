@@ -346,7 +346,7 @@ public:
     using Data = SpectrumData<FFTSize, MaxChannels>;
     static constexpr size_t kBinCount = FFTSize / 2;
 
-    SpectrumSender() : mWindowType(WindowType::Hann), mWritePos(0) {
+    SpectrumSender() : mWritePos(0), mWindowType(WindowType::Hann) {
         for (auto& buf : mInputBuffer) buf.fill(0.f);
     }
 

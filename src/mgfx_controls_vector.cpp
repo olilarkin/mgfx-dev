@@ -271,9 +271,10 @@ void VectorSwitch::draw(Canvas2D& canvas)
         canvas.stroke();
     }
 
-    // Draw toggle handle
-    float handleRadius = r.height() * 0.4f;
-    float handlePadding = r.height() * 0.1f;
+    // Draw toggle handle - scale based on smaller dimension to fit widget
+    float minDim = std::min(r.width(), r.height());
+    float handleRadius = minDim * 0.4f;
+    float handlePadding = minDim * 0.1f;
     float handleTravel = r.width() - 2.f * handlePadding - 2.f * handleRadius;
 
     float handleX;
@@ -578,26 +579,32 @@ void VectorRadioButton::draw(Canvas2D& canvas)
 {
     int selected = selectedState();
 
+    // Calculate radio size based on option height for proper scaling
+    Rect firstOpt = optionBounds(0);
+    float radioSize = std::min(mRadioSize, firstOpt.height() * 0.6f);
+    float padding = radioSize * 0.25f;
+    float innerInset = radioSize * 0.25f;
+
     for (size_t i = 0; i < mLabels.size(); ++i) {
         Rect optRect = optionBounds(static_cast<int>(i));
         bool isSelected = (static_cast<int>(i) == selected);
 
         // Radio button circle position
-        float radioX = optRect.left + mRadioSize / 2.f + 4.f;
+        float radioX = optRect.left + radioSize / 2.f + padding;
         float radioY = optRect.midY();
 
         // Draw outer circle
         canvas.setStrokeStyle(isSelected ? mStyle.fgColor : mStyle.frameColor);
         canvas.setLineWidth(2.f);
         canvas.beginPath();
-        canvas.arc(radioX, radioY, mRadioSize / 2.f, 0, 2.f * 3.14159f, false);
+        canvas.arc(radioX, radioY, radioSize / 2.f, 0, 2.f * 3.14159f, false);
         canvas.stroke();
 
         // Draw inner filled circle if selected
         if (isSelected) {
             canvas.setFillStyle(mStyle.fgColor);
             canvas.beginPath();
-            canvas.arc(radioX, radioY, mRadioSize / 2.f - 4.f, 0, 2.f * 3.14159f, false);
+            canvas.arc(radioX, radioY, radioSize / 2.f - innerInset, 0, 2.f * 3.14159f, false);
             canvas.fill();
         }
 
@@ -606,19 +613,19 @@ void VectorRadioButton::draw(Canvas2D& canvas)
         canvas.setFont("12px sans-serif");
         canvas.setTextAlign(TextAlign::Left);
         canvas.setTextBaseline(TextBaseline::Middle);
-        canvas.fillText(mLabels[i].c_str(), radioX + mRadioSize / 2.f + 8.f, radioY);
+        canvas.fillText(mLabels[i].c_str(), radioX + radioSize / 2.f + padding * 2.f, radioY);
     }
 
     // Focus ring around selected option
     if (isFocused() && selected >= 0 && selected < static_cast<int>(mLabels.size())) {
         Rect optRect = optionBounds(selected);
-        float radioX = optRect.left + mRadioSize / 2.f + 4.f;
+        float radioX = optRect.left + radioSize / 2.f + padding;
         float radioY = optRect.midY();
 
         canvas.setStrokeStyle(mStyle.fgColor);
         canvas.setLineWidth(2.f);
         canvas.beginPath();
-        canvas.arc(radioX, radioY, mRadioSize / 2.f + 4.f, 0, 2.f * 3.14159f, false);
+        canvas.arc(radioX, radioY, radioSize / 2.f + padding, 0, 2.f * 3.14159f, false);
         canvas.stroke();
     }
 }
@@ -775,8 +782,8 @@ void VectorXYPad::draw(Canvas2D& canvas)
         canvas.stroke();
     }
 
-    // Draw handle
-    float radius = handleRadius();
+    // Draw handle - scale based on smaller dimension, capped at configured max
+    float radius = std::min(handleRadius(), std::min(r.width(), r.height()) * 0.15f);
 
     // Handle shadow
     if (mStyle.drawShadow) {

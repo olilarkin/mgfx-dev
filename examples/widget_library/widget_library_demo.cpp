@@ -402,7 +402,7 @@ void WidgetLibraryDemo::createPage0Widgets() {
     // ─────────────────────────────────────────────────────────────────────────
     // Row 6: Visualization (Scope, Spectrum, Display)
     // ─────────────────────────────────────────────────────────────────────────
-    scope_ = page0Container_->createChild<mgfx::VectorScope>(cellBounds(0, 6, 2, 1));
+    scope_ = page0Container_->createChild<mgfx::VectorScope>(cellBounds(0, 6, 2, 1), 256);
     scope_->setStyle(greenStyle);
     scope_->setName("scope");
 

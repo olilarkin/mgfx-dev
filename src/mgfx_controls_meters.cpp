@@ -402,12 +402,14 @@ void VectorScope::draw(Canvas2D& canvas)
         canvas.stroke();
     }
 
-    // Copy buffer for drawing
+    // Copy buffer for drawing (including write position for correct ordering)
     std::vector<float> bufL, bufR;
+    size_t writePos;
     {
         std::lock_guard<std::mutex> lock(mBufferMutex);
         bufL = mBufferL;
         bufR = mBufferR;
+        writePos = mWritePos;
     }
 
     // Draw waveform
@@ -417,10 +419,11 @@ void VectorScope::draw(Canvas2D& canvas)
 
     size_t n = bufL.size();
     if (mMode == Mode::Waveform) {
-        // Time-domain waveform
+        // Time-domain waveform - start from writePos (oldest sample) to maintain continuity
         for (size_t i = 0; i < n; ++i) {
+            size_t idx = (writePos + i) % n;
             float x = r.left + (static_cast<float>(i) / n) * r.width();
-            float y = r.midY() - bufL[i] * r.height() * 0.45f;
+            float y = r.midY() - bufL[idx] * r.height() * 0.45f;
             if (i == 0) {
                 canvas.moveTo(x, y);
             } else {
@@ -428,10 +431,11 @@ void VectorScope::draw(Canvas2D& canvas)
             }
         }
     } else {
-        // XY / Lissajous mode
+        // XY / Lissajous mode - start from writePos for continuity
         for (size_t i = 0; i < n; ++i) {
-            float x = r.midX() + bufL[i] * r.width() * 0.45f;
-            float y = r.midY() - bufR[i] * r.height() * 0.45f;
+            size_t idx = (writePos + i) % n;
+            float x = r.midX() + bufL[idx] * r.width() * 0.45f;
+            float y = r.midY() - bufR[idx] * r.height() * 0.45f;
             if (i == 0) {
                 canvas.moveTo(x, y);
             } else {

@@ -18,8 +18,9 @@
 class GltfModelExample : public Example {
 public:
     explicit GltfModelExample(mgfx::Context& ctx) : ctx_(ctx), window_(ctx.windows()[0]) {
-        orbitControls_.setDistance(3.0f);
-        orbitControls_.setPitch(0.3f);
+        orbitControls_.setDistance(5.0f);
+        orbitControls_.setPitch(0.4f);
+        orbitControls_.setYaw(0.5f);
 
         loadModel();
         createOffscreenResources();

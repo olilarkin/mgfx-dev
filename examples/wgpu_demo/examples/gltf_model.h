@@ -177,6 +177,7 @@ public:
 
         loadModel();
         createIBLResources();
+        createSkyboxPipeline();
         createOffscreenResources();
         createPipeline();
         createBlitPipeline();
@@ -184,6 +185,7 @@ public:
 
     ~GltfModelExample() override {
         releaseBlitResources();
+        releaseSkyboxResources();
         releaseOffscreenResources();
         releaseModelResources();
         releaseIBLResources();
@@ -261,6 +263,7 @@ public:
         ImGui::Separator();
         ImGui::Text("PBR Rendering");
         ImGui::ColorEdit3("Light Color", lightColor_);
+        ImGui::Checkbox("Show Skybox", &showSkybox_);
 
         ImGui::Separator();
         ImGui::Text("Controls:");
@@ -337,6 +340,14 @@ private:
     WGPUBindGroupLayout blitBindGroupLayout_ = nullptr;
     WGPUBindGroup blitBindGroup_ = nullptr;
 
+    // Skybox resources
+    WGPUShaderModule skyboxShader_ = nullptr;
+    WGPURenderPipeline skyboxPipeline_ = nullptr;
+    WGPUBindGroupLayout skyboxBindGroupLayout_ = nullptr;
+    WGPUBindGroup skyboxBindGroup_ = nullptr;
+    WGPUBuffer skyboxUniformBuffer_ = nullptr;
+    bool showSkybox_ = true;
+
     // Settings
     float lightColor_[3] = {1.0f, 0.95f, 0.9f};
 
@@ -388,6 +399,14 @@ private:
         if (blitBindGroupLayout_) { wgpuBindGroupLayoutRelease(blitBindGroupLayout_); blitBindGroupLayout_ = nullptr; }
         if (blitPipeline_) { wgpuRenderPipelineRelease(blitPipeline_); blitPipeline_ = nullptr; }
         if (blitShader_) { wgpuShaderModuleRelease(blitShader_); blitShader_ = nullptr; }
+    }
+
+    void releaseSkyboxResources() {
+        if (skyboxBindGroup_) { wgpuBindGroupRelease(skyboxBindGroup_); skyboxBindGroup_ = nullptr; }
+        if (skyboxBindGroupLayout_) { wgpuBindGroupLayoutRelease(skyboxBindGroupLayout_); skyboxBindGroupLayout_ = nullptr; }
+        if (skyboxPipeline_) { wgpuRenderPipelineRelease(skyboxPipeline_); skyboxPipeline_ = nullptr; }
+        if (skyboxShader_) { wgpuShaderModuleRelease(skyboxShader_); skyboxShader_ = nullptr; }
+        if (skyboxUniformBuffer_) { wgpuBufferRelease(skyboxUniformBuffer_); skyboxUniformBuffer_ = nullptr; }
     }
 
     void releaseIBLResources() {
@@ -1434,11 +1453,15 @@ private:
         WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(ctx_.device(), nullptr);
         WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(encoder, &renderPassDesc);
 
+        // Render model first
         wgpuRenderPassEncoderSetPipeline(pass, pipeline_);
         wgpuRenderPassEncoderSetBindGroup(pass, 0, bindGroup_, 0, nullptr);
         wgpuRenderPassEncoderSetVertexBuffer(pass, 0, vertexBuffer_, 0, vertexCount_ * sizeof(Vertex));
         wgpuRenderPassEncoderSetIndexBuffer(pass, indexBuffer_, WGPUIndexFormat_Uint32, 0, indexCount_ * sizeof(uint32_t));
         wgpuRenderPassEncoderDrawIndexed(pass, static_cast<uint32_t>(indexCount_), 1, 0, 0, 0);
+
+        // Render skybox (at far plane, behind everything)
+        renderSkybox(pass);
 
         wgpuRenderPassEncoderEnd(pass);
         wgpuRenderPassEncoderRelease(pass);
@@ -1845,6 +1868,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
             createPlaceholderTextures();
             // Also create IBL resources
             createIBLResources();
+            createSkyboxPipeline();
 
             WGPUBindGroupEntry bgEntries[11] = {};
 
@@ -2049,5 +2073,192 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
         bgDesc.entryCount = 2;
         bgDesc.entries = bgEntries;
         blitBindGroup_ = wgpuDeviceCreateBindGroup(device, &bgDesc);
+    }
+
+    void createSkyboxPipeline() {
+        if (skyboxPipeline_) return;  // Already created
+        if (!envCubemapView_) return;  // Need IBL resources first
+
+        WGPUDevice device = ctx_.device();
+
+        const char* skyboxShaderSource = R"(
+struct Uniforms {
+    invViewProj: mat4x4f,
+}
+
+@group(0) @binding(0) var<uniform> uniforms: Uniforms;
+@group(0) @binding(1) var envMap: texture_cube<f32>;
+@group(0) @binding(2) var envSampler: sampler;
+
+struct VertexOutput {
+    @builtin(position) position: vec4f,
+    @location(0) localPos: vec3f,
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
+    // Fullscreen triangle
+    var positions = array<vec2f, 3>(
+        vec2f(-1.0, -1.0),
+        vec2f(3.0, -1.0),
+        vec2f(-1.0, 3.0)
+    );
+
+    var output: VertexOutput;
+    let pos = positions[vertexIndex];
+    output.position = vec4f(pos, 0.9999, 1.0);  // At far plane
+
+    // Compute world direction from clip space
+    let clipPos = vec4f(pos, 1.0, 1.0);
+    let worldPos = uniforms.invViewProj * clipPos;
+    output.localPos = worldPos.xyz;
+
+    return output;
+}
+
+// Uncharted 2 tone mapping
+fn uncharted2_partial(x: vec3f) -> vec3f {
+    let A = 0.15; let B = 0.50; let C = 0.10;
+    let D = 0.20; let E = 0.02; let F = 0.30;
+    return ((x*(A*x+C*B)+D*E)/(x*(A*x+B)+D*F))-E/F;
+}
+
+fn tonemap(v: vec3f) -> vec3f {
+    let curr = uncharted2_partial(v * 2.0);
+    let white_scale = vec3f(1.0) / uncharted2_partial(vec3f(11.2));
+    return curr * white_scale;
+}
+
+fn linear_to_srgb(linear: vec3f) -> vec3f {
+    let cutoff = linear < vec3f(0.0031308);
+    let higher = 1.055 * pow(linear, vec3f(1.0/2.4)) - 0.055;
+    let lower = linear * 12.92;
+    return select(higher, lower, cutoff);
+}
+
+@fragment
+fn fs_main(@location(0) localPos: vec3f) -> @location(0) vec4f {
+    let dir = normalize(localPos);
+    var color = textureSample(envMap, envSampler, dir).rgb;
+
+    // Tone mapping and gamma correction
+    color = tonemap(color);
+    color = linear_to_srgb(color);
+
+    return vec4f(color, 1.0);
+}
+)";
+
+        WGPUShaderSourceWGSL wgslSource = {};
+        wgslSource.chain.sType = WGPUSType_ShaderSourceWGSL;
+        wgslSource.code = toStringView(skyboxShaderSource);
+
+        WGPUShaderModuleDescriptor shaderDesc = {};
+        shaderDesc.nextInChain = &wgslSource.chain;
+        shaderDesc.label = toStringView("Skybox Shader");
+        skyboxShader_ = wgpuDeviceCreateShaderModule(device, &shaderDesc);
+
+        // Uniform buffer for inverse view-projection matrix
+        WGPUBufferDescriptor bufDesc = {};
+        bufDesc.size = 64;  // mat4x4
+        bufDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+        skyboxUniformBuffer_ = wgpuDeviceCreateBuffer(device, &bufDesc);
+
+        // Bind group layout
+        WGPUBindGroupLayoutEntry entries[3] = {};
+        entries[0].binding = 0;
+        entries[0].visibility = WGPUShaderStage_Vertex;
+        entries[0].buffer.type = WGPUBufferBindingType_Uniform;
+        entries[0].buffer.minBindingSize = 64;
+
+        entries[1].binding = 1;
+        entries[1].visibility = WGPUShaderStage_Fragment;
+        entries[1].texture.sampleType = WGPUTextureSampleType_Float;
+        entries[1].texture.viewDimension = WGPUTextureViewDimension_Cube;
+
+        entries[2].binding = 2;
+        entries[2].visibility = WGPUShaderStage_Fragment;
+        entries[2].sampler.type = WGPUSamplerBindingType_Filtering;
+
+        WGPUBindGroupLayoutDescriptor bglDesc = {};
+        bglDesc.entryCount = 3;
+        bglDesc.entries = entries;
+        skyboxBindGroupLayout_ = wgpuDeviceCreateBindGroupLayout(device, &bglDesc);
+
+        // Bind group
+        WGPUBindGroupEntry bgEntries[3] = {};
+        bgEntries[0].binding = 0;
+        bgEntries[0].buffer = skyboxUniformBuffer_;
+        bgEntries[0].size = 64;
+
+        bgEntries[1].binding = 1;
+        bgEntries[1].textureView = envCubemapView_;
+
+        bgEntries[2].binding = 2;
+        bgEntries[2].sampler = iblSampler_;
+
+        WGPUBindGroupDescriptor bgDesc = {};
+        bgDesc.layout = skyboxBindGroupLayout_;
+        bgDesc.entryCount = 3;
+        bgDesc.entries = bgEntries;
+        skyboxBindGroup_ = wgpuDeviceCreateBindGroup(device, &bgDesc);
+
+        // Pipeline layout
+        WGPUPipelineLayoutDescriptor plDesc = {};
+        plDesc.bindGroupLayoutCount = 1;
+        plDesc.bindGroupLayouts = &skyboxBindGroupLayout_;
+        WGPUPipelineLayout pipelineLayout = wgpuDeviceCreatePipelineLayout(device, &plDesc);
+
+        // Pipeline
+        WGPUColorTargetState colorTarget = {};
+        colorTarget.format = WGPUTextureFormat_BGRA8Unorm;
+        colorTarget.writeMask = WGPUColorWriteMask_All;
+
+        WGPUFragmentState fragmentState = {};
+        fragmentState.module = skyboxShader_;
+        fragmentState.entryPoint = toStringView("fs_main");
+        fragmentState.targetCount = 1;
+        fragmentState.targets = &colorTarget;
+
+        WGPUDepthStencilState depthStencil = {};
+        depthStencil.format = WGPUTextureFormat_Depth24Plus;
+        depthStencil.depthWriteEnabled = WGPUOptionalBool_False;  // Don't write depth
+        depthStencil.depthCompare = WGPUCompareFunction_LessEqual;  // Draw at far plane
+
+        WGPURenderPipelineDescriptor pipelineDesc = {};
+        pipelineDesc.label = toStringView("Skybox Pipeline");
+        pipelineDesc.layout = pipelineLayout;
+        pipelineDesc.vertex.module = skyboxShader_;
+        pipelineDesc.vertex.entryPoint = toStringView("vs_main");
+        pipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+        pipelineDesc.primitive.cullMode = WGPUCullMode_None;
+        pipelineDesc.multisample.count = sampleCount_;
+        pipelineDesc.multisample.mask = ~0u;
+        pipelineDesc.fragment = &fragmentState;
+        pipelineDesc.depthStencil = &depthStencil;
+
+        skyboxPipeline_ = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
+        wgpuPipelineLayoutRelease(pipelineLayout);
+    }
+
+    void renderSkybox(WGPURenderPassEncoder encoder) {
+        if (!showSkybox_ || !skyboxPipeline_) return;
+
+        // Update inverse view-projection matrix
+        float aspect = static_cast<float>(textureWidth_) / static_cast<float>(textureHeight_);
+        glm::mat4 proj = glm::perspective(glm::radians(45.0f), aspect, 0.1f, 100.0f);
+        glm::mat4 view = orbitControls_.getViewMatrix();
+
+        // Remove translation from view matrix for skybox
+        glm::mat4 viewNoTranslate = glm::mat4(glm::mat3(view));
+        glm::mat4 viewProj = proj * viewNoTranslate;
+        glm::mat4 invViewProj = glm::inverse(viewProj);
+
+        wgpuQueueWriteBuffer(ctx_.queue(), skyboxUniformBuffer_, 0,
+            glm::value_ptr(invViewProj), 64);
+
+        wgpuRenderPassEncoderSetPipeline(encoder, skyboxPipeline_);
+        wgpuRenderPassEncoderSetBindGroup(encoder, 0, skyboxBindGroup_, 0, nullptr);
+        wgpuRenderPassEncoderDraw(encoder, 3, 1, 0, 0);  // Fullscreen triangle
     }
 };

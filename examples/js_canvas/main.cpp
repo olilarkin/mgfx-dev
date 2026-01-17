@@ -479,7 +479,10 @@ int main(int argc, char* argv[]) {
 
         // Launcher mode: show drop UI
         if (launcherMode) {
-            float scale = window->displayScale();
+            // Use actual pixel/logical ratio for Windows DPI virtualization
+            float displayScale = window->displayScale();
+            float actualRatio = static_cast<float>(window->pixelWidth()) / window->width();
+            float scale = (actualRatio > 1.01f) ? displayScale : 1.0f;
             skCanvas->save();
             skCanvas->scale(scale, scale);
             drawLauncherUI(skCanvas, static_cast<float>(window->width()), static_cast<float>(window->height()), isDragOver);
@@ -488,7 +491,10 @@ int main(int argc, char* argv[]) {
         }
 
         // Script mode: render JavaScript canvas
-        float scale = window->displayScale();
+        // Use actual pixel/logical ratio for Windows DPI virtualization
+        float displayScale = window->displayScale();
+        float actualRatio = static_cast<float>(window->pixelWidth()) / window->width();
+        float scale = (actualRatio > 1.01f) ? displayScale : 1.0f;
         skCanvas->save();
         skCanvas->scale(scale, scale);
 
@@ -526,7 +532,10 @@ int main(int argc, char* argv[]) {
         // Skip if no script is loaded
         if (!jsCtx) return;
 
-        float scale = window->displayScale();
+        // Use actual pixel/logical ratio for Windows DPI virtualization
+        float displayScale = window->displayScale();
+        float actualRatio = static_cast<float>(window->pixelWidth()) / window->width();
+        float scale = (actualRatio > 1.01f) ? displayScale : 1.0f;
         skCanvas->save();
         skCanvas->scale(scale, scale);
 

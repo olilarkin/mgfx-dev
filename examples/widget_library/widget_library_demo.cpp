@@ -781,7 +781,10 @@ void WidgetLibraryDemo::onRender(SkCanvas* skCanvas) {
     updateMeters();
 
     // Apply display scale for HiDPI support
-    float scale = window_->displayScale();
+    // Use actual pixel/logical ratio to handle Windows DPI virtualization
+    float displayScale = window_->displayScale();
+    float actualRatio = static_cast<float>(window_->pixelWidth()) / window_->width();
+    float scale = (actualRatio > 1.01f) ? displayScale : 1.0f;
     skCanvas->save();
     skCanvas->scale(scale, scale);
 

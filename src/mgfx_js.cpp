@@ -8511,6 +8511,14 @@ void registerWidgetBindings(JsContext& js, WidgetContext& ctx)
     gCurrentJsContext = &js;
     auto& jsCtx = js.impl_->jsContext;
 
+    // Helper to get widget ID from JS argument (handles both int and float)
+    // JavaScript numbers are always floats, so we need to accept both types
+    auto getWidgetIdArg = [](const choc::value::Value& arg) -> int {
+        if (arg.isInt()) return arg.getInt32();
+        if (arg.isFloat()) return static_cast<int>(arg.getFloat64());
+        return -1;
+    };
+
     // Rect creation helper
     jsCtx.registerFunction("_mgfx_rect", [](choc::javascript::ArgumentList args) -> choc::value::Value {
         if (args.size() < 4) return {};
@@ -8528,9 +8536,10 @@ void registerWidgetBindings(JsContext& js, WidgetContext& ctx)
     });
 
     // Widget property accessors
-    jsCtx.registerFunction("_widget_getBounds", [](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 1 || !args[0]->isInt()) return {};
-        Widget* widget = getWidgetById(args[0]->getInt32());
+    jsCtx.registerFunction("_widget_getBounds", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 1) return {};
+        int id = getWidgetIdArg(*args[0]);
+        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
         if (!widget) return {};
 
         const Rect& r = widget->bounds();
@@ -8544,9 +8553,10 @@ void registerWidgetBindings(JsContext& js, WidgetContext& ctx)
         return result;
     });
 
-    jsCtx.registerFunction("_widget_setBounds", [](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 5 || !args[0]->isInt()) return {};
-        Widget* widget = getWidgetById(args[0]->getInt32());
+    jsCtx.registerFunction("_widget_setBounds", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 5) return {};
+        int id = getWidgetIdArg(*args[0]);
+        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
         if (!widget) return {};
 
         float x = static_cast<float>(args[1]->getFloat64());
@@ -8557,96 +8567,112 @@ void registerWidgetBindings(JsContext& js, WidgetContext& ctx)
         return {};
     });
 
-    jsCtx.registerFunction("_widget_getTag", [](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 1 || !args[0]->isInt()) return choc::value::Value(-1);
-        Widget* widget = getWidgetById(args[0]->getInt32());
+    jsCtx.registerFunction("_widget_getTag", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 1) return choc::value::Value(-1);
+        int id = getWidgetIdArg(*args[0]);
+        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
         if (!widget) return choc::value::Value(-1);
         return choc::value::Value(static_cast<int>(widget->tag()));
     });
 
-    jsCtx.registerFunction("_widget_setTag", [](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 2 || !args[0]->isInt() || !args[1]->isInt()) return {};
-        Widget* widget = getWidgetById(args[0]->getInt32());
-        if (widget) widget->setTag(args[1]->getInt32());
+    jsCtx.registerFunction("_widget_setTag", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 2) return {};
+        int id = getWidgetIdArg(*args[0]);
+        int tag = getWidgetIdArg(*args[1]);  // Tag is also a number
+        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        if (widget) widget->setTag(tag);
         return {};
     });
 
-    jsCtx.registerFunction("_widget_getName", [](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 1 || !args[0]->isInt()) return choc::value::Value("");
-        Widget* widget = getWidgetById(args[0]->getInt32());
+    jsCtx.registerFunction("_widget_getName", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 1) return choc::value::Value("");
+        int id = getWidgetIdArg(*args[0]);
+        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
         if (!widget) return choc::value::Value("");
         return choc::value::Value(std::string(widget->name()));
     });
 
-    jsCtx.registerFunction("_widget_setName", [](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 2 || !args[0]->isInt() || !args[1]->isString()) return {};
-        Widget* widget = getWidgetById(args[0]->getInt32());
+    jsCtx.registerFunction("_widget_setName", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 2 || !args[1]->isString()) return {};
+        int id = getWidgetIdArg(*args[0]);
+        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
         if (widget) widget->setName(args[1]->getString());
         return {};
     });
 
-    jsCtx.registerFunction("_widget_isHidden", [](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 1 || !args[0]->isInt()) return choc::value::Value(false);
-        Widget* widget = getWidgetById(args[0]->getInt32());
+    jsCtx.registerFunction("_widget_isHidden", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 1) return choc::value::Value(false);
+        int id = getWidgetIdArg(*args[0]);
+        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
         return choc::value::Value(widget ? widget->isHidden() : false);
     });
 
-    jsCtx.registerFunction("_widget_setHidden", [](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 2 || !args[0]->isInt()) return {};
-        Widget* widget = getWidgetById(args[0]->getInt32());
+    jsCtx.registerFunction("_widget_setHidden", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 2) return {};
+        int id = getWidgetIdArg(*args[0]);
+        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
         if (widget) widget->setHidden(args[1]->getBool());
         return {};
     });
 
-    jsCtx.registerFunction("_widget_isDisabled", [](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 1 || !args[0]->isInt()) return choc::value::Value(false);
-        Widget* widget = getWidgetById(args[0]->getInt32());
+    jsCtx.registerFunction("_widget_isDisabled", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 1) return choc::value::Value(false);
+        int id = getWidgetIdArg(*args[0]);
+        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
         return choc::value::Value(widget ? widget->isDisabled() : false);
     });
 
-    jsCtx.registerFunction("_widget_setDisabled", [](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 2 || !args[0]->isInt()) return {};
-        Widget* widget = getWidgetById(args[0]->getInt32());
+    jsCtx.registerFunction("_widget_setDisabled", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 2) return {};
+        int id = getWidgetIdArg(*args[0]);
+        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
         if (widget) widget->setDisabled(args[1]->getBool());
         return {};
     });
 
-    jsCtx.registerFunction("_widget_setDirty", [](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 1 || !args[0]->isInt()) return {};
-        Widget* widget = getWidgetById(args[0]->getInt32());
+    jsCtx.registerFunction("_widget_setDirty", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 1) return {};
+        int id = getWidgetIdArg(*args[0]);
+        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
         if (widget) widget->setDirty();
         return {};
     });
 
     // Parameter widget value access
-    jsCtx.registerFunction("_widget_getValue", [](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 1 || !args[0]->isInt()) return choc::value::Value(0.0);
-        Widget* widget = getWidgetById(args[0]->getInt32());
+    jsCtx.registerFunction("_widget_getValue", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 1) return choc::value::Value(0.0);
+        int id = getWidgetIdArg(*args[0]);
+        if (id < 0) return choc::value::Value(0.0);
+        Widget* widget = getWidgetById(id);
         auto* paramWidget = dynamic_cast<ParameterWidget*>(widget);
         if (!paramWidget) return choc::value::Value(0.0);
         return choc::value::Value(paramWidget->value());
     });
 
-    jsCtx.registerFunction("_widget_setValue", [](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 2 || !args[0]->isInt()) return {};
-        Widget* widget = getWidgetById(args[0]->getInt32());
+    jsCtx.registerFunction("_widget_setValue", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 2) return {};
+        int id = getWidgetIdArg(*args[0]);
+        if (id < 0) return {};
+        Widget* widget = getWidgetById(id);
         auto* paramWidget = dynamic_cast<ParameterWidget*>(widget);
         if (paramWidget) paramWidget->setValue(args[1]->getFloat64());
         return {};
     });
 
-    jsCtx.registerFunction("_widget_getParamIndex", [](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 1 || !args[0]->isInt()) return choc::value::Value(-1);
-        Widget* widget = getWidgetById(args[0]->getInt32());
+    jsCtx.registerFunction("_widget_getParamIndex", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 1) return choc::value::Value(-1);
+        int id = getWidgetIdArg(*args[0]);
+        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
         auto* paramWidget = dynamic_cast<ParameterWidget*>(widget);
         if (!paramWidget) return choc::value::Value(-1);
         return choc::value::Value(paramWidget->paramIndex());
     });
 
     // Style getter - returns object with fgColor, bgColor, frameColor, roundness
-    jsCtx.registerFunction("_widget_getStyle", [](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 1 || !args[0]->isInt()) return {};
-        Widget* widget = getWidgetById(args[0]->getInt32());
+    jsCtx.registerFunction("_widget_getStyle", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 1) return {};
+        int id = getWidgetIdArg(*args[0]);
+        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
         if (!widget) return {};
 
         auto result = choc::value::createObject("Style");
@@ -8681,9 +8707,10 @@ void registerWidgetBindings(JsContext& js, WidgetContext& ctx)
     });
 
     // Style setter - accepts object with fgColor, bgColor, frameColor, roundness
-    jsCtx.registerFunction("_widget_setStyle", [](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 2 || !args[0]->isInt() || !args[1]->isObject()) return {};
-        Widget* widget = getWidgetById(args[0]->getInt32());
+    jsCtx.registerFunction("_widget_setStyle", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 2 || !args[1]->isObject()) return {};
+        int id = getWidgetIdArg(*args[0]);
+        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
         if (!widget) return {};
 
         auto styleObj = *args[1];
@@ -8700,15 +8727,23 @@ void registerWidgetBindings(JsContext& js, WidgetContext& ctx)
             style = sw->style();
         }
 
+        // Helper to get uint32 color from JS value (handles both int and float)
+        auto getColorValue = [](const choc::value::ValueView& v) -> uint32_t {
+            if (v.isInt64()) return static_cast<uint32_t>(v.getInt64());
+            if (v.isInt()) return static_cast<uint32_t>(v.getInt32());
+            if (v.isFloat()) return static_cast<uint32_t>(v.getFloat64());
+            return 0;
+        };
+
         // Update with provided values
         if (styleObj.hasObjectMember("fgColor")) {
-            style.fgColor = static_cast<uint32_t>(styleObj["fgColor"].getInt64());
+            style.fgColor = getColorValue(styleObj["fgColor"]);
         }
         if (styleObj.hasObjectMember("bgColor")) {
-            style.bgColor = static_cast<uint32_t>(styleObj["bgColor"].getInt64());
+            style.bgColor = getColorValue(styleObj["bgColor"]);
         }
         if (styleObj.hasObjectMember("frameColor")) {
-            style.frameColor = static_cast<uint32_t>(styleObj["frameColor"].getInt64());
+            style.frameColor = getColorValue(styleObj["frameColor"]);
         }
         if (styleObj.hasObjectMember("roundness")) {
             style.roundness = static_cast<float>(styleObj["roundness"].getFloat64());
@@ -8729,9 +8764,10 @@ void registerWidgetBindings(JsContext& js, WidgetContext& ctx)
     });
 
     // Callback registration for onValueChange
-    jsCtx.registerFunction("_widget_setOnValueChange", [](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 2 || !args[0]->isInt()) return {};
-        int widgetId = args[0]->getInt32();
+    jsCtx.registerFunction("_widget_setOnValueChange", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (args.size() < 2) return {};
+        int widgetId = getWidgetIdArg(*args[0]);
+        if (widgetId < 0) return {};
 
         if (args[1]->isString()) {
             gWidgetCallbacks[widgetId] = args[1]->getString();
@@ -8861,11 +8897,13 @@ void registerWidgetBindings(JsContext& js, WidgetContext& ctx)
         return choc::value::Value(registerWidget(root));
     });
 
-    jsCtx.registerFunction("_widget_getByTag", [](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (!gCurrentWidgetContext || args.size() < 1 || !args[0]->isInt())
+    jsCtx.registerFunction("_widget_getByTag", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
+        if (!gCurrentWidgetContext || args.size() < 1)
             return choc::value::Value(-1);
+        int tag = getWidgetIdArg(*args[0]);
+        if (tag < 0) return choc::value::Value(-1);
 
-        Widget* widget = gCurrentWidgetContext->widgetWithTag(args[0]->getInt32());
+        Widget* widget = gCurrentWidgetContext->widgetWithTag(tag);
         if (!widget) return choc::value::Value(-1);
 
         // Check if widget is already registered

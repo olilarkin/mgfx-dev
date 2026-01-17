@@ -895,46 +895,225 @@ GlassWidgetsDemo::GlassWidgetsDemo(mgfx::Context& ctx)
 GlassWidgetsDemo::~GlassWidgetsDemo() = default;
 
 void GlassWidgetsDemo::createBackgroundShader() {
-    // Animated plasma shader for background
-    const char* plasmaSource = R"(
-        uniform float2 iResolution;
-        uniform float iTime;
+    // Define multiple background shader options
+    struct ShaderDef {
+        const char* name;
+        const char* source;
+    };
 
-        vec4 main(vec2 fragCoord) {
-            float time = iTime * 0.5;  // Slower animation
-            vec2 uv = (fragCoord.xy / iResolution.xx - 0.5) * 6.0;
-
-            float i0 = 1.0;
-            float i1 = 1.0;
-            float i2 = 2.0;
-            float i4 = 1.0;
-
-            for (int s = 0; s < 5; s++) {
-                vec2 r;
-                r = vec2(cos(uv.y * i0 - i4 + time / i1), sin(uv.x * i0 - i4 + time / i1)) / i2;
-                r += vec2(-r.y, r.x) * 0.3;
-                uv.xy += r;
-
-                i0 *= 1.93;
-                i1 *= 1.15;
-                i2 *= 1.8;
-                i4 += 0.05 + 0.1 * time * i1;
+    std::vector<ShaderDef> shaderDefs = {
+        // 1. Subtle Plasma (original, muted)
+        {"Subtle Plasma", R"(
+            uniform float2 iResolution;
+            uniform float iTime;
+            vec4 main(vec2 fragCoord) {
+                float time = iTime * 0.5;
+                vec2 uv = (fragCoord.xy / iResolution.xx - 0.5) * 6.0;
+                float i0 = 1.0, i1 = 1.0, i2 = 2.0, i4 = 1.0;
+                for (int s = 0; s < 5; s++) {
+                    vec2 r = vec2(cos(uv.y * i0 - i4 + time / i1), sin(uv.x * i0 - i4 + time / i1)) / i2;
+                    r += vec2(-r.y, r.x) * 0.3;
+                    uv.xy += r;
+                    i0 *= 1.93; i1 *= 1.15; i2 *= 1.8; i4 += 0.05 + 0.1 * time * i1;
+                }
+                float red = sin(uv.x - time) * 0.15 + 0.2;
+                float green = sin((uv.x + uv.y + sin(time * 0.5)) * 0.5) * 0.15 + 0.15;
+                float blue = sin(uv.y + time) * 0.2 + 0.35;
+                return vec4(red, green, blue, 1.0);
             }
+        )"},
 
-            // Darker, more muted colors for background
-            float red = sin(uv.x - time) * 0.15 + 0.2;
-            float green = sin((uv.x + uv.y + sin(time * 0.5)) * 0.5) * 0.15 + 0.15;
-            float blue = sin(uv.y + time) * 0.2 + 0.35;
+        // 2. Neon Plasma (vibrant)
+        {"Neon Plasma", R"(
+            uniform float iTime;
+            uniform float2 iResolution;
+            vec4 main(vec2 fragCoord) {
+                vec2 p = -1.0 + 2.0 * fragCoord.xy / iResolution.xy;
+                float x = p.x, y = p.y;
+                float mov0 = x + y + cos(sin(iTime) * 2.0) * 100.0 + sin(x / 100.0) * 1000.0;
+                float mov1 = y / 0.9 + iTime;
+                float mov2 = x / 0.2;
+                float c1 = abs(sin(mov1 + iTime) / 2.0 + mov2 / 2.0 - mov1 - mov2 + iTime);
+                float c2 = abs(sin(c1 + sin(mov0 / 1000.0 + iTime) + sin(y / 40.0 + iTime) + sin((x + y) / 100.0) * 3.0));
+                float c3 = abs(sin(c2 + cos(mov1 + mov2 + c2) + cos(mov2) + sin(x / 1000.0)));
+                return vec4(c1 * 0.7, c2 * 0.7, c3 * 0.8, 1.0);
+            }
+        )"},
 
-            return vec4(red, green, blue, 1.0);
+        // 3. Metaballs
+        {"Metaballs", R"(
+            uniform float2 iResolution;
+            uniform float iTime;
+            float smin(float a, float b, float k) {
+                float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+                return mix(b, a, h) - k * h * (1.0 - h);
+            }
+            float sdCircle(vec2 p, vec2 center, float radius) {
+                return length(p - center) - radius;
+            }
+            vec4 main(vec2 fragCoord) {
+                vec2 uv = fragCoord / iResolution.xy;
+                vec2 p = (fragCoord * 2.0 - iResolution.xy) / min(iResolution.x, iResolution.y);
+                float t = iTime * 0.8;
+                vec2 c1 = vec2(sin(t * 1.1) * 0.6, cos(t * 0.9) * 0.6);
+                vec2 c2 = vec2(sin(t * 0.8 + 2.0) * 0.7, cos(t * 1.2 + 1.0) * 0.5);
+                vec2 c3 = vec2(sin(t * 1.3 + 4.0) * 0.5, cos(t * 0.7 + 2.0) * 0.7);
+                vec2 c4 = vec2(sin(t * 0.6 + 1.0) * 0.8, cos(t * 1.0 + 3.0) * 0.4);
+                float d1 = sdCircle(p, c1, 0.3);
+                float d2 = sdCircle(p, c2, 0.25);
+                float d3 = sdCircle(p, c3, 0.35);
+                float d4 = sdCircle(p, c4, 0.2);
+                float k = 0.5;
+                float d = smin(smin(smin(d1, d2, k), d3, k), d4, k);
+                float pixelSize = 2.0 / min(iResolution.x, iResolution.y);
+                float edge = smoothstep(pixelSize, -pixelSize, d);
+                float glow = smoothstep(0.3, -0.1, d);
+                vec3 col1 = vec3(0.1, 0.4, 0.8);
+                vec3 col2 = vec3(0.8, 0.2, 0.5);
+                vec3 col = mix(col1, col2, uv.y + sin(t) * 0.2);
+                col = mix(vec3(0.05, 0.05, 0.1), col, glow);
+                col = mix(col, vec3(1.0), edge * 0.3);
+                return vec4(col, 1.0);
+            }
+        )"},
+
+        // 4. Lava Flow
+        {"Lava Flow", R"(
+            uniform float2 iResolution;
+            uniform float iTime;
+            float noise(vec2 p) {
+                return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+            }
+            float smoothNoise(vec2 p) {
+                vec2 i = floor(p);
+                vec2 f = fract(p);
+                f = f * f * (3.0 - 2.0 * f);
+                float a = noise(i);
+                float b = noise(i + vec2(1.0, 0.0));
+                float c = noise(i + vec2(0.0, 1.0));
+                float d = noise(i + vec2(1.0, 1.0));
+                return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+            }
+            float fbm(vec2 p) {
+                float v = 0.0;
+                float a = 0.5;
+                for (int i = 0; i < 5; i++) {
+                    v += a * smoothNoise(p);
+                    p *= 2.0;
+                    a *= 0.5;
+                }
+                return v;
+            }
+            vec4 main(vec2 fragCoord) {
+                vec2 uv = fragCoord / iResolution.xy;
+                float t = iTime * 0.4;
+                vec2 flow = vec2(t * 0.5, t * 0.3);
+                float n1 = fbm(uv * 4.0 + flow);
+                float n2 = fbm(uv * 6.0 - flow * 0.7);
+                float n = n1 * 0.6 + n2 * 0.4;
+                n = pow(n, 1.5);
+                vec3 hot = vec3(1.0, 0.9, 0.3);
+                vec3 warm = vec3(1.0, 0.4, 0.1);
+                vec3 cool = vec3(0.3, 0.05, 0.02);
+                vec3 dark = vec3(0.1, 0.02, 0.01);
+                vec3 col;
+                if (n > 0.6) col = mix(warm, hot, (n - 0.6) / 0.4);
+                else if (n > 0.35) col = mix(cool, warm, (n - 0.35) / 0.25);
+                else col = mix(dark, cool, n / 0.35);
+                float glow = smoothstep(0.5, 0.8, n) * 0.3;
+                col += vec3(1.0, 0.5, 0.1) * glow;
+                return vec4(col, 1.0);
+            }
+        )"},
+
+        // 5. Galaxy
+        {"Galaxy", R"(
+            uniform float2 iResolution;
+            uniform float iTime;
+            float hash(vec2 p) {
+                return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+            }
+            vec4 main(vec2 fragCoord) {
+                vec2 uv = (fragCoord - 0.5 * iResolution.xy) / min(iResolution.x, iResolution.y);
+                float t = iTime * 0.5;
+                // Rotate the whole galaxy slowly
+                float rot = t * 0.3;
+                float c = cos(rot), s = sin(rot);
+                uv = vec2(uv.x * c - uv.y * s, uv.x * s + uv.y * c);
+                // Spiral arms
+                float angle = atan(uv.y, uv.x);
+                float radius = length(uv);
+                float spiral = sin(angle * 3.0 - radius * 8.0 + t);
+                spiral = spiral * 0.5 + 0.5;
+                spiral *= exp(-radius * 2.0);
+                // Pulsing core glow
+                float corePulse = 1.0 + sin(t * 2.0) * 0.15;
+                float core = exp(-radius * 5.0) * corePulse;
+                // Stars with twinkling
+                vec2 starUV = uv * 50.0;
+                float stars = 0.0;
+                for (int i = 0; i < 3; i++) {
+                    vec2 gridPos = floor(starUV);
+                    float h = hash(gridPos + float(i) * 100.0);
+                    if (h > 0.97) {
+                        vec2 starPos = gridPos + 0.5 + (hash(gridPos.yx) - 0.5) * 0.8;
+                        float d = length(starUV - starPos);
+                        float twinkle = sin(iTime * 3.0 + h * 100.0) * 0.4 + 0.6;
+                        stars += smoothstep(0.3, 0.0, d) * twinkle;
+                    }
+                    starUV *= 1.5;
+                }
+                // Colors
+                vec3 coreColor = vec3(1.0, 0.85, 0.6);
+                vec3 armColor = vec3(0.5, 0.4, 0.9);
+                vec3 bgColor = vec3(0.02, 0.02, 0.06);
+                vec3 col = bgColor;
+                col += armColor * spiral * 0.7;
+                col += coreColor * core * 0.9;
+                col += vec3(0.9, 0.95, 1.0) * stars * 0.6;
+                return vec4(col, 1.0);
+            }
+        )"},
+
+        // 6. Aurora
+        {"Aurora", R"(
+            uniform float2 iResolution;
+            uniform float iTime;
+            vec4 main(vec2 fragCoord) {
+                vec2 uv = fragCoord / iResolution.xy;
+                float t = iTime * 0.4;
+                // Create flowing aurora bands
+                float y = uv.y;
+                float band1 = sin(uv.x * 3.0 + t + sin(uv.x * 5.0 + t * 0.5) * 0.5) * 0.15 + 0.5;
+                float band2 = sin(uv.x * 4.0 - t * 0.7 + cos(uv.x * 3.0 + t) * 0.3) * 0.12 + 0.55;
+                float band3 = sin(uv.x * 2.5 + t * 0.5 + sin(uv.x * 6.0 - t * 0.3) * 0.4) * 0.18 + 0.45;
+                float glow1 = smoothstep(0.15, 0.0, abs(y - band1));
+                float glow2 = smoothstep(0.12, 0.0, abs(y - band2));
+                float glow3 = smoothstep(0.1, 0.0, abs(y - band3));
+                vec3 green = vec3(0.1, 0.8, 0.3);
+                vec3 cyan = vec3(0.1, 0.6, 0.8);
+                vec3 purple = vec3(0.5, 0.2, 0.7);
+                vec3 col = vec3(0.02, 0.02, 0.05);  // Dark sky
+                col += green * glow1 * 0.6;
+                col += cyan * glow2 * 0.5;
+                col += purple * glow3 * 0.4;
+                // Add subtle stars
+                float stars = fract(sin(dot(floor(uv * 200.0), vec2(12.9898, 78.233))) * 43758.5453);
+                col += vec3(stars > 0.998 ? 0.3 : 0.0);
+                return vec4(col, 1.0);
+            }
+        )"},
+    };
+
+    // Compile all shaders
+    for (const auto& def : shaderDefs) {
+        auto result = mgfx::RuntimeShader::MakeShader(def.source);
+        if (result.ok()) {
+            backgroundShaders_.push_back(std::move(*result));
+            shaderNames_.push_back(def.name);
+        } else {
+            printf("Failed to compile %s shader: %s\n", def.name, result.error.c_str());
         }
-    )";
-
-    auto result = mgfx::RuntimeShader::MakeShader(plasmaSource);
-    if (result.ok()) {
-        backgroundEffect_ = std::move(*result);
-    } else {
-        printf("Failed to compile background shader: %s\n", result.error.c_str());
     }
 }
 
@@ -1049,7 +1228,10 @@ void GlassWidgetsDemo::createWidgets() {
 
 void GlassWidgetsDemo::onRender(SkCanvas* skCanvas) {
     // Apply display scale for HiDPI support
-    float scale = window_->displayScale();
+    // Use actual pixel/logical ratio to handle Windows DPI virtualization
+    float displayScale = window_->displayScale();
+    float actualRatio = static_cast<float>(window_->pixelWidth()) / window_->width();
+    float scale = (actualRatio > 1.01f) ? displayScale : 1.0f;
     skCanvas->save();
     skCanvas->scale(scale, scale);
 
@@ -1059,12 +1241,12 @@ void GlassWidgetsDemo::onRender(SkCanvas* skCanvas) {
     // Update time for animation
     time_ += 0.016f;  // ~60fps
 
-    // Create animated background shader
-    if (backgroundEffect_.isValid()) {
+    // Create animated background shader from current selection
+    if (!backgroundShaders_.empty() && backgroundShaders_[currentShaderIndex_].isValid()) {
         mgfx::UniformData uniforms;
         uniforms.set("iResolution", w, h);
         uniforms.set("iTime", time_);
-        backgroundShader_ = backgroundEffect_.makeShader(uniforms);
+        backgroundShader_ = backgroundShaders_[currentShaderIndex_].makeShader(uniforms);
 
         // Update all controls with new animated background
         if (knob1_) knob1_->setBackgroundShader(backgroundShader_);
@@ -1141,10 +1323,18 @@ void GlassWidgetsDemo::onRender(SkCanvas* skCanvas) {
         widgetContext_->drawAll(ctx);
     }
 
+    // Draw current shader name
+    ctx.setFont("12px sans-serif");
+    ctx.setFillStyle(0xAAFFFFFF);
+    std::string shaderInfo = "Background: " + (shaderNames_.empty() ? "None" : shaderNames_[currentShaderIndex_]);
+    ctx.setTextAlign(mgfx::TextAlign::Left);
+    ctx.fillText(shaderInfo.c_str(), 15, h - 35);
+
     // Draw instructions at bottom
     ctx.setFont("11px sans-serif");
     ctx.setFillStyle(0x80FFFFFF);
-    ctx.fillText("Tab to focus  |  Arrow keys to adjust  |  Press ? for about", w / 2.f, h - 15);
+    ctx.setTextAlign(mgfx::TextAlign::Center);
+    ctx.fillText("[ ] or 1-6 to change background  |  Tab to focus  |  Arrow keys to adjust  |  ? for about", w / 2.f, h - 15);
 
     // Draw about popup on top of everything
     drawAboutPopup(skCanvas, w, h);
@@ -1252,6 +1442,24 @@ void GlassWidgetsDemo::onEvent(const mgfx::Event& event) {
                 (event.key.mod & mgfx::KeyMod::Shift) != mgfx::KeyMod::None) {
                 showAbout_ = true;
                 aboutOpacityTarget_ = 1.0f;
+                return;
+            }
+            // Handle [ and ] to cycle through background shaders
+            if (event.key.keycode == SDLK_LEFTBRACKET && !backgroundShaders_.empty()) {
+                currentShaderIndex_ = (currentShaderIndex_ - 1 + static_cast<int>(backgroundShaders_.size()))
+                                      % static_cast<int>(backgroundShaders_.size());
+                return;
+            }
+            if (event.key.keycode == SDLK_RIGHTBRACKET && !backgroundShaders_.empty()) {
+                currentShaderIndex_ = (currentShaderIndex_ + 1) % static_cast<int>(backgroundShaders_.size());
+                return;
+            }
+            // Handle number keys 1-6 for direct shader selection
+            if (event.key.keycode >= SDLK_1 && event.key.keycode <= SDLK_6) {
+                int idx = event.key.keycode - SDLK_1;
+                if (idx < static_cast<int>(backgroundShaders_.size())) {
+                    currentShaderIndex_ = idx;
+                }
                 return;
             }
             // Don't pass keys to widgets when popup is visible

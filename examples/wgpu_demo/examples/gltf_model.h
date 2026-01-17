@@ -3,7 +3,16 @@
 #include "../example.h"
 #include "../orbit_controls.h"
 #include "mgfx_dialogs.h"
+
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable: 4996)  // Suppress CRT secure warnings
+#endif
 #include <cgltf.h>
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
+
 #include <imgui.h>
 #include <cmath>
 #include <cstring>
@@ -16,8 +25,15 @@
 #include <glm/gtc/type_ptr.hpp>
 #include <glm/gtc/packing.hpp>
 
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable: 4244)  // Suppress conversion warnings
+#endif
 #define STB_IMAGE_IMPLEMENTATION
 #include "../stb_image.h"
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
 
 // Embedded Box.glb model data (from cgltf/fuzz/data/Box.glb)
 static const unsigned char kBoxGlbData[] = {

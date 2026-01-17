@@ -622,9 +622,12 @@ void Screenshot::captureTexture(WGPUTexture texture, int width, int height) {
             }
             else if (!pendingPath_.empty()) {
                 // Scale region by display scale for HiDPI
+                // Use actual pixel/logical ratio to handle Windows DPI virtualization
                 ScreenshotRegion scaledRegion = pendingRegion_;
                 if (scaledRegion.valid && window_) {
-                    float scale = window_->displayScale();
+                    float displayScale = window_->displayScale();
+                    float actualRatio = static_cast<float>(window_->pixelWidth()) / window_->width();
+                    float scale = (actualRatio > 1.01f) ? displayScale : 1.0f;
                     scaledRegion.x = static_cast<int>(scaledRegion.x * scale);
                     scaledRegion.y = static_cast<int>(scaledRegion.y * scale);
                     scaledRegion.w = static_cast<int>(scaledRegion.w * scale);
@@ -741,7 +744,10 @@ bool Screenshot::drawOverlay(SkCanvas* canvas) {
     }
 
     // Apply display scale for HiDPI support
-    float scale = window_ ? window_->displayScale() : 1.0f;
+    // Use actual pixel/logical ratio to handle Windows DPI virtualization
+    float displayScale = window_ ? window_->displayScale() : 1.0f;
+    float actualRatio = window_ ? static_cast<float>(window_->pixelWidth()) / window_->width() : 1.0f;
+    float scale = (actualRatio > 1.01f) ? displayScale : 1.0f;
     canvas->save();
     canvas->scale(scale, scale);
 

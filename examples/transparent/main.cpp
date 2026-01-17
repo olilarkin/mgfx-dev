@@ -69,8 +69,12 @@ int main(int argc, char* argv[]) {
         // Draw text using ParagraphBuilder
 #ifdef MGFX_HAS_SKPARAGRAPH
         {
+            // Use actual pixel/logical ratio for Windows DPI virtualization
+            float displayScale = window->displayScale();
+            float actualRatio = static_cast<float>(window->pixelWidth()) / window->width();
+            float scale = (actualRatio > 1.01f) ? displayScale : 1.0f;
             mgfx::TextStyleSpan style;
-            style.fontSize = 18 * window->displayScale();
+            style.fontSize = 18 * scale;
             style.color = 0xFFFFFFFF;  // White (good contrast on light blue circle)
 
             mgfx::ParagraphBuilder builder;

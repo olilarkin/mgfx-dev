@@ -128,10 +128,13 @@ SkiaDemo::SkiaDemo(mgfx::Context& ctx) : window_(ctx.windows()[0]) {
 SkiaDemo::~SkiaDemo() = default;
 
 void SkiaDemo::onRender(SkCanvas* canvas) {
-    // Apply HiDPI scale transform for Retina displays
+    // Apply HiDPI scale transform only when window is truly HiDPI
+    // (pixel size > logical size). Skip when Windows is virtualizing at 1x.
     float displayScale = window_->displayScale();
+    float actualRatio = static_cast<float>(window_->pixelWidth()) / window_->width();
+    float effectiveScale = (actualRatio > 1.01f) ? displayScale : 1.0f;
     canvas->save();
-    canvas->scale(displayScale, displayScale);
+    canvas->scale(effectiveScale, effectiveScale);
 
     // Clear with a dark background
     canvas->clear(SkColorSetRGB(13, 13, 13));

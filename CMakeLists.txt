@@ -23,9 +23,8 @@ option(MGFX_ENABLE_WEBVIEW "Enable WebView support (WKWebView on macOS, WebView2
 # Skia backend selection: auto, graphite, ganesh
 set(MGFX_SKIA_BACKEND "auto" CACHE STRING "Skia GPU backend: auto, graphite, ganesh")
 
-# On Windows, use static runtime to match Skia prebuilt libraries
-if(WIN32 AND NOT MSVC)
-    # Clang on Windows: use static runtime to match Skia's /MT build
+# On Windows, use static runtime to match Skia prebuilt libraries (/MT, /MTd)
+if(WIN32)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 

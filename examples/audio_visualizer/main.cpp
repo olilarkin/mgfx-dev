@@ -7,6 +7,7 @@
 
 #include "include/core/SkCanvas.h"
 #include <SDL3/SDL_log.h>
+#include <SDL3/SDL_keycode.h>
 #include <imgui.h>
 
 #include <array>
@@ -78,60 +79,98 @@ int main(int argc, char* argv[]) {
     // Create widget context
     auto widgetCtx = std::make_unique<mgfx::WidgetContext>(window);
 
-    // Layout: main visualization on left, meters on right
-    float W = static_cast<float>(window->pixelWidth());
-    float H = static_cast<float>(window->pixelHeight());
-    widgetCtx->root()->setBounds(mgfx::Rect(0, 0, W, H));
-
+    // Layout constants
     constexpr float kMeterWidth = 40.f;
     constexpr float kMeterGap = 5.f;
     constexpr float kPadding = 10.f;
-    float metersWidth = 2 * kMeterWidth + kMeterGap;
-    float mainWidth = W - metersWidth - 2 * kPadding;
-
-    // Main visualization area (LTRB: left, top, right, bottom)
-    mgfx::Rect mainBounds(kPadding, kPadding, kPadding + mainWidth, H - kPadding);
 
     // Create visualization widgets (one visible at a time)
-    auto* scope = widgetCtx->root()->createChild<mgfx::VectorScope>(mainBounds, 4096);
+    auto* scope = widgetCtx->root()->createChild<mgfx::VectorScope>(mgfx::Rect(), 4096);
     scope->setShowGrid(true);
     scope->setLineColor(0xFF3498DB);
     scope->setName("waveform-scope");
+    auto scopeStyle = scope->style();
+    scopeStyle.bgColor = 0x00000000;  // Transparent background
+    scopeStyle.roundness = 0.f;
+    scope->setStyle(scopeStyle);
 
-    auto* spectrum = widgetCtx->root()->createChild<mgfx::VectorSpectrum>(mainBounds, kFFTSize / 2);
+    auto* spectrum = widgetCtx->root()->createChild<mgfx::VectorSpectrum>(mgfx::Rect(), kFFTSize / 2);
     spectrum->setRangeDB(-80.f, 0.f);
     spectrum->setFrequencyScale(mgfx::VectorSpectrum::Scale::Logarithmic);
     spectrum->setDisplayStyle(mgfx::VectorSpectrum::DisplayStyle::Bars);
     spectrum->setGradient(0xFF2ECC71, 0xFFE74C3C);
     spectrum->setPeakHoldEnabled(true);
     spectrum->setName("frequency-spectrum");
+    auto spectrumStyle = spectrum->style();
+    spectrumStyle.bgColor = 0x00000000;  // Transparent background
+    spectrumStyle.roundness = 0.f;
+    spectrum->setStyle(spectrumStyle);
 
-    auto* display = widgetCtx->root()->createChild<mgfx::VectorDisplay>(mainBounds, 1024);
+    auto* display = widgetCtx->root()->createChild<mgfx::VectorDisplay>(mgfx::Rect(), 1024);
     display->setRange(-60.0, 6.0);
     display->setFilled(true);
     display->setName("level-history");
+    auto displayStyle = display->style();
+    displayStyle.bgColor = 0x00000000;  // Transparent background
+    displayStyle.roundness = 0.f;
+    display->setStyle(displayStyle);
 
-    // Stereo peak meters on the right (always visible)
-    // Using LTRB: left, top, right, bottom
-    float meterLeft = W - metersWidth - kPadding;
-    auto* meterL = widgetCtx->root()->createChild<mgfx::VectorMeter>(
-        mgfx::Rect(meterLeft, kPadding, meterLeft + kMeterWidth, H - kPadding));
+    // Stereo LED meters on the right (always visible)
+    // 16 segments with green/yellow/red zones
+    auto* meterL = widgetCtx->root()->createChild<mgfx::VectorLEDMeter>(mgfx::Rect(), 16);
     meterL->setRange(-60.0, 0.0);
     meterL->setDirection(mgfx::MeterBase::Direction::Vertical);
+    meterL->setThresholds(-12.0, -3.0);  // Yellow at -12dB, red at -3dB
     meterL->setName("meter-left");
     auto styleL = meterL->style();
     styleL.roundness = 0.f;
     meterL->setStyle(styleL);
 
-    float meterRLeft = meterLeft + kMeterWidth + kMeterGap;
-    auto* meterR = widgetCtx->root()->createChild<mgfx::VectorMeter>(
-        mgfx::Rect(meterRLeft, kPadding, meterRLeft + kMeterWidth, H - kPadding));
+    auto* meterR = widgetCtx->root()->createChild<mgfx::VectorLEDMeter>(mgfx::Rect(), 16);
     meterR->setRange(-60.0, 0.0);
     meterR->setDirection(mgfx::MeterBase::Direction::Vertical);
+    meterR->setThresholds(-12.0, -3.0);  // Yellow at -12dB, red at -3dB
     meterR->setName("meter-right");
     auto styleR = meterR->style();
     styleR.roundness = 0.f;
     meterR->setStyle(styleR);
+
+    // Layout function - updates all widget bounds based on window size
+    auto updateLayout = [&]() {
+        float W = static_cast<float>(window->pixelWidth());
+        float H = static_cast<float>(window->pixelHeight());
+
+        widgetCtx->root()->setBounds(mgfx::Rect(0, 0, W, H));
+
+        float metersWidth = 2 * kMeterWidth + kMeterGap;
+        float mainWidth = W - metersWidth - 3 * kPadding;
+
+        // Main visualization area (LTRB: left, top, right, bottom)
+        mgfx::Rect mainBounds(kPadding, kPadding, kPadding + mainWidth, H - kPadding);
+        scope->setBounds(mainBounds);
+        spectrum->setBounds(mainBounds);
+        display->setBounds(mainBounds);
+
+        // Meters on right
+        float meterLeft = W - metersWidth - kPadding;
+        meterL->setBounds(mgfx::Rect(meterLeft, kPadding, meterLeft + kMeterWidth, H - kPadding));
+        float meterRLeft = meterLeft + kMeterWidth + kMeterGap;
+        meterR->setBounds(mgfx::Rect(meterRLeft, kPadding, meterRLeft + kMeterWidth, H - kPadding));
+    };
+
+    // Initial layout
+    updateLayout();
+
+    // Handle window resize and keyboard
+    window->setEventCallback([&](const mgfx::Event& event) {
+        if (event.type == mgfx::Event::Type::WindowResized) {
+            updateLayout();
+        } else if (event.type == mgfx::Event::Type::KeyDown) {
+            if (event.key.keycode == SDLK_SPACE) {
+                player.isPlaying() ? player.pause() : player.play();
+            }
+        }
+    });
 
     // Widget visibility - switch between main views (meters always visible)
     int currentView = 0;  // 0=scope, 1=spectrum, 2=history
@@ -171,6 +210,13 @@ int main(int argc, char* argv[]) {
     int displayStyleIdx = 0;
     float playbackVolume = 1.0f;
     bool looping = false;
+
+    // Background color (black by default)
+    float bgColor[3] = {0.f, 0.f, 0.f};
+    // Waveform line color (blue by default: 0xFF3498DB)
+    float waveformColor[3] = {0x34/255.f, 0x98/255.f, 0xDB/255.f};
+    // History fill color (same blue by default)
+    float historyColor[3] = {0x34/255.f, 0x98/255.f, 0xDB/255.f};
 
     // ImGui control panel
     window->setImGuiCallback([&]() {
@@ -225,8 +271,19 @@ int main(int argc, char* argv[]) {
 
             ImGui::Separator();
 
+            // Background color
+            ImGui::ColorEdit3("Background", bgColor, ImGuiColorEditFlags_NoInputs);
+
             // View-specific settings
-            if (currentView == 1) {  // Spectrum
+            if (currentView == 0) {  // Waveform
+                if (ImGui::ColorEdit3("Line Color", waveformColor, ImGuiColorEditFlags_NoInputs)) {
+                    uint32_t color = 0xFF000000 |
+                        (static_cast<uint8_t>(waveformColor[0] * 255.f) << 16) |
+                        (static_cast<uint8_t>(waveformColor[1] * 255.f) << 8) |
+                        static_cast<uint8_t>(waveformColor[2] * 255.f);
+                    scope->setLineColor(color);
+                }
+            } else if (currentView == 1) {  // Spectrum
                 ImGui::SetNextItemWidth(120);
                 if (ImGui::Combo("Window", &fftWindowType, "Rectangular\0Hann\0Hamming\0Blackman-Harris\0")) {
                     spectrumSender.setWindowType(static_cast<mgfx::WindowType>(fftWindowType));
@@ -248,6 +305,15 @@ int main(int argc, char* argv[]) {
                 if (ImGui::Checkbox("Peak Hold", &peakHold)) {
                     spectrum->setPeakHoldEnabled(peakHold);
                 }
+            } else if (currentView == 2) {  // History
+                if (ImGui::ColorEdit3("Fill Color", historyColor, ImGuiColorEditFlags_NoInputs)) {
+                    auto s = display->style();
+                    s.fgColor = 0xFF000000 |
+                        (static_cast<uint8_t>(historyColor[0] * 255.f) << 16) |
+                        (static_cast<uint8_t>(historyColor[1] * 255.f) << 8) |
+                        static_cast<uint8_t>(historyColor[2] * 255.f);
+                    display->setStyle(s);
+                }
             }
         }
         ImGui::End();
@@ -255,8 +321,12 @@ int main(int argc, char* argv[]) {
 
     // Skia render callback
     window->setSkiaRenderCallback([&](SkCanvas* canvas) {
-        // Clear background
-        canvas->clear(SK_ColorBLACK);
+        // Clear background with user-selected color
+        SkColor clearColor = SkColorSetRGB(
+            static_cast<uint8_t>(bgColor[0] * 255.f),
+            static_cast<uint8_t>(bgColor[1] * 255.f),
+            static_cast<uint8_t>(bgColor[2] * 255.f));
+        canvas->clear(clearColor);
 
         // Process sender queues (UI thread)
         // Spectrum data

@@ -29,6 +29,7 @@
 #include "examples/particle_bloom.h"
 #include "examples/stack_blur.h"
 #include "examples/gltf_model.h"
+#include "examples/pristine_grid.h"
 
 WgpuDemo::WgpuDemo(mgfx::Context& ctx) : ctx_(ctx) {
     lastFrameTime_ = std::chrono::high_resolution_clock::now();
@@ -86,6 +87,8 @@ void WgpuDemo::initializeExamples() {
         [](mgfx::Context& ctx) { return std::make_unique<BloomExample>(ctx); });
     registry.addExample("Effects", "Particle Bloom",
         [](mgfx::Context& ctx) { return std::make_unique<ParticleBloomExample>(ctx); });
+    registry.addExample("Effects", "Pristine Grid",
+        [](mgfx::Context& ctx) { return std::make_unique<PristineGridExample>(ctx); });
 
     registry.addCategory("Compute");
     registry.addExample("Compute", "Game of Life",

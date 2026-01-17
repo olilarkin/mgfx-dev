@@ -40,14 +40,9 @@ if "%VSCMD_VER%"=="" (
 :: FetchContent cache (shared across builds)
 set "FETCHCONTENT_CACHE=-DFETCHCONTENT_BASE_DIR=%~dp0..\mgfx-cache\win"
 
-:: Local Skia build (if available, built with skia-builder)
-set "SKIA_LOCAL_BUILD=%~dp0..\skia-builder\build"
-if exist "%SKIA_LOCAL_BUILD%\include" (
-    set "SKIA_LOCAL_DIR=-DSKIA_LOCAL_DIR=%SKIA_LOCAL_BUILD%"
-    echo Using local Skia build: %SKIA_LOCAL_BUILD%
-) else (
-    set "SKIA_LOCAL_DIR="
-)
+:: Use prebuilt Skia by default (downloaded via CMake FetchContent)
+:: To use a local Skia build, pass: build.bat release local
+set "SKIA_LOCAL_DIR="
 
 :: Static linking (avoids ImGui DLL boundary issues)
 set "STATIC_FLAG=-DMGFX_STATIC=ON"

@@ -1,5 +1,11 @@
 #pragma once
 
+// MSVC warnings: C4324 (structure padding due to alignas) is intentional for cache-line alignment
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable: 4324)
+#endif
+
 // MGFX Sender Classes
 //
 // Lock-free communication from audio thread to UI thread.
@@ -30,6 +36,10 @@
 #include <atomic>
 #include <cmath>
 #include <functional>
+
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
 
 namespace mgfx {
 
@@ -265,7 +275,7 @@ public:
 
         // Cooley-Tukey FFT
         for (size_t stage = 1; stage <= log2N(); ++stage) {
-            size_t m = 1 << stage;
+            size_t m = size_t(1) << stage;
             size_t halfM = m / 2;
             size_t step = FFTSize / m;
 
@@ -514,3 +524,7 @@ private:
 };
 
 } // namespace mgfx
+
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif

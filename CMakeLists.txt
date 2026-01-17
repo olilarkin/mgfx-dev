@@ -1189,6 +1189,29 @@ elseif(MSVC)
     )
 endif()
 
+# STB Voxel render demo (Minecraft-like terrain)
+add_executable(stb_voxel_demo
+    examples/stb_voxel/main.cpp
+    examples/stb_voxel/stb_voxel_demo.cpp
+    examples/stb_voxel/stb_voxel_demo.h
+)
+target_include_directories(stb_voxel_demo PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/modules/stb
+)
+target_link_libraries(stb_voxel_demo PRIVATE mgfx example_common glm::glm)
+set_target_properties(stb_voxel_demo PROPERTIES CXX_STANDARD 20)
+target_copy_webgpu_binaries(stb_voxel_demo)
+target_copy_sdl3_binaries(stb_voxel_demo)
+target_copy_mgfx_binaries(stb_voxel_demo)
+configure_emscripten_target(stb_voxel_demo)
+
+# Suppress warnings from stb_voxel_render.h (third-party single-header library)
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
+    set_source_files_properties(examples/stb_voxel/stb_voxel_demo.cpp PROPERTIES
+        COMPILE_FLAGS "-Wno-sign-compare -Wno-unused-parameter -Wno-missing-field-initializers -Wno-unused-function"
+    )
+endif()
+
 endif() # MGFX_BUILD_EXAMPLES
 
 # MGFX Web Module (Emscripten-only, for browser-based editor)

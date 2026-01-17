@@ -57,6 +57,11 @@ class Context;
 class Window;
 class Canvas2D;
 class ResourceManager;
+class JsContext;
+class WidgetContext;
+
+// Forward declaration for friend function (must match MGFX_API declaration in mgfx_widget.h)
+MGFX_API void registerWidgetBindings(JsContext& js, WidgetContext& ctx);
 
 // Callback types
 using JsErrorCallback = std::function<void(const std::string& message, const std::string& stack)>;

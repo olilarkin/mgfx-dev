@@ -5470,7 +5470,7 @@ class Image {
     set onerror(fn) { this._onerror = fn; }
 }
 
-// CameraCapture class - Access device cameras
+)JS" R"JS(// CameraCapture class - Access device cameras
 // NOTE: Requires MGFX_HAS_CAMERA=ON and app bundle with camera permissions on macOS
 class CameraCapture {
     constructor() {
@@ -5912,7 +5912,7 @@ class RuntimeShader {
     }
 }
 
-// SVGImage class - similar to HTML Image but for SVG
+)JS" R"JS(// SVGImage class - similar to HTML Image but for SVG
 class SVGImage {
     constructor() {
         this._id = -1;
@@ -6335,7 +6335,7 @@ const MenuItemFlags = {
     Title: 8
 };
 
-// PopupMenu class - creates and manages native popup/context menus
+)JS" R"JS(// PopupMenu class - creates and manages native popup/context menus
 class PopupMenu {
     constructor(title = '') {
         this._id = _popupmenu_create(title);
@@ -6760,7 +6760,7 @@ class TextInput {
     }
 }
 
-// Multi-window support
+)JS" R"JS(// Multi-window support
 globalThis.mgfx = globalThis.mgfx || {};
 
 /**
@@ -7172,7 +7172,7 @@ mgfx.getWindowCount = function() {
     return _mgfx_getWindowCount();
 };
 
-// ═══════════════════════════════════════════════════════════════════════════════
+)JS" R"JS(// ═══════════════════════════════════════════════════════════════════════════════
 // WebView API - Embed web content in windows
 // ═══════════════════════════════════════════════════════════════════════════════
 
@@ -7561,7 +7561,7 @@ const postprocess = {
     }
 };
 
-// Overlay canvas object - mirrors canvas but uses overlay width/height
+)JS" R"JS(// Overlay canvas object - mirrors canvas but uses overlay width/height
 const overlay = {
     get width() { return canvas.width; },
     get height() { return canvas.height; }

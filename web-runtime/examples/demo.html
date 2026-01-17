@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MGFX Web Runtime Demo</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #1a1a1a;
+            color: #e8e8e8;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 20px;
+        }
+
+        h1 {
+            margin-bottom: 10px;
+            font-weight: 400;
+        }
+
+        .subtitle {
+            color: #9e9e9e;
+            margin-bottom: 30px;
+        }
+
+        .demo-container {
+            display: flex;
+            gap: 40px;
+            flex-wrap: wrap;
+            justify-content: center;
+        }
+
+        .demo-panel {
+            background: #242424;
+            border-radius: 12px;
+            padding: 20px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.3);
+        }
+
+        .demo-panel h2 {
+            font-size: 14px;
+            color: #9e9e9e;
+            margin-bottom: 15px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        #pluginCanvas {
+            border-radius: 8px;
+            background: #1a1a1a;
+        }
+
+        .info-panel {
+            margin-top: 30px;
+            max-width: 600px;
+            text-align: center;
+        }
+
+        .info-panel p {
+            color: #9e9e9e;
+            line-height: 1.6;
+            margin-bottom: 10px;
+        }
+
+        .info-panel code {
+            background: #333;
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-size: 13px;
+        }
+
+        .values-display {
+            margin-top: 20px;
+            font-family: monospace;
+            font-size: 12px;
+            color: #5c9ce6;
+        }
+    </style>
+</head>
+<body>
+    <h1>MGFX Web Runtime</h1>
+    <p class="subtitle">Pure JavaScript Canvas 2D widget system - no WebAssembly required</p>
+
+    <div class="demo-container">
+        <div class="demo-panel">
+            <h2>Audio Plugin UI Demo</h2>
+            <canvas id="pluginCanvas" width="400" height="300"></canvas>
+            <div class="values-display" id="valuesDisplay"></div>
+        </div>
+    </div>
+
+    <div class="info-panel">
+        <p>
+            This demo runs the same widget code that works in native MGFX plugins.
+            Drag knobs vertically, click buttons, toggle switches.
+            Hold <code>Shift</code> for fine control.
+        </p>
+        <p>
+            Double-click any parameter control to reset to default value.
+        </p>
+    </div>
+
+    <script src="../mgfx-runtime.js"></script>
+    <script>
+        // Demo: Audio Plugin UI with MGFX Web Runtime
+
+        const { MgfxApp, VectorStyle, Theme } = mgfx;
+
+        // Custom style for our plugin
+        const pluginStyle = new VectorStyle({
+            bgColor: '#2d2d2d',
+            fgColor: '#5c9ce6',
+            frameColor: '#404040',
+            textColor: '#e8e8e8',
+            trackColor: '#1a1a1a',
+            roundness: 6
+        });
+
+        // Values display element
+        const valuesDisplay = document.getElementById('valuesDisplay');
+
+        // Update values display
+        function updateDisplay(params) {
+            valuesDisplay.innerHTML = Object.entries(params)
+                .map(([name, value]) => `${name}: ${(value * 100).toFixed(1)}%`)
+                .join(' &nbsp;|&nbsp; ');
+        }
+
+        // Create the app
+        const app = new MgfxApp('pluginCanvas', {
+            onInit: async (app) => {
+                // Parameter values
+                const params = {
+                    gain: 0.75,
+                    pan: 0.5,
+                    mix: 0.5,
+                    drive: 0.3
+                };
+
+                // Create title
+                app.root.addChild(new mgfx.VectorLabel({
+                    x: 20, y: 15,
+                    width: 360, height: 20,
+                    text: 'WClap Demo Synth',
+                    fontSize: 16,
+                    fontWeight: 'bold',
+                    style: new VectorStyle({ textColor: '#5c9ce6' })
+                }));
+
+                // Row of knobs
+                const knobY = 60;
+                const knobSpacing = 90;
+                let knobX = 30;
+
+                // Gain knob
+                const gainKnob = app.createKnob({
+                    x: knobX, y: knobY,
+                    width: 70, height: 85,
+                    value: params.gain,
+                    label: 'Gain',
+                    style: pluginStyle,
+                    onValueChange: (v) => {
+                        params.gain = v;
+                        updateDisplay(params);
+                    }
+                });
+                knobX += knobSpacing;
+
+                // Pan knob (bipolar)
+                const panKnob = app.createKnob({
+                    x: knobX, y: knobY,
+                    width: 70, height: 85,
+                    value: params.pan,
+                    bipolar: true,
+                    label: 'Pan',
+                    style: pluginStyle,
+                    onValueChange: (v) => {
+                        params.pan = v;
+                        updateDisplay(params);
+                    }
+                });
+                knobX += knobSpacing;
+
+                // Mix knob
+                const mixKnob = app.createKnob({
+                    x: knobX, y: knobY,
+                    width: 70, height: 85,
+                    value: params.mix,
+                    label: 'Mix',
+                    showValue: true,
+                    style: pluginStyle,
+                    onValueChange: (v) => {
+                        params.mix = v;
+                        updateDisplay(params);
+                    }
+                });
+                knobX += knobSpacing;
+
+                // Drive knob
+                const driveKnob = app.createKnob({
+                    x: knobX, y: knobY,
+                    width: 70, height: 85,
+                    value: params.drive,
+                    label: 'Drive',
+                    style: new VectorStyle({
+                        ...pluginStyle,
+                        fgColor: '#ef5350' // Red for drive
+                    }),
+                    onValueChange: (v) => {
+                        params.drive = v;
+                        updateDisplay(params);
+                    }
+                });
+
+                // Sliders row
+                const sliderY = 170;
+                let sliderX = 30;
+
+                // Vertical slider
+                app.createSlider({
+                    x: sliderX, y: sliderY,
+                    width: 30, height: 100,
+                    value: 0.7,
+                    orientation: 'vertical',
+                    style: pluginStyle,
+                    onValueChange: (v) => console.log('Slider 1:', v)
+                });
+                sliderX += 50;
+
+                // Another vertical slider
+                app.createSlider({
+                    x: sliderX, y: sliderY,
+                    width: 30, height: 100,
+                    value: 0.4,
+                    orientation: 'vertical',
+                    bipolar: true,
+                    style: new VectorStyle({
+                        ...pluginStyle,
+                        fgColor: '#66bb6a'
+                    }),
+                    onValueChange: (v) => console.log('Slider 2:', v)
+                });
+                sliderX += 70;
+
+                // Horizontal slider
+                app.createSlider({
+                    x: sliderX, y: sliderY + 20,
+                    width: 120, height: 25,
+                    value: 0.5,
+                    orientation: 'horizontal',
+                    style: pluginStyle,
+                    onValueChange: (v) => console.log('H-Slider:', v)
+                });
+
+                // Buttons and switches
+                const controlsY = sliderY + 60;
+
+                // Button
+                app.createButton({
+                    x: sliderX, y: controlsY,
+                    width: 60, height: 28,
+                    label: 'Bypass',
+                    style: pluginStyle,
+                    onClick: (btn) => {
+                        console.log('Bypass clicked!');
+                        // Toggle visual feedback
+                        btn.style = new VectorStyle({
+                            ...pluginStyle,
+                            fgColor: btn.style.fgColor === '#ef5350' ? '#5c9ce6' : '#ef5350'
+                        });
+                    }
+                });
+
+                // Switch
+                app.createSwitch({
+                    x: sliderX + 80, y: controlsY + 4,
+                    width: 50, height: 22,
+                    value: 0,
+                    style: pluginStyle,
+                    onValueChange: (v) => console.log('Switch:', v >= 0.5 ? 'ON' : 'OFF')
+                });
+
+                // Labels
+                app.root.addChild(new mgfx.VectorLabel({
+                    x: sliderX + 80, y: controlsY - 12,
+                    width: 50, height: 12,
+                    text: 'Stereo',
+                    fontSize: 10,
+                    textAlign: 'center',
+                    style: new VectorStyle({ textColor: '#9e9e9e' })
+                }));
+
+                // Initial display
+                updateDisplay(params);
+            }
+        });
+
+        // Start the app
+        app.start();
+    </script>
+</body>
+</html>

@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cross-Platform MGFX UI Demo</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #0d0d0d;
+            color: #e8e8e8;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+
+        h1 {
+            font-size: 24px;
+            font-weight: 400;
+            margin-bottom: 8px;
+        }
+
+        .subtitle {
+            color: #666;
+            margin-bottom: 30px;
+            font-size: 14px;
+        }
+
+        .plugin-frame {
+            background: linear-gradient(145deg, #1a1a1a, #141414);
+            border-radius: 16px;
+            padding: 4px;
+            box-shadow:
+                0 10px 40px rgba(0,0,0,0.5),
+                inset 0 1px 0 rgba(255,255,255,0.05);
+        }
+
+        #pluginCanvas {
+            border-radius: 12px;
+            display: block;
+        }
+
+        .code-section {
+            margin-top: 40px;
+            max-width: 600px;
+            text-align: left;
+        }
+
+        .code-section h2 {
+            font-size: 14px;
+            color: #5c9ce6;
+            margin-bottom: 12px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        .code-section p {
+            color: #888;
+            line-height: 1.7;
+            margin-bottom: 15px;
+            font-size: 14px;
+        }
+
+        pre {
+            background: #1a1a1a;
+            border-radius: 8px;
+            padding: 15px;
+            overflow-x: auto;
+            font-size: 12px;
+            line-height: 1.5;
+            color: #ccc;
+            border: 1px solid #333;
+        }
+
+        code {
+            font-family: 'SF Mono', 'Monaco', 'Inconsolata', 'Fira Code', monospace;
+        }
+
+        .highlight-comment { color: #666; }
+        .highlight-keyword { color: #c678dd; }
+        .highlight-string { color: #98c379; }
+        .highlight-function { color: #61afef; }
+
+        .badge {
+            display: inline-block;
+            background: #333;
+            color: #5c9ce6;
+            padding: 4px 10px;
+            border-radius: 4px;
+            font-size: 11px;
+            font-family: monospace;
+            margin-right: 8px;
+        }
+
+        .features {
+            display: flex;
+            gap: 20px;
+            margin-top: 30px;
+            flex-wrap: wrap;
+            justify-content: center;
+        }
+
+        .feature {
+            background: #1a1a1a;
+            border-radius: 8px;
+            padding: 15px 20px;
+            text-align: center;
+            min-width: 150px;
+        }
+
+        .feature-icon {
+            font-size: 24px;
+            margin-bottom: 8px;
+        }
+
+        .feature-title {
+            font-size: 12px;
+            color: #5c9ce6;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .feature-desc {
+            font-size: 11px;
+            color: #666;
+            margin-top: 4px;
+        }
+    </style>
+</head>
+<body>
+    <h1>Cross-Platform MGFX UI</h1>
+    <p class="subtitle">
+        <span class="badge">WClap Compatible</span>
+        Same JavaScript code runs natively and in browser
+    </p>
+
+    <div class="plugin-frame">
+        <canvas id="pluginCanvas" width="380" height="200"></canvas>
+    </div>
+
+    <div class="features">
+        <div class="feature">
+            <div class="feature-icon">🎛️</div>
+            <div class="feature-title">Pure Canvas 2D</div>
+            <div class="feature-desc">No WebAssembly needed</div>
+        </div>
+        <div class="feature">
+            <div class="feature-icon">🔄</div>
+            <div class="feature-title">Identical Code</div>
+            <div class="feature-desc">Native & Browser</div>
+        </div>
+        <div class="feature">
+            <div class="feature-icon">⚡</div>
+            <div class="feature-title">Lightweight</div>
+            <div class="feature-desc">~15KB runtime</div>
+        </div>
+    </div>
+
+    <div class="code-section">
+        <h2>How It Works</h2>
+        <p>
+            The UI code in <code>cross-platform-ui.js</code> uses only standard
+            Canvas 2D API methods. It detects the platform at runtime and adapts
+            resource loading accordingly.
+        </p>
+
+        <pre><code><span class="highlight-comment">// Detect platform</span>
+<span class="highlight-keyword">const</span> isNative = <span class="highlight-keyword">typeof</span> _canvas_fillRect === <span class="highlight-string">'function'</span>;
+<span class="highlight-keyword">const</span> isBrowser = <span class="highlight-keyword">typeof</span> window !== <span class="highlight-string">'undefined'</span>;
+
+<span class="highlight-comment">// Same UI code works on both!</span>
+<span class="highlight-keyword">const</span> knob = <span class="highlight-keyword">new</span> <span class="highlight-function">SimpleKnob</span>(x, y, size, {
+    value: <span class="highlight-string">0.5</span>,
+    label: <span class="highlight-string">'Gain'</span>,
+    onChange: (v) => params.gain = v
+});
+
+<span class="highlight-comment">// Drawing uses standard Canvas 2D</span>
+ctx.<span class="highlight-function">beginPath</span>();
+ctx.<span class="highlight-function">arc</span>(cx, cy, radius, <span class="highlight-string">0</span>, Math.PI * <span class="highlight-string">2</span>);
+ctx.fillStyle = <span class="highlight-string">'#5c9ce6'</span>;
+ctx.<span class="highlight-function">fill</span>();</code></pre>
+
+        <p>
+            For <strong>WClap plugins</strong>, the same JavaScript UI file is bundled
+            with the plugin. Native hosts load it with MGFX/QuickJS, while web hosts
+            load it with mgfx-runtime.js in the browser.
+        </p>
+    </div>
+
+    <!-- Load the runtime first -->
+    <script src="../mgfx-runtime.js"></script>
+
+    <!-- Load the cross-platform UI code -->
+    <script src="cross-platform-ui.js"></script>
+
+    <!-- Bootstrap for browser -->
+    <script>
+        // Create the plugin UI using the cross-platform code
+        const canvas = document.getElementById('pluginCanvas');
+        const ctx = canvas.getContext('2d');
+
+        const ui = createPluginUI(canvas.width, canvas.height);
+
+        let capturedControl = null;
+
+        // Event handlers
+        canvas.addEventListener('mousedown', (e) => {
+            const rect = canvas.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+            capturedControl = ui.handleMouseDown(x, y);
+        });
+
+        canvas.addEventListener('mousemove', (e) => {
+            if (capturedControl) {
+                const rect = canvas.getBoundingClientRect();
+                const x = e.clientX - rect.left;
+                const y = e.clientY - rect.top;
+                ui.handleMouseDrag(capturedControl, x, y, {
+                    shift: e.shiftKey,
+                    ctrl: e.ctrlKey
+                });
+            }
+        });
+
+        canvas.addEventListener('mouseup', (e) => {
+            if (capturedControl) {
+                const rect = canvas.getBoundingClientRect();
+                const x = e.clientX - rect.left;
+                const y = e.clientY - rect.top;
+                ui.handleMouseUp(capturedControl, x, y);
+                capturedControl = null;
+            }
+        });
+
+        canvas.addEventListener('dblclick', (e) => {
+            const rect = canvas.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+            ui.handleDoubleClick(x, y);
+        });
+
+        // Touch support
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            const touch = e.touches[0];
+            const rect = canvas.getBoundingClientRect();
+            const x = touch.clientX - rect.left;
+            const y = touch.clientY - rect.top;
+            capturedControl = ui.handleMouseDown(x, y);
+        }, { passive: false });
+
+        canvas.addEventListener('touchmove', (e) => {
+            e.preventDefault();
+            if (capturedControl) {
+                const touch = e.touches[0];
+                const rect = canvas.getBoundingClientRect();
+                const x = touch.clientX - rect.left;
+                const y = touch.clientY - rect.top;
+                ui.handleMouseDrag(capturedControl, x, y, { shift: false, ctrl: false });
+            }
+        }, { passive: false });
+
+        canvas.addEventListener('touchend', (e) => {
+            if (capturedControl) {
+                ui.handleMouseUp(capturedControl, 0, 0);
+                capturedControl = null;
+            }
+        });
+
+        // Render loop
+        function render() {
+            ui.draw(ctx);
+            requestAnimationFrame(render);
+        }
+
+        requestAnimationFrame(render);
+        console.log('Cross-platform demo running in browser');
+    </script>
+</body>
+</html>

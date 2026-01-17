@@ -2,12 +2,14 @@
 
 #include "../example.h"
 #include "../orbit_controls.h"
+#include "mgfx_dialogs.h"
 #include <cgltf.h>
 #include <imgui.h>
 #include <cmath>
 #include <cstring>
 #include <vector>
 #include <string>
+#include <filesystem>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -169,6 +171,9 @@ public:
         orbitControls_.setPitch(0.4f);
         orbitControls_.setYaw(0.5f);
 
+        // Create dialog context for file open dialog (nullptr = standalone dialogs)
+        dialogCtx_ = std::make_unique<mgfx::dialogs::DialogContext>(nullptr);
+
         loadModel();
         createOffscreenResources();
         createPipeline();
@@ -189,10 +194,11 @@ public:
     const char* name() const override { return "GLTF Model"; }
 
     const char* description() const override {
-        return "GLTF/GLB model loading and rendering:\n"
+        return "GLTF/GLB model loading and PBR rendering:\n"
                "- Uses cgltf for parsing\n"
-               "- Extracts mesh geometry\n"
-               "- Basic diffuse lighting\n"
+               "- PBR metallic-roughness workflow\n"
+               "- Normal mapping, AO, emissive\n"
+               "- Cook-Torrance BRDF\n"
                "- Orbit camera controls\n"
                "- MSAA support";
     }
@@ -221,6 +227,18 @@ public:
 
     void onImGui() override {
 #ifdef MGFX_HAS_IMGUI
+        if (ImGui::Button("Open Model...")) {
+            auto path = dialogCtx_->promptForFile(
+                mgfx::dialogs::FileDialogMode::Open,
+                "gltf;glb",
+                std::filesystem::path{}
+            );
+            if (path.has_value()) {
+                loadModelFromPath(path->string());
+            }
+        }
+
+        ImGui::Separator();
         const char* msaaOptions[] = { "1x (Off)", "4x" };
         int msaaIndex = (pendingSampleCount_ == 4) ? 1 : 0;
         if (ImGui::Combo("MSAA", &msaaIndex, msaaOptions, 2)) {
@@ -238,8 +256,8 @@ public:
         }
 
         ImGui::Separator();
+        ImGui::Text("PBR Rendering");
         ImGui::ColorEdit3("Light Color", lightColor_);
-        ImGui::SliderFloat3("Light Dir", lightDir_, -1.0f, 1.0f);
 
         ImGui::Separator();
         ImGui::Text("Controls:");
@@ -257,6 +275,7 @@ private:
     OrbitControls orbitControls_;
     mgfx::Context& ctx_;
     mgfx::Window* window_;
+    std::unique_ptr<mgfx::dialogs::DialogContext> dialogCtx_;
     WGPUShaderModule shaderModule_ = nullptr;
     WGPURenderPipeline pipeline_ = nullptr;
     WGPUBuffer uniformBuffer_ = nullptr;
@@ -274,9 +293,17 @@ private:
     std::string modelDir_;  // Directory containing the model
     bool hasTextures_ = false;
 
-    // Texture resources
+    // Texture resources (PBR textures)
     WGPUTexture albedoTexture_ = nullptr;
     WGPUTextureView albedoTextureView_ = nullptr;
+    WGPUTexture metallicRoughnessTexture_ = nullptr;
+    WGPUTextureView metallicRoughnessTextureView_ = nullptr;
+    WGPUTexture normalTexture_ = nullptr;
+    WGPUTextureView normalTextureView_ = nullptr;
+    WGPUTexture occlusionTexture_ = nullptr;
+    WGPUTextureView occlusionTextureView_ = nullptr;
+    WGPUTexture emissiveTexture_ = nullptr;
+    WGPUTextureView emissiveTextureView_ = nullptr;
     WGPUSampler modelSampler_ = nullptr;
 
     // Offscreen resources
@@ -296,15 +323,16 @@ private:
 
     // Settings
     float lightColor_[3] = {1.0f, 0.95f, 0.9f};
-    float lightDir_[3] = {0.5f, 1.0f, 0.3f};
 
     uint32_t sampleCount_ = 4;
     uint32_t pendingSampleCount_ = 4;
     uint32_t textureWidth_ = 0;
     uint32_t textureHeight_ = 0;
 
-    // Uniform data layout: mat4 mvp, mat4 model, vec4 lightDir, vec4 lightColor
-    static constexpr size_t kUniformSize = 64 + 64 + 16 + 16;
+    // PBR Uniform data layout:
+    // mat4 mvp (64), mat4 model (64), vec4 eyePos (16), vec4 lightPos (16),
+    // vec4 lightColor (16), vec4 baseColorFactor (16), vec4 emissiveFactor (16), vec4 materialParams (16)
+    static constexpr size_t kUniformSize = 224;
 
     struct Vertex {
         float position[3];
@@ -315,8 +343,17 @@ private:
     void releaseModelResources() {
         if (vertexBuffer_) { wgpuBufferRelease(vertexBuffer_); vertexBuffer_ = nullptr; }
         if (indexBuffer_) { wgpuBufferRelease(indexBuffer_); indexBuffer_ = nullptr; }
+        // Release all PBR textures
         if (albedoTextureView_) { wgpuTextureViewRelease(albedoTextureView_); albedoTextureView_ = nullptr; }
         if (albedoTexture_) { wgpuTextureRelease(albedoTexture_); albedoTexture_ = nullptr; }
+        if (metallicRoughnessTextureView_) { wgpuTextureViewRelease(metallicRoughnessTextureView_); metallicRoughnessTextureView_ = nullptr; }
+        if (metallicRoughnessTexture_) { wgpuTextureRelease(metallicRoughnessTexture_); metallicRoughnessTexture_ = nullptr; }
+        if (normalTextureView_) { wgpuTextureViewRelease(normalTextureView_); normalTextureView_ = nullptr; }
+        if (normalTexture_) { wgpuTextureRelease(normalTexture_); normalTexture_ = nullptr; }
+        if (occlusionTextureView_) { wgpuTextureViewRelease(occlusionTextureView_); occlusionTextureView_ = nullptr; }
+        if (occlusionTexture_) { wgpuTextureRelease(occlusionTexture_); occlusionTexture_ = nullptr; }
+        if (emissiveTextureView_) { wgpuTextureViewRelease(emissiveTextureView_); emissiveTextureView_ = nullptr; }
+        if (emissiveTexture_) { wgpuTextureRelease(emissiveTexture_); emissiveTexture_ = nullptr; }
         if (modelSampler_) { wgpuSamplerRelease(modelSampler_); modelSampler_ = nullptr; }
     }
 
@@ -504,6 +541,194 @@ private:
         }
     }
 
+    void loadModelFromPath(const std::string& filePath) {
+        // Release current model and bind group
+        releaseModelResources();
+        if (bindGroup_) {
+            wgpuBindGroupRelease(bindGroup_);
+            bindGroup_ = nullptr;
+        }
+
+        // Reset state
+        loadError_.clear();
+        hasTextures_ = false;
+        vertexCount_ = 0;
+        indexCount_ = 0;
+        meshCount_ = 0;
+
+        // Extract directory from path for texture loading
+        std::filesystem::path path(filePath);
+        modelDir_ = path.parent_path().string();
+        if (!modelDir_.empty() && modelDir_.back() != '/') {
+            modelDir_ += '/';
+        }
+
+        cgltf_options options = {};
+        cgltf_data* data = nullptr;
+        cgltf_result result = cgltf_parse_file(&options, filePath.c_str(), &data);
+
+        if (result != cgltf_result_success) {
+            loadError_ = "Failed to parse GLTF file";
+            createFallbackCube();
+            createBindGroup();
+            return;
+        }
+
+        // Load external buffers (.bin file)
+        result = cgltf_load_buffers(&options, data, filePath.c_str());
+        if (result != cgltf_result_success) {
+            cgltf_free(data);
+            loadError_ = "Failed to load GLTF buffers";
+            createFallbackCube();
+            createBindGroup();
+            return;
+        }
+
+        modelName_ = path.filename().string();
+        hasTextures_ = true;  // Assume textures exist, loadTextures will handle missing ones
+
+        // Extract geometry
+        std::vector<Vertex> vertices;
+        std::vector<uint32_t> indices;
+
+        meshCount_ = data->meshes_count;
+
+        for (size_t mi = 0; mi < data->meshes_count; mi++) {
+            const cgltf_mesh& mesh = data->meshes[mi];
+
+            for (size_t pi = 0; pi < mesh.primitives_count; pi++) {
+                const cgltf_primitive& prim = mesh.primitives[pi];
+
+                const cgltf_accessor* posAccessor = nullptr;
+                const cgltf_accessor* normAccessor = nullptr;
+                const cgltf_accessor* uvAccessor = nullptr;
+
+                for (size_t ai = 0; ai < prim.attributes_count; ai++) {
+                    if (prim.attributes[ai].type == cgltf_attribute_type_position) {
+                        posAccessor = prim.attributes[ai].data;
+                    } else if (prim.attributes[ai].type == cgltf_attribute_type_normal) {
+                        normAccessor = prim.attributes[ai].data;
+                    } else if (prim.attributes[ai].type == cgltf_attribute_type_texcoord) {
+                        uvAccessor = prim.attributes[ai].data;
+                    }
+                }
+
+                if (!posAccessor) continue;
+
+                size_t baseVertex = vertices.size();
+
+                for (size_t vi = 0; vi < posAccessor->count; vi++) {
+                    Vertex v = {};
+                    cgltf_accessor_read_float(posAccessor, vi, v.position, 3);
+                    if (normAccessor) {
+                        cgltf_accessor_read_float(normAccessor, vi, v.normal, 3);
+                    } else {
+                        v.normal[1] = 1.0f;
+                    }
+                    if (uvAccessor) {
+                        cgltf_accessor_read_float(uvAccessor, vi, v.uv, 2);
+                    }
+                    vertices.push_back(v);
+                }
+
+                if (prim.indices) {
+                    for (size_t ii = 0; ii < prim.indices->count; ii++) {
+                        size_t idx = cgltf_accessor_read_index(prim.indices, ii);
+                        indices.push_back(static_cast<uint32_t>(baseVertex + idx));
+                    }
+                } else {
+                    for (size_t vi = 0; vi < posAccessor->count; vi++) {
+                        indices.push_back(static_cast<uint32_t>(baseVertex + vi));
+                    }
+                }
+            }
+        }
+
+        cgltf_free(data);
+
+        if (vertices.empty()) {
+            loadError_ = "No geometry found in model";
+            createFallbackCube();
+            createBindGroup();
+            return;
+        }
+
+        // Normalize model
+        glm::vec3 minBounds(FLT_MAX);
+        glm::vec3 maxBounds(-FLT_MAX);
+
+        for (const auto& v : vertices) {
+            minBounds.x = std::min(minBounds.x, v.position[0]);
+            minBounds.y = std::min(minBounds.y, v.position[1]);
+            minBounds.z = std::min(minBounds.z, v.position[2]);
+            maxBounds.x = std::max(maxBounds.x, v.position[0]);
+            maxBounds.y = std::max(maxBounds.y, v.position[1]);
+            maxBounds.z = std::max(maxBounds.z, v.position[2]);
+        }
+
+        glm::vec3 center = (minBounds + maxBounds) * 0.5f;
+        float maxExtent = std::max({maxBounds.x - minBounds.x,
+                                    maxBounds.y - minBounds.y,
+                                    maxBounds.z - minBounds.z});
+
+        float scale = 2.0f / maxExtent;
+        for (auto& v : vertices) {
+            v.position[0] = (v.position[0] - center.x) * scale;
+            v.position[1] = (v.position[1] - center.y) * scale;
+            v.position[2] = (v.position[2] - center.z) * scale;
+        }
+
+        vertexCount_ = vertices.size();
+        indexCount_ = indices.size();
+
+        createBuffers(vertices, indices);
+
+        // Try to load textures
+        loadTextures();
+
+        // Create bind group with new textures
+        createBindGroup();
+    }
+
+    void createBindGroup() {
+        if (!uniformBuffer_) return;
+
+        // If no textures loaded, create placeholders
+        if (!albedoTextureView_) {
+            createPlaceholderTextures();
+        }
+
+        WGPUBindGroupEntry bgEntries[7] = {};
+
+        bgEntries[0].binding = 0;
+        bgEntries[0].buffer = uniformBuffer_;
+        bgEntries[0].size = kUniformSize;
+
+        bgEntries[1].binding = 1;
+        bgEntries[1].textureView = albedoTextureView_;
+
+        bgEntries[2].binding = 2;
+        bgEntries[2].textureView = metallicRoughnessTextureView_;
+
+        bgEntries[3].binding = 3;
+        bgEntries[3].textureView = normalTextureView_;
+
+        bgEntries[4].binding = 4;
+        bgEntries[4].textureView = occlusionTextureView_;
+
+        bgEntries[5].binding = 5;
+        bgEntries[5].textureView = emissiveTextureView_;
+
+        bgEntries[6].binding = 6;
+        bgEntries[6].sampler = modelSampler_;
+
+        WGPUBindGroupDescriptor bgDesc = {};
+        bgDesc.layout = bindGroupLayout_;
+        bgDesc.entryCount = 7;
+        bgDesc.entries = bgEntries;
+        bindGroup_ = wgpuDeviceCreateBindGroup(ctx_.device(), &bgDesc);
+    }
+
     void createFallbackCube() {
         // Create a simple cube as fallback (with UVs)
         std::vector<Vertex> vertices = {
@@ -570,20 +795,12 @@ private:
         uniformBuffer_ = wgpuDeviceCreateBuffer(device, &ubDesc);
     }
 
-    void loadTextures() {
-        WGPUDevice device = ctx_.device();
-
-        // Load albedo texture
-        std::string albedoPath = modelDir_ + "Default_albedo.jpg";
+    // Helper to load a single texture and create view
+    bool loadTextureFromFile(const std::string& path, WGPUTexture* outTexture, WGPUTextureView* outView) {
         int width, height, channels;
-        unsigned char* data = stbi_load(albedoPath.c_str(), &width, &height, &channels, 4);
+        unsigned char* data = stbi_load(path.c_str(), &width, &height, &channels, 4);
+        if (!data) return false;
 
-        if (!data) {
-            hasTextures_ = false;
-            return;
-        }
-
-        // Create texture
         WGPUTextureDescriptor texDesc = {};
         texDesc.size = {static_cast<uint32_t>(width), static_cast<uint32_t>(height), 1};
         texDesc.mipLevelCount = 1;
@@ -591,11 +808,10 @@ private:
         texDesc.dimension = WGPUTextureDimension_2D;
         texDesc.format = WGPUTextureFormat_RGBA8Unorm;
         texDesc.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
-        albedoTexture_ = wgpuDeviceCreateTexture(device, &texDesc);
+        *outTexture = wgpuDeviceCreateTexture(ctx_.device(), &texDesc);
 
-        // Upload texture data
         WGPUTexelCopyTextureInfo destTexture = {};
-        destTexture.texture = albedoTexture_;
+        destTexture.texture = *outTexture;
 
         WGPUTexelCopyBufferLayout dataLayout = {};
         dataLayout.bytesPerRow = static_cast<uint32_t>(width * 4);
@@ -606,15 +822,79 @@ private:
 
         stbi_image_free(data);
 
-        // Create texture view
         WGPUTextureViewDescriptor viewDesc = {};
         viewDesc.format = WGPUTextureFormat_RGBA8Unorm;
         viewDesc.dimension = WGPUTextureViewDimension_2D;
         viewDesc.mipLevelCount = 1;
         viewDesc.arrayLayerCount = 1;
-        albedoTextureView_ = wgpuTextureCreateView(albedoTexture_, &viewDesc);
+        *outView = wgpuTextureCreateView(*outTexture, &viewDesc);
 
-        // Create sampler
+        return true;
+    }
+
+    // Helper to create a 1x1 placeholder texture with specific RGBA color
+    void createSinglePixelTexture(uint8_t r, uint8_t g, uint8_t b, uint8_t a, WGPUTexture* outTexture, WGPUTextureView* outView) {
+        WGPUTextureDescriptor texDesc = {};
+        texDesc.size = {1, 1, 1};
+        texDesc.mipLevelCount = 1;
+        texDesc.sampleCount = 1;
+        texDesc.dimension = WGPUTextureDimension_2D;
+        texDesc.format = WGPUTextureFormat_RGBA8Unorm;
+        texDesc.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+        *outTexture = wgpuDeviceCreateTexture(ctx_.device(), &texDesc);
+
+        uint8_t pixel[4] = {r, g, b, a};
+        WGPUTexelCopyTextureInfo destTexture = {};
+        destTexture.texture = *outTexture;
+
+        WGPUTexelCopyBufferLayout dataLayout = {};
+        dataLayout.bytesPerRow = 4;
+        dataLayout.rowsPerImage = 1;
+
+        WGPUExtent3D writeSize = {1, 1, 1};
+        wgpuQueueWriteTexture(ctx_.queue(), &destTexture, pixel, 4, &dataLayout, &writeSize);
+
+        WGPUTextureViewDescriptor viewDesc = {};
+        viewDesc.format = WGPUTextureFormat_RGBA8Unorm;
+        viewDesc.dimension = WGPUTextureViewDimension_2D;
+        viewDesc.mipLevelCount = 1;
+        viewDesc.arrayLayerCount = 1;
+        *outView = wgpuTextureCreateView(*outTexture, &viewDesc);
+    }
+
+    void loadTextures() {
+        // Load all 5 PBR textures from DamagedHelmet
+        // Albedo (base color)
+        if (!loadTextureFromFile(modelDir_ + "Default_albedo.jpg", &albedoTexture_, &albedoTextureView_)) {
+            hasTextures_ = false;
+            return;
+        }
+
+        // Metallic-Roughness (G=roughness, B=metallic in glTF spec)
+        if (!loadTextureFromFile(modelDir_ + "Default_metalRoughness.jpg", &metallicRoughnessTexture_, &metallicRoughnessTextureView_)) {
+            // Create placeholder: non-metallic (B=0), medium roughness (G=128)
+            createSinglePixelTexture(0, 128, 0, 255, &metallicRoughnessTexture_, &metallicRoughnessTextureView_);
+        }
+
+        // Normal map
+        if (!loadTextureFromFile(modelDir_ + "Default_normal.jpg", &normalTexture_, &normalTextureView_)) {
+            // Create placeholder: flat normal pointing up (128, 128, 255)
+            createSinglePixelTexture(128, 128, 255, 255, &normalTexture_, &normalTextureView_);
+        }
+
+        // Ambient Occlusion
+        if (!loadTextureFromFile(modelDir_ + "Default_AO.jpg", &occlusionTexture_, &occlusionTextureView_)) {
+            // Create placeholder: no occlusion (white)
+            createSinglePixelTexture(255, 255, 255, 255, &occlusionTexture_, &occlusionTextureView_);
+        }
+
+        // Emissive
+        if (!loadTextureFromFile(modelDir_ + "Default_emissive.jpg", &emissiveTexture_, &emissiveTextureView_)) {
+            // Create placeholder: no emission (black)
+            createSinglePixelTexture(0, 0, 0, 255, &emissiveTexture_, &emissiveTextureView_);
+        }
+
+        // Create sampler (shared for all textures)
         WGPUSamplerDescriptor samplerDesc = {};
         samplerDesc.addressModeU = WGPUAddressMode_Repeat;
         samplerDesc.addressModeV = WGPUAddressMode_Repeat;
@@ -622,7 +902,7 @@ private:
         samplerDesc.minFilter = WGPUFilterMode_Linear;
         samplerDesc.mipmapFilter = WGPUMipmapFilterMode_Linear;
         samplerDesc.maxAnisotropy = 1;
-        modelSampler_ = wgpuDeviceCreateSampler(device, &samplerDesc);
+        modelSampler_ = wgpuDeviceCreateSampler(ctx_.device(), &samplerDesc);
     }
 
     void createOffscreenResources() {
@@ -711,21 +991,32 @@ private:
         // MVP
         glm::mat4 mvp = proj * view * model;
 
-        // Normalize light direction
-        glm::vec3 lightDirNorm = glm::normalize(glm::vec3(lightDir_[0], lightDir_[1], lightDir_[2]));
+        // Get camera position from orbit controls
+        glm::vec3 eyePos = orbitControls_.getPosition();
 
-        // Pack uniforms
+        // Point light position (slightly above and to the right of camera)
+        glm::vec3 lightPos = eyePos + glm::vec3(2.0f, 3.0f, 1.0f);
+
+        // Pack PBR uniforms (must match shader layout exactly - 224 bytes)
         struct {
-            glm::mat4 mvp;
-            glm::mat4 model;
-            glm::vec4 lightDir;
-            glm::vec4 lightColor;
+            glm::mat4 mvp;              // 64 bytes
+            glm::mat4 model;            // 64 bytes
+            glm::vec4 eyePos;           // 16 bytes
+            glm::vec4 lightPos;         // 16 bytes
+            glm::vec4 lightColor;       // 16 bytes (rgb=color, w=intensity)
+            glm::vec4 baseColorFactor;  // 16 bytes
+            glm::vec4 emissiveFactor;   // 16 bytes
+            glm::vec4 materialParams;   // 16 bytes (x=metallic, y=roughness, z=lightRange, w=unused)
         } uniforms;
 
         uniforms.mvp = mvp;
         uniforms.model = model;
-        uniforms.lightDir = glm::vec4(lightDirNorm, 0.0f);
-        uniforms.lightColor = glm::vec4(lightColor_[0], lightColor_[1], lightColor_[2], 1.0f);
+        uniforms.eyePos = glm::vec4(eyePos, 1.0f);
+        uniforms.lightPos = glm::vec4(lightPos, 1.0f);
+        uniforms.lightColor = glm::vec4(lightColor_[0], lightColor_[1], lightColor_[2], 3.0f);  // intensity = 3.0
+        uniforms.baseColorFactor = glm::vec4(1.0f, 1.0f, 1.0f, 1.0f);  // Use texture colors as-is
+        uniforms.emissiveFactor = glm::vec4(1.0f, 1.0f, 1.0f, 1.0f);   // Use emissive texture as-is
+        uniforms.materialParams = glm::vec4(1.0f, 1.0f, 10.0f, 0.0f);  // metallic=1, roughness=1, lightRange=10
 
         wgpuQueueWriteBuffer(ctx_.queue(), uniformBuffer_, 0, &uniforms, sizeof(uniforms));
     }
@@ -777,37 +1068,18 @@ private:
         wgpuCommandBufferRelease(cmd);
     }
 
-    void createPlaceholderTexture() {
-        // Create a 1x1 white texture for models without textures
-        WGPUDevice device = ctx_.device();
-
-        WGPUTextureDescriptor texDesc = {};
-        texDesc.size = {1, 1, 1};
-        texDesc.mipLevelCount = 1;
-        texDesc.sampleCount = 1;
-        texDesc.dimension = WGPUTextureDimension_2D;
-        texDesc.format = WGPUTextureFormat_RGBA8Unorm;
-        texDesc.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
-        albedoTexture_ = wgpuDeviceCreateTexture(device, &texDesc);
-
-        // Upload white pixel
-        uint8_t white[4] = {180, 180, 180, 255};  // Light gray
-        WGPUTexelCopyTextureInfo destTexture = {};
-        destTexture.texture = albedoTexture_;
-
-        WGPUTexelCopyBufferLayout dataLayout = {};
-        dataLayout.bytesPerRow = 4;
-        dataLayout.rowsPerImage = 1;
-
-        WGPUExtent3D writeSize = {1, 1, 1};
-        wgpuQueueWriteTexture(ctx_.queue(), &destTexture, white, 4, &dataLayout, &writeSize);
-
-        WGPUTextureViewDescriptor viewDesc = {};
-        viewDesc.format = WGPUTextureFormat_RGBA8Unorm;
-        viewDesc.dimension = WGPUTextureViewDimension_2D;
-        viewDesc.mipLevelCount = 1;
-        viewDesc.arrayLayerCount = 1;
-        albedoTextureView_ = wgpuTextureCreateView(albedoTexture_, &viewDesc);
+    void createPlaceholderTextures() {
+        // Create placeholder textures for models without PBR textures
+        // Albedo: light gray
+        createSinglePixelTexture(180, 180, 180, 255, &albedoTexture_, &albedoTextureView_);
+        // Metallic-Roughness: non-metallic (B=0), medium roughness (G=128)
+        createSinglePixelTexture(0, 128, 0, 255, &metallicRoughnessTexture_, &metallicRoughnessTextureView_);
+        // Normal: flat normal pointing up (128, 128, 255)
+        createSinglePixelTexture(128, 128, 255, 255, &normalTexture_, &normalTextureView_);
+        // Occlusion: no occlusion (white)
+        createSinglePixelTexture(255, 255, 255, 255, &occlusionTexture_, &occlusionTextureView_);
+        // Emissive: no emission (black)
+        createSinglePixelTexture(0, 0, 0, 255, &emissiveTexture_, &emissiveTextureView_);
 
         WGPUSamplerDescriptor samplerDesc = {};
         samplerDesc.addressModeU = WGPUAddressMode_Repeat;
@@ -815,23 +1087,34 @@ private:
         samplerDesc.magFilter = WGPUFilterMode_Nearest;
         samplerDesc.minFilter = WGPUFilterMode_Nearest;
         samplerDesc.maxAnisotropy = 1;
-        modelSampler_ = wgpuDeviceCreateSampler(device, &samplerDesc);
+        modelSampler_ = wgpuDeviceCreateSampler(ctx_.device(), &samplerDesc);
     }
 
     void createPipeline() {
         WGPUDevice device = ctx_.device();
 
+        // Full PBR shader with Cook-Torrance BRDF
         const char* shaderSource = R"(
+const PI: f32 = 3.14159265359;
+
 struct Uniforms {
     mvp: mat4x4f,
     model: mat4x4f,
-    lightDir: vec4f,
+    eyePos: vec4f,
+    lightPos: vec4f,
     lightColor: vec4f,
+    baseColorFactor: vec4f,
+    emissiveFactor: vec4f,
+    materialParams: vec4f,  // x=metallic, y=roughness, z=lightRange, w=unused
 }
 
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
 @group(0) @binding(1) var albedoTexture: texture_2d<f32>;
-@group(0) @binding(2) var albedoSampler: sampler;
+@group(0) @binding(2) var metallicRoughnessTexture: texture_2d<f32>;
+@group(0) @binding(3) var normalTexture: texture_2d<f32>;
+@group(0) @binding(4) var occlusionTexture: texture_2d<f32>;
+@group(0) @binding(5) var emissiveTexture: texture_2d<f32>;
+@group(0) @binding(6) var texSampler: sampler;
 
 struct VertexInput {
     @location(0) position: vec3f,
@@ -841,37 +1124,180 @@ struct VertexInput {
 
 struct VertexOutput {
     @builtin(position) position: vec4f,
-    @location(0) worldNormal: vec3f,
-    @location(1) uv: vec2f,
+    @location(0) worldPos: vec3f,
+    @location(1) worldNormal: vec3f,
+    @location(2) uv: vec2f,
 }
 
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
     var output: VertexOutput;
+    let worldPos4 = uniforms.model * vec4f(in.position, 1.0);
+    output.worldPos = worldPos4.xyz;
     output.position = uniforms.mvp * vec4f(in.position, 1.0);
-    // Transform normal by model matrix (simplified - assumes uniform scaling)
-    output.worldNormal = (uniforms.model * vec4f(in.normal, 0.0)).xyz;
+    output.worldNormal = normalize((uniforms.model * vec4f(in.normal, 0.0)).xyz);
     output.uv = in.uv;
     return output;
 }
 
+// sRGB to linear color space
+fn srgb_to_linear(srgb: vec4f) -> vec4f {
+    let cutoff = srgb.rgb < vec3f(0.04045);
+    let higher = pow((srgb.rgb + vec3f(0.055)) / 1.055, vec3f(2.4));
+    let lower = srgb.rgb / 12.92;
+    return vec4f(select(higher, lower, cutoff), srgb.a);
+}
+
+// Linear to sRGB color space
+fn linear_to_srgb(linear: vec3f) -> vec3f {
+    let cutoff = linear < vec3f(0.0031308);
+    let higher = 1.055 * pow(linear, vec3f(1.0/2.4)) - 0.055;
+    let lower = linear * 12.92;
+    return select(higher, lower, cutoff);
+}
+
+// Uncharted 2 tone mapping operator
+fn uncharted2_tonemap_partial(x: vec3f) -> vec3f {
+    let A = 0.15;  // Shoulder Strength
+    let B = 0.50;  // Linear Strength
+    let C = 0.10;  // Linear Angle
+    let D = 0.20;  // Toe Strength
+    let E = 0.02;  // Toe Numerator
+    let F = 0.30;  // Toe Denominator
+    return ((x*(A*x+C*B)+D*E)/(x*(A*x+B)+D*F))-E/F;
+}
+
+fn uncharted2_tonemap(v: vec3f) -> vec3f {
+    let exposure_bias = 2.0;
+    let curr = uncharted2_tonemap_partial(v * exposure_bias);
+    let W = vec3f(11.2);  // Linear White Point Value
+    let white_scale = vec3f(1.0) / uncharted2_tonemap_partial(W);
+    return curr * white_scale;
+}
+
+// Normal mapping - compute perturbed normal from normal map
+fn get_normal(worldPos: vec3f, worldNormal: vec3f, uv: vec2f) -> vec3f {
+    // Sample normal map
+    let normalMapSample = textureSample(normalTexture, texSampler, uv).rgb;
+    let tangentNormal = normalMapSample * 2.0 - 1.0;
+
+    // Compute TBN matrix from screen-space derivatives
+    let dPdx = dpdx(worldPos);
+    let dPdy = dpdy(worldPos);
+    let dUVdx = dpdx(vec2f(uv.x, uv.y));
+    let dUVdy = dpdy(vec2f(uv.x, uv.y));
+
+    let N = normalize(worldNormal);
+    let T = normalize(dPdx * dUVdy.y - dPdy * dUVdx.y);
+    let B = normalize(cross(N, T));
+
+    let TBN = mat3x3f(T, B, N);
+    return normalize(TBN * tangentNormal);
+}
+
+// Fresnel-Schlick approximation
+fn fresnel_schlick(cosTheta: f32, F0: vec3f) -> vec3f {
+    return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+}
+
+// GGX/Trowbridge-Reitz normal distribution function
+fn distribution_ggx(N: vec3f, H: vec3f, roughness: f32) -> f32 {
+    let a = roughness * roughness;
+    let a2 = a * a;
+    let NdotH = max(dot(N, H), 0.0);
+    let NdotH2 = NdotH * NdotH;
+
+    let num = a2;
+    var denom = (NdotH2 * (a2 - 1.0) + 1.0);
+    denom = PI * denom * denom;
+
+    return num / denom;
+}
+
+// Smith's geometry function (Schlick-GGX)
+fn geometry_schlick_ggx(NdotV: f32, roughness: f32) -> f32 {
+    let r = roughness + 1.0;
+    let k = (r * r) / 8.0;
+    let num = NdotV;
+    let denom = NdotV * (1.0 - k) + k;
+    return num / denom;
+}
+
+fn geometry_smith(N: vec3f, V: vec3f, L: vec3f, roughness: f32) -> f32 {
+    let NdotV = max(dot(N, V), 0.0);
+    let NdotL = max(dot(N, L), 0.0);
+    let ggx2 = geometry_schlick_ggx(NdotV, roughness);
+    let ggx1 = geometry_schlick_ggx(NdotL, roughness);
+    return ggx1 * ggx2;
+}
+
 @fragment
-fn fs_main(@location(0) worldNormal: vec3f, @location(1) uv: vec2f) -> @location(0) vec4f {
-    let normal = normalize(worldNormal);
-    let lightDir = normalize(uniforms.lightDir.xyz);
+fn fs_main(in: VertexOutput) -> @location(0) vec4f {
+    // Sample textures
+    let albedoSample = srgb_to_linear(textureSample(albedoTexture, texSampler, in.uv));
+    let albedo = albedoSample.rgb * uniforms.baseColorFactor.rgb;
 
-    // Ambient
-    let ambient = 0.3;
+    let mrSample = textureSample(metallicRoughnessTexture, texSampler, in.uv);
+    let metallic = mrSample.b * uniforms.materialParams.x;
+    let roughness = mrSample.g * uniforms.materialParams.y;
 
-    // Diffuse (Lambert)
-    let ndotl = max(dot(normal, lightDir), 0.0);
-    let diffuse = ndotl * 0.7;
+    let ao = textureSample(occlusionTexture, texSampler, in.uv).r;
 
-    // Sample albedo texture
-    let albedo = textureSample(albedoTexture, albedoSampler, uv).rgb;
+    let emissiveSample = srgb_to_linear(textureSample(emissiveTexture, texSampler, in.uv));
+    let emissive = emissiveSample.rgb * uniforms.emissiveFactor.rgb;
 
-    let finalColor = albedo * (ambient + diffuse) * uniforms.lightColor.rgb;
-    return vec4f(finalColor, 1.0);
+    // Get perturbed normal from normal map
+    let N = get_normal(in.worldPos, in.worldNormal, in.uv);
+    let V = normalize(uniforms.eyePos.xyz - in.worldPos);
+
+    // Calculate reflectance at normal incidence (F0)
+    // Dielectrics use 0.04, metals use albedo
+    let F0 = mix(vec3f(0.04), albedo, metallic);
+
+    // Point light
+    let lightPos = uniforms.lightPos.xyz;
+    let L = normalize(lightPos - in.worldPos);
+    let H = normalize(V + L);
+
+    let lightDistance = length(lightPos - in.worldPos);
+    let lightRange = uniforms.materialParams.z;
+    let attenuation = clamp(1.0 - lightDistance / lightRange, 0.0, 1.0);
+    let radiance = uniforms.lightColor.rgb * uniforms.lightColor.w * attenuation * attenuation;
+
+    // Cook-Torrance BRDF
+    let NDF = distribution_ggx(N, H, roughness);
+    let G = geometry_smith(N, V, L, roughness);
+    let F = fresnel_schlick(max(dot(H, V), 0.0), F0);
+
+    let numerator = NDF * G * F;
+    let denominator = 4.0 * max(dot(N, V), 0.0) * max(dot(N, L), 0.0) + 0.0001;
+    let specular = numerator / denominator;
+
+    // Energy conservation: kS + kD = 1
+    let kS = F;
+    var kD = vec3f(1.0) - kS;
+    kD *= 1.0 - metallic;  // Metals have no diffuse
+
+    let NdotL = max(dot(N, L), 0.0);
+
+    // Outgoing light
+    var Lo = (kD * albedo / PI + specular) * radiance * NdotL;
+
+    // Ambient (simple IBL approximation)
+    let ambient = vec3f(0.03) * albedo * ao;
+
+    var color = ambient + Lo;
+
+    // Add emissive
+    color += emissive;
+
+    // Tone mapping
+    color = uncharted2_tonemap(color);
+
+    // Gamma correction (linear to sRGB)
+    color = linear_to_srgb(color);
+
+    return vec4f(color, 1.0);
 }
 )";
 
@@ -887,36 +1313,60 @@ fn fs_main(@location(0) worldNormal: vec3f, @location(1) uv: vec2f) -> @location
             shaderModule_ = wgpuDeviceCreateShaderModule(device, &shaderDesc);
         }
 
-        // Bind group layout - includes uniform buffer, texture, and sampler
+        // Bind group layout - includes uniform buffer, 5 PBR textures, and sampler
         if (!bindGroupLayout_) {
-            WGPUBindGroupLayoutEntry bglEntries[3] = {};
+            WGPUBindGroupLayoutEntry bglEntries[7] = {};
 
-            // Uniform buffer
+            // Binding 0: Uniform buffer
             bglEntries[0].binding = 0;
             bglEntries[0].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
             bglEntries[0].buffer.type = WGPUBufferBindingType_Uniform;
             bglEntries[0].buffer.minBindingSize = kUniformSize;
 
-            // Albedo texture
+            // Binding 1: Albedo texture
             bglEntries[1].binding = 1;
             bglEntries[1].visibility = WGPUShaderStage_Fragment;
             bglEntries[1].texture.sampleType = WGPUTextureSampleType_Float;
             bglEntries[1].texture.viewDimension = WGPUTextureViewDimension_2D;
 
-            // Sampler
+            // Binding 2: Metallic-Roughness texture
             bglEntries[2].binding = 2;
             bglEntries[2].visibility = WGPUShaderStage_Fragment;
-            bglEntries[2].sampler.type = WGPUSamplerBindingType_Filtering;
+            bglEntries[2].texture.sampleType = WGPUTextureSampleType_Float;
+            bglEntries[2].texture.viewDimension = WGPUTextureViewDimension_2D;
+
+            // Binding 3: Normal texture
+            bglEntries[3].binding = 3;
+            bglEntries[3].visibility = WGPUShaderStage_Fragment;
+            bglEntries[3].texture.sampleType = WGPUTextureSampleType_Float;
+            bglEntries[3].texture.viewDimension = WGPUTextureViewDimension_2D;
+
+            // Binding 4: Occlusion texture
+            bglEntries[4].binding = 4;
+            bglEntries[4].visibility = WGPUShaderStage_Fragment;
+            bglEntries[4].texture.sampleType = WGPUTextureSampleType_Float;
+            bglEntries[4].texture.viewDimension = WGPUTextureViewDimension_2D;
+
+            // Binding 5: Emissive texture
+            bglEntries[5].binding = 5;
+            bglEntries[5].visibility = WGPUShaderStage_Fragment;
+            bglEntries[5].texture.sampleType = WGPUTextureSampleType_Float;
+            bglEntries[5].texture.viewDimension = WGPUTextureViewDimension_2D;
+
+            // Binding 6: Sampler (shared for all textures)
+            bglEntries[6].binding = 6;
+            bglEntries[6].visibility = WGPUShaderStage_Fragment;
+            bglEntries[6].sampler.type = WGPUSamplerBindingType_Filtering;
 
             WGPUBindGroupLayoutDescriptor bglDesc = {};
-            bglDesc.entryCount = 3;
+            bglDesc.entryCount = 7;
             bglDesc.entries = bglEntries;
             bindGroupLayout_ = wgpuDeviceCreateBindGroupLayout(device, &bglDesc);
         }
 
-        // Create bind group
+        // Create bind group with all PBR textures
         if (!bindGroup_ && uniformBuffer_ && albedoTextureView_ && modelSampler_) {
-            WGPUBindGroupEntry bgEntries[3] = {};
+            WGPUBindGroupEntry bgEntries[7] = {};
 
             bgEntries[0].binding = 0;
             bgEntries[0].buffer = uniformBuffer_;
@@ -926,18 +1376,30 @@ fn fs_main(@location(0) worldNormal: vec3f, @location(1) uv: vec2f) -> @location
             bgEntries[1].textureView = albedoTextureView_;
 
             bgEntries[2].binding = 2;
-            bgEntries[2].sampler = modelSampler_;
+            bgEntries[2].textureView = metallicRoughnessTextureView_;
+
+            bgEntries[3].binding = 3;
+            bgEntries[3].textureView = normalTextureView_;
+
+            bgEntries[4].binding = 4;
+            bgEntries[4].textureView = occlusionTextureView_;
+
+            bgEntries[5].binding = 5;
+            bgEntries[5].textureView = emissiveTextureView_;
+
+            bgEntries[6].binding = 6;
+            bgEntries[6].sampler = modelSampler_;
 
             WGPUBindGroupDescriptor bgDesc = {};
             bgDesc.layout = bindGroupLayout_;
-            bgDesc.entryCount = 3;
+            bgDesc.entryCount = 7;
             bgDesc.entries = bgEntries;
             bindGroup_ = wgpuDeviceCreateBindGroup(device, &bgDesc);
         } else if (!bindGroup_ && uniformBuffer_) {
-            // Fallback: no textures, create placeholder white texture
-            createPlaceholderTexture();
+            // Fallback: no textures loaded, create placeholder textures for PBR
+            createPlaceholderTextures();
 
-            WGPUBindGroupEntry bgEntries[3] = {};
+            WGPUBindGroupEntry bgEntries[7] = {};
 
             bgEntries[0].binding = 0;
             bgEntries[0].buffer = uniformBuffer_;
@@ -947,11 +1409,23 @@ fn fs_main(@location(0) worldNormal: vec3f, @location(1) uv: vec2f) -> @location
             bgEntries[1].textureView = albedoTextureView_;
 
             bgEntries[2].binding = 2;
-            bgEntries[2].sampler = modelSampler_;
+            bgEntries[2].textureView = metallicRoughnessTextureView_;
+
+            bgEntries[3].binding = 3;
+            bgEntries[3].textureView = normalTextureView_;
+
+            bgEntries[4].binding = 4;
+            bgEntries[4].textureView = occlusionTextureView_;
+
+            bgEntries[5].binding = 5;
+            bgEntries[5].textureView = emissiveTextureView_;
+
+            bgEntries[6].binding = 6;
+            bgEntries[6].sampler = modelSampler_;
 
             WGPUBindGroupDescriptor bgDesc = {};
             bgDesc.layout = bindGroupLayout_;
-            bgDesc.entryCount = 3;
+            bgDesc.entryCount = 7;
             bgDesc.entries = bgEntries;
             bindGroup_ = wgpuDeviceCreateBindGroup(device, &bgDesc);
         }

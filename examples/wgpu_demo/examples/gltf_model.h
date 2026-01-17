@@ -14,6 +14,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
+#include <glm/gtc/packing.hpp>
 
 #define STB_IMAGE_IMPLEMENTATION
 #include "../stb_image.h"
@@ -175,6 +176,7 @@ public:
         dialogCtx_ = std::make_unique<mgfx::dialogs::DialogContext>(nullptr);
 
         loadModel();
+        createIBLResources();
         createOffscreenResources();
         createPipeline();
         createBlitPipeline();
@@ -184,6 +186,7 @@ public:
         releaseBlitResources();
         releaseOffscreenResources();
         releaseModelResources();
+        releaseIBLResources();
         if (bindGroup_) wgpuBindGroupRelease(bindGroup_);
         if (bindGroupLayout_) wgpuBindGroupLayoutRelease(bindGroupLayout_);
         if (uniformBuffer_) wgpuBufferRelease(uniformBuffer_);
@@ -197,7 +200,7 @@ public:
         return "GLTF/GLB model loading and PBR rendering:\n"
                "- Uses cgltf for parsing\n"
                "- PBR metallic-roughness workflow\n"
-               "- Normal mapping, AO, emissive\n"
+               "- Image-Based Lighting (IBL)\n"
                "- Cook-Torrance BRDF\n"
                "- Orbit camera controls\n"
                "- MSAA support";
@@ -306,6 +309,19 @@ private:
     WGPUTextureView emissiveTextureView_ = nullptr;
     WGPUSampler modelSampler_ = nullptr;
 
+    // IBL resources
+    WGPUTexture envCubemap_ = nullptr;
+    WGPUTextureView envCubemapView_ = nullptr;
+    WGPUTexture irradianceCubemap_ = nullptr;
+    WGPUTextureView irradianceCubemapView_ = nullptr;
+    WGPUTexture brdfLut_ = nullptr;
+    WGPUTextureView brdfLutView_ = nullptr;
+    WGPUSampler iblSampler_ = nullptr;
+    static constexpr uint32_t kEnvMapSize = 256;
+    static constexpr uint32_t kIrradianceMapSize = 32;
+    static constexpr uint32_t kBrdfLutSize = 256;
+    static constexpr uint32_t kEnvMapMipLevels = 6;  // For roughness levels
+
     // Offscreen resources
     WGPUTexture msaaTexture_ = nullptr;
     WGPUTextureView msaaTextureView_ = nullptr;
@@ -372,6 +388,372 @@ private:
         if (blitBindGroupLayout_) { wgpuBindGroupLayoutRelease(blitBindGroupLayout_); blitBindGroupLayout_ = nullptr; }
         if (blitPipeline_) { wgpuRenderPipelineRelease(blitPipeline_); blitPipeline_ = nullptr; }
         if (blitShader_) { wgpuShaderModuleRelease(blitShader_); blitShader_ = nullptr; }
+    }
+
+    void releaseIBLResources() {
+        if (envCubemapView_) { wgpuTextureViewRelease(envCubemapView_); envCubemapView_ = nullptr; }
+        if (envCubemap_) { wgpuTextureRelease(envCubemap_); envCubemap_ = nullptr; }
+        if (irradianceCubemapView_) { wgpuTextureViewRelease(irradianceCubemapView_); irradianceCubemapView_ = nullptr; }
+        if (irradianceCubemap_) { wgpuTextureRelease(irradianceCubemap_); irradianceCubemap_ = nullptr; }
+        if (brdfLutView_) { wgpuTextureViewRelease(brdfLutView_); brdfLutView_ = nullptr; }
+        if (brdfLut_) { wgpuTextureRelease(brdfLut_); brdfLut_ = nullptr; }
+        if (iblSampler_) { wgpuSamplerRelease(iblSampler_); iblSampler_ = nullptr; }
+    }
+
+    // Convert cubemap face index and UV to 3D direction
+    static glm::vec3 cubemapDirection(uint32_t face, float u, float v) {
+        // u, v in [-1, 1]
+        float uc = 2.0f * u - 1.0f;
+        float vc = 2.0f * v - 1.0f;
+        switch (face) {
+            case 0: return glm::normalize(glm::vec3( 1.0f,   -vc,   -uc)); // +X
+            case 1: return glm::normalize(glm::vec3(-1.0f,   -vc,    uc)); // -X
+            case 2: return glm::normalize(glm::vec3(   uc,  1.0f,    vc)); // +Y
+            case 3: return glm::normalize(glm::vec3(   uc, -1.0f,   -vc)); // -Y
+            case 4: return glm::normalize(glm::vec3(   uc,   -vc,  1.0f)); // +Z
+            case 5: return glm::normalize(glm::vec3(  -uc,   -vc, -1.0f)); // -Z
+            default: return glm::vec3(0.0f);
+        }
+    }
+
+    // Generate procedural HDR sky environment
+    glm::vec3 proceduralSky(const glm::vec3& dir) {
+        // Sun direction
+        glm::vec3 sunDir = glm::normalize(glm::vec3(0.5f, 0.7f, 0.3f));
+
+        // Sky gradient (horizon to zenith)
+        float horizon = 1.0f - std::abs(dir.y);
+        glm::vec3 skyColor = glm::mix(
+            glm::vec3(0.3f, 0.5f, 0.9f),  // Zenith (blue)
+            glm::vec3(0.7f, 0.8f, 0.95f), // Horizon (light blue)
+            horizon * horizon
+        );
+
+        // Ground color
+        if (dir.y < 0.0f) {
+            float groundBlend = std::min(1.0f, -dir.y * 4.0f);
+            skyColor = glm::mix(skyColor, glm::vec3(0.2f, 0.2f, 0.2f), groundBlend);
+        }
+
+        // Sun
+        float sunDot = std::max(0.0f, glm::dot(dir, sunDir));
+        float sunIntensity = std::pow(sunDot, 256.0f) * 50.0f;  // Sharp bright sun
+        sunIntensity += std::pow(sunDot, 8.0f) * 2.0f;          // Sun glow
+        glm::vec3 sunColor = glm::vec3(1.0f, 0.95f, 0.8f);
+
+        return skyColor + sunColor * sunIntensity;
+    }
+
+    void createIBLResources() {
+        WGPUDevice device = ctx_.device();
+
+        // Create IBL sampler with trilinear filtering for mip levels
+        WGPUSamplerDescriptor samplerDesc = {};
+        samplerDesc.addressModeU = WGPUAddressMode_ClampToEdge;
+        samplerDesc.addressModeV = WGPUAddressMode_ClampToEdge;
+        samplerDesc.addressModeW = WGPUAddressMode_ClampToEdge;
+        samplerDesc.magFilter = WGPUFilterMode_Linear;
+        samplerDesc.minFilter = WGPUFilterMode_Linear;
+        samplerDesc.mipmapFilter = WGPUMipmapFilterMode_Linear;
+        samplerDesc.maxAnisotropy = 1;
+        iblSampler_ = wgpuDeviceCreateSampler(device, &samplerDesc);
+
+        // Generate environment cubemap
+        generateEnvironmentCubemap();
+
+        // Generate irradiance cubemap
+        generateIrradianceCubemap();
+
+        // Generate BRDF LUT
+        generateBrdfLut();
+    }
+
+    void generateEnvironmentCubemap() {
+        WGPUDevice device = ctx_.device();
+        uint32_t size = kEnvMapSize;
+
+        // Create cubemap texture with mip levels
+        WGPUTextureDescriptor texDesc = {};
+        texDesc.size = {size, size, 6};
+        texDesc.mipLevelCount = kEnvMapMipLevels;
+        texDesc.sampleCount = 1;
+        texDesc.dimension = WGPUTextureDimension_2D;
+        texDesc.format = WGPUTextureFormat_RGBA16Float;
+        texDesc.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+        envCubemap_ = wgpuDeviceCreateTexture(device, &texDesc);
+
+        // Generate each face and mip level
+        for (uint32_t mip = 0; mip < kEnvMapMipLevels; mip++) {
+            uint32_t mipSize = size >> mip;
+            if (mipSize < 1) mipSize = 1;
+
+            // Roughness increases with mip level (for pre-filtered env map)
+            float roughness = static_cast<float>(mip) / static_cast<float>(kEnvMapMipLevels - 1);
+
+            for (uint32_t face = 0; face < 6; face++) {
+                std::vector<uint16_t> pixels(mipSize * mipSize * 4);
+
+                for (uint32_t y = 0; y < mipSize; y++) {
+                    for (uint32_t x = 0; x < mipSize; x++) {
+                        float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(mipSize);
+                        float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(mipSize);
+                        glm::vec3 dir = cubemapDirection(face, u, v);
+
+                        glm::vec3 color;
+                        if (mip == 0) {
+                            // Base mip: sharp environment
+                            color = proceduralSky(dir);
+                        } else {
+                            // Higher mips: pre-filtered with importance sampling approximation
+                            // Simple box blur approximation for roughness
+                            color = glm::vec3(0.0f);
+                            int samples = 16;
+                            for (int s = 0; s < samples; s++) {
+                                float angle = static_cast<float>(s) / static_cast<float>(samples) * 6.28318f;
+                                float spread = roughness * 0.5f;
+                                glm::vec3 tangent = glm::normalize(glm::cross(dir, glm::vec3(0, 1, 0.001f)));
+                                glm::vec3 bitangent = glm::cross(dir, tangent);
+                                glm::vec3 sampleDir = glm::normalize(
+                                    dir + tangent * std::cos(angle) * spread + bitangent * std::sin(angle) * spread
+                                );
+                                color += proceduralSky(sampleDir);
+                            }
+                            color /= static_cast<float>(samples);
+                        }
+
+                        // Convert to half float
+                        size_t idx = (y * mipSize + x) * 4;
+                        pixels[idx + 0] = glm::packHalf1x16(color.r);
+                        pixels[idx + 1] = glm::packHalf1x16(color.g);
+                        pixels[idx + 2] = glm::packHalf1x16(color.b);
+                        pixels[idx + 3] = glm::packHalf1x16(1.0f);
+                    }
+                }
+
+                // Upload face
+                WGPUTexelCopyTextureInfo destTexture = {};
+                destTexture.texture = envCubemap_;
+                destTexture.mipLevel = mip;
+                destTexture.origin = {0, 0, face};
+
+                WGPUTexelCopyBufferLayout dataLayout = {};
+                dataLayout.bytesPerRow = mipSize * 4 * sizeof(uint16_t);
+                dataLayout.rowsPerImage = mipSize;
+
+                WGPUExtent3D writeSize = {mipSize, mipSize, 1};
+                wgpuQueueWriteTexture(ctx_.queue(), &destTexture, pixels.data(),
+                    pixels.size() * sizeof(uint16_t), &dataLayout, &writeSize);
+            }
+        }
+
+        // Create cubemap view
+        WGPUTextureViewDescriptor viewDesc = {};
+        viewDesc.format = WGPUTextureFormat_RGBA16Float;
+        viewDesc.dimension = WGPUTextureViewDimension_Cube;
+        viewDesc.baseMipLevel = 0;
+        viewDesc.mipLevelCount = kEnvMapMipLevels;
+        viewDesc.baseArrayLayer = 0;
+        viewDesc.arrayLayerCount = 6;
+        envCubemapView_ = wgpuTextureCreateView(envCubemap_, &viewDesc);
+    }
+
+    void generateIrradianceCubemap() {
+        WGPUDevice device = ctx_.device();
+        uint32_t size = kIrradianceMapSize;
+
+        // Create irradiance cubemap (single mip level)
+        WGPUTextureDescriptor texDesc = {};
+        texDesc.size = {size, size, 6};
+        texDesc.mipLevelCount = 1;
+        texDesc.sampleCount = 1;
+        texDesc.dimension = WGPUTextureDimension_2D;
+        texDesc.format = WGPUTextureFormat_RGBA16Float;
+        texDesc.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+        irradianceCubemap_ = wgpuDeviceCreateTexture(device, &texDesc);
+
+        // Convolve environment map for diffuse irradiance
+        for (uint32_t face = 0; face < 6; face++) {
+            std::vector<uint16_t> pixels(size * size * 4);
+
+            for (uint32_t y = 0; y < size; y++) {
+                for (uint32_t x = 0; x < size; x++) {
+                    float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(size);
+                    float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(size);
+                    glm::vec3 normal = cubemapDirection(face, u, v);
+
+                    // Compute irradiance by sampling hemisphere
+                    glm::vec3 irradiance(0.0f);
+                    glm::vec3 up = std::abs(normal.y) < 0.999f ? glm::vec3(0, 1, 0) : glm::vec3(1, 0, 0);
+                    glm::vec3 right = glm::normalize(glm::cross(up, normal));
+                    up = glm::cross(normal, right);
+
+                    float sampleDelta = 0.1f;  // Coarse sampling for speed
+                    int nrSamples = 0;
+                    for (float phi = 0.0f; phi < 6.28318f; phi += sampleDelta) {
+                        for (float theta = 0.0f; theta < 1.5708f; theta += sampleDelta) {
+                            // Spherical to cartesian (tangent space)
+                            glm::vec3 tangentSample(
+                                std::sin(theta) * std::cos(phi),
+                                std::sin(theta) * std::sin(phi),
+                                std::cos(theta)
+                            );
+                            // Tangent to world
+                            glm::vec3 sampleVec = tangentSample.x * right + tangentSample.y * up + tangentSample.z * normal;
+
+                            irradiance += proceduralSky(sampleVec) * std::cos(theta) * std::sin(theta);
+                            nrSamples++;
+                        }
+                    }
+                    irradiance = 3.14159f * irradiance / static_cast<float>(nrSamples);
+
+                    size_t idx = (y * size + x) * 4;
+                    pixels[idx + 0] = glm::packHalf1x16(irradiance.r);
+                    pixels[idx + 1] = glm::packHalf1x16(irradiance.g);
+                    pixels[idx + 2] = glm::packHalf1x16(irradiance.b);
+                    pixels[idx + 3] = glm::packHalf1x16(1.0f);
+                }
+            }
+
+            WGPUTexelCopyTextureInfo destTexture = {};
+            destTexture.texture = irradianceCubemap_;
+            destTexture.origin = {0, 0, face};
+
+            WGPUTexelCopyBufferLayout dataLayout = {};
+            dataLayout.bytesPerRow = size * 4 * sizeof(uint16_t);
+            dataLayout.rowsPerImage = size;
+
+            WGPUExtent3D writeSize = {size, size, 1};
+            wgpuQueueWriteTexture(ctx_.queue(), &destTexture, pixels.data(),
+                pixels.size() * sizeof(uint16_t), &dataLayout, &writeSize);
+        }
+
+        WGPUTextureViewDescriptor viewDesc = {};
+        viewDesc.format = WGPUTextureFormat_RGBA16Float;
+        viewDesc.dimension = WGPUTextureViewDimension_Cube;
+        viewDesc.mipLevelCount = 1;
+        viewDesc.arrayLayerCount = 6;
+        irradianceCubemapView_ = wgpuTextureCreateView(irradianceCubemap_, &viewDesc);
+    }
+
+    void generateBrdfLut() {
+        WGPUDevice device = ctx_.device();
+        uint32_t size = kBrdfLutSize;
+
+        // Create BRDF LUT texture
+        WGPUTextureDescriptor texDesc = {};
+        texDesc.size = {size, size, 1};
+        texDesc.mipLevelCount = 1;
+        texDesc.sampleCount = 1;
+        texDesc.dimension = WGPUTextureDimension_2D;
+        texDesc.format = WGPUTextureFormat_RG16Float;
+        texDesc.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+        brdfLut_ = wgpuDeviceCreateTexture(device, &texDesc);
+
+        // Generate BRDF integration LUT
+        std::vector<uint16_t> pixels(size * size * 2);
+
+        for (uint32_t y = 0; y < size; y++) {
+            float roughness = (static_cast<float>(y) + 0.5f) / static_cast<float>(size);
+            for (uint32_t x = 0; x < size; x++) {
+                float NdotV = (static_cast<float>(x) + 0.5f) / static_cast<float>(size);
+                NdotV = std::max(NdotV, 0.001f);
+
+                glm::vec2 integratedBRDF = integrateBRDF(NdotV, roughness);
+
+                size_t idx = (y * size + x) * 2;
+                pixels[idx + 0] = glm::packHalf1x16(integratedBRDF.x);
+                pixels[idx + 1] = glm::packHalf1x16(integratedBRDF.y);
+            }
+        }
+
+        WGPUTexelCopyTextureInfo destTexture = {};
+        destTexture.texture = brdfLut_;
+
+        WGPUTexelCopyBufferLayout dataLayout = {};
+        dataLayout.bytesPerRow = size * 2 * sizeof(uint16_t);
+        dataLayout.rowsPerImage = size;
+
+        WGPUExtent3D writeSize = {size, size, 1};
+        wgpuQueueWriteTexture(ctx_.queue(), &destTexture, pixels.data(),
+            pixels.size() * sizeof(uint16_t), &dataLayout, &writeSize);
+
+        WGPUTextureViewDescriptor viewDesc = {};
+        viewDesc.format = WGPUTextureFormat_RG16Float;
+        viewDesc.dimension = WGPUTextureViewDimension_2D;
+        viewDesc.mipLevelCount = 1;
+        viewDesc.arrayLayerCount = 1;
+        brdfLutView_ = wgpuTextureCreateView(brdfLut_, &viewDesc);
+    }
+
+    // Hammersley sequence for quasi-random sampling
+    static float radicalInverseVdC(uint32_t bits) {
+        bits = (bits << 16u) | (bits >> 16u);
+        bits = ((bits & 0x55555555u) << 1u) | ((bits & 0xAAAAAAAAu) >> 1u);
+        bits = ((bits & 0x33333333u) << 2u) | ((bits & 0xCCCCCCCCu) >> 2u);
+        bits = ((bits & 0x0F0F0F0Fu) << 4u) | ((bits & 0xF0F0F0F0u) >> 4u);
+        bits = ((bits & 0x00FF00FFu) << 8u) | ((bits & 0xFF00FF00u) >> 8u);
+        return static_cast<float>(bits) * 2.3283064365386963e-10f;
+    }
+
+    static glm::vec2 hammersley(uint32_t i, uint32_t N) {
+        return glm::vec2(static_cast<float>(i) / static_cast<float>(N), radicalInverseVdC(i));
+    }
+
+    // Importance sample GGX
+    static glm::vec3 importanceSampleGGX(glm::vec2 Xi, glm::vec3 N, float roughness) {
+        float a = roughness * roughness;
+        float phi = 2.0f * 3.14159f * Xi.x;
+        float cosTheta = std::sqrt((1.0f - Xi.y) / (1.0f + (a * a - 1.0f) * Xi.y));
+        float sinTheta = std::sqrt(1.0f - cosTheta * cosTheta);
+
+        glm::vec3 H(std::cos(phi) * sinTheta, std::sin(phi) * sinTheta, cosTheta);
+
+        glm::vec3 up = std::abs(N.z) < 0.999f ? glm::vec3(0, 0, 1) : glm::vec3(1, 0, 0);
+        glm::vec3 tangent = glm::normalize(glm::cross(up, N));
+        glm::vec3 bitangent = glm::cross(N, tangent);
+
+        return glm::normalize(tangent * H.x + bitangent * H.y + N * H.z);
+    }
+
+    static float geometrySchlickGGX(float NdotV, float roughness) {
+        float k = (roughness * roughness) / 2.0f;
+        return NdotV / (NdotV * (1.0f - k) + k);
+    }
+
+    static float geometrySmith(float NdotV, float NdotL, float roughness) {
+        return geometrySchlickGGX(NdotV, roughness) * geometrySchlickGGX(NdotL, roughness);
+    }
+
+    // Integrate BRDF for split sum approximation
+    glm::vec2 integrateBRDF(float NdotV, float roughness) {
+        glm::vec3 V(std::sqrt(1.0f - NdotV * NdotV), 0.0f, NdotV);
+        glm::vec3 N(0.0f, 0.0f, 1.0f);
+
+        float A = 0.0f;
+        float B = 0.0f;
+
+        const uint32_t SAMPLE_COUNT = 256;
+        for (uint32_t i = 0; i < SAMPLE_COUNT; i++) {
+            glm::vec2 Xi = hammersley(i, SAMPLE_COUNT);
+            glm::vec3 H = importanceSampleGGX(Xi, N, roughness);
+            glm::vec3 L = glm::normalize(2.0f * glm::dot(V, H) * H - V);
+
+            float NdotL = std::max(L.z, 0.0f);
+            float NdotH = std::max(H.z, 0.0f);
+            float VdotH = std::max(glm::dot(V, H), 0.0f);
+
+            if (NdotL > 0.0f) {
+                float G = geometrySmith(NdotV, NdotL, roughness);
+                float G_Vis = (G * VdotH) / (NdotH * NdotV);
+                float Fc = std::pow(1.0f - VdotH, 5.0f);
+
+                A += (1.0f - Fc) * G_Vis;
+                B += Fc * G_Vis;
+            }
+        }
+        A /= static_cast<float>(SAMPLE_COUNT);
+        B /= static_cast<float>(SAMPLE_COUNT);
+        return glm::vec2(A, B);
     }
 
     void recreateForMSAA() {
@@ -1115,6 +1497,11 @@ struct Uniforms {
 @group(0) @binding(4) var occlusionTexture: texture_2d<f32>;
 @group(0) @binding(5) var emissiveTexture: texture_2d<f32>;
 @group(0) @binding(6) var texSampler: sampler;
+// IBL textures
+@group(0) @binding(7) var envCubemap: texture_cube<f32>;
+@group(0) @binding(8) var irradianceCubemap: texture_cube<f32>;
+@group(0) @binding(9) var brdfLut: texture_2d<f32>;
+@group(0) @binding(10) var iblSampler: sampler;
 
 struct VertexInput {
     @location(0) position: vec3f,
@@ -1200,6 +1587,11 @@ fn fresnel_schlick(cosTheta: f32, F0: vec3f) -> vec3f {
     return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
 }
 
+// Fresnel-Schlick with roughness for IBL
+fn fresnel_schlick_roughness(cosTheta: f32, F0: vec3f, roughness: f32) -> vec3f {
+    return F0 + (max(vec3f(1.0 - roughness), F0) - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+}
+
 // GGX/Trowbridge-Reitz normal distribution function
 fn distribution_ggx(N: vec3f, H: vec3f, roughness: f32) -> f32 {
     let a = roughness * roughness;
@@ -1280,11 +1672,29 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
 
     let NdotL = max(dot(N, L), 0.0);
 
-    // Outgoing light
+    // Outgoing light from point light
     var Lo = (kD * albedo / PI + specular) * radiance * NdotL;
 
-    // Ambient (simple IBL approximation)
-    let ambient = vec3f(0.03) * albedo * ao;
+    // IBL ambient lighting
+    let NdotV = max(dot(N, V), 0.0);
+    let F_ibl = fresnel_schlick_roughness(NdotV, F0, roughness);
+
+    // Diffuse IBL - sample irradiance cubemap
+    let kS_ibl = F_ibl;
+    var kD_ibl = 1.0 - kS_ibl;
+    kD_ibl *= 1.0 - metallic;
+    let irradiance = textureSample(irradianceCubemap, iblSampler, N).rgb;
+    let diffuse_ibl = irradiance * albedo;
+
+    // Specular IBL - sample prefiltered environment map + BRDF LUT
+    let R = reflect(-V, N);
+    let MAX_REFLECTION_LOD = 5.0;
+    let prefilteredColor = textureSampleLevel(envCubemap, iblSampler, R, roughness * MAX_REFLECTION_LOD).rgb;
+    let brdf = textureSample(brdfLut, texSampler, vec2f(NdotV, roughness)).rg;
+    let specular_ibl = prefilteredColor * (F_ibl * brdf.x + brdf.y);
+
+    // Combine IBL ambient
+    let ambient = (kD_ibl * diffuse_ibl + specular_ibl) * ao;
 
     var color = ambient + Lo;
 
@@ -1313,9 +1723,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
             shaderModule_ = wgpuDeviceCreateShaderModule(device, &shaderDesc);
         }
 
-        // Bind group layout - includes uniform buffer, 5 PBR textures, and sampler
+        // Bind group layout - includes uniform buffer, 5 PBR textures, IBL textures, and samplers
         if (!bindGroupLayout_) {
-            WGPUBindGroupLayoutEntry bglEntries[7] = {};
+            WGPUBindGroupLayoutEntry bglEntries[11] = {};
 
             // Binding 0: Uniform buffer
             bglEntries[0].binding = 0;
@@ -1353,20 +1763,43 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
             bglEntries[5].texture.sampleType = WGPUTextureSampleType_Float;
             bglEntries[5].texture.viewDimension = WGPUTextureViewDimension_2D;
 
-            // Binding 6: Sampler (shared for all textures)
+            // Binding 6: PBR Sampler
             bglEntries[6].binding = 6;
             bglEntries[6].visibility = WGPUShaderStage_Fragment;
             bglEntries[6].sampler.type = WGPUSamplerBindingType_Filtering;
 
+            // Binding 7: Environment cubemap (pre-filtered for specular)
+            bglEntries[7].binding = 7;
+            bglEntries[7].visibility = WGPUShaderStage_Fragment;
+            bglEntries[7].texture.sampleType = WGPUTextureSampleType_Float;
+            bglEntries[7].texture.viewDimension = WGPUTextureViewDimension_Cube;
+
+            // Binding 8: Irradiance cubemap (for diffuse IBL)
+            bglEntries[8].binding = 8;
+            bglEntries[8].visibility = WGPUShaderStage_Fragment;
+            bglEntries[8].texture.sampleType = WGPUTextureSampleType_Float;
+            bglEntries[8].texture.viewDimension = WGPUTextureViewDimension_Cube;
+
+            // Binding 9: BRDF LUT
+            bglEntries[9].binding = 9;
+            bglEntries[9].visibility = WGPUShaderStage_Fragment;
+            bglEntries[9].texture.sampleType = WGPUTextureSampleType_Float;
+            bglEntries[9].texture.viewDimension = WGPUTextureViewDimension_2D;
+
+            // Binding 10: IBL Sampler
+            bglEntries[10].binding = 10;
+            bglEntries[10].visibility = WGPUShaderStage_Fragment;
+            bglEntries[10].sampler.type = WGPUSamplerBindingType_Filtering;
+
             WGPUBindGroupLayoutDescriptor bglDesc = {};
-            bglDesc.entryCount = 7;
+            bglDesc.entryCount = 11;
             bglDesc.entries = bglEntries;
             bindGroupLayout_ = wgpuDeviceCreateBindGroupLayout(device, &bglDesc);
         }
 
-        // Create bind group with all PBR textures
-        if (!bindGroup_ && uniformBuffer_ && albedoTextureView_ && modelSampler_) {
-            WGPUBindGroupEntry bgEntries[7] = {};
+        // Create bind group with all PBR and IBL textures
+        if (!bindGroup_ && uniformBuffer_ && albedoTextureView_ && modelSampler_ && envCubemapView_) {
+            WGPUBindGroupEntry bgEntries[11] = {};
 
             bgEntries[0].binding = 0;
             bgEntries[0].buffer = uniformBuffer_;
@@ -1390,16 +1823,30 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
             bgEntries[6].binding = 6;
             bgEntries[6].sampler = modelSampler_;
 
+            bgEntries[7].binding = 7;
+            bgEntries[7].textureView = envCubemapView_;
+
+            bgEntries[8].binding = 8;
+            bgEntries[8].textureView = irradianceCubemapView_;
+
+            bgEntries[9].binding = 9;
+            bgEntries[9].textureView = brdfLutView_;
+
+            bgEntries[10].binding = 10;
+            bgEntries[10].sampler = iblSampler_;
+
             WGPUBindGroupDescriptor bgDesc = {};
             bgDesc.layout = bindGroupLayout_;
-            bgDesc.entryCount = 7;
+            bgDesc.entryCount = 11;
             bgDesc.entries = bgEntries;
             bindGroup_ = wgpuDeviceCreateBindGroup(device, &bgDesc);
         } else if (!bindGroup_ && uniformBuffer_) {
             // Fallback: no textures loaded, create placeholder textures for PBR
             createPlaceholderTextures();
+            // Also create IBL resources
+            createIBLResources();
 
-            WGPUBindGroupEntry bgEntries[7] = {};
+            WGPUBindGroupEntry bgEntries[11] = {};
 
             bgEntries[0].binding = 0;
             bgEntries[0].buffer = uniformBuffer_;
@@ -1423,9 +1870,22 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
             bgEntries[6].binding = 6;
             bgEntries[6].sampler = modelSampler_;
 
+            // IBL textures
+            bgEntries[7].binding = 7;
+            bgEntries[7].textureView = envCubemapView_;
+
+            bgEntries[8].binding = 8;
+            bgEntries[8].textureView = irradianceCubemapView_;
+
+            bgEntries[9].binding = 9;
+            bgEntries[9].textureView = brdfLutView_;
+
+            bgEntries[10].binding = 10;
+            bgEntries[10].sampler = iblSampler_;
+
             WGPUBindGroupDescriptor bgDesc = {};
             bgDesc.layout = bindGroupLayout_;
-            bgDesc.entryCount = 7;
+            bgDesc.entryCount = 11;
             bgDesc.entries = bgEntries;
             bindGroup_ = wgpuDeviceCreateBindGroup(device, &bgDesc);
         }

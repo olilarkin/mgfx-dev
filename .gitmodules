@@ -26,3 +26,6 @@
 [submodule "modules/nanovg"]
 	path = modules/nanovg
 	url = https://github.com/memononen/nanovg.git
+[submodule "modules/cgltf"]
+	path = modules/cgltf
+	url = https://github.com/jkuhlmann/cgltf.git

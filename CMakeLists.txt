@@ -806,6 +806,7 @@ add_executable(wgpu_demo
     examples/wgpu_demo/wgpu_demo.cpp
     examples/wgpu_demo/wgpu_demo.h
     examples/wgpu_demo/example.h
+    examples/wgpu_demo/cgltf_impl.cpp
     examples/wgpu_demo/examples/clear_screen.h
     examples/wgpu_demo/examples/triangle.h
     examples/wgpu_demo/examples/spinning_cube.h
@@ -825,7 +826,11 @@ add_executable(wgpu_demo
     examples/wgpu_demo/examples/shadow_mapping.h
     examples/wgpu_demo/examples/stencil_mask.h
     examples/wgpu_demo/examples/bloom.h
+    examples/wgpu_demo/examples/particle_bloom.h
+    examples/wgpu_demo/examples/stack_blur.h
+    examples/wgpu_demo/examples/gltf_model.h
 )
+target_include_directories(wgpu_demo PRIVATE ${CMAKE_SOURCE_DIR}/modules/cgltf)
 target_link_libraries(wgpu_demo PRIVATE mgfx example_common glm::glm)
 set_target_properties(wgpu_demo PROPERTIES CXX_STANDARD 20)
 target_treat_all_warnings_as_errors(wgpu_demo)

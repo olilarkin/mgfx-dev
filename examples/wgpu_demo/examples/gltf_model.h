@@ -32,7 +32,7 @@
 #pragma warning(disable: 4244)  // Suppress conversion warnings
 #endif
 #define STB_IMAGE_IMPLEMENTATION
-#include "../stb_image.h"
+#include "stb_image.h"
 #ifdef _MSC_VER
 #pragma warning(pop)
 #endif

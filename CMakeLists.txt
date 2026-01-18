@@ -721,7 +721,10 @@ add_executable(wgpu_demo
     examples/wgpu_demo/examples/gltf_model.h
     examples/wgpu_demo/examples/pristine_grid.h
 )
-target_include_directories(wgpu_demo PRIVATE ${CMAKE_SOURCE_DIR}/modules/cgltf)
+target_include_directories(wgpu_demo PRIVATE
+    ${CMAKE_SOURCE_DIR}/modules/cgltf
+    ${CMAKE_SOURCE_DIR}/modules/stb
+)
 target_link_libraries(wgpu_demo PRIVATE mgfx example_common glm::glm)
 set_target_properties(wgpu_demo PROPERTIES CXX_STANDARD 20)
 target_treat_all_warnings_as_errors(wgpu_demo)

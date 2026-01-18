@@ -730,6 +730,19 @@ target_copy_sdl3_binaries(wgpu_demo)
 target_copy_mgfx_binaries(wgpu_demo)
 configure_emscripten_target(wgpu_demo)
 
+# Embed DamagedHelmet glTF model resources
+mgfx_embed_resources(TARGET wgpu_demo
+    BASE_DIR examples/wgpu_demo/resources
+    RESOURCES
+        DamagedHelmet/DamagedHelmet.gltf
+        DamagedHelmet/DamagedHelmet.bin
+        DamagedHelmet/Default_albedo.jpg
+        DamagedHelmet/Default_metalRoughness.jpg
+        DamagedHelmet/Default_normal.jpg
+        DamagedHelmet/Default_AO.jpg
+        DamagedHelmet/Default_emissive.jpg
+)
+
 # Canvas 2D demo example
 add_executable(canvas_demo
     examples/canvas/main.cpp

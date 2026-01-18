@@ -3,6 +3,8 @@
 #include "../example.h"
 #include "../orbit_controls.h"
 #include "mgfx_dialogs.h"
+#include "mgfx_resources.h"
+#include "include/core/SkData.h"
 
 #ifdef _MSC_VER
 #pragma warning(push)
@@ -314,6 +316,9 @@ private:
     std::string loadError_;
     std::string modelDir_;  // Directory containing the model
     bool hasTextures_ = false;
+    mgfx::ResourceManager resources_;  // For loading embedded resources
+    sk_sp<SkData> gltfData_;  // Keep alive for cgltf_parse
+    sk_sp<SkData> binData_;   // Keep alive for cgltf buffer
 
     // Texture resources (PBR textures)
     WGPUTexture albedoTexture_ = nullptr;
@@ -805,28 +810,51 @@ private:
         cgltf_options options = {};
         cgltf_data* data = nullptr;
         cgltf_result result;
-        bool fromFile = false;
+        bool modelLoaded = false;
 
-        // Try to load DamagedHelmet from resources directory
-        const char* modelPath = "examples/wgpu_demo/resources/DamagedHelmet/DamagedHelmet.gltf";
-        modelDir_ = "examples/wgpu_demo/resources/DamagedHelmet/";
-        result = cgltf_parse_file(&options, modelPath, &data);
-
-        if (result == cgltf_result_success) {
-            // Load external buffers (.bin file)
-            result = cgltf_load_buffers(&options, data, modelPath);
+        // Try to load DamagedHelmet from embedded resources first
+        gltfData_ = resources_.loadData("res://DamagedHelmet/DamagedHelmet.gltf");
+        if (gltfData_) {
+            result = cgltf_parse(&options, gltfData_->data(), gltfData_->size(), &data);
             if (result == cgltf_result_success) {
-                modelName_ = "DamagedHelmet.gltf";
-                fromFile = true;
-                hasTextures_ = true;
-            } else {
-                cgltf_free(data);
-                data = nullptr;
+                // Load external .bin buffer from embedded resources
+                binData_ = resources_.loadData("res://DamagedHelmet/DamagedHelmet.bin");
+                if (binData_ && data->buffers_count > 0) {
+                    data->buffers[0].data = const_cast<void*>(binData_->data());
+                    data->buffers[0].data_free_method = cgltf_data_free_method_none;
+                    modelName_ = "DamagedHelmet.gltf (embedded)";
+                    modelDir_ = "res://DamagedHelmet/";
+                    hasTextures_ = true;
+                    modelLoaded = true;
+                } else {
+                    cgltf_free(data);
+                    data = nullptr;
+                }
             }
         }
 
-        // Fall back to embedded Box.glb if file loading failed
-        if (!fromFile) {
+        // Try filesystem as fallback
+        if (!modelLoaded) {
+            const char* modelPath = "examples/wgpu_demo/resources/DamagedHelmet/DamagedHelmet.gltf";
+            modelDir_ = "examples/wgpu_demo/resources/DamagedHelmet/";
+            result = cgltf_parse_file(&options, modelPath, &data);
+
+            if (result == cgltf_result_success) {
+                // Load external buffers (.bin file)
+                result = cgltf_load_buffers(&options, data, modelPath);
+                if (result == cgltf_result_success) {
+                    modelName_ = "DamagedHelmet.gltf";
+                    hasTextures_ = true;
+                    modelLoaded = true;
+                } else {
+                    cgltf_free(data);
+                    data = nullptr;
+                }
+            }
+        }
+
+        // Fall back to embedded Box.glb if all loading failed
+        if (!modelLoaded) {
             result = cgltf_parse(&options, kBoxGlbData, kBoxGlbSize, &data);
             if (result != cgltf_result_success) {
                 loadError_ = "Failed to parse embedded GLTF";
@@ -1226,9 +1254,25 @@ private:
     }
 
     // Helper to load a single texture and create view
+    // Supports both filesystem paths and res:// resource paths
     bool loadTextureFromFile(const std::string& path, WGPUTexture* outTexture, WGPUTextureView* outView) {
         int width, height, channels;
-        unsigned char* data = stbi_load(path.c_str(), &width, &height, &channels, 4);
+        unsigned char* data = nullptr;
+
+        // Check if this is a resource path
+        if (path.rfind("res://", 0) == 0) {
+            // Load from ResourceManager
+            sk_sp<SkData> imageData = resources_.loadData(path);
+            if (!imageData) return false;
+            data = stbi_load_from_memory(
+                static_cast<const unsigned char*>(imageData->data()),
+                static_cast<int>(imageData->size()),
+                &width, &height, &channels, 4);
+        } else {
+            // Load from filesystem
+            data = stbi_load(path.c_str(), &width, &height, &channels, 4);
+        }
+
         if (!data) return false;
 
         WGPUTextureDescriptor texDesc = {};

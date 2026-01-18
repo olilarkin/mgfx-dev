@@ -90,7 +90,6 @@ MGFX is a multi-window WebGPU graphics framework using SDL3 for window managemen
 - `mgfx_resources.h/.cpp` - Resource loading (images, fonts)
 - `mgfx_skia.h/.cpp` - Skia backend abstraction
 - `mgfx_skia_graphite.h/.cpp` - Graphite-specific Skia backend
-- `mgfx_skia_ganesh.h/.cpp` - Ganesh-specific Skia backend (WebGL for WASM)
 - `mgfx_postprocess.h/.cpp` - WebGPU post-processing pipeline
 - `mgfx_postprocess_effects.h/.cpp` - Built-in post-processing effects
 
@@ -135,7 +134,6 @@ MGFX is a multi-window WebGPU graphics framework using SDL3 for window managemen
 **Dependencies (git submodules in `modules/`):**
 - SDL (`modules/SDL`) - SDL3 window/event handling
 - sdl3webgpu - Bridge between SDL3 windows and WebGPU surfaces
-- webgpu (WebGPU-distribution) - WebGPU backends (emdawnwebgpu for Emscripten, wgpu-native when SKIA_USE_GRAPHITE=OFF)
 - imgui - Optional Dear ImGui integration
 - glm - OpenGL Mathematics library for 3D examples
 - lygia - LYGIA shader library
@@ -417,7 +415,6 @@ See [docs/MACOS_APP_BUNDLES.md](docs/MACOS_APP_BUNDLES.md) for complete document
 - `MGFX_ENABLE_JS` - Enable JavaScript support via QuickJS (default: ON)
 - `MGFX_ENABLE_CAMERA` - Enable camera capture via SDL3 (default: ON)
 - `MGFX_ENABLE_TRACING` - Enable Perfetto tracing for performance profiling (default: OFF)
-- `MGFX_SKIA_BACKEND` - Skia GPU backend selection: `auto`, `graphite`, `ganesh` (default: `auto`)
 
 ## Performance Profiling (Perfetto)
 
@@ -486,8 +483,6 @@ When `MGFX_ENABLE_TRACING=OFF` (default), all trace macros compile to nothing - 
 - Treats all warnings as errors (`-Wall -Wextra -pedantic` or `/W4`)
 - C++17 required (C++20 for Clay module)
 - Skia and Dawn are fetched via CMake on first build (when SKIA_USE_GRAPHITE=ON)
-- For Emscripten builds, emdawnwebgpu is used from WebGPU-distribution
-- Ganesh backend uses Metal on macOS/iOS, OpenGL on Windows/Linux/Emscripten
 
 ## FetchContent Caching
 
@@ -496,7 +491,6 @@ The Makefile automatically caches all FetchContent downloads (Skia, cmark, etc.)
 ```bash
 # Cache structure:
 # ../mgfx-cache/mac/   - macOS builds (debug, release)
-# ../mgfx-cache/web/   - Emscripten builds (web-debug, web-release)
 # ../mgfx-cache/ios/   - iOS builds (ios-release, ios-simulator-release)
 
 # First build downloads dependencies
@@ -504,7 +498,6 @@ make release
 
 # Subsequent builds reuse the cache
 make debug
-make web-release
 make ios-release
 ```
 

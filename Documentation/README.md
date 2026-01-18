@@ -55,13 +55,12 @@ The MGFX API is organized into the following modules:
 - @ref widgets.md "Widget System Guide"
 - @ref widget_controls.md "Widget Controls Reference"
 - @ref resources.md "Resource Management"
-- @ref SKIA_BACKENDS.md "Skia Backends (Graphite vs Ganesh)"
 
 ## Features
 
 ### Core Framework
 - **Multi-window support** - Create and manage multiple windows with independent rendering
-- **WebGPU rendering** - Modern GPU API with Dawn (via Skia Graphite) or wgpu-native backends
+- **WebGPU rendering** - Modern GPU API with Dawn (via Skia Graphite)
 - **Dual run modes** - Blocking `run()` for standalone apps; non-blocking `start()`/`stop()` for plugins
 - **Thread-safe updates** - `postUpdate()` queue for safe cross-thread communication
 

@@ -6,7 +6,7 @@ A multi-window WebGPU graphics framework using SDL3 for window management, desig
 
 ### Core Framework
 - **Multi-window support** - Create and manage multiple windows with independent rendering and event handling
-- **WebGPU rendering** - Modern GPU API with Dawn (via Skia Graphite) or wgpu-native backends
+- **WebGPU rendering** - Modern GPU API with Dawn (via Skia Graphite)
 - **Dual run modes** - Blocking `run()` for standalone apps; non-blocking `start()`/`stop()` for plugins
 - **Thread-safe updates** - `postUpdate()` queue for safe cross-thread communication (e.g., audio→UI)
 - **HiDPI/Retina support** - Automatic display scale detection and pixel-perfect rendering

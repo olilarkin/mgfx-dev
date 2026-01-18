@@ -82,10 +82,9 @@ endif()
 message(STATUS "Skia: Platform=${SKIA_PLATFORM}, Architecture=${SKIA_ARCH}")
 
 # Determine GPU or CPU variant
-# - Graphite always needs GPU
-# - Emscripten always needs GPU (Ganesh/WebGL)
-# - Native can use CPU if no GPU backend needed
-if(SKIA_USE_GRAPHITE OR EMSCRIPTEN)
+# - Graphite (default) always needs GPU
+# - CPU-only builds possible when SKIA_USE_GRAPHITE=OFF
+if(SKIA_USE_GRAPHITE)
     set(SKIA_VARIANT "gpu")
 else()
     set(SKIA_VARIANT "cpu")
@@ -340,32 +339,11 @@ elseif(UNIX)
 endif()
 
 # Skia compile definitions - these enable API declarations in headers
-if(SKIA_USE_GRAPHITE)
-    # Graphite with Dawn backend
-    target_compile_definitions(skia INTERFACE
-        SK_GRAPHITE
-        SK_DAWN
-    )
-else()
-    # Legacy Ganesh backend
-    if(EMSCRIPTEN)
-        target_compile_definitions(skia INTERFACE
-            SK_GANESH
-            SK_GL
-        )
-    elseif(APPLE)
-        target_compile_definitions(skia INTERFACE
-            SK_GANESH
-            SK_METAL
-        )
-    else()
-        # Windows and Linux use OpenGL for Ganesh
-        target_compile_definitions(skia INTERFACE
-            SK_GANESH
-            SK_GL
-        )
-    endif()
-endif()
+# Graphite with Dawn backend
+target_compile_definitions(skia INTERFACE
+    SK_GRAPHITE
+    SK_DAWN
+)
 
 # Skia headers use GNU extensions, suppress warnings
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")

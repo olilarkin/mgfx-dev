@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.11.0...3.25.0)
 project(mygraphics-examples VERSION 1.0.0 LANGUAGES C CXX)
 
+# Emscripten/web builds temporarily disabled - Ganesh backend has been removed
+if(EMSCRIPTEN)
+    message(FATAL_ERROR "Emscripten/web builds temporarily disabled. Ganesh backend has been removed. WebGPU/emdawnwebgpu support coming in a future PR.")
+endif()
+
 include(FetchContent)
 include(cmake/utils.cmake)
 list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
@@ -20,40 +25,9 @@ option(MGFX_BUILD_EXAMPLES "Build example applications" ON)
 option(MGFX_ENABLE_TRACING "Enable Perfetto tracing for performance profiling" OFF)
 option(MGFX_ENABLE_WEBVIEW "Enable WebView support (WKWebView on macOS, WebView2 on Windows)" OFF)
 
-# Skia backend selection: auto, graphite, ganesh
-set(MGFX_SKIA_BACKEND "auto" CACHE STRING "Skia GPU backend: auto, graphite, ganesh")
-
 # On Windows, use static runtime to match Skia prebuilt libraries (/MT, /MTd)
 if(WIN32)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-endif()
-
-# Determine which backend to use based on platform and options
-if(MGFX_SKIA_BACKEND STREQUAL "auto")
-    if(EMSCRIPTEN)
-        # Emscripten: Use Ganesh/WebGL (Graphite not yet supported - see skia-graphite-wasm-issues.md)
-        set(MGFX_USE_GANESH ON)
-        set(MGFX_USE_GRAPHITE OFF)
-        message(STATUS "MGFX: Using Ganesh/WebGL backend for Emscripten")
-    elseif(SKIA_USE_GRAPHITE)
-        # Native with Graphite enabled: Use Graphite/Dawn
-        set(MGFX_USE_GANESH OFF)
-        set(MGFX_USE_GRAPHITE ON)
-        message(STATUS "MGFX: Using Graphite/Dawn backend")
-    else()
-        # Native without Graphite: Use Ganesh/GL
-        set(MGFX_USE_GANESH ON)
-        set(MGFX_USE_GRAPHITE OFF)
-        message(STATUS "MGFX: Using Ganesh/GL backend")
-    endif()
-elseif(MGFX_SKIA_BACKEND STREQUAL "graphite")
-    set(MGFX_USE_GRAPHITE ON)
-    set(MGFX_USE_GANESH OFF)
-    message(STATUS "MGFX: Using Graphite backend (forced)")
-else()
-    set(MGFX_USE_GANESH ON)
-    set(MGFX_USE_GRAPHITE OFF)
-    message(STATUS "MGFX: Using Ganesh backend (forced)")
 endif()
 
 set(FETCHCONTENT_QUIET OFF)
@@ -70,48 +44,24 @@ else()
 endif()
 
 # Dependencies
-if (EMSCRIPTEN)
+add_subdirectory(modules/SDL)
 
-  # SDL3 via Emscripten port (available in Emscripten 4.0+)
-  add_library(SDL3_SDL3 INTERFACE)
-  target_compile_options(SDL3_SDL3 INTERFACE --use-port=sdl3)
-  target_link_options(SDL3_SDL3 INTERFACE --use-port=sdl3)
-  add_library(SDL3::SDL3 ALIAS SDL3_SDL3)
+if (MGFX_STATIC)
   function(target_copy_sdl3_binaries Target)
+    # No need to copy - statically linked
   endfunction()
-
-  # WebGPU via emdawnwebgpu
-  # Always include for headers (MGFX types depend on WebGPU types)
-  # For Ganesh builds, we don't use WebGPU for rendering but still need the types
-  add_subdirectory(modules/webgpu)
-
 else()
-
-  add_subdirectory(modules/SDL)
-
-  # WebGPU: Use Skia's bundled Dawn when Graphite is enabled, otherwise use modules/webgpu
-  if(NOT SKIA_USE_GRAPHITE)
-    add_subdirectory(modules/webgpu)
-  endif()
-
-  if (MGFX_STATIC)
-    function(target_copy_sdl3_binaries Target)
-      # No need to copy - statically linked
-    endfunction()
-  else()
-    function(target_copy_sdl3_binaries Target)
-      add_custom_command(
-        TARGET ${Target}
-        POST_BUILD
-        COMMAND
-          ${CMAKE_COMMAND}
-          -E copy_if_different
-          $<TARGET_FILE:SDL3::SDL3>
-          $<TARGET_FILE_DIR:${Target}>
-      )
-    endfunction()
-  endif()
-
+  function(target_copy_sdl3_binaries Target)
+    add_custom_command(
+      TARGET ${Target}
+      POST_BUILD
+      COMMAND
+        ${CMAKE_COMMAND}
+        -E copy_if_different
+        $<TARGET_FILE:SDL3::SDL3>
+        $<TARGET_FILE_DIR:${Target}>
+    )
+  endfunction()
 endif()
 
 # Fallback no-op if target_copy_webgpu_binaries not defined by webgpu module or FetchSkia
@@ -121,7 +71,7 @@ if(NOT COMMAND target_copy_webgpu_binaries)
 endif()
 
 # Helper to copy mgfx shared library
-if(MGFX_STATIC OR EMSCRIPTEN)
+if(MGFX_STATIC)
   function(target_copy_mgfx_binaries Target)
     # No need to copy - statically linked
   endfunction()
@@ -174,12 +124,10 @@ if(MGFX_ENABLE_TRACING)
   endif()
 endif()
 
-# The sdl3webgpu target (only for Graphite/WebGPU builds)
+# The sdl3webgpu target
 # NB: We specify a second argument only because this is an out-of-tree
 # directory, no need to do this in your case.
-if(MGFX_USE_GRAPHITE)
-  add_subdirectory(modules/sdl3webgpu)
-endif()
+add_subdirectory(modules/sdl3webgpu)
 
 # GLM math library (header-only)
 add_subdirectory(modules/glm)
@@ -211,15 +159,8 @@ if(MGFX_ENABLE_IMGUI)
     ${CMAKE_CURRENT_SOURCE_DIR}/modules/imgui
     ${CMAKE_CURRENT_SOURCE_DIR}/modules/imgui/backends
   )
-  # Determine WebGPU backend for ImGui
-  # - Graphite uses Skia's bundled Dawn
-  # - Emscripten uses emdawnwebgpu (Dawn-compatible)
-  # - Non-Graphite native uses modules/webgpu (wgpu-native)
-  if(SKIA_USE_GRAPHITE OR EMSCRIPTEN)
-    target_compile_definitions(imgui PUBLIC IMGUI_IMPL_WEBGPU_BACKEND_DAWN)
-  else()
-    target_compile_definitions(imgui PUBLIC IMGUI_IMPL_WEBGPU_BACKEND_WGPU)
-  endif()
+  # WebGPU backend for ImGui: Skia's bundled Dawn
+  target_compile_definitions(imgui PUBLIC IMGUI_IMPL_WEBGPU_BACKEND_DAWN)
   if(MGFX_STATIC)
     target_link_libraries(imgui PUBLIC SDL3::SDL3-static webgpu)
   else()
@@ -279,7 +220,7 @@ list(APPEND MGFX_SOURCES
 )
 
 # Graphite backend (Graphite/Dawn)
-if(MGFX_USE_GRAPHITE)
+if(SKIA_USE_GRAPHITE)
   list(APPEND MGFX_SOURCES
     src/mgfx_skia_graphite.h
     src/mgfx_skia_graphite.cpp
@@ -293,26 +234,8 @@ if(MGFX_USE_GRAPHITE)
   )
 endif()
 
-# Ganesh backend (OpenGL/WebGL)
-if(MGFX_USE_GANESH)
-  list(APPEND MGFX_SOURCES
-    src/mgfx_skia_ganesh.h
-    src/mgfx_skia_ganesh.cpp
-  )
-  # Also need canvas/resources for Ganesh builds
-  if(NOT MGFX_USE_GRAPHITE)
-    list(APPEND MGFX_SOURCES
-      src/mgfx_canvas.h
-      src/mgfx_canvas.cpp
-      src/mgfx_resources.h
-      src/mgfx_resources.cpp
-      src/mgfx_resources_bundle.h
-    )
-  endif()
-endif()
-
 # macOS/iOS bundle resource support (for GPU builds)
-if((MGFX_USE_GRAPHITE OR MGFX_USE_GANESH) AND APPLE)
+if(SKIA_USE_GRAPHITE AND APPLE)
   list(APPEND MGFX_SOURCES src/mgfx_resources_mac.mm)
 endif()
 
@@ -327,7 +250,7 @@ if(APPLE)
 endif()
 
 # SVG support (optional, requires libsvg.a from Skia GPU build)
-if(MGFX_ENABLE_SVG AND (MGFX_USE_GRAPHITE OR MGFX_USE_GANESH))
+if(MGFX_ENABLE_SVG AND SKIA_USE_GRAPHITE)
   list(APPEND MGFX_SOURCES
     src/mgfx_svg.h
     src/mgfx_svg.cpp
@@ -335,7 +258,7 @@ if(MGFX_ENABLE_SVG AND (MGFX_USE_GRAPHITE OR MGFX_USE_GANESH))
 endif()
 
 # SkParagraph rich text support (optional)
-if(MGFX_ENABLE_SKPARAGRAPH AND (MGFX_USE_GRAPHITE OR MGFX_USE_GANESH))
+if(MGFX_ENABLE_SKPARAGRAPH AND SKIA_USE_GRAPHITE)
   list(APPEND MGFX_SOURCES
     src/mgfx_paragraph.h
     src/mgfx_paragraph.cpp
@@ -343,7 +266,7 @@ if(MGFX_ENABLE_SKPARAGRAPH AND (MGFX_USE_GRAPHITE OR MGFX_USE_GANESH))
 endif()
 
 # Markdown rendering support (optional, requires SkParagraph and cmark)
-if(MGFX_ENABLE_MARKDOWN AND MGFX_ENABLE_SKPARAGRAPH AND (MGFX_USE_GRAPHITE OR MGFX_USE_GANESH))
+if(MGFX_ENABLE_MARKDOWN AND MGFX_ENABLE_SKPARAGRAPH AND SKIA_USE_GRAPHITE)
   list(APPEND MGFX_SOURCES
     src/mgfx_markdown.h
     src/mgfx_markdown.cpp
@@ -356,8 +279,8 @@ list(APPEND MGFX_SOURCES
   src/mgfx_bloom.cpp
 )
 
-# Post-processing pipeline and effects (Graphite only - requires WebGPU)
-if(MGFX_USE_GRAPHITE)
+# Post-processing pipeline and effects (requires WebGPU)
+if(SKIA_USE_GRAPHITE)
   list(APPEND MGFX_SOURCES
     src/mgfx_postprocess.h
     src/mgfx_postprocess.cpp
@@ -367,7 +290,7 @@ if(MGFX_USE_GRAPHITE)
 endif()
 
 # Runtime shader support (SkSL)
-if(MGFX_USE_GRAPHITE OR MGFX_USE_GANESH)
+if(SKIA_USE_GRAPHITE)
   list(APPEND MGFX_SOURCES
     src/mgfx_shader.h
     src/mgfx_shader.cpp
@@ -415,7 +338,7 @@ if(MGFX_ENABLE_JS)
 endif()
 
 # Camera capture support (optional, uses SDL3 camera API)
-if(MGFX_ENABLE_CAMERA AND NOT EMSCRIPTEN)
+if(MGFX_ENABLE_CAMERA)
   list(APPEND MGFX_SOURCES
     src/mgfx_camera.h
     src/mgfx_camera.cpp
@@ -423,7 +346,7 @@ if(MGFX_ENABLE_CAMERA AND NOT EMSCRIPTEN)
 endif()
 
 # Sound effects support (optional, uses SDL3 audio API)
-if(MGFX_ENABLE_SFX AND NOT EMSCRIPTEN)
+if(MGFX_ENABLE_SFX)
   list(APPEND MGFX_SOURCES
     src/mgfx_sfx.h
     src/mgfx_sfx.cpp
@@ -439,7 +362,7 @@ if(MGFX_ENABLE_TRACING)
 endif()
 
 # WebView support (optional)
-if(MGFX_ENABLE_WEBVIEW AND NOT EMSCRIPTEN)
+if(MGFX_ENABLE_WEBVIEW)
   list(APPEND MGFX_SOURCES
     src/mgfx_webview.h
     src/mgfx_webview.cpp
@@ -459,9 +382,7 @@ if(MGFX_ENABLE_WEBVIEW AND NOT EMSCRIPTEN)
 endif()
 
 # Platform-specific dialog implementations
-if(EMSCRIPTEN)
-  list(APPEND MGFX_SOURCES src/mgfx_dialogs_web.cpp)
-elseif(APPLE)
+if(APPLE)
   if(IOS)
     list(APPEND MGFX_SOURCES src/mgfx_dialogs_ios.mm)
   else()
@@ -491,17 +412,6 @@ target_include_directories(mgfx PUBLIC
 )
 target_include_directories(mgfx PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/texteditor)
 
-# Emscripten compile flags to match prebuilt Skia ABI
-if(EMSCRIPTEN)
-  # Match Skia's is_trivial_abi=true setting - affects how sk_sp and other types are returned
-  # This is critical for ABI compatibility with prebuilt Skia WASM libraries
-  # SK_TRIVIAL_ABI must match what was used to build the Skia library
-  # Note: Cannot use -fno-exceptions because CHOC library requires exceptions
-  target_compile_definitions(mgfx PUBLIC
-    "SK_TRIVIAL_ABI=[[clang::trivial_abi]]"
-  )
-endif()
-
 # Base libraries
 if (MGFX_STATIC)
   target_link_libraries(mgfx PUBLIC SDL3::SDL3-static skia::skia)
@@ -509,47 +419,20 @@ else()
   target_link_libraries(mgfx PUBLIC SDL3::SDL3 skia::skia)
 endif()
 
-# WebGPU libraries
-if(MGFX_USE_GRAPHITE)
-  # Graphite uses WebGPU for rendering
-  target_link_libraries(mgfx PUBLIC sdl3webgpu webgpu)
-elseif(EMSCRIPTEN)
-  # Emscripten Ganesh builds need webgpu headers (MGFX types depend on WGPUTexture, etc.)
-  # Link webgpu for the emdawnwebgpu compile/link options and header paths
-  target_link_libraries(mgfx PUBLIC webgpu)
-elseif(MGFX_USE_GANESH)
-  # Native Ganesh builds don't need sdl3webgpu, but might need a dummy target
-  if(TARGET sdl3webgpu)
-    # Link it anyway in case raw WebGPU usage is desired
-    target_link_libraries(mgfx PUBLIC sdl3webgpu webgpu)
-  endif()
-endif()
+# WebGPU libraries (Graphite/Dawn)
+target_link_libraries(mgfx PUBLIC sdl3webgpu webgpu)
+
 if(MGFX_ENABLE_IMGUI)
   target_link_libraries(mgfx PUBLIC imgui)
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_IMGUI)
 endif()
 
 # Skia backend compile definitions
-if(MGFX_USE_GRAPHITE)
+if(SKIA_USE_GRAPHITE)
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_GRAPHITE)
 endif()
-if(MGFX_USE_GANESH)
-  # SK_GANESH enables Ganesh API in Skia headers
-  target_compile_definitions(mgfx PUBLIC SK_GANESH SK_GL)
-  # OpenGL linking
-  if(EMSCRIPTEN)
-    # WebGL is provided by the browser, link with OpenGL ES
-    target_link_options(mgfx PUBLIC -sUSE_WEBGL2=1)
-  elseif(APPLE)
-    target_link_libraries(mgfx PRIVATE "-framework OpenGL")
-  elseif(WIN32)
-    target_link_libraries(mgfx PRIVATE opengl32)
-  else()
-    target_link_libraries(mgfx PRIVATE GL)
-  endif()
-endif()
 
-if(MGFX_ENABLE_SVG AND (MGFX_USE_GRAPHITE OR MGFX_USE_GANESH))
+if(MGFX_ENABLE_SVG AND SKIA_USE_GRAPHITE)
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_SVG)
 endif()
 if(MGFX_ENABLE_SKPARAGRAPH)
@@ -563,17 +446,17 @@ if(MGFX_ENABLE_JS)
   target_include_directories(mgfx PRIVATE ${CHOC_INCLUDE_DIR})
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_JS)
 endif()
-if(MGFX_ENABLE_CAMERA AND NOT EMSCRIPTEN)
+if(MGFX_ENABLE_CAMERA)
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_CAMERA)
 endif()
-if(MGFX_ENABLE_SFX AND NOT EMSCRIPTEN)
+if(MGFX_ENABLE_SFX)
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_SFX)
 endif()
 if(MGFX_ENABLE_TRACING)
   target_compile_definitions(mgfx PUBLIC MGFX_ENABLE_TRACING)
   target_link_libraries(mgfx PUBLIC perfetto)
 endif()
-if(MGFX_ENABLE_WEBVIEW AND NOT EMSCRIPTEN)
+if(MGFX_ENABLE_WEBVIEW)
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_WEBVIEW)
   if(APPLE)
     target_link_libraries(mgfx PRIVATE "-framework WebKit")
@@ -626,7 +509,7 @@ set(MGFX_PUBLIC_HEADERS
 )
 
 # Graphite-dependent headers
-if(MGFX_USE_GRAPHITE OR MGFX_USE_GANESH)
+if(SKIA_USE_GRAPHITE)
     list(APPEND MGFX_PUBLIC_HEADERS
         src/mgfx_graphite.h
         src/mgfx_canvas.h
@@ -649,13 +532,13 @@ endif()
 if(MGFX_ENABLE_JS)
     list(APPEND MGFX_PUBLIC_HEADERS src/mgfx_js.h)
 endif()
-if(MGFX_ENABLE_CAMERA AND NOT EMSCRIPTEN)
+if(MGFX_ENABLE_CAMERA)
     list(APPEND MGFX_PUBLIC_HEADERS src/mgfx_camera.h)
 endif()
-if(MGFX_ENABLE_SFX AND NOT EMSCRIPTEN)
+if(MGFX_ENABLE_SFX)
     list(APPEND MGFX_PUBLIC_HEADERS src/mgfx_sfx.h)
 endif()
-if(MGFX_ENABLE_WEBVIEW AND NOT EMSCRIPTEN)
+if(MGFX_ENABLE_WEBVIEW)
     list(APPEND MGFX_PUBLIC_HEADERS src/mgfx_webview.h)
 endif()
 # Widget system headers
@@ -774,7 +657,7 @@ target_copy_mgfx_binaries(multiwindow_demo)
 configure_emscripten_target(multiwindow_demo)
 
 # Popup window demo (lightweight popup windows for menus)
-if(MGFX_USE_GRAPHITE OR NOT EMSCRIPTEN)
+if(SKIA_USE_GRAPHITE)
 add_executable(popup_window_demo
     examples/popup_window/main.cpp
     examples/popup_window/popup_window_demo.cpp
@@ -876,7 +759,7 @@ mgfx_embed_resources(TARGET canvas_demo
 )
 
 # Widget demo example (retained-mode widget system) - requires Graphite
-if(MGFX_USE_GRAPHITE OR NOT EMSCRIPTEN)
+if(SKIA_USE_GRAPHITE)
 add_executable(widget_demo
     examples/widgets/main.cpp
     examples/widgets/widget_demo.cpp
@@ -888,13 +771,13 @@ target_treat_all_warnings_as_errors(widget_demo)
 target_copy_webgpu_binaries(widget_demo)
 target_copy_sdl3_binaries(widget_demo)
 target_copy_mgfx_binaries(widget_demo)
-if(MGFX_USE_GRAPHITE)
+if(SKIA_USE_GRAPHITE)
   configure_emscripten_target(widget_demo)
 endif()
 endif()
 
 # Widget Library demo example (showcases all control types) - requires Graphite
-if(MGFX_USE_GRAPHITE OR NOT EMSCRIPTEN)
+if(SKIA_USE_GRAPHITE)
 add_executable(widget_library_demo
     examples/widget_library/main.cpp
     examples/widget_library/widget_library_demo.cpp
@@ -906,7 +789,7 @@ target_treat_all_warnings_as_errors(widget_library_demo)
 target_copy_webgpu_binaries(widget_library_demo)
 target_copy_sdl3_binaries(widget_library_demo)
 target_copy_mgfx_binaries(widget_library_demo)
-if(MGFX_USE_GRAPHITE)
+if(SKIA_USE_GRAPHITE)
   configure_emscripten_target(widget_library_demo)
 endif()
 mgfx_embed_resources(TARGET widget_library_demo
@@ -933,7 +816,7 @@ mgfx_embed_resources(TARGET widget_library_demo
 endif()
 
 # Glass widgets demo example (shader-based glass controls) - requires Graphite
-if(MGFX_USE_GRAPHITE OR NOT EMSCRIPTEN)
+if(SKIA_USE_GRAPHITE)
 add_executable(glass_widgets_demo
     examples/glass_widgets/main.cpp
     examples/glass_widgets/glass_widgets_demo.cpp
@@ -945,13 +828,13 @@ target_treat_all_warnings_as_errors(glass_widgets_demo)
 target_copy_webgpu_binaries(glass_widgets_demo)
 target_copy_sdl3_binaries(glass_widgets_demo)
 target_copy_mgfx_binaries(glass_widgets_demo)
-if(MGFX_USE_GRAPHITE)
+if(SKIA_USE_GRAPHITE)
   configure_emscripten_target(glass_widgets_demo)
 endif()
 endif()
 
 # Paragraph demo example (only when SkParagraph is enabled) - requires Graphite
-if(MGFX_ENABLE_SKPARAGRAPH AND (MGFX_USE_GRAPHITE OR NOT EMSCRIPTEN))
+if(MGFX_ENABLE_SKPARAGRAPH AND (SKIA_USE_GRAPHITE))
   add_executable(paragraph_demo
       examples/paragraph/main.cpp
       examples/paragraph/paragraph_demo.cpp
@@ -963,7 +846,7 @@ if(MGFX_ENABLE_SKPARAGRAPH AND (MGFX_USE_GRAPHITE OR NOT EMSCRIPTEN))
   target_copy_webgpu_binaries(paragraph_demo)
   target_copy_sdl3_binaries(paragraph_demo)
   target_copy_mgfx_binaries(paragraph_demo)
-  if(MGFX_USE_GRAPHITE)
+  if(SKIA_USE_GRAPHITE)
     configure_emscripten_target(paragraph_demo)
   endif()
   mgfx_embed_resources(TARGET paragraph_demo
@@ -979,7 +862,7 @@ if(MGFX_ENABLE_SKPARAGRAPH AND (MGFX_USE_GRAPHITE OR NOT EMSCRIPTEN))
 endif()
 
 # Markdown demo example (only when markdown and SkParagraph are enabled) - requires Graphite
-if(MGFX_ENABLE_MARKDOWN AND MGFX_ENABLE_SKPARAGRAPH AND (MGFX_USE_GRAPHITE OR NOT EMSCRIPTEN))
+if(MGFX_ENABLE_MARKDOWN AND MGFX_ENABLE_SKPARAGRAPH AND (SKIA_USE_GRAPHITE))
   add_executable(markdown_demo
       examples/markdown/main.cpp
       examples/markdown/markdown_demo.cpp
@@ -991,13 +874,13 @@ if(MGFX_ENABLE_MARKDOWN AND MGFX_ENABLE_SKPARAGRAPH AND (MGFX_USE_GRAPHITE OR NO
   target_copy_webgpu_binaries(markdown_demo)
   target_copy_sdl3_binaries(markdown_demo)
   target_copy_mgfx_binaries(markdown_demo)
-  if(MGFX_USE_GRAPHITE)
+  if(SKIA_USE_GRAPHITE)
     configure_emscripten_target(markdown_demo)
   endif()
 endif()
 
 # Shader demo example (SkSL runtime shaders) - requires Graphite
-if(MGFX_USE_GRAPHITE OR NOT EMSCRIPTEN)
+if(SKIA_USE_GRAPHITE)
 add_executable(shader_demo
     examples/shader/main.cpp
     examples/shader/shader_demo.cpp
@@ -1009,7 +892,7 @@ target_treat_all_warnings_as_errors(shader_demo)
 target_copy_webgpu_binaries(shader_demo)
 target_copy_sdl3_binaries(shader_demo)
 target_copy_mgfx_binaries(shader_demo)
-if(MGFX_USE_GRAPHITE)
+if(SKIA_USE_GRAPHITE)
   configure_emscripten_target(shader_demo)
 endif()
 mgfx_embed_resources(TARGET shader_demo
@@ -1042,7 +925,7 @@ mgfx_embed_resources(TARGET shader_demo
 )
 endif()
 # Lygia shader library demo - requires Graphite
-if(MGFX_USE_GRAPHITE OR NOT EMSCRIPTEN)
+if(SKIA_USE_GRAPHITE)
 add_executable(lygia_demo
     examples/lygia/main.cpp
     examples/lygia/lygia_demo.cpp
@@ -1054,7 +937,7 @@ target_treat_all_warnings_as_errors(lygia_demo)
 target_copy_webgpu_binaries(lygia_demo)
 target_copy_sdl3_binaries(lygia_demo)
 target_copy_mgfx_binaries(lygia_demo)
-if(MGFX_USE_GRAPHITE)
+if(SKIA_USE_GRAPHITE)
   configure_emscripten_target(lygia_demo)
 endif()
 mgfx_embed_resources(TARGET lygia_demo
@@ -1075,7 +958,7 @@ mgfx_embed_resources(TARGET lygia_demo
 endif()
 
 # Post-processing demo (requires Graphite)
-if(MGFX_USE_GRAPHITE)
+if(SKIA_USE_GRAPHITE)
   add_executable(postprocess_demo
       examples/postprocess/main.cpp
       examples/postprocess/postprocess_demo.cpp
@@ -1090,7 +973,7 @@ if(MGFX_USE_GRAPHITE)
 endif()
 
 # Offscreen 3D to Skia example (requires Graphite)
-if(MGFX_USE_GRAPHITE)
+if(SKIA_USE_GRAPHITE)
   add_executable(offscreen3d_demo
       examples/offscreen3d/main.cpp
   )
@@ -1167,7 +1050,7 @@ if(MGFX_ENABLE_JS)
 endif()
 
 # Camera demo example (only when camera is enabled)
-if(MGFX_ENABLE_CAMERA AND NOT EMSCRIPTEN)
+if(MGFX_ENABLE_CAMERA)
   add_executable(camera_demo
       examples/camera/main.cpp
       examples/camera/camera_demo.cpp
@@ -1212,7 +1095,7 @@ if(MGFX_ENABLE_CAMERA AND NOT EMSCRIPTEN)
 endif()
 
 # WebView demo example (only when webview is enabled)
-if(MGFX_ENABLE_WEBVIEW AND NOT EMSCRIPTEN)
+if(MGFX_ENABLE_WEBVIEW)
   add_executable(webview_demo
       examples/webview/main.cpp
   )
@@ -1233,7 +1116,7 @@ if(MGFX_ENABLE_WEBVIEW AND NOT EMSCRIPTEN)
 endif()
 
 # Audio Visualizer demo (requires SFX, Graphite, and ImGui)
-if(MGFX_ENABLE_SFX AND MGFX_USE_GRAPHITE AND MGFX_ENABLE_IMGUI AND NOT EMSCRIPTEN)
+if(MGFX_ENABLE_SFX AND SKIA_USE_GRAPHITE AND MGFX_ENABLE_IMGUI)
   add_executable(audio_visualizer
       examples/audio_visualizer/main.cpp
       examples/audio_visualizer/audio_player.cpp

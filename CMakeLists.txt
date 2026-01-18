@@ -828,6 +828,7 @@ add_executable(wgpu_demo
     examples/wgpu_demo/examples/particle_bloom.h
     examples/wgpu_demo/examples/stack_blur.h
     examples/wgpu_demo/examples/gltf_model.h
+    examples/wgpu_demo/examples/pristine_grid.h
 )
 target_include_directories(wgpu_demo PRIVATE ${CMAKE_SOURCE_DIR}/modules/cgltf)
 target_link_libraries(wgpu_demo PRIVATE mgfx example_common glm::glm)

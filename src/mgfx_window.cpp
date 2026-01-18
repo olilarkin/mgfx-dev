@@ -194,35 +194,6 @@ struct Window::Impl {
             if (config.fullscreen) flags |= SDL_WINDOW_FULLSCREEN;
             if (config.notFocusable) flags |= SDL_WINDOW_NOT_FOCUSABLE;
 
-#ifdef __EMSCRIPTEN__
-            // Tell SDL which canvas to use (must be set before window creation)
-            SDL_SetHint("SDL_VIDEO_EMSCRIPTEN_CANVAS_SELECTOR", config.canvasSelector);
-            // Register keyboard events on the same element as the canvas
-            SDL_SetHint("SDL_EMSCRIPTEN_KEYBOARD_ELEMENT", config.canvasSelector);
-#endif
-
-#ifdef SK_GANESH
-            // Ganesh needs OpenGL window
-            flags |= SDL_WINDOW_OPENGL;
-
-            // Set GL attributes BEFORE window creation (required by SDL)
-#ifdef __EMSCRIPTEN__
-            // WebGL2 (OpenGL ES 3.0)
-            SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-            SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
-            SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
-#else
-            // Desktop OpenGL 3.2+ Core Profile
-            SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-            SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 2);
-            SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-#endif
-            // Request stencil buffer (required for Skia path rendering)
-            SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
-            // Double buffering
-            SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-#endif
-
             window = SDL_CreateWindow(config.title, config.width, config.height, flags);
         }
 
@@ -1222,7 +1193,7 @@ void Window::setPresentsWithTransaction(bool enabled) {
 #ifdef MGFX_HAS_GRAPHITE
     SDL_SetWGPUSurfacePresentsWithTransaction(impl_->window, enabled);
 #else
-    (void)enabled;  // No-op for Ganesh builds
+    (void)enabled;  // No-op when Graphite is disabled
 #endif
 }
 

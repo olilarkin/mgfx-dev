@@ -7,9 +7,6 @@
 // - macOS with Metal (via Dawn)
 // - Windows with D3D12/Vulkan (via Dawn)
 // - Linux with Vulkan (via Dawn)
-//
-// Note: WebAssembly requires Ganesh/WebGL instead, as Graphite WASM support
-// requires building Dawn for WASM which has compatibility issues.
 
 #include "mgfx_skia.h"
 
@@ -37,7 +34,6 @@ public:
     void handleResize(int width, int height) override;
     const char* backendName() const override { return "Graphite/Dawn"; }
     bool isGraphite() const override { return true; }
-    bool isGanesh() const override { return false; }
     int surfaceWidth() const override { return surfaceWidth_; }
     int surfaceHeight() const override { return surfaceHeight_; }
 

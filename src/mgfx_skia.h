@@ -2,10 +2,10 @@
 
 // Unified Skia Backend Abstraction
 //
-// This module provides a common interface for Skia GPU rendering that works with
-// either Graphite (WebGPU/Dawn) or Ganesh (OpenGL/WebGL) backends.
+// This module provides a common interface for Skia GPU rendering using
+// the Graphite (WebGPU/Dawn) backend.
 //
-// Use SkiaBackend::Create() to get the appropriate backend for the current build.
+// Use SkiaBackend::Create() to get the backend for the current build.
 
 #include "mgfx_types.h"
 #include <include/core/SkCanvas.h>
@@ -21,20 +21,12 @@ namespace mgfx {
 class Window;
 class Context;
 
-// SkiaRenderCallback: defined in mgfx_types.h for Graphite builds
-// For Ganesh-only builds (non-Graphite), define it here
-#ifndef MGFX_HAS_GRAPHITE
-using SkiaRenderCallback = std::function<void(SkCanvas*)>;
-#endif
-
-// Abstract interface for Skia GPU backends (Graphite or Ganesh)
+// Abstract interface for Skia GPU backends
 class MGFX_API SkiaBackend {
 public:
     virtual ~SkiaBackend() = default;
 
-    // Create the appropriate backend based on build configuration
-    // For Graphite builds: Creates a GraphiteBackend wrapping the existing GraphiteContext
-    // For Ganesh builds: Creates a GaneshBackend with OpenGL context
+    // Create the Graphite backend
     static std::unique_ptr<SkiaBackend> Create(Context& context, Window* window);
 
     // Render a frame using the Skia canvas
@@ -49,7 +41,6 @@ public:
     // Get backend identification
     virtual const char* backendName() const = 0;
     virtual bool isGraphite() const = 0;
-    virtual bool isGanesh() const = 0;
 
     // Get the current surface dimensions
     virtual int surfaceWidth() const = 0;

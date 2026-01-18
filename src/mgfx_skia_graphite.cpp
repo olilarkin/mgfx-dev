@@ -1,7 +1,6 @@
 // Skia Graphite (WebGPU/Dawn) Backend Implementation
 //
-// This provides Skia GPU rendering via Graphite/Dawn for native platforms.
-// WebAssembly uses the Ganesh backend instead.
+// This provides Skia GPU rendering via Graphite/Dawn.
 
 #include "mgfx_skia_graphite.h"
 #include "mgfx_log.h"
@@ -12,10 +11,6 @@
 #include <SDL3/SDL.h>
 #include <include/core/SkCanvas.h>
 #include <include/core/SkSurface.h>
-
-#ifdef __EMSCRIPTEN__
-#include <emscripten.h>
-#endif
 
 namespace mgfx {
 
@@ -137,9 +132,7 @@ void GraphiteBackend::renderFrame(const SkiaRenderCallback& callback) {
     skSurface.reset();
 
     // Present
-#ifndef __EMSCRIPTEN__
     wgpuSurfacePresent(surface);
-#endif
 
     wgpuTextureRelease(surfaceTexture.texture);
 }

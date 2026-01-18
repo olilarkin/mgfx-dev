@@ -45,7 +45,7 @@ namespace audio {
  * @param size Size of data in bytes
  * @return Decoded audio data, or empty if decoding failed
  */
-AudioData decodeWAV(const void* data, size_t size);
+MGFX_API AudioData decodeWAV(const void* data, size_t size);
 
 #ifdef MGFX_ENABLE_AUDIO_CODECS
 /**
@@ -54,7 +54,7 @@ AudioData decodeWAV(const void* data, size_t size);
  * @param size Size of data in bytes
  * @return Decoded audio data, or empty if decoding failed
  */
-AudioData decodeMP3(const void* data, size_t size);
+MGFX_API AudioData decodeMP3(const void* data, size_t size);
 
 /**
  * Decode OGG Vorbis audio data.
@@ -62,7 +62,7 @@ AudioData decodeMP3(const void* data, size_t size);
  * @param size Size of data in bytes
  * @return Decoded audio data, or empty if decoding failed
  */
-AudioData decodeOGG(const void* data, size_t size);
+MGFX_API AudioData decodeOGG(const void* data, size_t size);
 #endif
 
 /**
@@ -77,7 +77,7 @@ AudioData decodeOGG(const void* data, size_t size);
  * @param extension File extension including dot (e.g., ".wav", ".mp3")
  * @return Decoded audio data, or empty if format not supported or decoding failed
  */
-AudioData decode(const void* data, size_t size, std::string_view extension);
+MGFX_API AudioData decode(const void* data, size_t size, std::string_view extension);
 
 } // namespace audio
 } // namespace mgfx

@@ -42,6 +42,11 @@ public:
     /// @return true if loaded successfully
     bool loadWAV(const std::string& path);
 
+    /// Load an audio file for playback (WAV, MP3, OGG)
+    /// @param path Path to audio file
+    /// @return true if loaded successfully
+    bool loadAudio(const std::string& path);
+
     /// Check if a file is loaded
     bool isLoaded() const;
 

@@ -108,6 +108,24 @@ MGFX is a multi-window WebGPU graphics framework using SDL3 for window managemen
 - `mgfx::Camera` - Camera capture with WebGPU texture output
 - `mgfx::PostProcessPipeline` - Chainable post-processing effects
 
+**Use Existing Abstractions:**
+
+When adding features, check for existing MGFX modules first:
+
+| Need | Use |
+|------|-----|
+| File/folder dialogs | `mgfx::dialogs` |
+| 2D graphics | `mgfx::Canvas` |
+| Rich text | `mgfx::Paragraph` |
+| Custom shaders | `mgfx::RuntimeShader` |
+| Camera capture | `mgfx::Camera` |
+| Post-processing | `mgfx::PostProcessPipeline` |
+| JavaScript scripting | `mgfx_js` module |
+| SVG rendering | `mgfx::SVGDocument` |
+| Font management | `mgfx::Fonts` |
+| Popup menus | `mgfx::PopupMenu` |
+| Image/font loading | `mgfx::Resources` |
+
 **Run Modes:**
 - `run()` - Blocking event loop for standalone apps (main thread, required on macOS)
 - `start()`/`stop()` - Non-blocking threaded mode for plugins (vsync-driven)

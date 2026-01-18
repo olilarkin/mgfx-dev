@@ -1,6 +1,11 @@
 # MGFX Web Runtime
 
-A pure JavaScript implementation of the MGFX Canvas 2D API and widget system for running MGFX UIs in web browsers **without WebAssembly**.
+Two options for running MGFX JavaScript UIs in web browsers:
+
+| Runtime | Size | SkSL Shaders | Use Case |
+|---------|------|--------------|----------|
+| `mgfx-runtime.js` | ~15KB | No | Simple UIs, minimal footprint |
+| `mgfx-canvaskit.js` | ~3MB | **Yes** | Full Skia parity, shader effects |
 
 ## Overview
 
@@ -273,13 +278,77 @@ The browser runtime focuses on Canvas 2D compatibility. These MGFX features requ
 
 ```
 web-runtime/
-├── mgfx-runtime.js      # Main runtime (~15KB minified)
-├── README.md            # This file
+├── mgfx-runtime.js          # Lightweight Canvas 2D runtime (~15KB)
+├── mgfx-canvaskit.js        # CanvasKit/Skia runtime (full SkSL)
+├── README.md
 └── examples/
-    ├── demo.html               # Widget showcase
-    ├── cross-platform-ui.js    # Cross-platform UI code
-    └── cross-platform-demo.html
+    ├── demo.html                  # Widget showcase
+    ├── cross-platform-ui.js       # Cross-platform UI code
+    ├── cross-platform-demo.html   # Cross-platform demo
+    └── canvaskit-shaders.html     # SkSL shader demo
 ```
+
+## CanvasKit Runtime (Full Skia)
+
+For UIs that need SkSL shaders, use the CanvasKit-based runtime:
+
+```html
+<script src="mgfx-canvaskit.js"></script>
+<script>
+    // Initialize (downloads ~3MB WASM)
+    await mgfxCK.init();
+
+    const app = new mgfxCK.MgfxCKApp('myCanvas', {
+        onInit: async (app, ctx) => {
+            // Load SkSL shader
+            const shader = new mgfxCK.RuntimeShader(`
+                uniform float2 iResolution;
+                uniform float iTime;
+
+                float4 main(float2 fragCoord) {
+                    float2 uv = fragCoord / iResolution;
+                    float3 col = 0.5 + 0.5 * cos(iTime + uv.xyx + float3(0,2,4));
+                    return float4(col, 1.0);
+                }
+            `);
+        },
+
+        onRender: (ctx, timestamp) => {
+            shader.setUniform('iResolution', ctx.width, ctx.height);
+            shader.setUniform('iTime', timestamp / 1000);
+            ctx.fillWithShader(shader);
+        }
+    });
+
+    app.start();
+</script>
+```
+
+### CanvasKit API
+
+```javascript
+// RuntimeShader - SkSL support
+const shader = new mgfxCK.RuntimeShader(skslSource);
+shader.setUniform('iTime', 1.5);
+shader.setUniform('color', 1.0, 0.5, 0.2, 1.0);
+shader.getUniforms();  // [{name, offset, columns, rows}, ...]
+
+// Load from file
+const shader = await mgfxCK.RuntimeShader.fromFile('res://shaders/glow.sksl');
+
+// Draw with shader
+ctx.fillWithShader(shader);
+ctx.fillRectWithShader(x, y, w, h, shader);
+```
+
+### When to Use CanvasKit
+
+| Use CanvasKit | Use Pure Canvas 2D |
+|---------------|-------------------|
+| Plugin has custom SkSL shaders | Simple controls only |
+| Need identical Skia rendering | Minimal download size critical |
+| Complex path operations | Basic widgets sufficient |
+| Advanced text (SkParagraph) | Standard text rendering OK |
 
 ## WClap Integration
 

@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MGFX CanvasKit - SkSL Shaders</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #0d0d0d;
+            color: #e8e8e8;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 20px;
+        }
+
+        h1 {
+            font-size: 24px;
+            font-weight: 400;
+            margin-bottom: 8px;
+        }
+
+        .subtitle {
+            color: #666;
+            margin-bottom: 20px;
+            font-size: 14px;
+        }
+
+        .loading {
+            color: #5c9ce6;
+            font-size: 14px;
+            margin-bottom: 20px;
+        }
+
+        .loading.hidden {
+            display: none;
+        }
+
+        #shaderCanvas {
+            border-radius: 8px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.5);
+        }
+
+        .controls {
+            margin-top: 20px;
+            display: flex;
+            gap: 15px;
+            flex-wrap: wrap;
+            justify-content: center;
+        }
+
+        .control {
+            background: #1a1a1a;
+            padding: 12px 16px;
+            border-radius: 8px;
+            text-align: center;
+        }
+
+        .control label {
+            display: block;
+            font-size: 11px;
+            color: #666;
+            margin-bottom: 8px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .control input[type="range"] {
+            width: 120px;
+            accent-color: #5c9ce6;
+        }
+
+        .control .value {
+            font-size: 12px;
+            color: #5c9ce6;
+            margin-top: 4px;
+            font-family: monospace;
+        }
+
+        .shader-selector {
+            margin-top: 20px;
+            display: flex;
+            gap: 10px;
+        }
+
+        .shader-selector button {
+            background: #1a1a1a;
+            border: 1px solid #333;
+            color: #888;
+            padding: 8px 16px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 12px;
+            transition: all 0.2s;
+        }
+
+        .shader-selector button:hover {
+            border-color: #5c9ce6;
+            color: #5c9ce6;
+        }
+
+        .shader-selector button.active {
+            background: #5c9ce6;
+            border-color: #5c9ce6;
+            color: #000;
+        }
+
+        .code-preview {
+            margin-top: 30px;
+            max-width: 600px;
+            width: 100%;
+        }
+
+        .code-preview h3 {
+            font-size: 12px;
+            color: #5c9ce6;
+            margin-bottom: 10px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        pre {
+            background: #1a1a1a;
+            border-radius: 8px;
+            padding: 15px;
+            overflow-x: auto;
+            font-size: 11px;
+            line-height: 1.5;
+            color: #ccc;
+            border: 1px solid #333;
+            max-height: 200px;
+        }
+
+        .info {
+            margin-top: 20px;
+            font-size: 12px;
+            color: #666;
+        }
+
+        .badge {
+            display: inline-block;
+            background: #1a4a1a;
+            color: #66bb6a;
+            padding: 3px 8px;
+            border-radius: 4px;
+            font-size: 10px;
+            margin-left: 8px;
+        }
+    </style>
+</head>
+<body>
+    <h1>MGFX CanvasKit <span class="badge">SkSL Shaders</span></h1>
+    <p class="subtitle">Full Skia rendering in the browser via WebAssembly</p>
+
+    <div class="loading" id="loading">Loading CanvasKit (~2.9MB)...</div>
+
+    <canvas id="shaderCanvas" width="500" height="400"></canvas>
+
+    <div class="shader-selector">
+        <button class="active" data-shader="plasma">Plasma</button>
+        <button data-shader="gradient">Gradient</button>
+        <button data-shader="noise">Noise</button>
+        <button data-shader="rings">Rings</button>
+    </div>
+
+    <div class="controls">
+        <div class="control">
+            <label>Speed</label>
+            <input type="range" id="speedSlider" min="0.1" max="3" step="0.1" value="1">
+            <div class="value" id="speedValue">1.0x</div>
+        </div>
+        <div class="control">
+            <label>Param A</label>
+            <input type="range" id="paramA" min="0" max="1" step="0.01" value="0.5">
+            <div class="value" id="paramAValue">0.50</div>
+        </div>
+        <div class="control">
+            <label>Param B</label>
+            <input type="range" id="paramB" min="0" max="1" step="0.01" value="0.5">
+            <div class="value" id="paramBValue">0.50</div>
+        </div>
+    </div>
+
+    <div class="code-preview">
+        <h3>SkSL Source</h3>
+        <pre id="shaderCode"></pre>
+    </div>
+
+    <p class="info">
+        Same SkSL shaders run identically in native MGFX and browser via CanvasKit.
+    </p>
+
+    <script src="../mgfx-canvaskit.js"></script>
+    <script>
+        // SkSL Shader Collection
+        const shaders = {
+            plasma: `
+uniform float2 iResolution;
+uniform float iTime;
+uniform float paramA;
+uniform float paramB;
+
+float4 main(float2 fragCoord) {
+    float2 uv = fragCoord / iResolution;
+    float2 p = uv * 8.0 - 4.0;
+
+    float t = iTime * 0.5;
+    float v = sin(p.x + t);
+    v += sin((p.y + t) * 0.5);
+    v += sin((p.x + p.y + t) * 0.5);
+
+    float cx = p.x + 0.5 * sin(t * paramA * 2.0);
+    float cy = p.y + 0.5 * cos(t * paramB * 2.0);
+    v += sin(sqrt(cx*cx + cy*cy + 1.0) + t);
+    v = v * 0.5;
+
+    float3 col = float3(
+        sin(v * 3.14159),
+        sin(v * 3.14159 + 2.094),
+        sin(v * 3.14159 + 4.188)
+    );
+    col = col * 0.5 + 0.5;
+
+    return float4(col, 1.0);
+}`,
+
+            gradient: `
+uniform float2 iResolution;
+uniform float iTime;
+uniform float paramA;
+uniform float paramB;
+
+float4 main(float2 fragCoord) {
+    float2 uv = fragCoord / iResolution;
+
+    float angle = iTime * 0.5 + paramA * 6.28;
+    float2 dir = float2(cos(angle), sin(angle));
+
+    float t = dot(uv - 0.5, dir) + 0.5;
+    t = fract(t * (1.0 + paramB * 4.0));
+
+    float3 col1 = float3(0.36, 0.61, 0.90);  // #5c9ce6
+    float3 col2 = float3(0.59, 0.46, 0.80);  // #9575cd
+    float3 col3 = float3(0.40, 0.73, 0.42);  // #66bb6a
+
+    float3 col;
+    if (t < 0.5) {
+        col = mix(col1, col2, t * 2.0);
+    } else {
+        col = mix(col2, col3, (t - 0.5) * 2.0);
+    }
+
+    return float4(col, 1.0);
+}`,
+
+            noise: `
+uniform float2 iResolution;
+uniform float iTime;
+uniform float paramA;
+uniform float paramB;
+
+float hash(float2 p) {
+    return fract(sin(dot(p, float2(127.1, 311.7))) * 43758.5453);
+}
+
+float noise(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+
+    float a = hash(i);
+    float b = hash(i + float2(1.0, 0.0));
+    float c = hash(i + float2(0.0, 1.0));
+    float d = hash(i + float2(1.0, 1.0));
+
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+float fbm(float2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    float2 shift = float2(100.0);
+    for (int i = 0; i < 5; i++) {
+        v += a * noise(p);
+        p = p * 2.0 + shift;
+        a *= 0.5;
+    }
+    return v;
+}
+
+float4 main(float2 fragCoord) {
+    float2 uv = fragCoord / iResolution;
+    float2 p = uv * (2.0 + paramA * 8.0);
+
+    float t = iTime * 0.3;
+    float n = fbm(p + t);
+    n = fbm(p + n * paramB * 2.0 + t);
+
+    float3 col = mix(
+        float3(0.1, 0.1, 0.15),
+        float3(0.36, 0.61, 0.90),
+        n
+    );
+
+    return float4(col, 1.0);
+}`,
+
+            rings: `
+uniform float2 iResolution;
+uniform float iTime;
+uniform float paramA;
+uniform float paramB;
+
+float4 main(float2 fragCoord) {
+    float2 uv = (fragCoord - iResolution * 0.5) / min(iResolution.x, iResolution.y);
+
+    float d = length(uv);
+    float angle = atan(uv.y, uv.x);
+
+    float rings = sin(d * (20.0 + paramA * 30.0) - iTime * 3.0);
+    float spiral = sin(angle * (3.0 + paramB * 7.0) + d * 10.0 - iTime * 2.0);
+
+    float v = rings * 0.5 + spiral * 0.5;
+    v = smoothstep(-0.5, 0.5, v);
+
+    float3 col = mix(
+        float3(0.1, 0.1, 0.15),
+        float3(0.36, 0.61, 0.90),
+        v
+    );
+
+    // Add glow at center
+    col += float3(0.2, 0.1, 0.3) * (1.0 - smoothstep(0.0, 0.3, d));
+
+    return float4(col, 1.0);
+}`
+        };
+
+        // State
+        let currentShader = 'plasma';
+        let speed = 1.0;
+        let paramA = 0.5;
+        let paramB = 0.5;
+        let runtimeShader = null;
+        let startTime = 0;
+
+        // UI Elements
+        const loadingEl = document.getElementById('loading');
+        const shaderCodeEl = document.getElementById('shaderCode');
+        const speedSlider = document.getElementById('speedSlider');
+        const speedValue = document.getElementById('speedValue');
+        const paramASlider = document.getElementById('paramA');
+        const paramAValue = document.getElementById('paramAValue');
+        const paramBSlider = document.getElementById('paramB');
+        const paramBValue = document.getElementById('paramBValue');
+
+        // Update code preview
+        function updateCodePreview() {
+            shaderCodeEl.textContent = shaders[currentShader].trim();
+        }
+
+        // Slider handlers
+        speedSlider.addEventListener('input', (e) => {
+            speed = parseFloat(e.target.value);
+            speedValue.textContent = speed.toFixed(1) + 'x';
+        });
+
+        paramASlider.addEventListener('input', (e) => {
+            paramA = parseFloat(e.target.value);
+            paramAValue.textContent = paramA.toFixed(2);
+        });
+
+        paramBSlider.addEventListener('input', (e) => {
+            paramB = parseFloat(e.target.value);
+            paramBValue.textContent = paramB.toFixed(2);
+        });
+
+        // Shader selector buttons
+        document.querySelectorAll('.shader-selector button').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelector('.shader-selector button.active').classList.remove('active');
+                btn.classList.add('active');
+                currentShader = btn.dataset.shader;
+                updateCodePreview();
+                createShader();
+            });
+        });
+
+        // Create/update shader
+        function createShader() {
+            if (runtimeShader) {
+                runtimeShader.dispose();
+            }
+            try {
+                runtimeShader = new mgfxCK.RuntimeShader(shaders[currentShader]);
+            } catch (e) {
+                console.error('Shader compilation failed:', e);
+            }
+        }
+
+        // Initialize
+        async function init() {
+            updateCodePreview();
+
+            try {
+                await mgfxCK.init();
+                loadingEl.classList.add('hidden');
+
+                const app = new mgfxCK.MgfxCKApp('shaderCanvas', {
+                    onInit: async (app, ctx) => {
+                        createShader();
+                        startTime = performance.now();
+                    },
+
+                    onRender: (ctx, timestamp) => {
+                        const time = (timestamp - startTime) / 1000 * speed;
+
+                        if (runtimeShader) {
+                            runtimeShader.setUniform('iResolution', ctx.width, ctx.height);
+                            runtimeShader.setUniform('iTime', time);
+                            runtimeShader.setUniform('paramA', paramA);
+                            runtimeShader.setUniform('paramB', paramB);
+                            ctx.fillWithShader(runtimeShader);
+                        }
+
+                        // Draw info overlay
+                        ctx.fillStyle = 'rgba(0,0,0,0.5)';
+                        ctx.fillRect(10, 10, 120, 50);
+
+                        ctx.fillStyle = '#ffffff';
+                        ctx.font = '11px monospace';
+                        ctx.fillText(`Shader: ${currentShader}`, 18, 28);
+                        ctx.fillText(`Time: ${time.toFixed(1)}s`, 18, 42);
+                        ctx.fillText(`CanvasKit + SkSL`, 18, 56);
+                    }
+                });
+
+                await app.start();
+
+            } catch (e) {
+                loadingEl.textContent = 'Failed to load CanvasKit: ' + e.message;
+                loadingEl.style.color = '#ef5350';
+                console.error(e);
+            }
+        }
+
+        init();
+    </script>
+</body>
+</html>

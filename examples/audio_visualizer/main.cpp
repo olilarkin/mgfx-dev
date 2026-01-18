@@ -2,12 +2,15 @@
 #include "example_app.h"
 #include "mgfx_canvas.h"
 #include "mgfx_controls_meters.h"
+#include "mgfx_dialogs.h"
 #include "mgfx_widget_context.h"
 #include "mgfx_sender.h"
 
 #include "include/core/SkCanvas.h"
 #include <SDL3/SDL_log.h>
 #include <SDL3/SDL_keycode.h>
+#include <SDL3/SDL_properties.h>
+#include <SDL3/SDL_video.h>
 #include <imgui.h>
 
 #include <array>
@@ -58,6 +61,26 @@ int main(int argc, char* argv[]) {
     if (!ctx) return 1;
 
     auto* window = ctx->windows()[0];
+
+    // Create dialog context for file dialogs
+    void* nativeWindow = nullptr;
+    SDL_Window* sdlWindow = window->sdlWindow();
+    if (sdlWindow) {
+#ifdef __APPLE__
+        nativeWindow = SDL_GetPointerProperty(
+            SDL_GetWindowProperties(sdlWindow),
+            SDL_PROP_WINDOW_COCOA_WINDOW_POINTER,
+            nullptr
+        );
+#elif defined(_WIN32)
+        nativeWindow = SDL_GetPointerProperty(
+            SDL_GetWindowProperties(sdlWindow),
+            SDL_PROP_WINDOW_WIN32_HWND_POINTER,
+            nullptr
+        );
+#endif
+    }
+    mgfx::dialogs::DialogContext dialogs(nativeWindow);
 
     // Create audio player
     mgfx::AudioPlayer player;
@@ -235,14 +258,27 @@ int main(int argc, char* argv[]) {
 
             ImGui::Separator();
 
-            // File info
+            // File info and open button
             if (player.isLoaded()) {
                 ImGui::Text("%.1f / %.1fs  |  %d ch  |  %d Hz",
                             player.position(), player.duration(),
                             player.channels(), player.sampleRate());
             } else {
-                ImGui::TextColored(ImVec4(1, 0.5f, 0, 1),
-                    "Drag & drop a .wav file or: audio_visualizer <file.wav>");
+                ImGui::TextColored(ImVec4(1, 0.5f, 0, 1), "No file loaded");
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Open...")) {
+                auto path = dialogs.promptForFile(
+                    mgfx::dialogs::FileDialogMode::Open,
+                    "wav;aif;aiff;mp3;ogg;flac"
+                );
+                if (path) {
+                    if (player.loadAudio(path->string())) {
+                        player.play();
+                    } else {
+                        SDL_Log("Failed to load: %s", player.lastError().c_str());
+                    }
+                }
             }
 
             // Transport controls

@@ -20,6 +20,7 @@ option(MGFX_ENABLE_SKPARAGRAPH "Enable SkParagraph rich text layout (requires SK
 option(MGFX_ENABLE_JS "Enable JavaScript support for scripting (uses QuickJS via CHOC)" ON)
 option(MGFX_ENABLE_CAMERA "Enable camera capture support via SDL3" OFF)
 option(MGFX_ENABLE_SFX "Enable simple sound effects via SDL3 audio" ON)
+option(MGFX_ENABLE_AUDIO_CODECS "Enable MP3/OGG audio decoding (requires dr_libs/stb_vorbis)" OFF)
 option(MGFX_ENABLE_MARKDOWN "Enable Markdown rendering support (requires SkParagraph)" ON)
 option(MGFX_BUILD_EXAMPLES "Build example applications" ON)
 option(MGFX_ENABLE_TRACING "Enable Perfetto tracing for performance profiling" OFF)
@@ -350,6 +351,8 @@ if(MGFX_ENABLE_SFX)
   list(APPEND MGFX_SOURCES
     src/mgfx_sfx.h
     src/mgfx_sfx.cpp
+    src/mgfx_audio_decode.h
+    src/mgfx_audio_decode.cpp
   )
 endif()
 
@@ -451,6 +454,11 @@ if(MGFX_ENABLE_CAMERA)
 endif()
 if(MGFX_ENABLE_SFX)
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_SFX)
+endif()
+if(MGFX_ENABLE_AUDIO_CODECS)
+  target_compile_definitions(mgfx PRIVATE MGFX_ENABLE_AUDIO_CODECS)
+  target_include_directories(mgfx PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/modules/dr_libs)
+  target_include_directories(mgfx PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/modules/stb)
 endif()
 if(MGFX_ENABLE_TRACING)
   target_compile_definitions(mgfx PUBLIC MGFX_ENABLE_TRACING)

@@ -145,46 +145,61 @@ public:
     // Create with base path for file loading
     explicit ResourceManager(const std::string& basePath = "");
 
-    // Load image from virtual path
+    // === Image Loading ===
     sk_sp<SkImage> loadImage(std::string_view path);
-
-    // Load with HiDPI support
     ScaledImage loadScaledImage(std::string_view path, float displayScale);
 
-    // Load SVG document (requires MGFX_HAS_SVG)
-    SVGDocument loadSVG(std::string_view path);
-
-    // Load typeface/font
+    // === Font Loading ===
     sk_sp<SkTypeface> loadTypeface(std::string_view path);
 
-    // Load raw text content (shaders, config files, etc.)
+    // === SVG Loading (requires MGFX_HAS_SVG) ===
+    SVGDocument loadSVG(std::string_view path);
+
+    // === Shader Loading (with caching) ===
+    Result<RuntimeShader> loadShader(std::string_view path,
+                                      ShaderType type = ShaderType::Shader);
+    bool isShaderCached(std::string_view path) const;
+    void evictShader(std::string_view path);
+
+    // === Audio Loading ===
+    AudioData loadAudio(std::string_view path);
+
+    // === Raw Data Loading (not cached) ===
+    sk_sp<SkData> loadData(std::string_view path);
     std::string loadString(std::string_view path);
 
-    // Check if a resource exists
+    // === Existence Check ===
     bool exists(std::string_view path) const;
 
-    // Image cache management
+    // === Image Cache Management ===
     bool isImageCached(std::string_view path) const;
     void evict(std::string_view path);
 
-    // SVG cache management (requires MGFX_HAS_SVG)
+    // === SVG Cache Management (requires MGFX_HAS_SVG) ===
     bool isSVGCached(std::string_view path) const;
     void evictSVG(std::string_view path);
 
-    // Clear all caches
-    void clearCache();
+    // === Global Cache Management ===
+    void clearCache();      // Clears all caches (images, fonts, shaders, SVGs)
     size_t cacheCount() const;
 
-    // Configuration
+    // === Configuration ===
     void setBasePath(const std::string& basePath);
     std::string basePath() const;
 
-    // Debug: resolve path to actual location
+    // === Debugging ===
     std::string resolvePath(std::string_view virtualPath) const;
     // Returns: file path, "[embedded]", or "" if not found
 
-    // For embedding system (called by generated code)
+    // === Embedding System (called by generated code) ===
     static void registerEmbedded(const char* path, const void* data, size_t size);
+};
+
+// Shader types for loadShader()
+enum class ShaderType {
+    Shader,      // vec4 main(vec2 fragCoord)
+    ColorFilter, // vec4 main(vec4 inColor)
+    Blender      // vec4 main(vec4 src, vec4 dst)
 };
 ```
 
@@ -204,6 +219,20 @@ struct ScaledImage {
     // Logical dimensions (for layout)
     int width() const;   // image->width() / scale
     int height() const;  // image->height() / scale
+};
+```
+
+### AudioData
+
+```cpp
+struct AudioData {
+    std::vector<float> samples;  // Interleaved float32 PCM
+    int channels = 0;            // 1 (mono) or 2 (stereo)
+    int sampleRate = 0;          // e.g., 44100, 48000
+    float duration = 0.0f;       // Duration in seconds
+
+    bool isValid() const;
+    explicit operator bool() const;
 };
 ```
 
@@ -249,24 +278,72 @@ ctx.drawSVG(svg, x, y, 100, 100); // Draw scaled to size
 
 SVG documents share the underlying `SkSVGDOM` when cached, but each returned `SVGDocument` can have its own container size set independently.
 
+## Raw Data Loading
+
+Load arbitrary binary data for custom asset types:
+
+```cpp
+mgfx::ResourceManager resources("assets");
+
+// Load raw bytes (not cached - loads fresh each time)
+sk_sp<SkData> data = resources.loadData("res://config/settings.bin");
+if (data) {
+    const void* bytes = data->data();
+    size_t size = data->size();
+    // Parse custom format...
+}
+
+// Load as text string (also not cached)
+std::string json = resources.loadString("res://config/settings.json");
+```
+
+This is the escape hatch for any custom resource type not directly supported by ResourceManager.
+
 ## Shader Loading
 
-Load SkSL shader source from embedded or file system resources:
+Load and compile SkSL shaders with automatic caching:
 
 ```cpp
 mgfx::ResourceManager resources("shaders");
 
-// Check if shader exists
-if (resources.exists("res://plasma.sksl")) {
-    // Load shader source
-    std::string source = resources.loadString("res://plasma.sksl");
-
-    // Compile shader
-    auto result = mgfx::RuntimeShader::MakeShader(source);
-    if (result.ok()) {
-        // Use shader...
-    }
+// Load and compile shader (cached after first compile)
+auto result = resources.loadShader("res://plasma.sksl");
+if (result.ok()) {
+    auto& shader = *result;
+    // Use shader...
 }
+
+// Specify shader type for color filters and blenders
+auto colorFilter = resources.loadShader("res://grayscale.sksl",
+                                         mgfx::ShaderType::ColorFilter);
+auto blender = resources.loadShader("res://softlight.sksl",
+                                     mgfx::ShaderType::Blender);
+```
+
+### Shader Types
+
+| Type | Entry Point | Use Case |
+|------|-------------|----------|
+| `ShaderType::Shader` | `vec4 main(vec2 fragCoord)` | Full-screen effects, procedural graphics |
+| `ShaderType::ColorFilter` | `vec4 main(vec4 inColor)` | Post-processing, color adjustments |
+| `ShaderType::Blender` | `vec4 main(vec4 src, vec4 dst)` | Custom blend modes |
+
+### Shader Cache Management
+
+Compiled shaders are cached by path. This avoids recompilation when cycling through shaders:
+
+```cpp
+// Check if shader is already compiled
+if (resources.isShaderCached("res://plasma.sksl")) {
+    // Subsequent loads return cached effect instantly
+}
+
+// Hot-reload: evict and reload changed shader
+resources.evictShader("res://plasma.sksl");
+auto reloaded = resources.loadShader("res://plasma.sksl");
+
+// Clear all shader cache
+resources.clearCache();  // Also clears images, fonts, SVGs
 ```
 
 ### Embedding Shaders
@@ -278,6 +355,7 @@ mgfx_embed_resources(TARGET shader_demo
         plasma.sksl
         mandelbrot.sksl
         julia.sksl
+        grayscale_filter.sksl
 )
 ```
 
@@ -296,27 +374,93 @@ resources.evictSVG("res://icons/logo.svg");
 resources.clearCache();
 ```
 
+## Audio Loading
+
+Load and decode audio files for use with `SfxEngine`:
+
+```cpp
+#include "mgfx_sfx.h"
+#include "mgfx_resources.h"
+
+mgfx::ResourceManager resources("assets");
+mgfx::SfxEngine sfx;
+
+// Method 1: Direct loading via SfxEngine (recommended)
+auto effect = sfx.loadWAV(resources, "res://sounds/click.wav");
+if (effect && effect->isValid()) {
+    sfx.play(effect.get());
+}
+
+// Method 2: Load audio data separately (for inspection/processing)
+mgfx::AudioData audio = resources.loadAudio("res://sounds/beep.wav");
+if (audio.isValid()) {
+    printf("Channels: %d\n", audio.channels);
+    printf("Sample rate: %d Hz\n", audio.sampleRate);
+    printf("Duration: %.2f seconds\n", audio.duration);
+    printf("Samples: %zu\n", audio.samples.size());
+
+    // Create sound effect from audio data
+    auto effect = sfx.loadFromAudioData(audio);
+    sfx.play(effect.get());
+}
+```
+
+### AudioData Structure
+
+```cpp
+struct AudioData {
+    std::vector<float> samples;  // Interleaved float32 PCM
+    int channels = 0;            // 1 (mono) or 2 (stereo)
+    int sampleRate = 0;          // e.g., 44100, 48000
+    float duration = 0.0f;       // Duration in seconds
+
+    bool isValid() const;
+    explicit operator bool() const;
+};
+```
+
+### Supported Audio Formats
+
+| Format | Extension | Availability |
+|--------|-----------|--------------|
+| WAV | `.wav` | Always available |
+| MP3 | `.mp3` | Requires `MGFX_ENABLE_AUDIO_CODECS=ON` |
+| OGG Vorbis | `.ogg` | Requires `MGFX_ENABLE_AUDIO_CODECS=ON` |
+
+**Note:** Audio data is NOT cached (can be large). Cache at the `SoundEffect` level if needed.
+
+### Embedding Audio
+
+```cmake
+mgfx_embed_resources(TARGET my_game
+    BASE_DIR assets
+    RESOURCES
+        sounds/click.wav
+        sounds/explosion.wav
+        music/theme.ogg  # Requires MGFX_ENABLE_AUDIO_CODECS
+)
+```
+
 ## Supported Formats
 
 **Images:**
-- PNG
-- JPEG
-- GIF
-- BMP
-- ICO
+- PNG, JPEG, GIF, BMP, ICO
 
 **Fonts:**
-- TTF
-- OTF
-- TTC
+- TTF, OTF, TTC
 
 **Vector:**
-- SVG
+- SVG (requires `MGFX_HAS_SVG`)
 
-**Text (via loadString):**
-- SkSL shaders (.sksl)
-- Configuration files
-- Any text-based format
+**Shaders:**
+- SkSL (.sksl) - compiled and cached
+
+**Audio:**
+- WAV (always available)
+- MP3, OGG (requires `MGFX_ENABLE_AUDIO_CODECS`)
+
+**Raw Data (via loadData/loadString):**
+- Any binary or text format
 
 ## Thread Safety
 
@@ -357,6 +501,61 @@ public:
 };
 ```
 
+## JavaScript API
+
+When using `js_canvas_demo`, resources can be loaded via the `res://` scheme:
+
+### Shaders
+
+```javascript
+// Load shader from ResourceManager (supports res:// and embedded resources)
+const shader = RuntimeShader.fromResource('res://shaders/plasma.sksl');
+const filter = RuntimeShader.fromResource('res://filters/grayscale.sksl', 'colorFilter');
+const blender = RuntimeShader.fromResource('res://blenders/softlight.sksl', 'blender');
+
+// Set uniforms and draw
+shader.setUniform('iTime', performance.now() / 1000);
+shader.setUniform('iResolution', canvas.width, canvas.height);
+shader.draw(ctx);
+
+// Also available: load from filesystem path
+const localShader = RuntimeShader.fromFile('path/to/shader.sksl');
+```
+
+### Audio
+
+```javascript
+// Load audio with res:// support
+const clickSound = Audio.load('res://sounds/click.wav');
+const bgMusic = Audio.load('res://music/theme.wav');
+
+// Play sounds
+clickSound.play();           // Default volume
+bgMusic.play(0.5);          // 50% volume
+
+// Check if loaded successfully
+if (clickSound.isValid) {
+    console.log('Duration:', clickSound.duration, 'seconds');
+}
+
+// Global volume control
+Audio.setMasterVolume(0.8);
+
+// Cleanup
+clickSound.unload();
+```
+
+### Images
+
+```javascript
+// Load and draw images
+const img = new Image('res://images/logo.png');
+ctx.drawImage(img, 100, 100);
+
+// With dimensions
+ctx.drawImage(img, x, y, width, height);
+```
+
 ## Debugging
 
 ```cpp
@@ -370,4 +569,5 @@ std::string location = resources.resolvePath("res://images/logo.png");
 // Check cache status
 std::cout << "Cached: " << resources.cacheCount() << " images\n";
 std::cout << "Is cached: " << resources.isImageCached("res://images/logo.png") << "\n";
+std::cout << "Shader cached: " << resources.isShaderCached("res://plasma.sksl") << "\n";
 ```

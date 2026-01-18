@@ -27,6 +27,7 @@
 // Consumer must include Skia headers to use these types
 class SkImage;
 class SkTypeface;
+class SkData;
 template <typename T> class sk_sp;
 
 namespace mgfx {
@@ -34,6 +35,23 @@ namespace mgfx {
 #ifdef MGFX_HAS_SVG
 class SVGDocument;
 #endif
+
+// Forward declaration for shader support
+class RuntimeShader;
+template <typename T> struct Result;
+
+/**
+ * Shader type for resource loading.
+ * Determines how the SkSL source is compiled.
+ */
+enum class ShaderType {
+    Shader,      ///< Entry point: vec4 main(vec2 fragCoord)
+    ColorFilter, ///< Entry point: vec4 main(vec4 inColor)
+    Blender      ///< Entry point: vec4 main(vec4 srcColor, vec4 dstColor)
+};
+
+// Forward declaration for audio support
+struct AudioData;
 
 /**
  * Image with associated metadata for HiDPI support.
@@ -175,6 +193,60 @@ public:
      * @return File contents as string, or empty string on failure
      */
     std::string loadString(std::string_view path);
+
+    /**
+     * Load raw binary data from a virtual path.
+     *
+     * This is the escape hatch for custom resource types.
+     * Supports embedded resources, bundle resources, and filesystem.
+     * Not cached - loads fresh each time.
+     *
+     * @param path Virtual path starting with "res://"
+     * @return Raw data, or nullptr on failure
+     */
+    sk_sp<SkData> loadData(std::string_view path);
+
+    /**
+     * Load and compile a shader from a virtual path.
+     *
+     * Path format: "res://shaders/effect.sksl"
+     * Compiled shaders are cached for reuse.
+     *
+     * @param path Virtual path to SkSL source file
+     * @param type Shader type (determines entry point signature)
+     * @return Compiled shader or error message
+     */
+    Result<RuntimeShader> loadShader(std::string_view path,
+                                      ShaderType type = ShaderType::Shader);
+
+    /**
+     * Check if a compiled shader is in the cache.
+     * @param path Virtual path of shader
+     * @return true if the shader is cached
+     */
+    bool isShaderCached(std::string_view path) const;
+
+    /**
+     * Remove a compiled shader from the cache.
+     * Useful for hot-reload of shader source files.
+     * @param path Virtual path of shader to evict
+     */
+    void evictShader(std::string_view path);
+
+    /**
+     * Load and decode audio from a virtual path.
+     *
+     * Path format: "res://sounds/click.wav"
+     * Supported formats:
+     * - .wav (always available)
+     * - .mp3, .ogg (when MGFX_ENABLE_AUDIO_CODECS is enabled)
+     *
+     * Audio data is NOT cached (can be large). Cache at SoundEffect level instead.
+     *
+     * @param path Virtual path to audio file
+     * @return Decoded audio data, or empty AudioData if loading/decoding failed
+     */
+    AudioData loadAudio(std::string_view path);
 
     /**
      * Check if a resource exists at the given path.

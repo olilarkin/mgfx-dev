@@ -127,6 +127,10 @@ public:
     // Load SkSL source from file (utility function)
     static Result<std::string> LoadSource(const std::string& path);
 
+    // Create from pre-compiled effect (for ResourceManager integration)
+    // Takes ownership of the effect.
+    static RuntimeShader FromEffect(sk_sp<SkRuntimeEffect> effect);
+
     // Default constructor creates an invalid shader
     RuntimeShader();
     ~RuntimeShader();

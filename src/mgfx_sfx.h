@@ -14,11 +14,14 @@
 #include "mgfx_types.h"
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace mgfx {
 
 class SfxEngine;
+class ResourceManager;
+struct AudioData;
 
 /// A loaded sound effect that can be played multiple times
 class MGFX_API SoundEffect {
@@ -59,10 +62,22 @@ public:
     /// Check if audio system initialized successfully
     bool isValid() const;
 
-    /// Load a sound effect from a WAV file
+    /// Load a sound effect from a WAV file path
     /// @param path Path to WAV file
     /// @return Sound effect (check isValid() for success)
     std::unique_ptr<SoundEffect> loadWAV(const std::string& path);
+
+    /// Load a sound effect from a ResourceManager virtual path
+    /// Supports res:// paths and all resource loading backends.
+    /// @param resources ResourceManager to load from
+    /// @param path Virtual path (e.g., "res://sounds/click.wav")
+    /// @return Sound effect (check isValid() for success)
+    std::unique_ptr<SoundEffect> loadWAV(ResourceManager& resources, std::string_view path);
+
+    /// Create a sound effect from pre-decoded audio data
+    /// @param audio Decoded audio data from ResourceManager::loadAudio()
+    /// @return Sound effect (check isValid() for success)
+    std::unique_ptr<SoundEffect> loadFromAudioData(const AudioData& audio);
 
     /// Play a sound effect (fire-and-forget)
     /// @param sfx Sound effect to play

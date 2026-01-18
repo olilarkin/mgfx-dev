@@ -22,8 +22,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <fstream>
-#include <sstream>
 #include <unordered_map>
 
 namespace fs = std::filesystem;
@@ -64,13 +62,11 @@ ShaderDemo::ShaderDemo(mgfx::Context& ctx, mgfx::ResourceManager& resources)
 
     loadEmbeddedShaders();
 
-    // Load grayscale filter from embedded resources
-    std::string filterSource = resources_.loadString("res://grayscale_filter.sksl");
-    if (!filterSource.empty()) {
-        auto filterResult = mgfx::RuntimeShader::MakeColorFilter(filterSource);
-        if (filterResult.ok()) {
-            grayscaleFilter_ = std::move(*filterResult);
-        }
+    // Load grayscale filter from embedded resources (using new cached API)
+    auto filterResult = resources_.loadShader("res://grayscale_filter.sksl",
+                                               mgfx::ShaderType::ColorFilter);
+    if (filterResult.ok()) {
+        grayscaleFilter_ = std::move(*filterResult);
     }
 
     // Load first shader
@@ -169,23 +165,11 @@ void ShaderDemo::loadShaderFromFile(const std::string& path) {
         return;
     }
 
-    // Load shader source from file
-    std::ifstream file(path);
-    if (!file) {
-        shaderError_ = "Failed to open: " + path;
-        printf("%s\n", shaderError_.c_str());
-        return;
-    }
-
-    std::stringstream buffer;
-    buffer << file.rdbuf();
-    std::string source = buffer.str();
-
     // Get shader name from filename
     std::string name = getBaseName(path);
 
-    // Try to compile
-    auto result = mgfx::RuntimeShader::MakeShader(source);
+    // For dropped files, load directly from filesystem
+    auto result = mgfx::RuntimeShader::MakeShaderFromFile(path);
     if (result.ok()) {
         currentShader_ = std::move(*result);
         currentShaderName_ = name + " (dropped)";
@@ -229,27 +213,10 @@ void ShaderDemo::loadShader(int index) {
     currentShaderIndex_ = index;
     const auto& info = shaderFiles_[index];
 
-    std::string source;
-    if (info.isEmbedded) {
-        // Load from embedded resources
-        source = resources_.loadString(info.path);
-    } else {
-        // Load from filesystem
-        std::ifstream file(info.path);
-        if (file) {
-            std::stringstream buffer;
-            buffer << file.rdbuf();
-            source = buffer.str();
-        }
-    }
+    // Use ResourceManager for both embedded and filesystem paths
+    // Embedded shaders are cached after first compile
+    auto result = resources_.loadShader(info.path);
 
-    if (source.empty()) {
-        shaderError_ = info.name + ": Failed to load source";
-        printf("Failed to load %s\n", info.name.c_str());
-        return;
-    }
-
-    auto result = mgfx::RuntimeShader::MakeShader(source);
     if (result.ok()) {
         currentShader_ = std::move(*result);
         currentShaderName_ = info.name;
@@ -257,7 +224,11 @@ void ShaderDemo::loadShader(int index) {
             currentShaderName_ += " (file)";
         }
         shaderError_.clear();
-        printf("Loaded shader: %s\n", info.name.c_str());
+
+        // Show cache status
+        bool cached = resources_.isShaderCached(info.path);
+        printf("Loaded shader: %s%s\n", info.name.c_str(),
+               cached ? " (cached)" : "");
 
         // Print uniforms
         printf("  Uniforms:\n");

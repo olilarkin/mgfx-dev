@@ -1,4 +1,6 @@
 #include "mgfx_sfx.h"
+#include "mgfx_resources.h"
+#include "mgfx_audio_decode.h"
 #include <SDL3/SDL_audio.h>
 #include <SDL3/SDL_log.h>
 #include <algorithm>
@@ -164,6 +166,57 @@ struct SfxEngine::Impl {
         return sfx;
     }
 
+    // Load from pre-decoded AudioData
+    std::unique_ptr<SoundEffect> loadFromAudioData(const AudioData& audio) {
+        auto sfx = std::unique_ptr<SoundEffect>(new SoundEffect());
+
+        if (!audio.isValid()) {
+            error = "Invalid audio data";
+            return sfx;
+        }
+
+        // Create source spec from AudioData (float32 PCM)
+        SDL_AudioSpec srcSpec;
+        srcSpec.freq = audio.sampleRate;
+        srcSpec.format = SDL_AUDIO_F32;
+        srcSpec.channels = audio.channels;
+
+        // Create temporary audio stream to convert to device format
+        SDL_AudioStream* convertStream = SDL_CreateAudioStream(&srcSpec, &deviceSpec);
+        if (!convertStream) {
+            error = std::string("Failed to create conversion stream: ") + SDL_GetError();
+            SDL_Log("SfxEngine: %s", error.c_str());
+            return sfx;
+        }
+
+        // Put source data into stream
+        int dataSize = static_cast<int>(audio.samples.size() * sizeof(float));
+        if (!SDL_PutAudioStreamData(convertStream, audio.samples.data(), dataSize)) {
+            error = std::string("Failed to put audio data: ") + SDL_GetError();
+            SDL_Log("SfxEngine: %s", error.c_str());
+            SDL_DestroyAudioStream(convertStream);
+            return sfx;
+        }
+
+        // Flush to signal end of input
+        SDL_FlushAudioStream(convertStream);
+
+        // Get converted data
+        int available = SDL_GetAudioStreamAvailable(convertStream);
+        if (available > 0) {
+            sfx->impl_->samples.resize(static_cast<size_t>(available));
+            SDL_GetAudioStreamData(convertStream, sfx->impl_->samples.data(), available);
+            sfx->impl_->spec = deviceSpec;
+            sfx->impl_->duration = audio.duration;
+
+            SDL_Log("SfxEngine: Loaded audio data (%.2fs, %zu bytes)",
+                    sfx->impl_->duration, sfx->impl_->samples.size());
+        }
+
+        SDL_DestroyAudioStream(convertStream);
+        return sfx;
+    }
+
     void play(SoundEffect* sfx, float volume) {
         if (!sfx || !sfx->isValid() || !valid()) return;
 
@@ -222,6 +275,28 @@ std::unique_ptr<SoundEffect> SfxEngine::loadWAV(const std::string& path) {
         return sfx;
     }
     return impl_->loadWAV(path);
+}
+
+std::unique_ptr<SoundEffect> SfxEngine::loadWAV(ResourceManager& resources, std::string_view path) {
+    if (!impl_) {
+        return std::unique_ptr<SoundEffect>(new SoundEffect());
+    }
+
+    // Load and decode audio via ResourceManager
+    AudioData audio = resources.loadAudio(path);
+    if (!audio.isValid()) {
+        impl_->error = std::string("Failed to load audio: ") + std::string(path);
+        return std::unique_ptr<SoundEffect>(new SoundEffect());
+    }
+
+    return impl_->loadFromAudioData(audio);
+}
+
+std::unique_ptr<SoundEffect> SfxEngine::loadFromAudioData(const AudioData& audio) {
+    if (!impl_) {
+        return std::unique_ptr<SoundEffect>(new SoundEffect());
+    }
+    return impl_->loadFromAudioData(audio);
 }
 
 void SfxEngine::play(SoundEffect* sfx, float volume) {

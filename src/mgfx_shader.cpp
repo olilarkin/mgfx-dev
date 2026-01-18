@@ -88,6 +88,10 @@ RuntimeShader::RuntimeShader(sk_sp<SkRuntimeEffect> effect)
     }
 }
 
+RuntimeShader RuntimeShader::FromEffect(sk_sp<SkRuntimeEffect> effect) {
+    return RuntimeShader(std::move(effect));
+}
+
 Result<RuntimeShader> RuntimeShader::MakeShader(const std::string& sksl) {
     auto result = SkRuntimeEffect::MakeForShader(SkString(sksl.c_str()));
     if (!result.effect) {

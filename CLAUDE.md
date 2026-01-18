@@ -87,7 +87,8 @@ MGFX is a multi-window WebGPU graphics framework using SDL3 for window managemen
 - `mgfx_svg.h/.cpp` - SVG document rendering
 - `mgfx_textinput.h/.cpp` - Text input handling with IME support
 - `mgfx_offscreen3d.h/.cpp` - 3D rendering to texture for hybrid 2D/3D
-- `mgfx_resources.h/.cpp` - Resource loading (images, fonts)
+- `mgfx_resources.h/.cpp` - Resource loading (images, fonts, shaders, audio, raw data)
+- `mgfx_audio_decode.h/.cpp` - Audio decoding utilities (WAV, MP3, OGG)
 - `mgfx_skia.h/.cpp` - Skia backend abstraction
 - `mgfx_skia_graphite.h/.cpp` - Graphite-specific Skia backend
 - `mgfx_postprocess.h/.cpp` - WebGPU post-processing pipeline
@@ -102,6 +103,7 @@ MGFX is a multi-window WebGPU graphics framework using SDL3 for window managemen
 - `mgfx::Context` - Owns WebGPU instance/adapter/device, manages multiple windows
 - `mgfx::Window` - Individual window with its own surface, callbacks, optional ImGui
 - `mgfx::dialogs::DialogContext` - Native dialogs attached to a parent window
+- `mgfx::ResourceManager` - Unified resource loading with virtual paths and caching
 - `mgfx::RuntimeShader` - Compiles and manages SkSL runtime shaders
 - `mgfx::Canvas` - HTML5-like 2D drawing API
 - `mgfx::Paragraph` - Rich text layout and rendering
@@ -117,14 +119,15 @@ When adding features, check for existing MGFX modules first:
 | File/folder dialogs | `mgfx::dialogs` |
 | 2D graphics | `mgfx::Canvas` |
 | Rich text | `mgfx::Paragraph` |
-| Custom shaders | `mgfx::RuntimeShader` |
+| Custom shaders | `mgfx::RuntimeShader` or `ResourceManager::loadShader()` |
 | Camera capture | `mgfx::Camera` |
 | Post-processing | `mgfx::PostProcessPipeline` |
 | JavaScript scripting | `mgfx_js` module |
 | SVG rendering | `mgfx::SVGDocument` |
 | Font management | `mgfx::Fonts` |
 | Popup menus | `mgfx::PopupMenu` |
-| Image/font loading | `mgfx::Resources` |
+| Image/font/audio loading | `mgfx::ResourceManager` |
+| Raw binary data | `ResourceManager::loadData()` |
 
 **Run Modes:**
 - `run()` - Blocking event loop for standalone apps (main thread, required on macOS)
@@ -195,6 +198,122 @@ auto* window = ctx->windows()[0];
 window->setRenderCallback([](WGPURenderPassEncoder e) { /* render */ });
 ctx->start();  // Vsync-driven thread
 ```
+
+## Resource Management
+
+MGFX provides a unified resource loading system via `ResourceManager` that supports multiple backends with a virtual path scheme.
+
+### Virtual Path Scheme
+
+All resource paths use the `res://` prefix, which resolves through multiple backends in order:
+1. **Embedded resources** - Compiled into the executable via `mgfx_embed_resources()`
+2. **macOS/iOS bundle** - Resources in the app bundle
+3. **Filesystem** - Relative to basePath or current directory
+
+```cpp
+mgfx::ResourceManager resources("assets");  // basePath = "assets"
+
+// All these work uniformly:
+auto image = resources.loadImage("res://images/logo.png");
+auto font = resources.loadTypeface("res://fonts/Roboto.ttf");
+auto svg = resources.loadSVG("res://icons/menu.svg");
+```
+
+### Raw Data Loading
+
+Load arbitrary binary data for custom asset types:
+
+```cpp
+// Load raw bytes (not cached)
+sk_sp<SkData> data = resources.loadData("res://config/settings.bin");
+if (data) {
+    const void* bytes = data->data();
+    size_t size = data->size();
+    // Parse custom format...
+}
+
+// Load as text string
+std::string json = resources.loadString("res://config/settings.json");
+```
+
+### Shader Loading with Caching
+
+Load and compile SkSL shaders with automatic caching:
+
+```cpp
+// Load shader from resource path (cached after first compile)
+auto result = resources.loadShader("res://shaders/plasma.sksl");
+if (result.ok()) {
+    auto& shader = *result;
+    // Use shader...
+}
+
+// Specify shader type
+auto colorFilter = resources.loadShader("res://shaders/grayscale.sksl",
+                                         mgfx::ShaderType::ColorFilter);
+
+// Check cache status
+if (resources.isShaderCached("res://shaders/plasma.sksl")) {
+    // Already compiled
+}
+
+// Hot-reload: evict and reload
+resources.evictShader("res://shaders/plasma.sksl");
+auto reloaded = resources.loadShader("res://shaders/plasma.sksl");
+```
+
+### Audio Loading
+
+Load and decode audio files for use with `SfxEngine`:
+
+```cpp
+// Load and decode audio (WAV always supported, MP3/OGG with MGFX_ENABLE_AUDIO_CODECS)
+AudioData audio = resources.loadAudio("res://sounds/click.wav");
+if (audio.isValid()) {
+    // audio.samples - interleaved float32 PCM
+    // audio.channels - 1 (mono) or 2 (stereo)
+    // audio.sampleRate - e.g., 44100
+    // audio.duration - seconds
+}
+
+// Direct SfxEngine integration
+mgfx::SfxEngine sfx;
+auto effect = sfx.loadWAV(resources, "res://sounds/beep.wav");
+sfx.play(effect.get());
+
+// Or from pre-decoded data
+auto effect2 = sfx.loadFromAudioData(audio);
+```
+
+### JavaScript API
+
+```javascript
+// Shaders from resources
+const shader = RuntimeShader.fromResource('res://shaders/effect.sksl');
+const filter = RuntimeShader.fromResource('res://shaders/color.sksl', 'colorFilter');
+
+// Audio with res:// support
+const sound = Audio.load('res://sounds/click.wav');
+sound.play();
+```
+
+### Embedding Resources
+
+Use CMake to embed resources into the executable:
+
+```cmake
+mgfx_embed_resources(TARGET my_app
+    BASE_DIR assets
+    RESOURCES
+        images/logo.png
+        images/logo@2x.png
+        shaders/effect.sksl
+        sounds/click.wav
+        fonts/Roboto.ttf
+)
+```
+
+Embedded resources are loaded first, enabling single-file distribution while still allowing filesystem overrides during development.
 
 ## Runtime Shaders (SkSL)
 
@@ -379,7 +498,7 @@ Camera access on macOS requires:
 
 3. **First Launch**: Launch from Finder to trigger permission dialog
 
-The `camera_demo` and `js_canvas_demo` examples are automatically built as app bundles with camera permissions on macOS.
+The `camera_demo` and `js_canvas_demo` examples are automatically built as app bundles with camera permissions on macOS, if MGFX_ENABLE_CAMERA=ON
 
 ### Supported Pixel Formats
 
@@ -432,6 +551,8 @@ See [docs/MACOS_APP_BUNDLES.md](docs/MACOS_APP_BUNDLES.md) for complete document
 - `MGFX_ENABLE_SKPARAGRAPH` - Enable SkParagraph rich text layout (default: ON)
 - `MGFX_ENABLE_JS` - Enable JavaScript support via QuickJS (default: ON)
 - `MGFX_ENABLE_CAMERA` - Enable camera capture via SDL3 (default: ON)
+- `MGFX_ENABLE_SFX` - Enable simple sound effects via SDL3 audio (default: ON)
+- `MGFX_ENABLE_AUDIO_CODECS` - Enable MP3/OGG audio decoding (default: OFF, requires dr_libs/stb)
 - `MGFX_ENABLE_TRACING` - Enable Perfetto tracing for performance profiling (default: OFF)
 
 ## Performance Profiling (Perfetto)

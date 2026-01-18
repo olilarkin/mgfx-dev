@@ -2329,6 +2329,37 @@ struct JsContext::Impl {
             }
         });
 
+        // Load and compile shader from ResourceManager (supports res:// paths)
+        jsContext.registerFunction("_shader_compileFromResource", [this](choc::javascript::ArgumentList args) {
+            auto path = args.get<std::string>(0, "");
+            auto shaderType = args.get<std::string>(1, "shader");
+
+            if (!resourceManager) {
+                lastShaderError = "No ResourceManager available";
+                return choc::value::createInt32(-1);
+            }
+
+            // Convert shader type string to enum
+            ShaderType type = ShaderType::Shader;
+            if (shaderType == "colorFilter") {
+                type = ShaderType::ColorFilter;
+            } else if (shaderType == "blender") {
+                type = ShaderType::Blender;
+            }
+
+            auto result = resourceManager->loadShader(path, type);
+            if (result.ok()) {
+                int id = nextShaderId++;
+                ShaderInfo info;
+                info.shader = std::move(*result);
+                shaders[id] = std::move(info);
+                return choc::value::createInt32(id);
+            } else {
+                lastShaderError = result.error;
+                return choc::value::createInt32(-1);
+            }
+        });
+
         // Get last shader compilation error
         jsContext.registerFunction("_shader_getError", [this](choc::javascript::ArgumentList) {
             return choc::value::createString(lastShaderError);
@@ -3708,6 +3739,7 @@ struct JsContext::Impl {
         });
 
         // Load a WAV file and return its ID
+        // Supports res:// paths (via ResourceManager) and filesystem paths
         jsContext.registerFunction("_sfx_load", [this](choc::javascript::ArgumentList args) {
             auto path = args.get<std::string>(0, "");
             if (path.empty()) return choc::value::createInt32(-1);
@@ -3718,13 +3750,20 @@ struct JsContext::Impl {
             }
             if (!sfxEngine->isValid()) return choc::value::createInt32(-1);
 
-            // Resolve path relative to script base path
-            std::filesystem::path fullPath = path;
-            if (!fullPath.is_absolute()) {
-                fullPath = basePath_ / path;
+            std::unique_ptr<SoundEffect> sfx;
+
+            // Check for res:// prefix - use ResourceManager
+            if (path.substr(0, 6) == "res://" && resourceManager) {
+                sfx = sfxEngine->loadWAV(*resourceManager, path);
+            } else {
+                // Resolve path relative to script base path
+                std::filesystem::path fullPath = path;
+                if (!fullPath.is_absolute()) {
+                    fullPath = basePath_ / path;
+                }
+                sfx = sfxEngine->loadWAV(fullPath.string());
             }
 
-            auto sfx = sfxEngine->loadWAV(fullPath.string());
             if (!sfx || !sfx->isValid()) {
                 return choc::value::createInt32(-1);
             }
@@ -5812,6 +5851,18 @@ class RuntimeShader {
     // Load shader from file
     static fromFile(path, type = 'shader') {
         const id = _shader_compileFromFile(path, type);
+        if (id < 0) {
+            const error = _shader_getError();
+            throw new Error('Shader compilation failed: ' + error);
+        }
+        const shader = new RuntimeShader(id);
+        shader._type = type;
+        return shader;
+    }
+
+    // Load shader from ResourceManager (supports res:// paths and embedded resources)
+    static fromResource(path, type = 'shader') {
+        const id = _shader_compileFromResource(path, type);
         if (id < 0) {
             const error = _shader_getError();
             throw new Error('Shader compilation failed: ' + error);

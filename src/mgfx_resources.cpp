@@ -1,5 +1,7 @@
 #include "mgfx_resources.h"
 #include "mgfx_resources_bundle.h"
+#include "mgfx_shader.h"
+#include "mgfx_audio_decode.h"
 
 #include <format>
 
@@ -19,6 +21,7 @@
 #include "include/core/SkImage.h"
 #include "include/core/SkTypeface.h"
 #include "include/core/SkFontMgr.h"
+#include "include/effects/SkRuntimeEffect.h"
 
 // Platform-specific font manager for typeface loading
 #if defined(__APPLE__)
@@ -103,11 +106,18 @@ std::string stripPrefix(std::string_view path) {
 
 } // namespace
 
+// Cached shader entry: compiled effect + shader type
+struct CachedShader {
+    sk_sp<SkRuntimeEffect> effect;
+    ShaderType type;
+};
+
 struct ResourceManager::Impl {
     std::string basePath;
     mutable std::shared_mutex cacheMutex;
     std::unordered_map<std::string, sk_sp<SkImage>> imageCache;
     std::unordered_map<std::string, sk_sp<SkTypeface>> typefaceCache;
+    std::unordered_map<std::string, CachedShader> shaderCache;
 #ifdef MGFX_HAS_SVG
     std::unordered_map<std::string, sk_sp<SkSVGDOM>> svgCache;
 #endif
@@ -229,6 +239,7 @@ struct ResourceManager::Impl {
         std::unique_lock<std::shared_mutex> lock(cacheMutex);
         imageCache.clear();
         typefaceCache.clear();
+        shaderCache.clear();
 #ifdef MGFX_HAS_SVG
         svgCache.clear();
 #endif
@@ -369,6 +380,96 @@ std::string ResourceManager::loadString(std::string_view path) {
         return "";
     }
     return std::string(static_cast<const char*>(data->data()), data->size());
+}
+
+sk_sp<SkData> ResourceManager::loadData(std::string_view path) {
+    return impl_->loadData(path);
+}
+
+Result<RuntimeShader> ResourceManager::loadShader(std::string_view path, ShaderType type) {
+    std::string pathStr(path);
+
+    // Check cache first (shared lock)
+    {
+        std::shared_lock<std::shared_mutex> lock(impl_->cacheMutex);
+        auto it = impl_->shaderCache.find(pathStr);
+        if (it != impl_->shaderCache.end()) {
+            // Return a new RuntimeShader wrapping the cached effect
+            return {RuntimeShader::FromEffect(it->second.effect), ""};
+        }
+    }
+
+    // Load shader source
+    std::string source = loadString(path);
+    if (source.empty()) {
+        return {std::nullopt, std::string("Failed to load shader source: ") + pathStr};
+    }
+
+    // Compile based on type
+    sk_sp<SkRuntimeEffect> effect;
+    SkString errorText;
+
+    switch (type) {
+        case ShaderType::Shader: {
+            auto result = SkRuntimeEffect::MakeForShader(SkString(source.c_str()));
+            effect = result.effect;
+            errorText = result.errorText;
+            break;
+        }
+        case ShaderType::ColorFilter: {
+            auto result = SkRuntimeEffect::MakeForColorFilter(SkString(source.c_str()));
+            effect = result.effect;
+            errorText = result.errorText;
+            break;
+        }
+        case ShaderType::Blender: {
+            auto result = SkRuntimeEffect::MakeForBlender(SkString(source.c_str()));
+            effect = result.effect;
+            errorText = result.errorText;
+            break;
+        }
+    }
+
+    if (!effect) {
+        return {std::nullopt, std::string("Shader compilation error: ") + errorText.c_str()};
+    }
+
+    // Cache the compiled effect (exclusive lock)
+    {
+        std::unique_lock<std::shared_mutex> lock(impl_->cacheMutex);
+        impl_->shaderCache[pathStr] = {effect, type};
+    }
+
+    return {RuntimeShader::FromEffect(effect), ""};
+}
+
+bool ResourceManager::isShaderCached(std::string_view path) const {
+    std::shared_lock<std::shared_mutex> lock(impl_->cacheMutex);
+    return impl_->shaderCache.find(std::string(path)) != impl_->shaderCache.end();
+}
+
+void ResourceManager::evictShader(std::string_view path) {
+    std::unique_lock<std::shared_mutex> lock(impl_->cacheMutex);
+    impl_->shaderCache.erase(std::string(path));
+}
+
+AudioData ResourceManager::loadAudio(std::string_view path) {
+    // Load raw data
+    sk_sp<SkData> data = impl_->loadData(path);
+    if (!data) {
+        return AudioData{};
+    }
+
+    // Extract file extension from path
+    std::string pathStr(path);
+    std::string extension;
+    auto dotPos = pathStr.rfind('.');
+    if (dotPos != std::string::npos) {
+        extension = pathStr.substr(dotPos);
+    }
+
+    // Decode based on extension
+    return audio::decode(data->data(), data->size(), extension);
 }
 
 bool ResourceManager::exists(std::string_view path) const {

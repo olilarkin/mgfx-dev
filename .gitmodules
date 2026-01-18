@@ -29,3 +29,9 @@
 [submodule "modules/cgltf"]
 	path = modules/cgltf
 	url = https://github.com/jkuhlmann/cgltf.git
+[submodule "modules/dr_libs"]
+	path = modules/dr_libs
+	url = https://github.com/mackron/dr_libs.git
+[submodule "modules/stb"]
+	path = modules/stb
+	url = https://github.com/nothings/stb.git

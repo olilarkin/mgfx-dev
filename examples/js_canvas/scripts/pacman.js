@@ -167,9 +167,10 @@ const pacman = {
     gridY: 23,
     direction: DIR.LEFT,
     nextDirection: DIR.NONE,
-    mouthAngle: 0,
-    mouthSpeed: 15,
-    mouthOpen: true
+    mouthAngle: 0.25,
+    mouthSpeed: 8,
+    mouthOpen: true,
+    chomping: false
 };
 
 function resetPacman() {
@@ -179,7 +180,8 @@ function resetPacman() {
     pacman.y = pacman.gridY * CELL_SIZE;
     pacman.direction = DIR.LEFT;
     pacman.nextDirection = DIR.NONE;
-    pacman.mouthAngle = 0.2;
+    pacman.mouthAngle = 0.25;
+    pacman.chomping = false;
 }
 
 // ============================================================================
@@ -361,12 +363,16 @@ function updatePacman(deltaTime) {
             score += 10;
             dotsRemaining--;
             sounds.eat.play(0.2);
+            pacman.chomping = true;
+            pacman.mouthOpen = true;
         } else if (cell === 3) {
             maze[pacman.gridY][pacman.gridX] = 4;
             score += 50;
             dotsRemaining--;
             activatePowerPellet();
             sounds.powerPellet.play(0.5);
+            pacman.chomping = true;
+            pacman.mouthOpen = true;
         }
 
         // Try to continue in current direction
@@ -378,8 +384,14 @@ function updatePacman(deltaTime) {
             pacman.gridY = nextY;
 
             // Handle tunnel
-            if (pacman.gridX < 0) pacman.gridX = COLS - 1;
-            if (pacman.gridX >= COLS) pacman.gridX = 0;
+            if (pacman.gridX < 0) {
+                pacman.gridX = COLS - 1;
+                pacman.x = pacman.gridX * CELL_SIZE;
+            }
+            if (pacman.gridX >= COLS) {
+                pacman.gridX = 0;
+                pacman.x = 0;
+            }
         }
     } else {
         // Move towards grid position
@@ -398,18 +410,20 @@ function updatePacman(deltaTime) {
     if (pacman.x < -CELL_SIZE) pacman.x = COLS * CELL_SIZE;
     if (pacman.x > COLS * CELL_SIZE) pacman.x = -CELL_SIZE;
 
-    // Animate mouth
-    if (pacman.mouthOpen) {
-        pacman.mouthAngle += pacman.mouthSpeed * deltaTime / 1000;
-        if (pacman.mouthAngle >= 0.4) {
-            pacman.mouthAngle = 0.4;
-            pacman.mouthOpen = false;
-        }
-    } else {
-        pacman.mouthAngle -= pacman.mouthSpeed * deltaTime / 1000;
-        if (pacman.mouthAngle <= 0.05) {
-            pacman.mouthAngle = 0.05;
-            pacman.mouthOpen = true;
+    // Animate mouth - only when chomping (eating dots)
+    if (pacman.chomping) {
+        if (pacman.mouthOpen) {
+            pacman.mouthAngle += pacman.mouthSpeed * deltaTime / 1000;
+            if (pacman.mouthAngle >= 0.4) {
+                pacman.mouthAngle = 0.4;
+                pacman.mouthOpen = false;
+            }
+        } else {
+            pacman.mouthAngle -= pacman.mouthSpeed * deltaTime / 1000;
+            if (pacman.mouthAngle <= 0.15) {
+                pacman.mouthAngle = 0.15;
+                pacman.chomping = false;  // Stop after one chomp
+            }
         }
     }
 }

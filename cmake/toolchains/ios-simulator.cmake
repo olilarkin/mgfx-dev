@@ -3,7 +3,7 @@
 
 set(CMAKE_SYSTEM_NAME iOS)
 set(CMAKE_OSX_SYSROOT iphonesimulator)
-set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0" CACHE STRING "Minimum iOS version")
+set(CMAKE_OSX_DEPLOYMENT_TARGET "16.4" CACHE STRING "Minimum iOS version")
 # Support both Apple Silicon and Intel Macs for simulator
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Simulator architectures")
 
@@ -14,6 +14,8 @@ set(SDL_STATIC ON CACHE BOOL "Build SDL as static library" FORCE)
 
 # Disable features not available or not needed on iOS
 set(MGFX_BUILD_EXAMPLES OFF CACHE BOOL "Build examples" FORCE)
+set(MGFX_ENABLE_IMGUI OFF CACHE BOOL "ImGui support" FORCE)  # ImGui WebGPU backend requires Cocoa
+set(MGFX_ENABLE_JS OFF CACHE BOOL "JavaScript support" FORCE)  # CHOC FileWatcher requires FSEvents (macOS)
 
 # SDL3 iOS-specific settings
 set(SDL_CAMERA OFF CACHE BOOL "SDL Camera support" FORCE)

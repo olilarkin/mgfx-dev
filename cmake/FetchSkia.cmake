@@ -60,7 +60,7 @@ if(EMSCRIPTEN)
 elseif(APPLE)
     if(IOS)
         # Detect simulator vs device based on CMAKE_OSX_SYSROOT
-        if(CMAKE_OSX_SYSROOT MATCHES "simulator")
+        if(CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator")
             set(SKIA_PLATFORM "ios-simulator")
             set(SKIA_ARCH "arm64-x86_64")
             set(SKIA_LIB_ARCH "arm64")  # Libs are in arch subdirectory
@@ -126,10 +126,16 @@ else()
     else()
         set(SKIA_HASH_KEY "${SKIA_PLATFORM}-${SKIA_VARIANT}-${SKIA_BUILD_TYPE}")
     endif()
+
+    # Use platform-specific FetchContent name to avoid cache conflicts
+    # (iOS device vs simulator, Windows x64 vs arm64, etc.)
+    string(REPLACE "-" "_" SKIA_FC_SUFFIX "${SKIA_HASH_KEY}")
+    set(SKIA_FC_NAME "skia_prebuilt_${SKIA_FC_SUFFIX}")
+
     if(DEFINED SKIA_HASH_${SKIA_HASH_KEY})
         message(STATUS "Skia hash: SHA256=${SKIA_HASH_${SKIA_HASH_KEY}}")
         FetchContent_Declare(
-            skia_prebuilt
+            ${SKIA_FC_NAME}
             URL ${SKIA_DOWNLOAD_URL}
             URL_HASH SHA256=${SKIA_HASH_${SKIA_HASH_KEY}}
             DOWNLOAD_EXTRACT_TIMESTAMP TRUE
@@ -137,16 +143,16 @@ else()
     else()
         message(STATUS "Skia: No hash defined for ${SKIA_HASH_KEY}, may re-download if cached")
         FetchContent_Declare(
-            skia_prebuilt
+            ${SKIA_FC_NAME}
             URL ${SKIA_DOWNLOAD_URL}
             DOWNLOAD_EXTRACT_TIMESTAMP TRUE
         )
     endif()
 
-    FetchContent_MakeAvailable(skia_prebuilt)
+    FetchContent_MakeAvailable(${SKIA_FC_NAME})
 
     # Set up paths - the archive extracts with build/ prefix and platform-variant subdirectory
-    set(SKIA_SOURCE_DIR ${skia_prebuilt_SOURCE_DIR})
+    set(SKIA_SOURCE_DIR ${${SKIA_FC_NAME}_SOURCE_DIR})
 
     # Handle archive structure: build/include and build/<platform>-<variant>/lib/Release
     if(EXISTS "${SKIA_SOURCE_DIR}/build")

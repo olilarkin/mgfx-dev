@@ -240,8 +240,8 @@ if(SKIA_USE_GRAPHITE AND APPLE)
   list(APPEND MGFX_SOURCES src/mgfx_resources_mac.mm)
 endif()
 
-# macOS/iOS platform cursor support
-if(APPLE)
+# macOS-only platform cursor support (iOS has no cursor)
+if(APPLE AND NOT IOS)
   list(APPEND MGFX_SOURCES src/mgfx_window_mac.mm)
 endif()
 

@@ -26,7 +26,13 @@ FetchContent_Declare(
 FetchContent_GetProperties(cmark)
 if(NOT cmark_POPULATED)
     FetchContent_Populate(cmark)
+    # For iOS builds, cmark's install() for cmark_exe causes errors because it lacks
+    # BUNDLE DESTINATION for MACOSX_BUNDLE executables. Disable MACOSX_BUNDLE globally
+    # during cmark configuration to work around this.
+    set(CMAKE_MACOSX_BUNDLE_SAVE ${CMAKE_MACOSX_BUNDLE})
+    set(CMAKE_MACOSX_BUNDLE OFF)
     add_subdirectory(${cmark_SOURCE_DIR} ${cmark_BINARY_DIR} EXCLUDE_FROM_ALL)
+    set(CMAKE_MACOSX_BUNDLE ${CMAKE_MACOSX_BUNDLE_SAVE})
 endif()
 
 # Create alias for consistent naming

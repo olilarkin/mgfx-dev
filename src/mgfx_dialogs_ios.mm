@@ -3,6 +3,106 @@
 #import <UIKit/UIKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
+// Forward declarations for callback types
+using FileDialogCallback = mgfx::dialogs::FileDialogCallback;
+using MultiFileDialogCallback = mgfx::dialogs::MultiFileDialogCallback;
+using MessageBoxCallback = mgfx::dialogs::MessageBoxCallback;
+using ColorPickerCallback = mgfx::dialogs::ColorPickerCallback;
+using Color = mgfx::dialogs::Color;
+
+//------------------------------------------------------------------------------
+// Document Picker Delegate - must be at global scope
+//------------------------------------------------------------------------------
+
+@interface MGFXDocumentPickerDelegate : NSObject <UIDocumentPickerDelegate>
+@property (nonatomic, copy) void (^singleCallback)(std::optional<std::filesystem::path>);
+@property (nonatomic, copy) void (^multiCallback)(std::vector<std::filesystem::path>);
+@end
+
+@implementation MGFXDocumentPickerDelegate
+
+- (void)documentPicker:(UIDocumentPickerViewController*)controller
+    didPickDocumentsAtURLs:(NSArray<NSURL*>*)urls {
+
+    if (_multiCallback) {
+        std::vector<std::filesystem::path> paths;
+        for (NSURL* url in urls) {
+            paths.emplace_back([[url path] UTF8String]);
+        }
+        _multiCallback(paths);
+    } else if (_singleCallback && urls.count > 0) {
+        std::filesystem::path path([[urls[0] path] UTF8String]);
+        _singleCallback(path);
+    }
+}
+
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController*)controller {
+    if (_multiCallback) {
+        _multiCallback({});
+    } else if (_singleCallback) {
+        _singleCallback(std::nullopt);
+    }
+}
+
+@end
+
+//------------------------------------------------------------------------------
+// Alert Controller Result Handler - must be at global scope
+//------------------------------------------------------------------------------
+
+@interface MGFXAlertHandler : NSObject
+@property (nonatomic, copy) void (^callback)(mgfx::dialogs::MessageBoxResult);
+@end
+
+@implementation MGFXAlertHandler
+
+- (void)handleAlertAction:(UIAlertAction*)action withResult:(mgfx::dialogs::MessageBoxResult)result {
+    if (_callback) {
+        _callback(result);
+    }
+}
+
+@end
+
+//------------------------------------------------------------------------------
+// Color Picker Delegate - must be at global scope
+//------------------------------------------------------------------------------
+
+API_AVAILABLE(ios(14.0))
+@interface MGFXColorPickerDelegate : NSObject <UIColorPickerViewControllerDelegate>
+@property (nonatomic, assign) Color* colorPtr;
+@property (nonatomic, copy) void (^callback)(Color);
+@end
+
+@implementation MGFXColorPickerDelegate
+
+- (void)colorPickerViewControllerDidSelectColor:(UIColorPickerViewController*)viewController {
+    if (_colorPtr) {
+        UIColor* color = viewController.selectedColor;
+        CGFloat r, g, b, a;
+        [color getRed:&r green:&g blue:&b alpha:&a];
+
+        _colorPtr->r = static_cast<uint8_t>(r * 255.0);
+        _colorPtr->g = static_cast<uint8_t>(g * 255.0);
+        _colorPtr->b = static_cast<uint8_t>(b * 255.0);
+        _colorPtr->a = static_cast<uint8_t>(a * 255.0);
+
+        if (_callback) {
+            _callback(*_colorPtr);
+        }
+    }
+}
+
+- (void)colorPickerViewControllerDidFinish:(UIColorPickerViewController*)viewController {
+    // Final color selection
+}
+
+@end
+
+//------------------------------------------------------------------------------
+// C++ implementation namespace
+//------------------------------------------------------------------------------
+
 namespace mgfx::dialogs {
 
 //------------------------------------------------------------------------------
@@ -44,7 +144,7 @@ bool openURL(std::string_view url) {
             pNSURL = [NSURL fileURLWithPath:nsURL];
         }
 
-        [nsURL release];
+        // ARC handles memory management - no release needed
 
         if (!pNSURL) return false;
 
@@ -60,95 +160,6 @@ bool openURL(std::string_view url) {
 }
 
 //------------------------------------------------------------------------------
-// Document Picker Delegate
-//------------------------------------------------------------------------------
-
-@interface MGFXDocumentPickerDelegate : NSObject <UIDocumentPickerDelegate>
-@property (nonatomic, copy) FileDialogCallback singleCallback;
-@property (nonatomic, copy) MultiFileDialogCallback multiCallback;
-@end
-
-@implementation MGFXDocumentPickerDelegate
-
-- (void)documentPicker:(UIDocumentPickerViewController*)controller
-    didPickDocumentsAtURLs:(NSArray<NSURL*>*)urls {
-
-    if (_multiCallback) {
-        std::vector<std::filesystem::path> paths;
-        for (NSURL* url in urls) {
-            paths.emplace_back([[url path] UTF8String]);
-        }
-        _multiCallback(paths);
-    } else if (_singleCallback && urls.count > 0) {
-        std::filesystem::path path([[urls[0] path] UTF8String]);
-        _singleCallback(path);
-    }
-}
-
-- (void)documentPickerWasCancelled:(UIDocumentPickerViewController*)controller {
-    if (_multiCallback) {
-        _multiCallback({});
-    } else if (_singleCallback) {
-        _singleCallback({});
-    }
-}
-
-@end
-
-//------------------------------------------------------------------------------
-// Alert Controller Result Handler
-//------------------------------------------------------------------------------
-
-@interface MGFXAlertHandler : NSObject
-@property (nonatomic, copy) MessageBoxCallback callback;
-@end
-
-@implementation MGFXAlertHandler
-
-- (void)handleAlertAction:(UIAlertAction*)action withResult:(MessageBoxResult)result {
-    if (_callback) {
-        _callback(result);
-    }
-}
-
-@end
-
-//------------------------------------------------------------------------------
-// Color Picker Delegate
-//------------------------------------------------------------------------------
-
-API_AVAILABLE(ios(14.0))
-@interface MGFXColorPickerDelegate : NSObject <UIColorPickerViewControllerDelegate>
-@property (nonatomic, assign) Color* colorPtr;
-@property (nonatomic, copy) ColorPickerCallback callback;
-@end
-
-@implementation MGFXColorPickerDelegate
-
-- (void)colorPickerViewControllerDidSelectColor:(UIColorPickerViewController*)viewController {
-    if (_colorPtr) {
-        UIColor* color = viewController.selectedColor;
-        CGFloat r, g, b, a;
-        [color getRed:&r green:&g blue:&b alpha:&a];
-
-        _colorPtr->r = static_cast<uint8_t>(r * 255.0);
-        _colorPtr->g = static_cast<uint8_t>(g * 255.0);
-        _colorPtr->b = static_cast<uint8_t>(b * 255.0);
-        _colorPtr->a = static_cast<uint8_t>(a * 255.0);
-
-        if (_callback) {
-            _callback(*_colorPtr);
-        }
-    }
-}
-
-- (void)colorPickerViewControllerDidFinish:(UIColorPickerViewController*)viewController {
-    // Final color selection
-}
-
-@end
-
-//------------------------------------------------------------------------------
 // DialogContext Implementation
 //------------------------------------------------------------------------------
 
@@ -160,17 +171,8 @@ struct DialogContext::Impl {
 
     explicit Impl(void* v) : view((__bridge UIView*)v) {}
 
-    ~Impl() {
-        if (docPickerDelegate) {
-            [docPickerDelegate release];
-        }
-        if (alertHandler) {
-            [alertHandler release];
-        }
-        if (colorPickerDelegate) {
-            [colorPickerDelegate release];
-        }
-    }
+    // ARC handles deallocation - no manual release needed
+    ~Impl() = default;
 
     UIViewController* getViewController() {
         if (!view) return nil;
@@ -224,11 +226,13 @@ MessageBoxResult DialogContext::showMessageBox(
         if (!impl_->alertHandler) {
             impl_->alertHandler = [[MGFXAlertHandler alloc] init];
         }
-        impl_->alertHandler.callback = callback;
+        impl_->alertHandler.callback = ^(MessageBoxResult r) {
+            if (callback) callback(r);
+        };
 
-        auto addAction = [alert, callback](NSString* title, MessageBoxResult result) {
+        auto addAction = [alert, callback](NSString* actionTitle, MessageBoxResult result) {
             UIAlertAction* action = [UIAlertAction
-                actionWithTitle:title
+                actionWithTitle:actionTitle
                 style:UIAlertActionStyleDefault
                 handler:^(UIAlertAction* action) {
                     if (callback) callback(result);
@@ -261,8 +265,7 @@ MessageBoxResult DialogContext::showMessageBox(
 
         [vc presentViewController:alert animated:YES completion:nil];
 
-        [nsMessage release];
-        [nsTitle release];
+        // ARC handles memory management - no release needed
 
         return MessageBoxResult::None;  // Async
     }
@@ -315,8 +318,12 @@ std::optional<std::filesystem::path> DialogContext::promptForFile(
             if (!impl_->docPickerDelegate) {
                 impl_->docPickerDelegate = [[MGFXDocumentPickerDelegate alloc] init];
             }
-            impl_->docPickerDelegate.singleCallback = callback;
-            impl_->docPickerDelegate.multiCallback = nullptr;
+            impl_->docPickerDelegate.singleCallback = ^(std::optional<std::filesystem::path> path) {
+                if (path.has_value()) {
+                    callback(path.value());
+                }
+            };
+            impl_->docPickerDelegate.multiCallback = nil;
 
             NSArray<UTType*>* types = parseExtensionsToUTTypes(extensions);
             if (types.count == 0) {
@@ -335,7 +342,7 @@ std::optional<std::filesystem::path> DialogContext::promptForFile(
 
             picker.delegate = impl_->docPickerDelegate;
             [vc presentViewController:picker animated:YES completion:nil];
-            [picker release];
+            // ARC handles memory management
         }
 
         return std::nullopt;  // Always async on iOS
@@ -359,8 +366,10 @@ std::vector<std::filesystem::path> DialogContext::promptForFiles(
             if (!impl_->docPickerDelegate) {
                 impl_->docPickerDelegate = [[MGFXDocumentPickerDelegate alloc] init];
             }
-            impl_->docPickerDelegate.singleCallback = nullptr;
-            impl_->docPickerDelegate.multiCallback = callback;
+            impl_->docPickerDelegate.singleCallback = nil;
+            impl_->docPickerDelegate.multiCallback = ^(std::vector<std::filesystem::path> paths) {
+                callback(paths);
+            };
 
             NSArray<UTType*>* types = parseExtensionsToUTTypes(extensions);
             if (types.count == 0) {
@@ -373,7 +382,7 @@ std::vector<std::filesystem::path> DialogContext::promptForFiles(
             picker.delegate = impl_->docPickerDelegate;
 
             [vc presentViewController:picker animated:YES completion:nil];
-            [picker release];
+            // ARC handles memory management
         }
 
         return {};  // Always async on iOS
@@ -396,8 +405,12 @@ std::optional<std::filesystem::path> DialogContext::promptForDirectory(
             if (!impl_->docPickerDelegate) {
                 impl_->docPickerDelegate = [[MGFXDocumentPickerDelegate alloc] init];
             }
-            impl_->docPickerDelegate.singleCallback = callback;
-            impl_->docPickerDelegate.multiCallback = nullptr;
+            impl_->docPickerDelegate.singleCallback = ^(std::optional<std::filesystem::path> path) {
+                if (path.has_value()) {
+                    callback(path.value());
+                }
+            };
+            impl_->docPickerDelegate.multiCallback = nil;
 
             UTType* folderType = [UTType typeWithIdentifier:@"public.folder"];
             UIDocumentPickerViewController* picker =
@@ -405,7 +418,7 @@ std::optional<std::filesystem::path> DialogContext::promptForDirectory(
             picker.delegate = impl_->docPickerDelegate;
 
             [vc presentViewController:picker animated:YES completion:nil];
-            [picker release];
+            // ARC handles memory management
         }
 
         return std::nullopt;  // Always async on iOS
@@ -430,7 +443,9 @@ bool DialogContext::showColorPicker(
                 impl_->colorPickerDelegate = [[MGFXColorPickerDelegate alloc] init];
             }
             ((MGFXColorPickerDelegate*)impl_->colorPickerDelegate).colorPtr = &color;
-            ((MGFXColorPickerDelegate*)impl_->colorPickerDelegate).callback = callback;
+            ((MGFXColorPickerDelegate*)impl_->colorPickerDelegate).callback = ^(Color c) {
+                if (callback) callback(c);
+            };
 
             UIColorPickerViewController* picker = [[UIColorPickerViewController alloc] init];
             picker.delegate = (id<UIColorPickerViewControllerDelegate>)impl_->colorPickerDelegate;
@@ -443,7 +458,7 @@ bool DialogContext::showColorPicker(
             picker.selectedColor = initialColor;
 
             [vc presentViewController:picker animated:YES completion:nil];
-            [picker release];
+            // ARC handles memory management
         }
 
         return false;  // Async
@@ -507,7 +522,7 @@ static NSString* formatItemText(const MenuItem& item, int index, MenuPrefix pref
 
 // Build UIMenu from PopupMenu (iOS 13+)
 API_AVAILABLE(ios(13.0))
-static UIMenu* buildUIMenu(PopupMenu& menu, PopupMenuCallback callback, __block MenuSelection* resultPtr) {
+static UIMenu* buildUIMenu(PopupMenu& menu, PopupMenuCallback callback, MenuSelection* resultPtr) {
     NSMutableArray<UIMenuElement*>* elements = [NSMutableArray array];
 
     int index = 0;

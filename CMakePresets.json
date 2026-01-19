@@ -92,6 +92,24 @@
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Release"
             }
+        },
+        {
+            "name": "visionos-release",
+            "displayName": "visionOS Device Release (Static)",
+            "inherits": "base",
+            "toolchainFile": "${sourceDir}/cmake/toolchains/visionos.cmake",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release"
+            }
+        },
+        {
+            "name": "visionos-simulator-release",
+            "displayName": "visionOS Simulator Release (Static)",
+            "inherits": "base",
+            "toolchainFile": "${sourceDir}/cmake/toolchains/visionos-simulator.cmake",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release"
+            }
         }
     ],
     "buildPresets": [
@@ -126,6 +144,14 @@
         {
             "name": "ios-simulator-release",
             "configurePreset": "ios-simulator-release"
+        },
+        {
+            "name": "visionos-release",
+            "configurePreset": "visionos-release"
+        },
+        {
+            "name": "visionos-simulator-release",
+            "configurePreset": "visionos-simulator-release"
         }
     ]
 }

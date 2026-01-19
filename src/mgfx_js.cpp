@@ -78,7 +78,9 @@
 #include <sys/time.h>
 #endif
 #include <choc/javascript/choc_javascript_QuickJS.h>
+#ifdef MGFX_HAS_FILE_WATCHER
 #include <choc/platform/choc_FileWatcher.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -283,9 +285,11 @@ struct JsContext::Impl {
     std::unique_ptr<PostProcessPipeline> postProcessPipeline;
 #endif
 
-    // File watcher for hot reload
+    // File watcher for hot reload (macOS only - requires FSEvents)
+#ifdef MGFX_HAS_FILE_WATCHER
     std::unique_ptr<choc::file::Watcher> fileWatcher;
     std::atomic<bool> needsReload{false};
+#endif
 
     Impl(Window* win) : window(win)
     {
@@ -7991,7 +7995,9 @@ void JsContext::reload()
     auto basePath = impl_->basePath_;
     auto errCallback = impl_->errorCallback;
     auto win = impl_->window;
+#ifdef MGFX_HAS_FILE_WATCHER
     bool watcherWasEnabled = impl_->fileWatcher != nullptr;
+#endif
 
     // Clear window's post-process pipeline before destroying impl
     // (otherwise window holds a dangling pointer)
@@ -8011,12 +8017,15 @@ void JsContext::reload()
         loadModule(entryPath);
     }
 
+#ifdef MGFX_HAS_FILE_WATCHER
     // Re-enable file watcher if it was enabled
     if (watcherWasEnabled) {
         enableFileWatcher(true);
     }
+#endif
 }
 
+#ifdef MGFX_HAS_FILE_WATCHER
 void JsContext::enableFileWatcher(bool enable)
 {
     if (enable) {
@@ -8055,6 +8064,11 @@ bool JsContext::checkForReload()
     }
     return false;
 }
+#else
+void JsContext::enableFileWatcher(bool) {}
+bool JsContext::fileWatcherEnabled() const { return false; }
+bool JsContext::checkForReload() { return false; }
+#endif
 
 // Helper function to convert keycode to JavaScript key name
 static std::string keycodeToKeyString(int32_t keycode)

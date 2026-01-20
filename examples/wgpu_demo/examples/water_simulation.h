@@ -117,10 +117,10 @@ public:
         }
 
         // Handle mouse clicks for water drops
-        if (event.type == mgfx::Event::Type::MouseButtonDown && event.mouse.button == 1) {
+        if (event.type == mgfx::Event::Type::MouseButtonDown && event.button.button == 1) {
             // Convert screen position to water coordinates
-            float x = (event.mouse.x / static_cast<float>(window_->width())) * 2.0f - 1.0f;
-            float y = (event.mouse.y / static_cast<float>(window_->height())) * 2.0f - 1.0f;
+            float x = (event.button.x / static_cast<float>(window_->width())) * 2.0f - 1.0f;
+            float y = (event.button.y / static_cast<float>(window_->height())) * 2.0f - 1.0f;
 
             // Ray-cast to water plane (simplified - just use x,z from camera ray)
             addWaterDrop(x * 0.5f, -y * 0.5f, 0.03f, 0.3f);
@@ -173,7 +173,6 @@ private:
     WGPURenderPipeline updatePipeline_ = nullptr;
     WGPURenderPipeline normalPipeline_ = nullptr;
     WGPURenderPipeline sphereInteractionPipeline_ = nullptr;
-    WGPUShaderModule simShader_ = nullptr;
 
     // Bind groups for simulation
     WGPUBindGroupLayout simBindGroupLayout_ = nullptr;
@@ -205,11 +204,9 @@ private:
     WGPUBuffer sphereIndexBuffer_ = nullptr;
     uint32_t poolIndexCount_ = 0;
     uint32_t waterMeshIndexCount_ = 0;
-    uint32_t sphereIndexCount_ = 0;
 
     // Scene uniforms
     WGPUBuffer sceneUniformBuffer_ = nullptr;
-    WGPUBuffer lightUniformBuffer_ = nullptr;
     WGPUBindGroupLayout sceneBindGroupLayout_ = nullptr;
     WGPUBindGroup sceneBindGroup_ = nullptr;
 
@@ -597,10 +594,8 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
     }
 
     void createSimBindGroups() {
-        WGPUDevice device = ctx_.device();
-
-        // We'll create bind groups dynamically during rendering
-        // For now, just note that we need to create them when textures change
+        // Bind groups are created dynamically during rendering passes
+        // since they need to reference the current ping-pong texture
     }
 
     //=========================================================================
@@ -1406,13 +1401,7 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
 
         wgpuQueueWriteBuffer(ctx_.queue(), normalUniformBuffer_, 0, &uniforms, sizeof(uniforms));
 
-        // Run normal pipeline (in-place, no swap needed)
-        WGPUDevice device = ctx_.device();
-        WGPUTextureView srcView = (waterStep_ == 0) ? waterViewA_ : waterViewB_;
-        WGPUTextureView dstView = srcView;  // Write back to same texture
-
-        // For in-place update, we need to use the same texture as both input and output
-        // This is a simplification - in reality we'd need another texture or compute shader
+        // Run normal pipeline to compute normals from height field
         runSimulationPass(normalPipeline_, normalUniformBuffer_);
     }
 
@@ -1484,7 +1473,7 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
     void updateUniforms() {
         // Camera from orbit controls
         glm::mat4 view = orbitControls_.getViewMatrix();
-        glm::vec3 eye = orbitControls_.getEyePosition();
+        glm::vec3 eye = orbitControls_.getPosition();
 
         float aspect = static_cast<float>(offscreenWidth_) / static_cast<float>(offscreenHeight_);
         glm::mat4 proj = glm::perspective(glm::radians(45.0f), aspect, 0.1f, 100.0f);

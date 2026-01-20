@@ -25,6 +25,7 @@ option(MGFX_ENABLE_SKPARAGRAPH "Enable SkParagraph rich text layout (requires SK
 option(MGFX_ENABLE_JS "Enable JavaScript support for scripting (uses QuickJS via CHOC)" ON)
 option(MGFX_ENABLE_CAMERA "Enable camera capture support via SDL3" OFF)
 option(MGFX_ENABLE_SFX "Enable simple sound effects via SDL3 audio" ON)
+option(MGFX_ENABLE_PLAYER "Enable audio player with transport controls via SDL3 audio" ON)
 option(MGFX_ENABLE_AUDIO_CODECS "Enable MP3/OGG audio decoding (requires dr_libs/stb_vorbis)" OFF)
 option(MGFX_ENABLE_MARKDOWN "Enable Markdown rendering support (requires SkParagraph)" ON)
 option(MGFX_BUILD_EXAMPLES "Build example applications" ON)
@@ -351,13 +352,27 @@ if(MGFX_ENABLE_CAMERA)
   )
 endif()
 
+# Audio decode support (shared by SFX and Player)
+if(MGFX_ENABLE_SFX OR MGFX_ENABLE_PLAYER)
+  list(APPEND MGFX_SOURCES
+    src/mgfx_audio_decode.h
+    src/mgfx_audio_decode.cpp
+  )
+endif()
+
 # Sound effects support (optional, uses SDL3 audio API)
 if(MGFX_ENABLE_SFX)
   list(APPEND MGFX_SOURCES
     src/mgfx_sfx.h
     src/mgfx_sfx.cpp
-    src/mgfx_audio_decode.h
-    src/mgfx_audio_decode.cpp
+  )
+endif()
+
+# Audio player with transport controls (optional, uses SDL3 audio API)
+if(MGFX_ENABLE_PLAYER)
+  list(APPEND MGFX_SOURCES
+    src/mgfx_player.h
+    src/mgfx_player.cpp
   )
 endif()
 
@@ -554,6 +569,9 @@ if(MGFX_ENABLE_CAMERA)
 endif()
 if(MGFX_ENABLE_SFX)
     list(APPEND MGFX_PUBLIC_HEADERS src/mgfx_sfx.h)
+endif()
+if(MGFX_ENABLE_PLAYER)
+    list(APPEND MGFX_PUBLIC_HEADERS src/mgfx_player.h)
 endif()
 if(MGFX_ENABLE_WEBVIEW)
     list(APPEND MGFX_PUBLIC_HEADERS src/mgfx_webview.h)
@@ -1148,11 +1166,10 @@ if(MGFX_ENABLE_WEBVIEW)
   )
 endif()
 
-# Audio Visualizer demo (requires SFX, Graphite, and ImGui)
-if(MGFX_ENABLE_SFX AND SKIA_USE_GRAPHITE AND MGFX_ENABLE_IMGUI)
+# Audio Visualizer demo (requires AudioPlayer, Graphite, and ImGui)
+if(MGFX_ENABLE_PLAYER AND SKIA_USE_GRAPHITE AND MGFX_ENABLE_IMGUI)
   add_executable(audio_visualizer
       examples/audio_visualizer/main.cpp
-      examples/audio_visualizer/audio_player.cpp
   )
   target_link_libraries(audio_visualizer PRIVATE mgfx example_common)
   set_target_properties(audio_visualizer PROPERTIES CXX_STANDARD 20)
@@ -1160,6 +1177,22 @@ if(MGFX_ENABLE_SFX AND SKIA_USE_GRAPHITE AND MGFX_ENABLE_IMGUI)
   target_copy_webgpu_binaries(audio_visualizer)
   target_copy_sdl3_binaries(audio_visualizer)
   target_copy_mgfx_binaries(audio_visualizer)
+endif()
+
+# Oscilloscope demo (requires AudioPlayer for audio, ImGui for controls)
+if(MGFX_ENABLE_PLAYER AND MGFX_ENABLE_IMGUI)
+  add_executable(oscilloscope_demo
+      examples/oscilloscope/main.cpp
+  )
+  target_link_libraries(oscilloscope_demo PRIVATE mgfx example_common glm::glm)
+  target_include_directories(oscilloscope_demo PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/examples/oscilloscope
+  )
+  set_target_properties(oscilloscope_demo PROPERTIES CXX_STANDARD 20)
+  target_treat_all_warnings_as_errors(oscilloscope_demo)
+  target_copy_webgpu_binaries(oscilloscope_demo)
+  target_copy_sdl3_binaries(oscilloscope_demo)
+  target_copy_mgfx_binaries(oscilloscope_demo)
 endif()
 
 # NanoVG WebGPU demo example

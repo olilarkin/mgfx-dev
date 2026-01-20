@@ -1,4 +1,4 @@
-#include "audio_player.h"
+#include "mgfx_player.h"
 #include "example_app.h"
 #include "mgfx_canvas.h"
 #include "mgfx_controls_meters.h"

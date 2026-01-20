@@ -1,5 +1,6 @@
-#include "audio_player.h"
+#include "mgfx_player.h"
 #include "mgfx_audio_decode.h"
+#include "mgfx_resources.h"
 #include <SDL3/SDL_audio.h>
 #include <SDL3/SDL_log.h>
 #include <algorithm>
@@ -211,16 +212,38 @@ struct AudioPlayer::Impl {
             return false;
         }
 
-        // Store decoded data
-        sourceChannels = decoded.channels;
-        sourceSampleRate = decoded.sampleRate;
+        return loadFromAudioData(decoded, path);
+    }
+
+    bool loadFromAudioData(const AudioData& audio, const std::string& pathForLog = "<AudioData>") {
+        if (!valid()) return false;
+
+        // Stop any current playback
+        playing.store(false);
+        paused.store(false);
+        playPosition.store(0);
+
+        // Clear existing samples
+        samples.clear();
+        sourceChannels = 0;
+        sourceSampleRate = 0;
+        sourceDuration = 0.0f;
+
+        if (!audio.isValid()) {
+            error = "Invalid audio data";
+            return false;
+        }
+
+        // Store source info
+        sourceChannels = audio.channels;
+        sourceSampleRate = audio.sampleRate;
 
         // Resample to device rate if needed
-        if (decoded.sampleRate != deviceSpec.freq) {
+        if (audio.sampleRate != deviceSpec.freq) {
             SDL_AudioSpec srcSpec = {};
             srcSpec.format = SDL_AUDIO_F32;
-            srcSpec.channels = decoded.channels;
-            srcSpec.freq = decoded.sampleRate;
+            srcSpec.channels = audio.channels;
+            srcSpec.freq = audio.sampleRate;
 
             SDL_AudioSpec dstSpec = srcSpec;
             dstSpec.freq = deviceSpec.freq;
@@ -232,8 +255,8 @@ struct AudioPlayer::Impl {
                 return false;
             }
 
-            SDL_PutAudioStreamData(resampleStream, decoded.samples.data(),
-                                   static_cast<int>(decoded.samples.size() * sizeof(float)));
+            SDL_PutAudioStreamData(resampleStream, audio.samples.data(),
+                                   static_cast<int>(audio.samples.size() * sizeof(float)));
             SDL_FlushAudioStream(resampleStream);
 
             int available = SDL_GetAudioStreamAvailable(resampleStream);
@@ -243,7 +266,7 @@ struct AudioPlayer::Impl {
             }
             SDL_DestroyAudioStream(resampleStream);
         } else {
-            samples = std::move(decoded.samples);
+            samples = audio.samples;
         }
 
         // Calculate duration
@@ -251,7 +274,7 @@ struct AudioPlayer::Impl {
         sourceDuration = static_cast<float>(totalFrames) / static_cast<float>(deviceSpec.freq);
 
         SDL_Log("AudioPlayer: Loaded %s (%.2fs, %d channels, %zu samples)",
-                path.c_str(), sourceDuration, sourceChannels, samples.size());
+                pathForLog.c_str(), sourceDuration, sourceChannels, samples.size());
 
         return !samples.empty();
     }
@@ -350,6 +373,24 @@ bool AudioPlayer::loadWAV(const std::string& path) {
 bool AudioPlayer::loadAudio(const std::string& path) {
     if (!impl_) return false;
     return impl_->loadAudio(path);
+}
+
+bool AudioPlayer::loadAudio(ResourceManager& resources, std::string_view path) {
+    if (!impl_) return false;
+
+    // Load and decode audio via ResourceManager
+    AudioData audio = resources.loadAudio(path);
+    if (!audio.isValid()) {
+        impl_->error = std::string("Failed to load audio: ") + std::string(path);
+        return false;
+    }
+
+    return impl_->loadFromAudioData(audio, std::string(path));
+}
+
+bool AudioPlayer::loadFromAudioData(const AudioData& audio) {
+    if (!impl_) return false;
+    return impl_->loadFromAudioData(audio);
 }
 
 bool AudioPlayer::isLoaded() const {

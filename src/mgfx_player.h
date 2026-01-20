@@ -1,22 +1,33 @@
 #pragma once
 
 /**
- * @file audio_player.h
- * @brief WAV file player with sample callback for audio visualization
+ * @ingroup Optional
+ * @file mgfx_player.h
+ * @brief Audio file player with transport controls and sample callback
  *
- * Loads WAV files and plays them with transport controls (play/pause/stop).
- * Provides a callback with audio samples during playback for visualization.
+ * Full-featured audio playback with play/pause/stop/seek, volume control,
+ * looping, and position tracking. Provides a callback with audio samples
+ * during playback for visualization.
+ *
+ * Complements SfxEngine which is fire-and-forget only.
+ *
+ * Enable with CMake option: `-DMGFX_ENABLE_SFX=ON`
  */
 
+#include "mgfx_types.h"
 #include <cstddef>
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 
 namespace mgfx {
 
+class ResourceManager;
+struct AudioData;
+
 /// Audio file player with sample callback for visualization
-class AudioPlayer {
+class MGFX_API AudioPlayer {
 public:
     /// Callback invoked with audio samples during playback.
     /// @param samples Interleaved float samples (normalized -1.0 to 1.0)
@@ -47,12 +58,24 @@ public:
     /// @return true if loaded successfully
     bool loadAudio(const std::string& path);
 
+    /// Load an audio file from a ResourceManager virtual path
+    /// Supports res:// paths and all resource loading backends.
+    /// @param resources ResourceManager to load from
+    /// @param path Virtual path (e.g., "res://music/track.mp3")
+    /// @return true if loaded successfully
+    bool loadAudio(ResourceManager& resources, std::string_view path);
+
+    /// Load from pre-decoded audio data
+    /// @param audio Decoded audio data from ResourceManager::loadAudio()
+    /// @return true if loaded successfully
+    bool loadFromAudioData(const AudioData& audio);
+
     /// Check if a file is loaded
     bool isLoaded() const;
 
-    // ─────────────────────────────────────────────────────────────────────────
+    // -------------------------------------------------------------------------
     // Transport Controls
-    // ─────────────────────────────────────────────────────────────────────────
+    // -------------------------------------------------------------------------
 
     /// Start or resume playback
     void play();
@@ -69,9 +92,9 @@ public:
     /// Check if paused (not playing but position > 0)
     bool isPaused() const;
 
-    // ─────────────────────────────────────────────────────────────────────────
+    // -------------------------------------------------------------------------
     // Playback Settings
-    // ─────────────────────────────────────────────────────────────────────────
+    // -------------------------------------------------------------------------
 
     /// Set playback volume (0.0 to 1.0)
     void setVolume(float vol);
@@ -85,9 +108,9 @@ public:
     /// Check if looping is enabled
     bool isLooping() const;
 
-    // ─────────────────────────────────────────────────────────────────────────
+    // -------------------------------------------------------------------------
     // Position & Duration
-    // ─────────────────────────────────────────────────────────────────────────
+    // -------------------------------------------------------------------------
 
     /// Get total duration in seconds
     float duration() const;
@@ -98,9 +121,9 @@ public:
     /// Seek to position in seconds
     void seek(float seconds);
 
-    // ─────────────────────────────────────────────────────────────────────────
+    // -------------------------------------------------------------------------
     // Audio Info
-    // ─────────────────────────────────────────────────────────────────────────
+    // -------------------------------------------------------------------------
 
     /// Get number of channels (1=mono, 2=stereo)
     int channels() const;
@@ -108,9 +131,9 @@ public:
     /// Get sample rate in Hz
     int sampleRate() const;
 
-    // ─────────────────────────────────────────────────────────────────────────
+    // -------------------------------------------------------------------------
     // Visualization Callback
-    // ─────────────────────────────────────────────────────────────────────────
+    // -------------------------------------------------------------------------
 
     /// Set callback to receive audio samples during playback
     /// @param cb Callback function (called from audio thread)

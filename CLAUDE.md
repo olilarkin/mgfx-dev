@@ -737,6 +737,11 @@ if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
 | `-w, --width <w>` | Window width |
 | `--height <h>` | Window height (no short flag to avoid `-h` conflict) |
 | `--region <x,y,w,h>` | Screenshot rectangular region (all examples) |
+| `-v, --video <path>` | Record video (.mp4, .webm) - requires ffmpeg |
+| `--fps <n>` | Video frame rate (default: 60) |
+| `--codec <codec>` | Video codec (e.g., libx264, libvpx-vp9) |
+| `--bitrate <kbps>` | Video bitrate (0 = auto) |
+| `--pix-fmt <fmt>` | Video pixel format (default: yuv420p) |
 
 ### Region Screenshots
 
@@ -870,3 +875,64 @@ screenshot.captureToFile(path, quality, region);
 - Visual feedback shows users what the AI is capturing
 
 See `.claude/skills/mgfx-screenshot/SKILL.md` for detailed usage.
+
+## Offline Video Recording
+
+Record high-quality videos offline by capturing framebuffers and piping them to ffmpeg. Videos are recorded without ImGui overlays for clean output.
+
+**Requirements:**
+- `ffmpeg` must be installed and in PATH
+- Use `--frames` to specify recording duration
+
+**Basic usage:**
+
+```bash
+# Record 5 seconds at 60fps (300 frames)
+./build/release/shader_demo --video /tmp/output.mp4 --frames 300
+
+# Record at custom frame rate
+./build/release/canvas_demo --video /tmp/anim.mp4 --fps 30 --frames 150
+
+# Output includes VIDEO:/path/to/file.mp4 for parsing
+# Parse with: grep "^VIDEO:" | sed 's/VIDEO://'
+```
+
+**CLI options for video recording:**
+
+| Option | Description |
+|--------|-------------|
+| `-v, --video <path>` | Output video path (.mp4, .webm, .mkv) |
+| `--fps <n>` | Frame rate (default: 60) |
+| `--codec <codec>` | Video codec (e.g., libx264, libx265, libvpx-vp9) |
+| `--bitrate <kbps>` | Video bitrate in kbps (0 = auto/CRF mode) |
+| `--pix-fmt <fmt>` | Output pixel format (default: yuv420p) |
+
+**Codec auto-detection:**
+
+| Extension | Default Codec |
+|-----------|---------------|
+| `.mp4`, `.m4v`, `.mkv`, `.mov` | libx264 |
+| `.webm` | libvpx-vp9 |
+
+**Examples:**
+
+```bash
+# High quality H.264 video
+./build/release/lygia_demo --video /tmp/demo.mp4 --frames 600
+
+# WebM for web compatibility
+./build/release/shader_demo --video /tmp/demo.webm --fps 30 --frames 300
+
+# Custom codec and bitrate
+./build/release/canvas_demo --video /tmp/demo.mp4 --codec libx265 --bitrate 5000 --frames 300
+
+# Specific window size for video
+./build/release/triangle_demo --video /tmp/demo.mp4 -w 1920 --height 1080 --frames 600
+```
+
+**Notes:**
+- Videos are recorded at the window's framebuffer resolution (respects HiDPI/Retina)
+- ImGui is automatically disabled during recording for clean output
+- Recording stops when `--frames` count is reached or app exits
+- Uses CRF 18 for H.264/H.265 quality (visually lossless) when bitrate is not specified
+- ffmpeg stderr is suppressed in release builds (visible in debug builds)

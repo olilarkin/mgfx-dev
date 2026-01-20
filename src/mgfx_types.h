@@ -149,6 +149,13 @@ struct RunOptions {
     int screenshotFrame = 1;        // Frame to capture (1-indexed)
     int jpegQuality = 90;           // JPEG quality (1-100)
     ScreenshotRegion screenshotRegion;  // Region to capture (optional)
+
+    // Video recording options (requires ffmpeg in PATH)
+    std::string videoPath;          // Output video path (.mp4, .webm, etc.) - empty = no video
+    int videoFPS = 60;              // Frame rate for video recording
+    std::string videoCodec;         // Video codec (e.g., "libx264", "libx265", "libvpx-vp9")
+    int videoBitrate = 0;           // Video bitrate in kbps (0 = let ffmpeg decide)
+    std::string videoPixelFormat;   // Pixel format (e.g., "yuv420p") - empty = auto
 };
 
 } // namespace mgfx

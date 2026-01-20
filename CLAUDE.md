@@ -128,6 +128,8 @@ When adding features, check for existing MGFX modules first:
 | Popup menus | `mgfx::PopupMenu` |
 | Image/font/audio loading | `mgfx::ResourceManager` |
 | Raw binary data | `ResourceManager::loadData()` |
+| Audio playback | `mgfx::AudioPlayer` |
+| Sound effects | `mgfx::SfxEngine` |
 
 **Run Modes:**
 - `run()` - Blocking event loop for standalone apps (main thread, required on macOS)

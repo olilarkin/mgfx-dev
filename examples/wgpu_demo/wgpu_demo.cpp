@@ -30,6 +30,7 @@
 #include "examples/stack_blur.h"
 #include "examples/gltf_model.h"
 #include "examples/pristine_grid.h"
+#include "examples/water_simulation.h"
 
 WgpuDemo::WgpuDemo(mgfx::Context& ctx) : ctx_(ctx) {
     lastFrameTime_ = std::chrono::high_resolution_clock::now();
@@ -97,6 +98,10 @@ void WgpuDemo::initializeExamples() {
         [](mgfx::Context& ctx) { return std::make_unique<ComputeBoidsExample>(ctx); });
     registry.addExample("Compute", "Stack Blur",
         [](mgfx::Context& ctx) { return std::make_unique<StackBlurExample>(ctx); });
+
+    registry.addCategory("Simulation");
+    registry.addExample("Simulation", "Water",
+        [](mgfx::Context& ctx) { return std::make_unique<WaterSimulationExample>(ctx); });
 
     registry.addCategory("Primitives");
     registry.addExample("Primitives", "Points",

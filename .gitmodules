@@ -35,3 +35,6 @@
 [submodule "modules/stb"]
 	path = modules/stb
 	url = https://github.com/nothings/stb.git
+[submodule "modules/cmajor"]
+	path = modules/cmajor
+	url = https://github.com/cmajor-lang/cmajor

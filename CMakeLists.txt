@@ -31,6 +31,7 @@ option(MGFX_ENABLE_MARKDOWN "Enable Markdown rendering support (requires SkParag
 option(MGFX_BUILD_EXAMPLES "Build example applications" ON)
 option(MGFX_ENABLE_TRACING "Enable Perfetto tracing for performance profiling" OFF)
 option(MGFX_ENABLE_WEBVIEW "Enable WebView support (WKWebView on macOS, WebView2 on Windows)" OFF)
+option(MGFX_ENABLE_CMAJOR "Enable Cmajor JIT audio engine support" OFF)
 
 # On Windows, use static runtime to match Skia prebuilt libraries (/MT, /MTd)
 if(WIN32)
@@ -101,9 +102,14 @@ endif()
 include(FetchSkia)
 
 # CHOC library (header-only, for QuickJS JavaScript support and other utilities)
-if(MGFX_ENABLE_JS)
+if(MGFX_ENABLE_JS OR MGFX_ENABLE_CMAJOR)
   # CHOC is header-only, just need include path
   set(CHOC_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/modules/choc)
+endif()
+
+# Cmajor include path (header-only API, links to prebuilt dylib at runtime)
+if(MGFX_ENABLE_CMAJOR)
+  set(CMAJOR_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/modules/cmajor/include)
 endif()
 
 # cmark (CommonMark parser) for markdown support
@@ -384,6 +390,14 @@ if(MGFX_ENABLE_TRACING)
   )
 endif()
 
+# Cmajor JIT audio engine support (optional)
+if(MGFX_ENABLE_CMAJOR)
+  list(APPEND MGFX_SOURCES
+    src/mgfx_cmajor.h
+    src/mgfx_cmajor.cpp
+  )
+endif()
+
 # WebView support (optional)
 if(MGFX_ENABLE_WEBVIEW)
   list(APPEND MGFX_SOURCES
@@ -494,6 +508,11 @@ if(MGFX_ENABLE_WEBVIEW)
     target_link_libraries(mgfx PRIVATE "-framework WebKit")
   endif()
 endif()
+if(MGFX_ENABLE_CMAJOR)
+  target_compile_definitions(mgfx PUBLIC MGFX_HAS_CMAJOR)
+  target_include_directories(mgfx PRIVATE ${CMAJOR_INCLUDE_DIR})
+  target_include_directories(mgfx PRIVATE ${CHOC_INCLUDE_DIR})
+endif()
 
 # Platform-specific dialog linking
 if(WIN32)
@@ -575,6 +594,9 @@ if(MGFX_ENABLE_PLAYER)
 endif()
 if(MGFX_ENABLE_WEBVIEW)
     list(APPEND MGFX_PUBLIC_HEADERS src/mgfx_webview.h)
+endif()
+if(MGFX_ENABLE_CMAJOR)
+    list(APPEND MGFX_PUBLIC_HEADERS src/mgfx_cmajor.h)
 endif()
 # Widget system headers
 list(APPEND MGFX_PUBLIC_HEADERS
@@ -1215,6 +1237,19 @@ if(MGFX_ENABLE_SFX AND MGFX_ENABLE_IMGUI)
   target_copy_webgpu_binaries(gpu_audio_synth)
   target_copy_sdl3_binaries(gpu_audio_synth)
   target_copy_mgfx_binaries(gpu_audio_synth)
+endif()
+
+# Cmajor JIT Audio demo (requires MGFX_ENABLE_CMAJOR)
+if(MGFX_ENABLE_CMAJOR)
+  add_executable(cmajor_demo
+      examples/cmajor/main.cpp
+  )
+  target_link_libraries(cmajor_demo PRIVATE mgfx example_common)
+  set_target_properties(cmajor_demo PROPERTIES CXX_STANDARD 20)
+  target_treat_all_warnings_as_errors(cmajor_demo)
+  target_copy_webgpu_binaries(cmajor_demo)
+  target_copy_sdl3_binaries(cmajor_demo)
+  target_copy_mgfx_binaries(cmajor_demo)
 endif()
 
 # NanoVG WebGPU demo example

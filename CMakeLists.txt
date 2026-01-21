@@ -1253,6 +1253,75 @@ elseif(MSVC)
     )
 endif()
 
+# Csound + MGFX Audio-Visual demo (optional, requires Csound Framework)
+# Provides synchronized audio from Csound with JavaScript visuals
+if(MGFX_ENABLE_JS AND SKIA_USE_GRAPHITE AND NOT EMSCRIPTEN AND NOT IOS AND NOT VISIONOS)
+  # Find Csound on macOS (Homebrew) - also check standard locations
+  find_library(CSOUND_FRAMEWORK CsoundLib64
+      HINTS
+          /opt/homebrew/Cellar/csound/6.18.1_13/Frameworks
+          /opt/homebrew/Frameworks
+          /Library/Frameworks
+          /usr/local/Frameworks
+  )
+  find_path(CSOUND_INCLUDE_DIR csound/csound.h
+      HINTS
+          /opt/homebrew/include
+          /opt/homebrew/Cellar/csound/6.18.1_13/include
+          /usr/local/include
+          /usr/include
+  )
+
+  if(CSOUND_FRAMEWORK AND CSOUND_INCLUDE_DIR)
+    message(STATUS "Found Csound: ${CSOUND_FRAMEWORK}")
+    message(STATUS "  Include: ${CSOUND_INCLUDE_DIR}")
+
+    add_executable(csound_mgfx_demo
+        examples/csound_mgfx/main.cpp
+        examples/csound_mgfx/csound_engine.cpp
+        examples/csound_mgfx/csound_engine.h
+    )
+    target_include_directories(csound_mgfx_demo PRIVATE
+        ${CSOUND_INCLUDE_DIR}
+    )
+    target_link_libraries(csound_mgfx_demo PRIVATE
+        mgfx
+        example_common
+        ${CSOUND_FRAMEWORK}
+    )
+    set_target_properties(csound_mgfx_demo PROPERTIES CXX_STANDARD 20)
+    target_treat_all_warnings_as_errors(csound_mgfx_demo)
+    target_copy_webgpu_binaries(csound_mgfx_demo)
+    target_copy_sdl3_binaries(csound_mgfx_demo)
+    target_copy_mgfx_binaries(csound_mgfx_demo)
+
+    # Copy JavaScript scripts to build directory
+    add_custom_command(TARGET csound_mgfx_demo POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            ${CMAKE_SOURCE_DIR}/examples/csound_mgfx/scripts
+            $<TARGET_FILE_DIR:csound_mgfx_demo>/csound_scripts
+        COMMENT "Copying Csound JavaScript scripts to build directory"
+    )
+
+    # Copy CSD compositions to build directory
+    add_custom_command(TARGET csound_mgfx_demo POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            ${CMAKE_SOURCE_DIR}/examples/csound_mgfx/compositions
+            $<TARGET_FILE_DIR:csound_mgfx_demo>/csound_compositions
+        COMMENT "Copying Csound compositions to build directory"
+    )
+  else()
+    message(STATUS "Csound not found - csound_mgfx_demo will not be built")
+    if(NOT CSOUND_FRAMEWORK)
+      message(STATUS "  Missing: CsoundLib64 framework")
+    endif()
+    if(NOT CSOUND_INCLUDE_DIR)
+      message(STATUS "  Missing: csound/csound.h header")
+    endif()
+    message(STATUS "  Install with: brew install csound")
+  endif()
+endif()
+
 endif() # MGFX_BUILD_EXAMPLES
 
 # MGFX Web Module (Emscripten-only, for browser-based editor)

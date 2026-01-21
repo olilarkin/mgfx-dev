@@ -1,0 +1,168 @@
+# mgfx-plugins Skill
+
+Use this skill when the user asks about plugin mode, embedding MGFX in host applications, NSView/HWND attachment, or non-blocking rendering.
+
+## Plugin Integration
+
+MGFX can be embedded within host applications (DAWs, video editors, etc.) by attaching to existing native views.
+
+## Basic Setup
+
+```cpp
+// Attach to existing NSView (macOS) or HWND (Windows)
+mgfx::Config config;
+config.nativeView = parentView;  // NSView* or HWND
+config.width = 800;
+config.height = 600;
+
+auto ctx = std::make_unique<mgfx::Context>(config);
+auto* window = ctx->windows()[0];
+window->setRenderCallback([](WGPURenderPassEncoder e) { /* render */ });
+ctx->start();  // Vsync-driven thread (non-blocking)
+```
+
+## Run Modes
+
+MGFX supports two run modes:
+
+| Mode | Method | Use Case |
+|------|--------|----------|
+| Blocking | `ctx.run()` | Standalone apps (owns main loop) |
+| Non-blocking | `ctx.start()`/`ctx.stop()` | Plugins (host owns main loop) |
+
+### Blocking Mode (Standalone)
+
+```cpp
+mgfx::Context ctx(config);
+auto* window = ctx.createWindow({...});
+window->setRenderCallback([](auto) { /* render */ });
+ctx.run();  // Blocks until all windows close
+```
+
+### Non-blocking Mode (Plugin)
+
+```cpp
+auto ctx = std::make_unique<mgfx::Context>(config);
+auto* window = ctx->windows()[0];
+window->setRenderCallback([](auto) { /* render */ });
+
+ctx->start();  // Starts rendering thread, returns immediately
+
+// ... plugin continues running ...
+
+ctx->stop();   // Stops rendering thread
+```
+
+## Platform-Specific Native Views
+
+### macOS (NSView)
+
+```cpp
+// In your plugin's view creation
+NSView* hostView = /* provided by host */;
+
+mgfx::Config config;
+config.nativeView = (__bridge void*)hostView;
+config.width = hostView.bounds.size.width;
+config.height = hostView.bounds.size.height;
+```
+
+### Windows (HWND)
+
+```cpp
+HWND hostWindow = /* provided by host */;
+
+mgfx::Config config;
+config.nativeView = hostWindow;
+
+RECT rect;
+GetClientRect(hostWindow, &rect);
+config.width = rect.right - rect.left;
+config.height = rect.bottom - rect.top;
+```
+
+## Cross-Thread Communication
+
+Use `postUpdate()` for thread-safe updates from host threads:
+
+```cpp
+// From audio thread or host callback
+ctx->postUpdate([](mgfx::Context& ctx) {
+    // This runs on the render thread
+    // Safe to update rendering state here
+    myParameter = newValue;
+});
+```
+
+## Resize Handling
+
+Handle resize from the host:
+
+```cpp
+void onHostResize(int newWidth, int newHeight) {
+    window->resize(newWidth, newHeight);
+}
+```
+
+## Static Linking
+
+For plugin distribution, enable static linking to avoid dependency issues:
+
+```cmake
+set(MGFX_STATIC ON)
+```
+
+This links all dependencies statically into your plugin.
+
+## Build Configuration
+
+```cmake
+# Plugin target
+add_library(my_plugin MODULE plugin.cpp)
+target_link_libraries(my_plugin PRIVATE mgfx)
+
+# Enable static linking
+set(MGFX_STATIC ON CACHE BOOL "" FORCE)
+
+# Disable features not needed in plugins
+set(MGFX_ENABLE_IMGUI OFF CACHE BOOL "" FORCE)
+```
+
+## Plugin Lifecycle
+
+```cpp
+class MyPlugin {
+    std::unique_ptr<mgfx::Context> ctx_;
+
+public:
+    void open(void* parentView, int width, int height) {
+        mgfx::Config config;
+        config.nativeView = parentView;
+        config.width = width;
+        config.height = height;
+
+        ctx_ = std::make_unique<mgfx::Context>(config);
+        auto* window = ctx_->windows()[0];
+        window->setRenderCallback([this](auto e) { render(e); });
+        ctx_->start();
+    }
+
+    void close() {
+        if (ctx_) {
+            ctx_->stop();
+            ctx_.reset();
+        }
+    }
+
+    void resize(int width, int height) {
+        if (ctx_ && !ctx_->windows().empty()) {
+            ctx_->windows()[0]->resize(width, height);
+        }
+    }
+
+private:
+    void render(WGPURenderPassEncoder encoder) {
+        // Your rendering code
+    }
+};
+```

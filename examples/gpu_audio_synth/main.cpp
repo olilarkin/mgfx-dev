@@ -1,0 +1,67 @@
+#include "example_app.h"
+#include "gpu_audio_synth.h"
+#include <chrono>
+#include <memory>
+
+int main(int argc, char* argv[]) {
+    mgfx::ArgParser args("gpu_audio_synth", "GPU Autoharp - Chord-based string instrument with WebGPU compute");
+
+    if (!args.parse(argc, argv)) {
+        return args.help() ? 0 : 1;
+    }
+
+    // Create config
+    mgfx::Config config;
+    config.title = "GPU Autoharp";
+    config.width = 1024;
+    config.height = 700;  // Taller to fit more strings
+    config.enableImGui = true;
+    args.applyToConfig(config);
+
+    // Create context and window
+    auto ctx = mgfx::Context::Create(config);
+    if (!ctx) return 1;
+
+    auto* window = ctx->windows().empty() ? nullptr : ctx->windows()[0];
+    if (!window) return 1;
+
+    // Create the demo
+    auto demo = std::make_unique<mgfx::GPUAudioSynthDemo>(*ctx, window);
+
+    // Store last frame time for delta calculation
+    auto lastTime = std::chrono::steady_clock::now();
+
+    // Set up callbacks
+    window->setSkiaRenderCallback([&demo, &window, &lastTime](SkCanvas* canvas) {
+        // Calculate delta time
+        auto now = std::chrono::steady_clock::now();
+        float dt = std::chrono::duration<float>(now - lastTime).count();
+        lastTime = now;
+
+        // Update and render (use pixel dimensions for high DPI)
+        demo->update(dt);
+        demo->render(canvas, window->pixelWidth(), window->pixelHeight());
+    });
+
+    window->setImGuiCallback([&demo]() {
+        demo->renderImGui();
+    });
+
+    window->setEventCallback([&demo](const mgfx::Event& event) {
+        using Type = mgfx::Event::Type;
+        if (event.type == Type::MouseButtonDown && event.button.button == 1) {
+            demo->onMouseDown(event.button.x, event.button.y);
+        } else if (event.type == Type::MouseMotion) {
+            demo->onMouseMove(event.motion.x, event.motion.y);
+        } else if (event.type == Type::MouseButtonUp && event.button.button == 1) {
+            demo->onMouseUp(event.button.x, event.button.y);
+        }
+    });
+
+    // Run
+    args.startTracing();
+    ctx->run(args.toRunOptions());
+    args.stopTracing();
+
+    return 0;
+}

@@ -151,6 +151,31 @@ Videos are recorded at the **framebuffer resolution**, which respects HiDPI/Reti
 ./build/release/shader_demo --video /tmp/1080p.mp4 -w 960 --height 540 --frames 300
 ```
 
+### HiDPI Playback Size Issue
+
+On Retina displays, videos are recorded at **framebuffer resolution** (2× the window size), so a 600×600 window produces a 1200×1200 video. QuickTime displays this at 1:1 pixel mapping, making the video appear **double the intended size**.
+
+**Solutions:**
+
+1. **Record at logical resolution** - Use half the window size:
+   ```bash
+   # Want 600×600 video on Retina? Use 300×300 window
+   ./build/release/js_canvas_demo script.js --video /tmp/out.mp4 -w 300 --height 300 --frames 300
+   ```
+   Downside: Window is small during recording.
+
+2. **Scale down after recording** - Record at full Retina quality, then scale:
+   ```bash
+   # Record at Retina resolution (1200×1200 from 600×600 window)
+   ./build/release/js_canvas_demo script.js --video /tmp/retina.mp4 -w 600 --height 600 --frames 300
+
+   # Scale down with high-quality Lanczos filter
+   ffmpeg -i /tmp/retina.mp4 -vf scale=600:600:flags=lanczos -c:v libx264 -crf 18 -pix_fmt yuv444p /tmp/final.mp4
+   ```
+   This preserves the anti-aliasing benefits of Retina rendering while producing a video that plays at the correct size.
+
+**Recommendation:** For best quality at correct playback size, record at full Retina resolution then scale down. The high-resolution source produces better anti-aliased edges in the final output.
+
 ## Codec and Quality Options
 
 **H.264 (libx264)** - Best compatibility:
@@ -176,6 +201,26 @@ Videos are recorded at the **framebuffer resolution**, which respects HiDPI/Reti
 # or explicitly:
 --video output.mkv --codec libvpx-vp9
 ```
+
+## Best Quality for Procedural Graphics
+
+For procedural/computer-generated graphics (sharp edges, solid colors, UI elements), the default `yuv420p` pixel format discards 75% of color information, causing **color fringing** on sharp edges.
+
+**Use full chroma for procedural graphics:**
+
+```bash
+# H.264 with full 4:4:4 chroma - preserves sharp color edges
+./build/release/js_canvas_demo script.js --video /tmp/output.mp4 --pix-fmt yuv444p --frames 300
+```
+
+**Comparison:**
+
+| Pixel Format | Chroma | Edge Quality | File Size | Compatibility |
+|--------------|--------|--------------|-----------|---------------|
+| `yuv420p` (default) | 4:2:0 | Color fringing on edges | Smallest | Universal |
+| `yuv444p` | 4:4:4 | Sharp, accurate colors | ~1.5× | Most players |
+
+For natural video (camera footage), `yuv420p` is fine. For procedural graphics, `yuv444p` is recommended.
 
 ## Integration with Animation Time
 

@@ -1720,6 +1720,11 @@ void Context::run(const RunOptions& options) {
         impl_->processUpdates();
         impl_->processEvents();
 
+        // Skip present (vsync) for offline video recording - render as fast as possible
+        if (win && videoRecording && videoRecorder && videoRecorder->isRecording()) {
+            win->setSkipPresent(true);
+        }
+
 #ifdef MGFX_HAS_IMGUI
         // Skip ImGui for clean captures during screenshot or video recording
         if (win) {
@@ -1786,6 +1791,7 @@ void Context::run(const RunOptions& options) {
                             != impl_->windowPtrs.end();
         if (winStillValid) {
             win->setPostRenderCallback(nullptr);
+            win->setSkipPresent(false);
 #ifdef MGFX_HAS_IMGUI
             win->setSkipImGuiForScreenshot(false);
 #endif

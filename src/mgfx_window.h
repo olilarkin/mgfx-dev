@@ -134,6 +134,10 @@ public:
     void setSkipImGuiForScreenshot(bool skip);
 #endif
 
+    // Skip present/vsync for offline rendering (video recording)
+    // When enabled, frames render as fast as possible without waiting for vsync
+    void setSkipPresent(bool skip);
+
 #ifdef MGFX_HAS_GRAPHITE
     // Skia Graphite integration
     void setSkiaRenderCallback(SkiaRenderCallback callback);

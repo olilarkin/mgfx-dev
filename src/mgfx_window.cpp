@@ -138,6 +138,8 @@ struct Window::Impl {
     bool skipImGuiForScreenshot = false;  // Skip ImGui rendering for clean screenshot capture
 #endif
 
+    bool skipPresent = false;  // Skip present/vsync for offline rendering (video recording)
+
     Impl(Context& ctx, const Config& cfg) : context(ctx), config(cfg) {
         initSDL();
 #ifdef MGFX_HAS_GRAPHITE
@@ -746,9 +748,10 @@ struct Window::Impl {
         }
 
         // Present (vsync happens here with Fifo mode)
+        // Skip present for offline rendering (video recording) to avoid vsync blocking
         // On Emscripten, the browser handles presentation via requestAnimationFrame
 #ifndef __EMSCRIPTEN__
-        {
+        if (!skipPresent) {
             MGFX_TRACE_SCOPE("mgfx.gpu", "present");
             wgpuSurfacePresent(surface);
         }
@@ -1111,6 +1114,10 @@ void Window::setSkipImGuiForScreenshot(bool skip) {
     impl_->skipImGuiForScreenshot = skip;
 }
 #endif
+
+void Window::setSkipPresent(bool skip) {
+    impl_->skipPresent = skip;
+}
 
 #ifdef MGFX_HAS_GRAPHITE
 void Window::setSkiaRenderCallback(SkiaRenderCallback callback) {

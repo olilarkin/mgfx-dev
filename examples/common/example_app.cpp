@@ -45,6 +45,13 @@ ArgParser::ArgParser(const char* appName, const char* description)
     addString("trace", 't', "Perfetto trace output path (.pftrace)", &trace_);
     addString("theme", '\0', "Color theme: dark, light", &theme_);
     // --region is handled specially in parse() since it needs x,y,w,h parsing
+
+    // Video recording arguments
+    addString("video", 'v', "Video output path (.mp4, .webm) - requires ffmpeg", &video_);
+    addInt("fps", '\0', "Video frame rate (default: 60)", &videoFPS_);
+    addString("codec", '\0', "Video codec (e.g., libx264, libx265, libvpx-vp9)", &videoCodec_);
+    addInt("bitrate", '\0', "Video bitrate in kbps (0 = auto)", &videoBitrate_);
+    addString("pix-fmt", '\0', "Pixel format (e.g., yuv420p)", &videoPixelFormat_);
 }
 
 void ArgParser::addWidgetArgs(int* widgetTag, std::string* widgetName,
@@ -339,6 +346,14 @@ RunOptions ArgParser::toRunOptions() const {
     }
     opts.jpegQuality = quality_;
     opts.screenshotRegion = region_;
+
+    // Video recording options
+    opts.videoPath = video_;
+    opts.videoFPS = videoFPS_;
+    opts.videoCodec = videoCodec_;
+    opts.videoBitrate = videoBitrate_;
+    opts.videoPixelFormat = videoPixelFormat_;
+
     return opts;
 }
 
@@ -854,6 +869,200 @@ bool Screenshot::drawOverlay(SkCanvas* canvas) {
     // Restore canvas state (undo scale)
     canvas->restore();
     return true;
+}
+
+// -----------------------------------------------------------------------------
+// VideoRecorder Implementation
+// -----------------------------------------------------------------------------
+
+VideoRecorder::VideoRecorder() = default;
+
+VideoRecorder::~VideoRecorder() {
+    stop();
+}
+
+std::string VideoRecorder::detectCodecFromExtension() const {
+    const std::string& path = settings_.outputPath;
+
+    if (hasExtension(path, ".mp4") || hasExtension(path, ".m4v")) {
+        return "libx264";
+    } else if (hasExtension(path, ".webm")) {
+        return "libvpx-vp9";
+    } else if (hasExtension(path, ".mkv")) {
+        return "libx264";
+    } else if (hasExtension(path, ".mov")) {
+        return "libx264";
+    } else if (hasExtension(path, ".avi")) {
+        return "libx264";
+    }
+    // Default to h264
+    return "libx264";
+}
+
+std::string VideoRecorder::buildFFmpegCommand() const {
+    std::string cmd = "ffmpeg -y";  // -y to overwrite output file
+
+    // Input format specification
+    cmd += " -f rawvideo";
+    cmd += " -pix_fmt ";
+
+    // Determine input pixel format based on WebGPU texture format
+    switch (settings_.inputFormat) {
+        case WGPUTextureFormat_RGBA8Unorm:
+        case WGPUTextureFormat_RGBA8UnormSrgb:
+            cmd += "rgba";
+            break;
+        case WGPUTextureFormat_BGRA8Unorm:
+        case WGPUTextureFormat_BGRA8UnormSrgb:
+            cmd += "bgra";
+            break;
+        default:
+            cmd += "bgra";  // Default assumption
+            break;
+    }
+
+    // Input dimensions and frame rate
+    cmd += " -s " + std::to_string(settings_.width) + "x" + std::to_string(settings_.height);
+    cmd += " -r " + std::to_string(settings_.fps);
+    cmd += " -i -";  // Read from stdin
+
+    // Output codec
+    std::string codec = settings_.codec.empty() ? detectCodecFromExtension() : settings_.codec;
+    cmd += " -c:v " + codec;
+
+    // Codec-specific options
+    if (codec == "libx264" || codec == "libx265") {
+        // Use CRF for quality (lower = better, 18-23 is visually lossless range)
+        if (settings_.bitrate > 0) {
+            cmd += " -b:v " + std::to_string(settings_.bitrate) + "k";
+        } else {
+            cmd += " -crf 18";
+        }
+        // Use fast preset for reasonable speed/quality tradeoff
+        cmd += " -preset fast";
+    } else if (codec == "libvpx-vp9") {
+        if (settings_.bitrate > 0) {
+            cmd += " -b:v " + std::to_string(settings_.bitrate) + "k";
+        } else {
+            cmd += " -crf 30 -b:v 0";  // Constant quality mode
+        }
+    }
+
+    // Output pixel format (for compatibility with most players)
+    std::string pixFmt = settings_.pixelFormat.empty() ? "yuv420p" : settings_.pixelFormat;
+    cmd += " -pix_fmt " + pixFmt;
+
+    // Output file
+    cmd += " \"" + settings_.outputPath + "\"";
+
+    // Redirect stderr to /dev/null for cleaner output (comment out for debugging)
+    #ifndef NDEBUG
+    // Show ffmpeg output in debug builds
+    #else
+    #ifndef _WIN32
+    cmd += " 2>/dev/null";
+    #else
+    cmd += " 2>NUL";
+    #endif
+    #endif
+
+    return cmd;
+}
+
+bool VideoRecorder::start(const Settings& settings) {
+    if (recording_) {
+        fprintf(stderr, "VideoRecorder: Already recording\n");
+        return false;
+    }
+
+    settings_ = settings;
+
+    if (settings_.outputPath.empty()) {
+        fprintf(stderr, "VideoRecorder: No output path specified\n");
+        return false;
+    }
+
+    if (settings_.width <= 0 || settings_.height <= 0) {
+        fprintf(stderr, "VideoRecorder: Invalid dimensions %dx%d\n", settings_.width, settings_.height);
+        return false;
+    }
+
+    std::string cmd = buildFFmpegCommand();
+
+#ifndef NDEBUG
+    fprintf(stderr, "VideoRecorder: Starting ffmpeg with command:\n  %s\n", cmd.c_str());
+#endif
+
+    // Open pipe to ffmpeg
+#ifdef _WIN32
+    ffmpegPipe_ = _popen(cmd.c_str(), "wb");
+#else
+    ffmpegPipe_ = popen(cmd.c_str(), "w");
+#endif
+
+    if (!ffmpegPipe_) {
+        fprintf(stderr, "VideoRecorder: Failed to start ffmpeg. Make sure ffmpeg is installed and in PATH.\n");
+        return false;
+    }
+
+    recording_ = true;
+    frameCount_ = 0;
+
+    fprintf(stderr, "VideoRecorder: Recording to %s at %dx%d, %d fps\n",
+            settings_.outputPath.c_str(), settings_.width, settings_.height, settings_.fps);
+
+    return true;
+}
+
+bool VideoRecorder::writeFrame(const uint8_t* pixels, int width, int height, size_t rowBytes) {
+    if (!recording_ || !ffmpegPipe_) {
+        return false;
+    }
+
+    if (width != settings_.width || height != settings_.height) {
+        fprintf(stderr, "VideoRecorder: Frame size mismatch (%dx%d vs expected %dx%d)\n",
+                width, height, settings_.width, settings_.height);
+        return false;
+    }
+
+    // Write pixels row by row, stripping alignment padding
+    size_t expectedRowBytes = static_cast<size_t>(width) * 4;
+    for (int y = 0; y < height; ++y) {
+        const uint8_t* row = pixels + static_cast<size_t>(y) * rowBytes;
+        size_t written = fwrite(row, 1, expectedRowBytes, ffmpegPipe_);
+        if (written != expectedRowBytes) {
+            fprintf(stderr, "VideoRecorder: Failed to write frame data\n");
+            return false;
+        }
+    }
+
+    frameCount_++;
+    return true;
+}
+
+void VideoRecorder::stop() {
+    if (!recording_) {
+        return;
+    }
+
+    if (ffmpegPipe_) {
+#ifdef _WIN32
+        _pclose(ffmpegPipe_);
+#else
+        pclose(ffmpegPipe_);
+#endif
+        ffmpegPipe_ = nullptr;
+    }
+
+    recording_ = false;
+
+    // Print video path for agent parsing (similar to screenshot)
+    auto absPath = std::filesystem::absolute(settings_.outputPath);
+    printf("VIDEO:%s\n", absPath.string().c_str());
+    fflush(stdout);
+
+    fprintf(stderr, "VideoRecorder: Finished recording %d frames to %s\n",
+            frameCount_, settings_.outputPath.c_str());
 }
 
 // -----------------------------------------------------------------------------

@@ -45,6 +45,8 @@
 #include <unordered_map>
 #include <cstring>
 #include <filesystem>
+#include <cstdio>
+#include <memory>
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -211,6 +213,149 @@ bool savePixelsToFile(const uint8_t* pixels, int width, int height,
     }
     return success;
 }
+
+// Video recording helper class for piping frames to ffmpeg
+class VideoRecorderInternal {
+public:
+    VideoRecorderInternal() = default;
+    ~VideoRecorderInternal() { stop(); }
+
+    bool start(const RunOptions& options, int width, int height, WGPUTextureFormat format) {
+        if (recording_) return false;
+        if (options.videoPath.empty()) return false;
+        if (width <= 0 || height <= 0) return false;
+
+        width_ = width;
+        height_ = height;
+        format_ = format;
+        outputPath_ = options.videoPath;
+        fps_ = options.videoFPS > 0 ? options.videoFPS : 60;
+
+        std::string cmd = buildCommand(options);
+        log::info("VideoRecorder: Starting ffmpeg with command:\n  {}", cmd);
+
+#ifdef _WIN32
+        pipe_ = _popen(cmd.c_str(), "wb");
+#else
+        pipe_ = popen(cmd.c_str(), "w");
+#endif
+
+        if (!pipe_) {
+            log::error("VideoRecorder: Failed to start ffmpeg. Make sure ffmpeg is installed and in PATH.");
+            return false;
+        }
+
+        recording_ = true;
+        frameCount_ = 0;
+        log::info("VideoRecorder: Recording to {} at {}x{}, {} fps", outputPath_, width_, height_, fps_);
+        return true;
+    }
+
+    bool writeFrame(const uint8_t* pixels, size_t rowBytes) {
+        if (!recording_ || !pipe_) return false;
+
+        size_t expectedRowBytes = static_cast<size_t>(width_) * 4;
+        for (int y = 0; y < height_; ++y) {
+            const uint8_t* row = pixels + static_cast<size_t>(y) * rowBytes;
+            size_t written = fwrite(row, 1, expectedRowBytes, pipe_);
+            if (written != expectedRowBytes) {
+                log::error("VideoRecorder: Failed to write frame data");
+                return false;
+            }
+        }
+        frameCount_++;
+        return true;
+    }
+
+    void stop() {
+        if (!recording_) return;
+
+        if (pipe_) {
+#ifdef _WIN32
+            _pclose(pipe_);
+#else
+            pclose(pipe_);
+#endif
+            pipe_ = nullptr;
+        }
+
+        recording_ = false;
+        auto absPath = std::filesystem::absolute(outputPath_);
+        printf("VIDEO:%s\n", absPath.string().c_str());
+        fflush(stdout);
+        log::info("VideoRecorder: Finished recording {} frames to {}", frameCount_, outputPath_);
+    }
+
+    bool isRecording() const { return recording_; }
+    int frameCount() const { return frameCount_; }
+
+private:
+    std::string detectCodec() const {
+        if (hasExtension(outputPath_, ".mp4") || hasExtension(outputPath_, ".m4v")) return "libx264";
+        if (hasExtension(outputPath_, ".webm")) return "libvpx-vp9";
+        if (hasExtension(outputPath_, ".mkv")) return "libx264";
+        if (hasExtension(outputPath_, ".mov")) return "libx264";
+        return "libx264";
+    }
+
+    std::string buildCommand(const RunOptions& options) const {
+        std::string cmd = "ffmpeg -y -f rawvideo -pix_fmt ";
+
+        // Input pixel format
+        switch (format_) {
+            case WGPUTextureFormat_RGBA8Unorm:
+            case WGPUTextureFormat_RGBA8UnormSrgb:
+                cmd += "rgba";
+                break;
+            default:
+                cmd += "bgra";
+                break;
+        }
+
+        cmd += " -s " + std::to_string(width_) + "x" + std::to_string(height_);
+        cmd += " -r " + std::to_string(fps_);
+        cmd += " -i -";
+
+        std::string codec = options.videoCodec.empty() ? detectCodec() : options.videoCodec;
+        cmd += " -c:v " + codec;
+
+        if (codec == "libx264" || codec == "libx265") {
+            if (options.videoBitrate > 0) {
+                cmd += " -b:v " + std::to_string(options.videoBitrate) + "k";
+            } else {
+                cmd += " -crf 18";
+            }
+            cmd += " -preset fast";
+        } else if (codec == "libvpx-vp9") {
+            if (options.videoBitrate > 0) {
+                cmd += " -b:v " + std::to_string(options.videoBitrate) + "k";
+            } else {
+                cmd += " -crf 30 -b:v 0";
+            }
+        }
+
+        std::string pixFmt = options.videoPixelFormat.empty() ? "yuv420p" : options.videoPixelFormat;
+        cmd += " -pix_fmt " + pixFmt;
+        cmd += " \"" + outputPath_ + "\"";
+
+#ifndef _WIN32
+        cmd += " 2>/dev/null";
+#else
+        cmd += " 2>NUL";
+#endif
+
+        return cmd;
+    }
+
+    FILE* pipe_ = nullptr;
+    bool recording_ = false;
+    int frameCount_ = 0;
+    int width_ = 0;
+    int height_ = 0;
+    int fps_ = 60;
+    std::string outputPath_;
+    WGPUTextureFormat format_ = WGPUTextureFormat_BGRA8Unorm;
+};
 
 } // anonymous namespace
 #endif // MGFX_HAS_GRAPHITE
@@ -1358,9 +1503,97 @@ void Context::run(const RunOptions& options) {
     WGPUBuffer stagingBuffer = nullptr;
     size_t stagingBufferSize = 0;
 
-    // Set up post-render callback for screenshot if needed
-    if (screenshotPending && win) {
+    // Video recording state
+    bool videoRecording = !options.videoPath.empty();
+    std::unique_ptr<VideoRecorderInternal> videoRecorder;
+    if (videoRecording) {
+        videoRecorder = std::make_unique<VideoRecorderInternal>();
+    }
+
+    // Set up post-render callback for screenshot/video if needed
+    if ((screenshotPending || videoRecording) && win) {
         win->setPostRenderCallback([&](WGPUTexture texture, int width, int height) {
+            // Handle video recording - capture every frame
+            if (videoRecording && videoRecorder) {
+                // Start recording on first frame (now we have dimensions)
+                if (!videoRecorder->isRecording()) {
+                    if (!videoRecorder->start(options, width, height, win->surfaceFormat())) {
+                        log::error("VideoRecorder: Failed to start recording");
+                        videoRecording = false;
+                        return;
+                    }
+                }
+
+                // Ensure staging buffer is large enough
+                uint32_t rowBytes = alignedBytesPerRow(width);
+                size_t requiredSize = static_cast<size_t>(rowBytes) * static_cast<size_t>(height);
+
+                if (!stagingBuffer || stagingBufferSize < requiredSize) {
+                    if (stagingBuffer) wgpuBufferRelease(stagingBuffer);
+                    WGPUBufferDescriptor bufferDesc = {};
+                    bufferDesc.usage = WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst;
+                    bufferDesc.size = requiredSize;
+                    stagingBuffer = wgpuDeviceCreateBuffer(device(), &bufferDesc);
+                    stagingBufferSize = requiredSize;
+                }
+
+                if (!stagingBuffer) {
+                    log::error("VideoRecorder: Failed to create staging buffer");
+                    return;
+                }
+
+                // Copy texture to buffer
+                WGPUCommandEncoderDescriptor encoderDesc = {};
+                WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device(), &encoderDesc);
+
+                WGPUTexelCopyTextureInfo srcCopy = {};
+                srcCopy.texture = texture;
+                srcCopy.mipLevel = 0;
+                srcCopy.origin = {0, 0, 0};
+                srcCopy.aspect = WGPUTextureAspect_All;
+
+                WGPUTexelCopyBufferInfo dstCopy = {};
+                dstCopy.buffer = stagingBuffer;
+                dstCopy.layout.bytesPerRow = rowBytes;
+                dstCopy.layout.rowsPerImage = static_cast<uint32_t>(height);
+                dstCopy.layout.offset = 0;
+
+                WGPUExtent3D copySize = {static_cast<uint32_t>(width), static_cast<uint32_t>(height), 1};
+                wgpuCommandEncoderCopyTextureToBuffer(encoder, &srcCopy, &dstCopy, &copySize);
+
+                WGPUCommandBufferDescriptor cmdBufferDesc = {};
+                WGPUCommandBuffer cmdBuffer = wgpuCommandEncoderFinish(encoder, &cmdBufferDesc);
+                wgpuQueueSubmit(queue(), 1, &cmdBuffer);
+                wgpuCommandBufferRelease(cmdBuffer);
+                wgpuCommandEncoderRelease(encoder);
+
+                // Map and write frame
+                bool mappingSuccess = false;
+                WGPUBufferMapCallbackInfo callbackInfo = {};
+                callbackInfo.mode = WGPUCallbackMode_WaitAnyOnly;
+                callbackInfo.callback = [](WGPUMapAsyncStatus status, WGPUStringView, void* userdata1, void*) {
+                    *static_cast<bool*>(userdata1) = (status == WGPUMapAsyncStatus_Success);
+                };
+                callbackInfo.userdata1 = &mappingSuccess;
+
+                WGPUFuture future = wgpuBufferMapAsync(stagingBuffer, WGPUMapMode_Read, 0, requiredSize, callbackInfo);
+                WGPUFutureWaitInfo waitInfo = {};
+                waitInfo.future = future;
+                WGPUWaitStatus waitStatus = wgpuInstanceWaitAny(instance(), 1, &waitInfo, 5000000000ULL);
+
+                if (waitStatus == WGPUWaitStatus_Success && waitInfo.completed && mappingSuccess) {
+                    const void* data = wgpuBufferGetConstMappedRange(stagingBuffer, 0, requiredSize);
+                    if (data) {
+                        videoRecorder->writeFrame(static_cast<const uint8_t*>(data), rowBytes);
+                    }
+                    wgpuBufferUnmap(stagingBuffer);
+                } else {
+                    log::error("VideoRecorder: Buffer map failed or timed out");
+                }
+                return;  // Don't also capture screenshot on same frame
+            }
+
+            // Handle screenshot - capture specific frame
             if (!screenshotPending || screenshotTaken) return;
             if (frameCount != options.screenshotFrame) return;
 
@@ -1487,10 +1720,24 @@ void Context::run(const RunOptions& options) {
         impl_->processUpdates();
         impl_->processEvents();
 
+        // Skip present (vsync) for offline video recording - render as fast as possible
+        if (win && videoRecording && videoRecorder && videoRecorder->isRecording()) {
+            win->setSkipPresent(true);
+        }
+
 #ifdef MGFX_HAS_IMGUI
-        // Skip ImGui on the screenshot frame for clean captures
-        if (screenshotPending && !screenshotTaken && frameCount == options.screenshotFrame && win) {
-            win->setSkipImGuiForScreenshot(true);
+        // Skip ImGui for clean captures during screenshot or video recording
+        if (win) {
+            bool skipImGui = false;
+            // Skip on screenshot frame
+            if (screenshotPending && !screenshotTaken && frameCount == options.screenshotFrame) {
+                skipImGui = true;
+            }
+            // Skip during video recording
+            if (videoRecording && videoRecorder && videoRecorder->isRecording()) {
+                skipImGui = true;
+            }
+            win->setSkipImGuiForScreenshot(skipImGui);
         }
 #endif
 
@@ -1500,10 +1747,7 @@ void Context::run(const RunOptions& options) {
 #endif
 
 #ifdef MGFX_HAS_IMGUI
-        // Reset skip flag after screenshot frame
-        if (screenshotTaken && win) {
-            win->setSkipImGuiForScreenshot(false);
-        }
+        // Note: Skip flag is managed per-frame in the block above
 #endif
 
         impl_->processPendingDestructions();
@@ -1535,12 +1779,22 @@ void Context::run(const RunOptions& options) {
 #endif
 
 #ifdef MGFX_HAS_GRAPHITE
-    // Cleanup screenshot resources - verify window is still valid
+    // Stop video recording if active
+    if (videoRecorder && videoRecorder->isRecording()) {
+        videoRecorder->stop();
+    }
+    videoRecorder.reset();
+
+    // Cleanup screenshot/video resources - verify window is still valid
     if (win) {
         bool winStillValid = std::find(impl_->windowPtrs.begin(), impl_->windowPtrs.end(), win)
                             != impl_->windowPtrs.end();
         if (winStillValid) {
             win->setPostRenderCallback(nullptr);
+            win->setSkipPresent(false);
+#ifdef MGFX_HAS_IMGUI
+            win->setSkipImGuiForScreenshot(false);
+#endif
         }
     }
     if (stagingBuffer) {

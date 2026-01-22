@@ -651,6 +651,14 @@ bool WebView::Impl::open(void* parentView, float x, float y, float w, float h, f
             [webView setValue:@NO forKey:@"drawsBackground"];
         }
 
+        // Set background color shown before content loads (macOS 12+)
+        if (@available(macOS 12.0, *)) {
+            CGFloat r = ((config_.backgroundColor >> 16) & 0xFF) / 255.0f;
+            CGFloat g = ((config_.backgroundColor >> 8) & 0xFF) / 255.0f;
+            CGFloat b = (config_.backgroundColor & 0xFF) / 255.0f;
+            webView.underPageBackgroundColor = [NSColor colorWithRed:r green:g blue:b alpha:1.0];
+        }
+
         // Note: Don't set pageZoom to display scale - WKWebView handles Retina automatically
         (void)scale;
 

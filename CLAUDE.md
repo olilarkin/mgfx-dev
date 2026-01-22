@@ -145,6 +145,7 @@ For JavaScript scripting documentation, see the **mgfx-js** skill.
 - `MGFX_ENABLE_SFX` - Enable simple sound effects via SDL3 audio (default: ON)
 - `MGFX_ENABLE_AUDIO_CODECS` - Enable MP3/OGG audio decoding (default: OFF, requires dr_libs/stb)
 - `MGFX_ENABLE_TRACING` - Enable Perfetto tracing for performance profiling (default: OFF)
+- `MGFX_ENABLE_WEBVIEW` - Enable WebView support (WKWebView on macOS) (default: OFF)
 
 ## Build Notes
 
@@ -252,3 +253,4 @@ Specialized documentation is available via skills. Use these when working on spe
 | **mgfx-postprocess** | Post-processing effects (bloom, vignette, CRT, etc.) |
 | **mgfx-macos** | macOS app bundles, Info.plist, camera/microphone permissions |
 | **mgfx-plugins** | Plugin mode, embedding in host apps, NSView/HWND attachment |
+| **mgfx-webview** | WebView embedding, SubView positioning, JS↔C++ communication, transparency |

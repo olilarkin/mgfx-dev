@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Chuck Code Editor</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        html, body { width: 100%; height: 100%; overflow: hidden; }
+        #container { display: flex; flex-direction: column; height: 100%; }
+        #tabs {
+            display: flex;
+            background: var(--tab-bg);
+            border-bottom: 1px solid var(--border);
+            min-height: 35px;
+            overflow-x: auto;
+        }
+        .tab {
+            display: flex;
+            align-items: center;
+            padding: 8px 12px;
+            cursor: pointer;
+            border-right: 1px solid var(--border);
+            white-space: nowrap;
+            font-family: system-ui, sans-serif;
+            font-size: 13px;
+            color: var(--tab-fg);
+            background: var(--tab-inactive);
+        }
+        .tab:hover { background: var(--tab-hover); }
+        .tab.active { background: var(--tab-active); color: var(--tab-active-fg); }
+        .tab .dirty { color: var(--dirty); margin-left: 4px; }
+        .tab .close {
+            margin-left: 8px;
+            opacity: 0.5;
+            font-size: 16px;
+            line-height: 1;
+        }
+        .tab .close:hover { opacity: 1; }
+        #editor { flex: 1; }
+
+        /* Light theme */
+        :root {
+            --tab-bg: #f3f3f3;
+            --tab-fg: #333;
+            --tab-inactive: #ececec;
+            --tab-hover: #e0e0e0;
+            --tab-active: #fff;
+            --tab-active-fg: #000;
+            --border: #ccc;
+            --dirty: #c59000;
+        }
+        /* Dark theme */
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --tab-bg: #252526;
+                --tab-fg: #aaa;
+                --tab-inactive: #2d2d2d;
+                --tab-hover: #383838;
+                --tab-active: #1e1e1e;
+                --tab-active-fg: #fff;
+                --border: #3c3c3c;
+                --dirty: #e9c46a;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div id="container">
+        <div id="tabs"></div>
+        <div id="editor"></div>
+    </div>
+
+    <!-- Load Monaco from CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.50.0/min/vs/loader.js"></script>
+    <script>
+        let editor = null;
+        const files = new Map();  // path -> { model, savedVersionId }
+        let currentPath = '';
+
+        require.config({ paths: { vs: 'https://cdn.jsdelivr.net/npm/monaco-editor@0.50.0/min/vs' }});
+
+        require(['vs/editor/editor.main'], function() {
+            // Register Chuck language
+            monaco.languages.register({ id: 'chuck' });
+
+            // Chuck language tokenizer
+            monaco.languages.setMonarchTokensProvider('chuck', {
+                keywords: [
+                    'if', 'else', 'while', 'until', 'for', 'repeat', 'break', 'continue', 'return',
+                    'class', 'extends', 'public', 'static', 'pure', 'new', 'function', 'fun',
+                    'spork', 'null', 'NULL', 'true', 'false', 'maybe',
+                    'global', 'const', 'external'
+                ],
+                typeKeywords: [
+                    'int', 'float', 'time', 'dur', 'void', 'string', 'complex', 'polar', 'vec3', 'vec4',
+                    'Object', 'Event', 'UGen', 'Shred', 'IO', 'FileIO', 'StdOut', 'StdErr',
+                    'Machine', 'Math', 'Std', 'me'
+                ],
+                ugens: [
+                    // Oscillators
+                    'SinOsc', 'SawOsc', 'TriOsc', 'SqrOsc', 'PulseOsc', 'Phasor',
+                    'Noise', 'Impulse', 'Step', 'Osc',
+                    // Filters
+                    'LPF', 'HPF', 'BPF', 'BRF', 'ResonZ', 'BiQuad', 'OnePole', 'TwoPole', 'OneZero', 'TwoZero',
+                    // Envelopes
+                    'ADSR', 'Envelope', 'Gain',
+                    // Delays
+                    'Delay', 'DelayL', 'DelayA', 'Echo',
+                    // Reverbs
+                    'PRCRev', 'JCRev', 'NRev', 'Dyno',
+                    // STK
+                    'StkInstrument', 'Mandolin', 'Clarinet', 'Flute', 'BlowBotl', 'BandedWG',
+                    'Saxofony', 'Bowed', 'Shakers', 'VoicForm', 'Moog', 'Rhodey', 'Wurley',
+                    // Analysis
+                    'FFT', 'IFFT', 'DCT', 'IDCT', 'Centroid', 'Flux', 'RMS', 'RollOff',
+                    // Special
+                    'dac', 'adc', 'blackhole'
+                ],
+                timeKeywords: [
+                    'now', 'second', 'ms', 'minute', 'hour', 'day', 'week', 'samp'
+                ],
+                operators: [
+                    '=>', '@=>', '+=>',  '-=>', '*=>', '/=>', '%=>',
+                    '==>', '=^', '!=>',
+                    '++', '--', '+', '-', '*', '/', '%',
+                    '==', '!=', '<', '>', '<=', '>=',
+                    '&&', '||', '!', '&', '|', '^', '~',
+                    '<<', '>>', '$', '@'
+                ],
+                symbols: /[=><!~?:&|+\-*\/\^%@$]+/,
+
+                tokenizer: {
+                    root: [
+                        // Time literals with units
+                        [/\d+(\.\d+)?::(second|ms|minute|hour|day|week|samp|now)/, 'number.time'],
+
+                        // Identifiers and keywords
+                        [/[a-zA-Z_]\w*/, {
+                            cases: {
+                                '@keywords': 'keyword',
+                                '@typeKeywords': 'type',
+                                '@ugens': 'type.ugen',
+                                '@timeKeywords': 'keyword.time',
+                                '@default': 'identifier'
+                            }
+                        }],
+
+                        // Whitespace
+                        { include: '@whitespace' },
+
+                        // Delimiters and operators
+                        [/[{}()\[\]]/, '@brackets'],
+                        [/[<>](?!@symbols)/, '@brackets'],
+                        [/@symbols/, {
+                            cases: {
+                                '@operators': 'operator',
+                                '@default': ''
+                            }
+                        }],
+
+                        // Numbers
+                        [/\d*\.\d+([eE][\-+]?\d+)?/, 'number.float'],
+                        [/\d+/, 'number'],
+
+                        // Strings
+                        [/"([^"\\]|\\.)*$/, 'string.invalid'],
+                        [/"/, { token: 'string.quote', bracket: '@open', next: '@string' }],
+
+                        // Characters
+                        [/'[^\\']'/, 'string'],
+                        [/'/, 'string.invalid']
+                    ],
+
+                    string: [
+                        [/[^\\"]+/, 'string'],
+                        [/\\./, 'string.escape'],
+                        [/"/, { token: 'string.quote', bracket: '@close', next: '@pop' }]
+                    ],
+
+                    whitespace: [
+                        [/[ \t\r\n]+/, 'white'],
+                        [/\/\*/, 'comment', '@comment'],
+                        [/\/\/.*$/, 'comment']
+                    ],
+
+                    comment: [
+                        [/[^\/*]+/, 'comment'],
+                        [/\/\*/, 'comment', '@push'],
+                        [/\*\//, 'comment', '@pop'],
+                        [/[\/*]/, 'comment']
+                    ]
+                }
+            });
+
+            // Chuck language configuration
+            monaco.languages.setLanguageConfiguration('chuck', {
+                comments: {
+                    lineComment: '//',
+                    blockComment: ['/*', '*/']
+                },
+                brackets: [
+                    ['{', '}'],
+                    ['[', ']'],
+                    ['(', ')']
+                ],
+                autoClosingPairs: [
+                    { open: '{', close: '}' },
+                    { open: '[', close: ']' },
+                    { open: '(', close: ')' },
+                    { open: '"', close: '"' },
+                    { open: "'", close: "'" }
+                ],
+                surroundingPairs: [
+                    { open: '{', close: '}' },
+                    { open: '[', close: ']' },
+                    { open: '(', close: ')' },
+                    { open: '"', close: '"' },
+                    { open: "'", close: "'" }
+                ]
+            });
+
+            // Detect system dark mode
+            const darkModeQuery = window.matchMedia('(prefers-color-scheme: dark)');
+            const getTheme = () => darkModeQuery.matches ? 'vs-dark' : 'vs';
+
+            // Create editor
+            editor = monaco.editor.create(document.getElementById('editor'), {
+                value: '',
+                language: 'chuck',
+                theme: getTheme(),
+                automaticLayout: true,
+                minimap: { enabled: false },
+                fontSize: 14,
+                lineNumbers: 'on',
+                scrollBeyondLastLine: false,
+                wordWrap: 'on',
+                mouseWheelScrollSensitivity: 2,
+                fastScrollSensitivity: 7
+            });
+
+            darkModeQuery.addEventListener('change', () => {
+                monaco.editor.setTheme(getTheme());
+            });
+
+            // Save handler (manual save only - no auto-save for Chuck)
+            editor.onDidChangeModelContent(() => {
+                if (!currentPath) return;
+                const file = files.get(currentPath);
+                if (!file) return;
+
+                const isDirty = file.model.getAlternativeVersionId() !== file.savedVersionId;
+                updateTabDirty(currentPath, isDirty);
+                mgfx.send({ type: 'dirty', dirty: isDirty, path: currentPath });
+            });
+
+            // Handle Cmd+S / Ctrl+S
+            editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => save());
+
+            // Handle Cmd+1 through Cmd+9 for tab switching
+            document.addEventListener('keydown', (e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key >= '1' && e.key <= '9') {
+                    e.preventDefault();
+                    switchToTabIndex(parseInt(e.key) - 1);
+                }
+            });
+
+            // Notify C++ we're ready
+            mgfx.send({ type: 'ready' });
+        });
+
+        function getLanguage(path) {
+            const ext = path.split('.').pop().toLowerCase();
+            const langs = {
+                ck: 'chuck',
+                js: 'javascript',
+                ts: 'typescript',
+                dsp: 'c',  // Faust files use C-like syntax
+                json: 'json'
+            };
+            return langs[ext] || 'plaintext';
+        }
+
+        // Get file icon/emoji based on type
+        function getFileIcon(path) {
+            const ext = path.split('.').pop().toLowerCase();
+            const icons = {
+                ck: '\u266B',  // Musical note for Chuck
+                js: '\u26A1',  // Lightning for JS
+            };
+            return icons[ext] || '\u25A0';
+        }
+
+        // Called by C++ to set/add content
+        function setContent(text, path) {
+            if (!editor) return;
+
+            if (files.has(path)) {
+                // Update existing file
+                const file = files.get(path);
+                file.model.setValue(text);
+                file.savedVersionId = file.model.getAlternativeVersionId();
+            } else {
+                // Create new file
+                const model = monaco.editor.createModel(text, getLanguage(path));
+                files.set(path, { model, savedVersionId: model.getAlternativeVersionId() });
+                createTab(path);
+            }
+
+            switchToFile(path);
+        }
+
+        function switchToFile(path) {
+            if (!files.has(path)) return;
+            currentPath = path;
+            editor.setModel(files.get(path).model);
+            updateTabsUI();
+        }
+
+        function switchToTabIndex(index) {
+            const paths = Array.from(files.keys());
+            if (index < paths.length) {
+                switchToFile(paths[index]);
+            }
+        }
+
+        function createTab(path) {
+            const tab = document.createElement('div');
+            tab.className = 'tab';
+            tab.dataset.path = path;
+
+            const name = document.createElement('span');
+            name.className = 'name';
+            name.textContent = path.split('/').pop();
+            tab.appendChild(name);
+
+            const dirty = document.createElement('span');
+            dirty.className = 'dirty';
+            dirty.style.display = 'none';
+            dirty.textContent = '●';
+            tab.appendChild(dirty);
+
+            if (files.size > 1) {
+                const close = document.createElement('span');
+                close.className = 'close';
+                close.textContent = '×';
+                close.onclick = (e) => { e.stopPropagation(); closeFile(path); };
+                tab.appendChild(close);
+            }
+
+            tab.onclick = () => switchToFile(path);
+            document.getElementById('tabs').appendChild(tab);
+        }
+
+        function updateTabsUI() {
+            document.querySelectorAll('.tab').forEach(tab => {
+                tab.classList.toggle('active', tab.dataset.path === currentPath);
+            });
+        }
+
+        function updateTabDirty(path, isDirty) {
+            const tab = document.querySelector(`.tab[data-path="${path}"]`);
+            if (tab) {
+                tab.querySelector('.dirty').style.display = isDirty ? 'inline' : 'none';
+            }
+        }
+
+        function closeFile(path) {
+            if (files.size <= 1) return;
+
+            const file = files.get(path);
+            if (file) file.model.dispose();
+            files.delete(path);
+
+            const tab = document.querySelector(`.tab[data-path="${path}"]`);
+            if (tab) tab.remove();
+
+            if (currentPath === path) {
+                const nextPath = files.keys().next().value;
+                switchToFile(nextPath);
+            }
+
+            mgfx.send({ type: 'fileClosed', path: path });
+        }
+
+        function save() {
+            if (!editor || !currentPath) return;
+            const file = files.get(currentPath);
+            if (!file) return;
+
+            const text = editor.getValue();
+            mgfx.send({ type: 'save', text: text, path: currentPath });
+            file.savedVersionId = file.model.getAlternativeVersionId();
+            updateTabDirty(currentPath, false);
+        }
+
+        // Called by C++ after successful save
+        function markSaved(path) {
+            path = path || currentPath;
+            const file = files.get(path);
+            if (file) {
+                file.savedVersionId = file.model.getAlternativeVersionId();
+                updateTabDirty(path, false);
+            }
+        }
+    </script>
+</body>
+</html>

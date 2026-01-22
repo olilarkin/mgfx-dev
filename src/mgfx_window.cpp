@@ -26,11 +26,18 @@
 #include <emscripten/html5.h>
 #endif
 
+#ifdef MGFX_HAS_WEBVIEW
+#include "mgfx_subview.h"
+#include "mgfx_webview_subview.h"
+#endif
+
 #include "mgfx_log.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <vector>
 
 namespace mgfx {
 
@@ -139,6 +146,11 @@ struct Window::Impl {
 #endif
 
     bool skipPresent = false;  // Skip present/vsync for offline rendering (video recording)
+
+#ifdef MGFX_HAS_WEBVIEW
+    // SubViews attached to this window
+    std::vector<std::unique_ptr<SubView>> subViews;
+#endif
 
     Impl(Context& ctx, const Config& cfg) : context(ctx), config(cfg) {
         initSDL();
@@ -1203,5 +1215,70 @@ void Window::setPresentsWithTransaction(bool enabled) {
     (void)enabled;  // No-op when Graphite is disabled
 #endif
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SubView Management
+// ─────────────────────────────────────────────────────────────────────────────
+
+#ifdef MGFX_HAS_WEBVIEW
+
+SubView* Window::addSubView(std::unique_ptr<SubView> subView, const SubViewConfig& config)
+{
+    if (!subView) {
+        return nullptr;
+    }
+
+    // Attach the SubView to this window
+    if (!subView->attach(this, config)) {
+        log::error("Window: Failed to attach SubView");
+        return nullptr;
+    }
+
+    // Store ownership
+    SubView* rawPtr = subView.get();
+    impl_->subViews.push_back(std::move(subView));
+    return rawPtr;
+}
+
+void Window::removeSubView(SubView* subView)
+{
+    if (!subView) {
+        return;
+    }
+
+    auto it = std::find_if(impl_->subViews.begin(), impl_->subViews.end(),
+        [subView](const std::unique_ptr<SubView>& sv) {
+            return sv.get() == subView;
+        });
+
+    if (it != impl_->subViews.end()) {
+        // Detach first, then remove
+        (*it)->detach();
+        impl_->subViews.erase(it);
+    }
+}
+
+size_t Window::subViewCount() const
+{
+    return impl_->subViews.size();
+}
+
+SubView* Window::subViewAt(size_t index) const
+{
+    if (index >= impl_->subViews.size()) {
+        return nullptr;
+    }
+    return impl_->subViews[index].get();
+}
+
+WebViewSubView* Window::createWebView(const WebViewConfig& webViewConfig,
+                                       const SubViewConfig& subViewConfig)
+{
+    auto webView = std::make_unique<WebViewSubView>(webViewConfig);
+    SubView* added = addSubView(std::move(webView), subViewConfig);
+    return static_cast<WebViewSubView*>(added);
+}
+
+#endif // MGFX_HAS_WEBVIEW
 
 } // namespace mgfx

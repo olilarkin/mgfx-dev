@@ -389,6 +389,10 @@ if(MGFX_ENABLE_WEBVIEW)
   list(APPEND MGFX_SOURCES
     src/mgfx_webview.h
     src/mgfx_webview.cpp
+    src/mgfx_subview.h
+    src/mgfx_subview.cpp
+    src/mgfx_webview_subview.h
+    src/mgfx_webview_subview.cpp
   )
   if(APPLE)
     list(APPEND MGFX_SOURCES
@@ -574,7 +578,11 @@ if(MGFX_ENABLE_PLAYER)
     list(APPEND MGFX_PUBLIC_HEADERS src/mgfx_player.h)
 endif()
 if(MGFX_ENABLE_WEBVIEW)
-    list(APPEND MGFX_PUBLIC_HEADERS src/mgfx_webview.h)
+    list(APPEND MGFX_PUBLIC_HEADERS
+        src/mgfx_webview.h
+        src/mgfx_subview.h
+        src/mgfx_webview_subview.h
+    )
 endif()
 # Widget system headers
 list(APPEND MGFX_PUBLIC_HEADERS
@@ -1176,6 +1184,56 @@ if(MGFX_ENABLE_WEBVIEW)
       ${CMAKE_SOURCE_DIR}/examples/webview/web
       $<TARGET_FILE_DIR:webview_demo>/webview_web
     COMMENT "Copying web content to build directory"
+  )
+endif()
+
+# WebView SubView demo example (requires both webview and Graphite for Skia background)
+if(MGFX_ENABLE_WEBVIEW AND SKIA_USE_GRAPHITE)
+  add_executable(webview_subview_demo
+      examples/webview_subview/main.cpp
+  )
+  target_link_libraries(webview_subview_demo PRIVATE mgfx example_common)
+  set_target_properties(webview_subview_demo PROPERTIES CXX_STANDARD 20)
+  target_treat_all_warnings_as_errors(webview_subview_demo)
+  target_copy_webgpu_binaries(webview_subview_demo)
+  target_copy_sdl3_binaries(webview_subview_demo)
+  target_copy_mgfx_binaries(webview_subview_demo)
+
+  # Copy web content to build directory
+  add_custom_command(TARGET webview_subview_demo POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+      ${CMAKE_SOURCE_DIR}/examples/webview_subview/web
+      $<TARGET_FILE_DIR:webview_subview_demo>/webview_subview_web
+    COMMENT "Copying web content to webview_subview_demo build directory"
+  )
+endif()
+
+# Monaco Editor demo (requires WebView, JS, and Graphite)
+if(MGFX_ENABLE_WEBVIEW AND MGFX_ENABLE_JS AND SKIA_USE_GRAPHITE)
+  add_executable(monaco_editor_demo
+      examples/monaco_editor/main.cpp
+  )
+  target_link_libraries(monaco_editor_demo PRIVATE mgfx example_common)
+  set_target_properties(monaco_editor_demo PROPERTIES CXX_STANDARD 20)
+  target_treat_all_warnings_as_errors(monaco_editor_demo)
+  target_copy_webgpu_binaries(monaco_editor_demo)
+  target_copy_sdl3_binaries(monaco_editor_demo)
+  target_copy_mgfx_binaries(monaco_editor_demo)
+
+  # Copy web content
+  add_custom_command(TARGET monaco_editor_demo POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+      ${CMAKE_SOURCE_DIR}/examples/monaco_editor/web
+      $<TARGET_FILE_DIR:monaco_editor_demo>/monaco_editor_web
+    COMMENT "Copying Monaco editor web content"
+  )
+
+  # Copy scripts
+  add_custom_command(TARGET monaco_editor_demo POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+      ${CMAKE_SOURCE_DIR}/examples/monaco_editor/scripts
+      $<TARGET_FILE_DIR:monaco_editor_demo>/scripts
+    COMMENT "Copying default scripts"
   )
 endif()
 

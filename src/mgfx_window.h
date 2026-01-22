@@ -17,6 +17,13 @@ namespace mgfx {
 
 class GraphiteRecorder;
 class PostProcessPipeline;
+class SubView;
+struct SubViewConfig;
+
+#ifdef MGFX_HAS_WEBVIEW
+class WebViewSubView;
+struct WebViewConfig;
+#endif
 
 class MGFX_API Window {
 public:
@@ -152,6 +159,35 @@ public:
     // Overlay canvas - renders AFTER post-processing, BEFORE ImGui
     // Use for HUD elements that should not be affected by CRT/bloom effects
     void setOverlayRenderCallback(SkiaRenderCallback callback);
+#endif
+
+#ifdef MGFX_HAS_WEBVIEW
+    // -------------------------------------------------------------------------
+    // SubView Management
+    // -------------------------------------------------------------------------
+
+    /// Add a SubView to this window
+    /// @param subView The SubView to add (ownership transferred)
+    /// @param config Position and configuration for the SubView
+    /// @return Pointer to the added SubView, or nullptr on failure
+    SubView* addSubView(std::unique_ptr<SubView> subView, const SubViewConfig& config);
+
+    /// Remove a SubView from this window
+    /// @param subView The SubView to remove
+    void removeSubView(SubView* subView);
+
+    /// Get the number of SubViews attached to this window
+    size_t subViewCount() const;
+
+    /// Get a SubView by index
+    SubView* subViewAt(size_t index) const;
+
+    /// Convenience factory: Create and attach a WebViewSubView
+    /// @param webViewConfig Configuration for the WebView content
+    /// @param subViewConfig Position and configuration for the SubView
+    /// @return Pointer to the created WebViewSubView, or nullptr on failure
+    WebViewSubView* createWebView(const WebViewConfig& webViewConfig,
+                                   const SubViewConfig& subViewConfig);
 #endif
 
 private:

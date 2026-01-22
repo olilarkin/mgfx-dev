@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>MGFX Code Editor</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        html, body { width: 100%; height: 100%; overflow: hidden; }
+        #editor { width: 100%; height: 100%; }
+    </style>
+</head>
+<body>
+    <div id="editor"></div>
+
+    <!-- Load Monaco from CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.50.0/min/vs/loader.js"></script>
+    <script>
+        let editor = null;
+        let currentPath = '';
+        let savedVersionId = 0;
+
+        require.config({ paths: { vs: 'https://cdn.jsdelivr.net/npm/monaco-editor@0.50.0/min/vs' }});
+
+        require(['vs/editor/editor.main'], function() {
+            // Create editor
+            editor = monaco.editor.create(document.getElementById('editor'), {
+                value: '',
+                language: 'javascript',
+                theme: 'vs-dark',
+                automaticLayout: true,
+                minimap: { enabled: false },
+                fontSize: 14,
+                lineNumbers: 'on',
+                scrollBeyondLastLine: false,
+                wordWrap: 'on'
+            });
+
+            // Track dirty state
+            editor.onDidChangeModelContent(() => {
+                const isDirty = editor.getModel().getAlternativeVersionId() !== savedVersionId;
+                mgfx.send({ type: 'dirty', dirty: isDirty });
+            });
+
+            // Handle Cmd+S / Ctrl+S
+            editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
+                save();
+            });
+
+            // Notify C++ we're ready
+            mgfx.send({ type: 'ready' });
+        });
+
+        // Called by C++ to set content
+        function setContent(text, path) {
+            if (editor) {
+                editor.setValue(text);
+                currentPath = path;
+                savedVersionId = editor.getModel().getAlternativeVersionId();
+
+                // Set language based on extension
+                const ext = path.split('.').pop();
+                const lang = ext === 'js' ? 'javascript' : ext === 'json' ? 'json' : 'plaintext';
+                monaco.editor.setModelLanguage(editor.getModel(), lang);
+            }
+        }
+
+        // Save current content
+        function save() {
+            if (editor) {
+                const text = editor.getValue();
+                mgfx.send({ type: 'save', text: text, path: currentPath });
+                savedVersionId = editor.getModel().getAlternativeVersionId();
+            }
+        }
+
+        // Called by C++ after successful save
+        function markSaved() {
+            savedVersionId = editor.getModel().getAlternativeVersionId();
+            mgfx.send({ type: 'dirty', dirty: false });
+        }
+    </script>
+</body>
+</html>

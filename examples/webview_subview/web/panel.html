@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Embedded Panel</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+        html, body {
+            width: 100%;
+            height: 100%;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            font-size: 13px;
+            background: rgba(40, 42, 54, 0.7);
+            color: #f8f8f2;
+            overflow: hidden;
+        }
+        .panel {
+            display: flex;
+            flex-direction: column;
+            height: 100%;
+            border-radius: 8px;
+            overflow: hidden;
+        }
+        .panel-header {
+            background: rgba(68, 71, 90, 0.8);
+            padding: 10px 15px;
+            font-weight: 600;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        .panel-header .title {
+            font-size: 14px;
+        }
+        .panel-header .badge {
+            background: #50fa7b;
+            color: #282a36;
+            padding: 2px 8px;
+            border-radius: 10px;
+            font-size: 11px;
+        }
+        .panel-content {
+            flex: 1;
+            padding: 15px;
+            overflow-y: auto;
+        }
+        .info-row {
+            display: flex;
+            justify-content: space-between;
+            padding: 8px 0;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+        }
+        .info-row:last-child {
+            border-bottom: none;
+        }
+        .info-label {
+            color: #6272a4;
+        }
+        .info-value {
+            color: #bd93f9;
+            font-family: 'SF Mono', Monaco, Consolas, monospace;
+        }
+        .button-row {
+            display: flex;
+            gap: 10px;
+            margin-top: 15px;
+        }
+        button {
+            flex: 1;
+            padding: 8px 12px;
+            border: none;
+            border-radius: 6px;
+            background: #6272a4;
+            color: white;
+            cursor: pointer;
+            font-size: 12px;
+            transition: all 0.2s;
+        }
+        button:hover {
+            background: #8be9fd;
+            color: #282a36;
+        }
+        button:active {
+            transform: scale(0.98);
+        }
+        .status {
+            margin-top: 15px;
+            padding: 10px;
+            background: rgba(0, 0, 0, 0.2);
+            border-radius: 6px;
+            font-size: 11px;
+            color: #6272a4;
+            min-height: 40px;
+        }
+        .status.success {
+            color: #50fa7b;
+        }
+        .status.error {
+            color: #ff5555;
+        }
+    </style>
+</head>
+<body>
+    <div class="panel">
+        <div class="panel-header">
+            <span class="title">WebView SubView Panel</span>
+            <span class="badge">Live</span>
+        </div>
+        <div class="panel-content">
+            <div class="info-row">
+                <span class="info-label">Position</span>
+                <span class="info-value" id="position">Loading...</span>
+            </div>
+            <div class="info-row">
+                <span class="info-label">Size</span>
+                <span class="info-value" id="size">Loading...</span>
+            </div>
+            <div class="info-row">
+                <span class="info-label">Mode</span>
+                <span class="info-value" id="mode">SubView</span>
+            </div>
+            <div class="info-row">
+                <span class="info-label">Clicks</span>
+                <span class="info-value" id="clicks">0</span>
+            </div>
+
+            <div class="button-row">
+                <button onclick="refreshPosition()">Refresh</button>
+                <button onclick="sendMessage()">Send Msg</button>
+            </div>
+
+            <div class="status" id="status">
+                Click buttons to interact with the host app
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let clickCount = 0;
+
+        // Track clicks on the panel
+        document.body.addEventListener('click', function() {
+            clickCount++;
+            document.getElementById('clicks').textContent = clickCount;
+        });
+
+        async function refreshPosition() {
+            try {
+                const pos = await mgfx.invoke('getPosition', {});
+                document.getElementById('position').textContent = `(${pos.x}, ${pos.y})`;
+                document.getElementById('size').textContent = `${pos.width} x ${pos.height}`;
+                setStatus('Position refreshed', 'success');
+            } catch (err) {
+                setStatus('Error: ' + err.message, 'error');
+            }
+        }
+
+        function sendMessage() {
+            mgfx.send({
+                type: 'panelInteraction',
+                clicks: clickCount,
+                timestamp: Date.now()
+            });
+            setStatus('Message sent to C++', 'success');
+        }
+
+        function setStatus(text, type) {
+            const status = document.getElementById('status');
+            status.textContent = text;
+            status.className = 'status ' + (type || '');
+        }
+
+        // Initial position fetch
+        refreshPosition();
+    </script>
+</body>
+</html>

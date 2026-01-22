@@ -1,0 +1,344 @@
+/**
+ * @file main.cpp
+ * @brief Monaco Editor + JS Canvas with Hot Reload
+ *
+ * Demonstrates:
+ * - Monaco code editor in WebView (left half)
+ * - JS Canvas rendering with Skia (right half)
+ * - Hot reload on save (Cmd+S)
+ */
+
+#include "mgfx.h"
+#include "../common/example_app.h"
+#include <iostream>
+#include <fstream>
+#include <sstream>
+#include <filesystem>
+#include <chrono>
+
+#ifdef MGFX_HAS_WEBVIEW
+#include "mgfx_subview.h"
+#include "mgfx_webview_subview.h"
+#endif
+
+#ifdef MGFX_HAS_JS
+#include "mgfx_js.h"
+#include "mgfx_canvas.h"
+#endif
+
+#ifdef MGFX_HAS_GRAPHITE
+#include "include/core/SkCanvas.h"
+#include "include/core/SkPaint.h"
+#include "include/core/SkFont.h"
+#endif
+
+namespace {
+
+// Read file content
+std::string readFile(const std::filesystem::path& path) {
+    std::ifstream f(path);
+    if (!f.is_open()) return "";
+    std::stringstream buf;
+    buf << f.rdbuf();
+    return buf.str();
+}
+
+// Write file content
+bool writeFile(const std::filesystem::path& path, const std::string& content) {
+    std::ofstream f(path);
+    if (!f.is_open()) return false;
+    f << content;
+    return true;
+}
+
+// Escape string for JavaScript
+std::string escapeJS(const std::string& s) {
+    std::string result;
+    result.reserve(s.size() * 2);
+    for (char c : s) {
+        switch (c) {
+            case '\\': result += "\\\\"; break;
+            case '"': result += "\\\""; break;
+            case '\n': result += "\\n"; break;
+            case '\r': result += "\\r"; break;
+            case '\t': result += "\\t"; break;
+            default: result += c; break;
+        }
+    }
+    return result;
+}
+
+// Unescape string from JavaScript
+std::string unescapeJS(const std::string& s) {
+    std::string result;
+    result.reserve(s.size());
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '\\' && i + 1 < s.size()) {
+            switch (s[i + 1]) {
+                case '\\': result += '\\'; ++i; break;
+                case '"': result += '"'; ++i; break;
+                case 'n': result += '\n'; ++i; break;
+                case 'r': result += '\r'; ++i; break;
+                case 't': result += '\t'; ++i; break;
+                default: result += s[i]; break;
+            }
+        } else {
+            result += s[i];
+        }
+    }
+    return result;
+}
+
+// Simple JSON string extraction (for "key":"value" patterns)
+std::string extractJsonString(const std::string& json, const std::string& key) {
+    std::string searchKey = "\"" + key + "\":\"";
+    auto start = json.find(searchKey);
+    if (start == std::string::npos) return "";
+    start += searchKey.length();
+
+    std::string result;
+    bool escaped = false;
+    for (size_t i = start; i < json.size(); ++i) {
+        if (escaped) {
+            result += json[i];
+            escaped = false;
+        } else if (json[i] == '\\') {
+            result += json[i];
+            escaped = true;
+        } else if (json[i] == '"') {
+            break;
+        } else {
+            result += json[i];
+        }
+    }
+    return result;
+}
+
+} // namespace
+
+int main(int argc, char* argv[]) {
+#if !defined(MGFX_HAS_WEBVIEW) || !defined(MGFX_HAS_JS) || !defined(MGFX_HAS_GRAPHITE)
+    std::cerr << "This example requires:\n";
+    std::cerr << "  - MGFX_ENABLE_WEBVIEW=ON\n";
+    std::cerr << "  - MGFX_ENABLE_JS=ON\n";
+    std::cerr << "  - SKIA_USE_GRAPHITE=ON\n";
+    return 1;
+#else
+    mgfx::ArgParser args("monaco_editor_demo", "Monaco Editor + JS Canvas with Hot Reload");
+    if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
+
+    // Find default script
+    auto exePath = std::filesystem::canonical(argv[0]).parent_path();
+    std::filesystem::path scriptPath = exePath / "scripts" / "demo.js";
+
+    // Use positional arg if provided
+    if (!args.positionalArgs().empty()) {
+        scriptPath = std::filesystem::absolute(args.positionalArgs()[0]);
+    }
+
+    if (!std::filesystem::exists(scriptPath)) {
+        std::cerr << "Script not found: " << scriptPath << "\n";
+        std::cerr << "Usage: monaco_editor_demo [script.js]\n";
+        return 1;
+    }
+
+    // Create window
+    mgfx::Config config{};
+    config.title = "Monaco Editor Demo";
+    config.width = 1400;
+    config.height = 800;
+    config.resizable = true;
+    args.applyToConfig(config);
+
+    auto ctx = mgfx::Context::Create(config);
+    if (!ctx) {
+        std::cerr << "Failed to create MGFX context\n";
+        return 1;
+    }
+
+    auto* window = ctx->windows()[0];
+
+    // State
+    float splitRatio = 0.5f;
+    std::unique_ptr<mgfx::JsContext> jsCtx;
+    bool needsReload = false;
+    bool isDirty = false;
+    auto startTime = std::chrono::steady_clock::now();
+
+    // Load JS script
+    auto loadJS = [&]() -> bool {
+        auto absolutePath = std::filesystem::absolute(scriptPath);
+        auto basePath = absolutePath.parent_path();
+
+        jsCtx = std::make_unique<mgfx::JsContext>(ctx.get(), window);
+        jsCtx->setBasePath(basePath);
+
+        jsCtx->setErrorCallback([](const std::string& message, const std::string& stack) {
+            std::cerr << "[JS Error] " << message << std::endl;
+            if (!stack.empty()) {
+                std::cerr << stack << std::endl;
+            }
+        });
+
+        if (!jsCtx->loadModule(absolutePath.filename().string())) {
+            std::cerr << "Failed to load: " << absolutePath.filename().string() << std::endl;
+            jsCtx.reset();
+            return false;
+        }
+
+        return true;
+    };
+
+    // Initial load
+    if (!loadJS()) {
+        return 1;
+    }
+
+    // Create WebView for Monaco editor
+    mgfx::WebViewConfig webConfig{};
+    webConfig.opaque = true;
+    webConfig.enableDevTools = true;
+    webConfig.customUrlScheme = "mgfx";
+    webConfig.webRoot = "monaco_editor_web";
+
+    auto webViewPtr = std::make_unique<mgfx::WebViewSubView>(webConfig);
+    auto* webView = webViewPtr.get();
+
+    // Handle messages from editor
+    webView->setMessageCallback([&](const std::string& json) {
+        // Parse message type
+        if (json.find("\"type\":\"ready\"") != std::string::npos) {
+            // Editor ready - send initial content
+            std::string content = readFile(scriptPath);
+            std::string js = "setContent(\"" + escapeJS(content) + "\", \"" +
+                            escapeJS(scriptPath.filename().string()) + "\")";
+            webView->evaluateJS(js);
+            std::cout << "Editor loaded with: " << scriptPath.filename() << "\n";
+        }
+        else if (json.find("\"type\":\"save\"") != std::string::npos) {
+            // Extract and save text
+            std::string escapedText = extractJsonString(json, "text");
+            std::string text = unescapeJS(escapedText);
+
+            if (writeFile(scriptPath, text)) {
+                webView->evaluateJS("markSaved()");
+                needsReload = true;
+                std::cout << "Saved and reloading...\n";
+            } else {
+                std::cerr << "Failed to save: " << scriptPath << "\n";
+            }
+        }
+        else if (json.find("\"type\":\"dirty\"") != std::string::npos) {
+            isDirty = json.find("\"dirty\":true") != std::string::npos;
+        }
+    });
+
+    webView->setReadyCallback([webView]() {
+        webView->loadFile("editor.html");
+    });
+
+    // Calculate editor width
+    float editorWidth = window->width() * splitRatio;
+
+    // Set Skia render callback BEFORE attaching WebView
+    window->setSkiaRenderCallback([&](SkCanvas* canvas) {
+        if (!canvas) return;
+
+        // Handle pending reload
+        if (needsReload) {
+            loadJS();
+            needsReload = false;
+        }
+
+        // Calculate canvas area (right half) in physical pixels
+        float scale = window->displayScale();
+        float canvasX = editorWidth * scale;
+        float canvasWidth = (window->width() - editorWidth) * scale;
+        float canvasHeight = static_cast<float>(window->height()) * scale;
+
+        // Clear right half with background
+        canvas->save();
+        SkRect canvasRect = SkRect::MakeXYWH(canvasX, 0, canvasWidth, canvasHeight);
+        canvas->clipRect(canvasRect);
+        canvas->clear(SkColorSetRGB(30, 30, 46));
+
+        // Run JS with canvas translated to right half
+        if (jsCtx) {
+            canvas->translate(canvasX, 0);
+            canvas->scale(scale, scale);  // Scale JS drawing to physical pixels
+
+            // Create Canvas2D wrapper with correct dimensions
+            mgfx::Canvas2D canvas2d(canvas);
+
+            // Set the canvas for JS to use
+            jsCtx->setCurrentCanvas(&canvas2d);
+
+            // Get current timestamp in milliseconds
+            auto now = std::chrono::steady_clock::now();
+            double timestamp = std::chrono::duration<double, std::milli>(now - startTime).count();
+
+            // Process timers and animation frames
+            jsCtx->processTimers();
+            jsCtx->processAnimationFrame(timestamp);
+
+            // Clear canvas reference
+            jsCtx->setCurrentCanvas(nullptr);
+        }
+
+        canvas->restore();
+
+        // Draw separator line
+        SkPaint linePaint;
+        linePaint.setColor(SkColorSetRGB(60, 60, 80));
+        linePaint.setStrokeWidth(2 * scale);
+        canvas->drawLine(canvasX, 0, canvasX, canvasHeight, linePaint);
+
+        // Draw dirty indicator if needed
+        if (isDirty) {
+            SkPaint dotPaint;
+            dotPaint.setColor(SkColorSetRGB(255, 180, 100));
+            dotPaint.setAntiAlias(true);
+            canvas->drawCircle(canvasX - 15 * scale, 15 * scale, 5 * scale, dotPaint);
+        }
+    });
+
+    // NOW attach WebView (after Skia render callback is set)
+    mgfx::SubViewConfig subConfig{};
+    subConfig.x = 1;  // Avoid (0,0) - fixes NSView compositing issue
+    subConfig.y = 0;
+    subConfig.width = editorWidth;
+    subConfig.height = static_cast<float>(window->height());
+    subConfig.transparent = false;
+    subConfig.interactionEnabled = true;
+
+    if (!window->addSubView(std::move(webViewPtr), subConfig)) {
+        std::cerr << "Failed to attach WebView\n";
+        return 1;
+    }
+
+    // Handle resize and events
+    window->setEventCallback([&](const mgfx::Event& event) {
+        if (event.type == mgfx::Event::Type::WindowResized) {
+            editorWidth = window->width() * splitRatio;
+            if (window->subViewCount() > 0) {
+                window->subViewAt(0)->setBounds(0, 0, editorWidth, static_cast<float>(window->height()));
+            }
+        }
+
+        // Pass events to JS
+        if (jsCtx) {
+            jsCtx->dispatchEvent(event);
+        }
+    });
+
+    std::cout << "\n";
+    std::cout << "Monaco Editor Demo\n";
+    std::cout << "------------------\n";
+    std::cout << "Edit code on the left, press Cmd+S (or Ctrl+S) to save.\n";
+    std::cout << "Changes will hot-reload instantly on the right.\n";
+    std::cout << "\n";
+
+    ctx->run(args.toRunOptions());
+    return 0;
+#endif
+}

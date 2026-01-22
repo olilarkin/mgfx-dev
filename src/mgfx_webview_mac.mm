@@ -643,8 +643,11 @@ bool WebView::Impl::open(void* parentView, float x, float y, float w, float h, f
         MGFXWebView* webView = [[MGFXWebView alloc] initWithFrame:frame configuration:config];
         webView_ = (void*)CFBridgingRetain(webView);
 
-        // Transparency
+        // Transparency - requires layer setup before drawsBackground
         if (!config_.opaque) {
+            [webView setWantsLayer:YES];
+            webView.layer.opaque = NO;
+            webView.layer.backgroundColor = CGColorGetConstantColor(kCGColorClear);
             [webView setValue:@NO forKey:@"drawsBackground"];
         }
 
@@ -667,8 +670,8 @@ bool WebView::Impl::open(void* parentView, float x, float y, float w, float h, f
         // Auto-resize with parent
         webView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
 
-        // Add to parent view
-        [parent addSubview:webView];
+        // Add to parent view (positioned above other subviews like SDL's Metal view)
+        [parent addSubview:webView positioned:NSWindowAbove relativeTo:nil];
 
         // Fire ready callback
         onReady();

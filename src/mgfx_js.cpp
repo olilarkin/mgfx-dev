@@ -4031,6 +4031,16 @@ struct JsContext::Impl {
             }
             return result;
         });
+
+        // Set the effective resolution for effects (for when canvas is smaller than window)
+        jsContext.registerFunction("_postprocess_setResolution", [this](choc::javascript::ArgumentList args) {
+            auto width = args.get<int>(0, 0);
+            auto height = args.get<int>(1, 0);
+            if (postProcessPipeline && width > 0 && height > 0) {
+                postProcessPipeline->setEffectResolution(width, height);
+            }
+            return choc::value::Value();
+        });
     }
 
     // Overlay canvas bindings - mirrors Canvas2D API but renders after post-processing
@@ -7613,6 +7623,18 @@ const postprocess = {
             return _postprocess_getActiveEffects();
         }
         return [];
+    },
+
+    /**
+     * Set the effective resolution for effects
+     * Use this when the canvas area is smaller than the window (e.g., split view)
+     * @param {number} width - Effective canvas width
+     * @param {number} height - Effective canvas height
+     */
+    setResolution(width, height) {
+        if (typeof _postprocess_setResolution === 'function') {
+            _postprocess_setResolution(width, height);
+        }
     }
 };
 

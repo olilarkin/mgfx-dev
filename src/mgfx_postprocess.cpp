@@ -257,8 +257,8 @@ void PostProcessPipeline::addEffect(std::unique_ptr<PostProcessEffect> effect) {
     PostProcessContext ctx;
     ctx.device = device_;
     ctx.queue = queue_;
-    ctx.width = width_;
-    ctx.height = height_;
+    ctx.width = effectWidth_ > 0 ? effectWidth_ : width_;
+    ctx.height = effectHeight_ > 0 ? effectHeight_ : height_;
     ctx.format = format_;
 
     if (effect->initialize(ctx)) {
@@ -348,8 +348,8 @@ void PostProcessPipeline::process(WGPURenderPassEncoder outputPass, float time) 
     PostProcessContext ctx;
     ctx.device = device_;
     ctx.queue = queue_;
-    ctx.width = width_;
-    ctx.height = height_;
+    ctx.width = effectWidth_ > 0 ? effectWidth_ : width_;
+    ctx.height = effectHeight_ > 0 ? effectHeight_ : height_;
     ctx.time = time;
     ctx.format = format_;
 
@@ -424,8 +424,8 @@ bool PostProcessPipeline::resize(int width, int height) {
     PostProcessContext ctx;
     ctx.device = device_;
     ctx.queue = queue_;
-    ctx.width = width_;
-    ctx.height = height_;
+    ctx.width = effectWidth_ > 0 ? effectWidth_ : width_;
+    ctx.height = effectHeight_ > 0 ? effectHeight_ : height_;
     ctx.format = format_;
 
     for (auto& effect : effects_) {
@@ -433,6 +433,11 @@ bool PostProcessPipeline::resize(int width, int height) {
     }
 
     return true;
+}
+
+void PostProcessPipeline::setEffectResolution(int width, int height) {
+    effectWidth_ = width;
+    effectHeight_ = height;
 }
 
 } // namespace mgfx

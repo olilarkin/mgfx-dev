@@ -42,6 +42,9 @@ function draw(timestamp) {
     const w = ctx.canvas.width / 2;  // Right half only (editor on left)
     const h = ctx.canvas.height;
 
+    // Update post-processing resolution to match canvas area
+    postprocess.setResolution(w, h);
+
     // Draw shader background
     if (backgroundShader && backgroundShader.isValid) {
         backgroundShader.setUniform('iResolution', w, h);

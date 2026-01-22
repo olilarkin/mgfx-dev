@@ -105,9 +105,17 @@ public:
     // Resize internal textures
     bool resize(int width, int height);
 
-    // Dimensions
+    // Set the effective resolution for effects (for when canvas is smaller than window)
+    // This affects the resolution passed to shaders but not the texture sizes
+    void setEffectResolution(int width, int height);
+
+    // Dimensions (texture size)
     int width() const { return width_; }
     int height() const { return height_; }
+
+    // Effect resolution (may differ from texture size)
+    int effectWidth() const { return effectWidth_ > 0 ? effectWidth_ : width_; }
+    int effectHeight() const { return effectHeight_ > 0 ? effectHeight_ : height_; }
     WGPUTextureFormat format() const { return format_; }
 
 private:
@@ -123,6 +131,8 @@ private:
     WGPUQueue queue_ = nullptr;
     int width_ = 0;
     int height_ = 0;
+    int effectWidth_ = 0;   // Effective resolution for effects (0 = use texture size)
+    int effectHeight_ = 0;
     WGPUTextureFormat format_ = WGPUTextureFormat_BGRA8Unorm;
     bool enabled_ = true;
 

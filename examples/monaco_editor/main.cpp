@@ -414,6 +414,17 @@ int main(int argc, char* argv[]) {
             toggleEditor();
         }
 
+        // Cmd+1 through Cmd+9 switches Monaco tabs
+        if (event.type == mgfx::Event::Type::KeyDown) {
+            bool hasGui = (event.key.mod & mgfx::KeyMod::Gui) != mgfx::KeyMod::None;
+            int keycode = event.key.keycode;
+            if (hasGui && keycode >= '1' && keycode <= '9') {
+                int tabIndex = keycode - '1';
+                std::string js = "switchToTabIndex(" + std::to_string(tabIndex) + ")";
+                webView->evaluateJS(js);
+            }
+        }
+
         // Pass events to JS
         if (jsCtx) {
             jsCtx->dispatchEvent(event);

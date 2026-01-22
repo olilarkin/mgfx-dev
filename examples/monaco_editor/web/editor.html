@@ -164,6 +164,15 @@
             // Handle Cmd+S / Ctrl+S
             editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => save());
 
+            // Handle Cmd+1 through Cmd+9 for tab switching (using document listener
+            // since Monaco's addCommand doesn't reliably capture Cmd+digit)
+            document.addEventListener('keydown', (e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key >= '1' && e.key <= '9') {
+                    e.preventDefault();
+                    switchToTabIndex(parseInt(e.key) - 1);
+                }
+            });
+
             // Notify C++ we're ready
             mgfx.send({ type: 'ready' });
         });
@@ -202,6 +211,13 @@
             currentPath = path;
             editor.setModel(files.get(path).model);
             updateTabsUI();
+        }
+
+        function switchToTabIndex(index) {
+            const paths = Array.from(files.keys());
+            if (index < paths.length) {
+                switchToFile(paths[index]);
+            }
         }
 
         function createTab(path) {

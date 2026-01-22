@@ -156,6 +156,9 @@ struct RunOptions {
     std::string videoCodec;         // Video codec (e.g., "libx264", "libx265", "libvpx-vp9")
     int videoBitrate = 0;           // Video bitrate in kbps (0 = let ffmpeg decide)
     std::string videoPixelFormat;   // Pixel format (e.g., "yuv420p") - empty = auto
+
+    // Audio output options (requires MGFX_HAS_CHUCK)
+    std::string audioPath;          // Output audio path (.wav) - empty = no audio output
 };
 
 } // namespace mgfx

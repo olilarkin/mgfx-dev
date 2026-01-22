@@ -62,6 +62,7 @@ All presets use Ninja generator and ccache for fast rebuilds.
 ./build/release/wgpu_demo          # WebGPU example browser
 ./build/release/camera_demo        # Camera capture to WebGPU texture
 ./build/release/postprocess_demo   # Post-processing effects demo
+./build/release/chuck_demo         # Chuck audio synthesis demo (requires -DMGFX_ENABLE_CHUCK=ON)
 ```
 
 ## Architecture
@@ -78,6 +79,7 @@ MGFX is a multi-window WebGPU graphics framework using SDL3 for window managemen
 - `mgfx::Paragraph` - Rich text layout and rendering
 - `mgfx::Camera` - Camera capture with WebGPU texture output
 - `mgfx::PostProcessPipeline` - Chainable post-processing effects
+- `mgfx::Chuck` - Chuck audio language for synthesis and beat-synced visuals
 
 **Use Existing Abstractions:**
 
@@ -99,6 +101,7 @@ When adding features, check for existing MGFX modules first:
 | Raw binary data | `ResourceManager::loadData()` |
 | Audio playback | `mgfx::AudioPlayer` |
 | Sound effects | `mgfx::SfxEngine` |
+| Audio synthesis | `mgfx::Chuck` |
 
 **Run Modes:**
 - `run()` - Blocking event loop for standalone apps (main thread, required on macOS)
@@ -114,6 +117,7 @@ When adding features, check for existing MGFX modules first:
 - choc - CHOC library (provides QuickJS integration)
 - quickjs - QuickJS JavaScript engine
 - Skia - 2D graphics with Graphite GPU backend and bundled Dawn (fetched via CMake)
+- chuck - Chuck audio language for real-time synthesis (optional, `-DMGFX_ENABLE_CHUCK=ON`)
 
 ## Multi-Window API
 
@@ -146,6 +150,7 @@ For JavaScript scripting documentation, see the **mgfx-js** skill.
 - `MGFX_ENABLE_AUDIO_CODECS` - Enable MP3/OGG audio decoding (default: OFF, requires dr_libs/stb)
 - `MGFX_ENABLE_TRACING` - Enable Perfetto tracing for performance profiling (default: OFF)
 - `MGFX_ENABLE_WEBVIEW` - Enable WebView support (WKWebView on macOS) (default: OFF)
+- `MGFX_ENABLE_CHUCK` - Enable Chuck audio language for synthesis (default: OFF)
 
 ## Build Notes
 

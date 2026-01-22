@@ -31,6 +31,7 @@ option(MGFX_ENABLE_MARKDOWN "Enable Markdown rendering support (requires SkParag
 option(MGFX_BUILD_EXAMPLES "Build example applications" ON)
 option(MGFX_ENABLE_TRACING "Enable Perfetto tracing for performance profiling" OFF)
 option(MGFX_ENABLE_WEBVIEW "Enable WebView support (WKWebView on macOS, WebView2 on Windows)" OFF)
+option(MGFX_ENABLE_CHUCK "Enable Chuck audio language for audio synthesis" OFF)
 
 # On Windows, use static runtime to match Skia prebuilt libraries (/MT, /MTd)
 if(WIN32)
@@ -408,6 +409,129 @@ if(MGFX_ENABLE_WEBVIEW)
   endif()
 endif()
 
+# Chuck audio language support (optional)
+if(MGFX_ENABLE_CHUCK)
+  # Chuck core library - build as static library
+  set(CHUCK_CORE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/modules/chuck/src/core)
+
+  # Chuck core sources (minimal build for embedding)
+  # Uses pre-generated chuck_yacc.c (combined parser/lexer)
+  set(CHUCK_SOURCES
+    ${CHUCK_CORE_DIR}/chuck.cpp
+    ${CHUCK_CORE_DIR}/chuck_absyn.cpp
+    ${CHUCK_CORE_DIR}/chuck_carrier.cpp
+    ${CHUCK_CORE_DIR}/chuck_compile.cpp
+    ${CHUCK_CORE_DIR}/chuck_dl.cpp
+    ${CHUCK_CORE_DIR}/chuck_emit.cpp
+    ${CHUCK_CORE_DIR}/chuck_errmsg.cpp
+    ${CHUCK_CORE_DIR}/chuck_frame.cpp
+    ${CHUCK_CORE_DIR}/chuck_globals.cpp
+    ${CHUCK_CORE_DIR}/chuck_instr.cpp
+    ${CHUCK_CORE_DIR}/chuck_io.cpp
+    ${CHUCK_CORE_DIR}/chuck_lang.cpp
+    ${CHUCK_CORE_DIR}/chuck_oo.cpp
+    # chuck_otf.cpp excluded - OTF server disabled
+    ${CHUCK_CORE_DIR}/chuck_parse.cpp
+    ${CHUCK_CORE_DIR}/chuck_scan.cpp
+    ${CHUCK_CORE_DIR}/chuck_shell.cpp
+    ${CHUCK_CORE_DIR}/chuck_stats.cpp
+    ${CHUCK_CORE_DIR}/chuck_symbol.cpp
+    ${CHUCK_CORE_DIR}/chuck_table.cpp
+    ${CHUCK_CORE_DIR}/chuck_type.cpp
+    ${CHUCK_CORE_DIR}/chuck_ugen.cpp
+    ${CHUCK_CORE_DIR}/chuck_vm.cpp
+    # UGens
+    ${CHUCK_CORE_DIR}/ugen_filter.cpp
+    ${CHUCK_CORE_DIR}/ugen_osc.cpp
+    ${CHUCK_CORE_DIR}/ugen_stk.cpp
+    ${CHUCK_CORE_DIR}/ugen_xxx.cpp
+    # UAnas
+    ${CHUCK_CORE_DIR}/uana_extract.cpp
+    ${CHUCK_CORE_DIR}/uana_xform.cpp
+    # Standard libraries
+    ${CHUCK_CORE_DIR}/ulib_ai.cpp
+    ${CHUCK_CORE_DIR}/ulib_doc.cpp
+    ${CHUCK_CORE_DIR}/ulib_machine.cpp
+    ${CHUCK_CORE_DIR}/ulib_math.cpp
+    ${CHUCK_CORE_DIR}/ulib_std.cpp
+    ${CHUCK_CORE_DIR}/ulib_opsc.cpp
+    # Utilities
+    ${CHUCK_CORE_DIR}/util_buffers.cpp
+    ${CHUCK_CORE_DIR}/util_console.cpp
+    ${CHUCK_CORE_DIR}/util_hid.cpp
+    ${CHUCK_CORE_DIR}/util_math.cpp
+    ${CHUCK_CORE_DIR}/util_opsc.cpp
+    ${CHUCK_CORE_DIR}/util_platforms.cpp
+    ${CHUCK_CORE_DIR}/util_serial.cpp
+    ${CHUCK_CORE_DIR}/util_string.cpp
+    ${CHUCK_CORE_DIR}/util_thread.cpp
+    # C sources (pre-generated parser)
+    ${CHUCK_CORE_DIR}/chuck_yacc.c
+    ${CHUCK_CORE_DIR}/util_network.c
+    ${CHUCK_CORE_DIR}/util_raw.c
+    ${CHUCK_CORE_DIR}/util_xforms.c
+    ${CHUCK_CORE_DIR}/util_sndfile.c
+  )
+
+  # MIDI/HID/RtMidi excluded - these features are disabled
+  # hidio_sdl.cpp, midiio_rtmidi.cpp, rtmidi.cpp not compiled
+
+  add_library(chuck_core STATIC ${CHUCK_SOURCES})
+  target_include_directories(chuck_core PUBLIC ${CHUCK_CORE_DIR})
+  target_include_directories(chuck_core PUBLIC ${CHUCK_CORE_DIR}/lo)
+  set_target_properties(chuck_core PROPERTIES CXX_STANDARD 17)
+
+  # Disable features we don't need (use SDL3 audio instead of RtAudio)
+  target_compile_definitions(chuck_core PRIVATE
+    __USE_CHUCK_YACC__
+    __DISABLE_MIDI__
+    __DISABLE_WATCHDOG__
+    __DISABLE_NETWORK__
+    __DISABLE_OTF_SERVER__
+    __ALTER_HID__
+    __DISABLE_HID__
+    __DISABLE_SERIAL__
+    __DISABLE_KBHIT__
+    __DISABLE_PROMPTER__
+    __DISABLE_SHELL__
+    __CHUCK_NO_MAIN__
+    __PLATFORM_APPLE__
+  )
+
+  # Platform-specific settings
+  if(APPLE)
+    target_compile_definitions(chuck_core PRIVATE __MACOSX_CORE__)
+    target_link_libraries(chuck_core PRIVATE "-framework CoreAudio" "-framework CoreMIDI" "-framework CoreFoundation")
+  elseif(WIN32)
+    target_compile_definitions(chuck_core PRIVATE __PLATFORM_WINDOWS__ WIN32)
+  elseif(UNIX)
+    target_compile_definitions(chuck_core PRIVATE __PLATFORM_LINUX__)
+    target_link_libraries(chuck_core PRIVATE pthread)
+  endif()
+
+  # Suppress warnings from Chuck sources (third-party code)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
+    target_compile_options(chuck_core PRIVATE
+      -Wno-deprecated-declarations
+      -Wno-sign-compare
+      -Wno-unused-parameter
+      -Wno-unused-variable
+      -Wno-unused-function
+      -Wno-missing-field-initializers
+      -Wno-format
+      -Wno-switch
+    )
+  elseif(MSVC)
+    target_compile_options(chuck_core PRIVATE /W0)
+  endif()
+
+  # Add mgfx Chuck wrapper
+  list(APPEND MGFX_SOURCES
+    src/mgfx_chuck.h
+    src/mgfx_chuck.cpp
+  )
+endif()
+
 # Platform-specific dialog implementations
 if(APPLE)
   if(IOS OR VISIONOS)
@@ -498,6 +622,10 @@ if(MGFX_ENABLE_WEBVIEW)
     target_link_libraries(mgfx PRIVATE "-framework WebKit")
   endif()
 endif()
+if(MGFX_ENABLE_CHUCK)
+  target_compile_definitions(mgfx PUBLIC MGFX_HAS_CHUCK)
+  target_link_libraries(mgfx PRIVATE chuck_core)
+endif()
 
 # Platform-specific dialog linking
 if(WIN32)
@@ -583,6 +711,9 @@ if(MGFX_ENABLE_WEBVIEW)
         src/mgfx_subview.h
         src/mgfx_webview_subview.h
     )
+endif()
+if(MGFX_ENABLE_CHUCK)
+    list(APPEND MGFX_PUBLIC_HEADERS src/mgfx_chuck.h)
 endif()
 # Widget system headers
 list(APPEND MGFX_PUBLIC_HEADERS
@@ -1286,6 +1417,27 @@ if(MGFX_ENABLE_SFX AND MGFX_ENABLE_IMGUI)
   target_copy_webgpu_binaries(gpu_audio_synth)
   target_copy_sdl3_binaries(gpu_audio_synth)
   target_copy_mgfx_binaries(gpu_audio_synth)
+endif()
+
+# Chuck audio synthesis demo (requires Chuck)
+if(MGFX_ENABLE_CHUCK)
+  add_executable(chuck_demo
+      examples/chuck_demo/main.cpp
+  )
+  target_link_libraries(chuck_demo PRIVATE mgfx example_common)
+  set_target_properties(chuck_demo PROPERTIES CXX_STANDARD 20)
+  target_treat_all_warnings_as_errors(chuck_demo)
+  target_copy_webgpu_binaries(chuck_demo)
+  target_copy_sdl3_binaries(chuck_demo)
+  target_copy_mgfx_binaries(chuck_demo)
+
+  # Copy Chuck scripts to build directory
+  add_custom_command(TARGET chuck_demo POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+      ${CMAKE_SOURCE_DIR}/examples/chuck_demo/scripts
+      $<TARGET_FILE_DIR:chuck_demo>/chuck_scripts
+    COMMENT "Copying Chuck scripts to build directory"
+  )
 endif()
 
 # NanoVG WebGPU demo example

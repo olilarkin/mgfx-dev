@@ -31,6 +31,7 @@ struct WebViewConfig {
     bool enableDevTools = false;           ///< Enable inspector/developer tools
     std::string customUrlScheme = "mgfx";  ///< Custom URL scheme (e.g., "mgfx" -> mgfx://)
     std::string webRoot;                   ///< Directory for local files (absolute or relative to CWD)
+    uint32_t backgroundColor = 0xFFFFFF;   ///< Background color shown before content loads (RGB hex)
 };
 
 /// Key event data forwarded from WebView

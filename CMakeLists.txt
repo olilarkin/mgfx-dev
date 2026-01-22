@@ -635,6 +635,19 @@ target_copy_sdl3_binaries(skia_demo)
 target_copy_mgfx_binaries(skia_demo)
 # configure_emscripten_target(skia_demo)  # TODO: Fix Skia WASM ABI issues
 
+# Preset Interpolator demo (int.lib style preset interpolation)
+add_executable(preset_interpolator
+    examples/preset_interpolator/main.cpp
+    examples/preset_interpolator/preset_interpolator.cpp
+    examples/preset_interpolator/preset_interpolator.h
+)
+target_link_libraries(preset_interpolator PRIVATE mgfx example_common)
+set_target_properties(preset_interpolator PROPERTIES CXX_STANDARD 20)
+target_treat_all_warnings_as_errors(preset_interpolator)
+target_copy_webgpu_binaries(preset_interpolator)
+target_copy_sdl3_binaries(preset_interpolator)
+target_copy_mgfx_binaries(preset_interpolator)
+
 # Backdrop filters demo (SkImageFilters)
 add_executable(backdrop_demo
     examples/backdrop_filters/main.cpp

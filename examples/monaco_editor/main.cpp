@@ -30,6 +30,8 @@
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkFont.h"
+#include "include/core/SkShader.h"
+#include "mgfx_shader.h"
 #endif
 
 namespace {
@@ -160,10 +162,47 @@ int main(int argc, char* argv[]) {
 
     // State
     float splitRatio = 0.5f;
+    float editorWidth = window->width() * splitRatio;
+    bool editorCollapsed = false;
     std::unique_ptr<mgfx::JsContext> jsCtx;
     bool needsReload = false;
     bool isDirty = false;
     auto startTime = std::chrono::steady_clock::now();
+
+    // Toggle editor visibility
+    auto toggleEditor = [&]() {
+        editorCollapsed = !editorCollapsed;
+        if (window->subViewCount() > 0) {
+            auto* subView = window->subViewAt(0);
+            if (editorCollapsed) {
+                subView->setBounds(-1, 0, 1, static_cast<float>(window->height()));  // Hide off-screen
+                editorWidth = 0;
+            } else {
+                editorWidth = window->width() * splitRatio;
+                subView->setBounds(1, 0, editorWidth, static_cast<float>(window->height()));
+            }
+        }
+    };
+
+    // Shader support
+    std::filesystem::path shaderPath = exePath / "scripts" / "background.sksl";
+    mgfx::RuntimeShader backgroundShader;
+    bool shaderNeedsReload = false;
+
+    // Load shader helper
+    auto loadShader = [&]() {
+        if (!std::filesystem::exists(shaderPath)) return;
+        auto result = mgfx::RuntimeShader::MakeShaderFromFile(shaderPath.string());
+        if (result.ok()) {
+            backgroundShader = std::move(*result);
+            std::cout << "Loaded shader: " << shaderPath.filename() << "\n";
+        } else {
+            std::cerr << "[Shader Error] " << result.error << "\n";
+        }
+    };
+
+    // Initial shader load
+    loadShader();
 
     // Load JS script
     auto loadJS = [&]() -> bool {
@@ -208,24 +247,46 @@ int main(int argc, char* argv[]) {
     webView->setMessageCallback([&](const std::string& json) {
         // Parse message type
         if (json.find("\"type\":\"ready\"") != std::string::npos) {
-            // Editor ready - send initial content
-            std::string content = readFile(scriptPath);
-            std::string js = "setContent(\"" + escapeJS(content) + "\", \"" +
+            // Editor ready - load JS file
+            std::string jsContent = readFile(scriptPath);
+            std::string js = "setContent(\"" + escapeJS(jsContent) + "\", \"" +
                             escapeJS(scriptPath.filename().string()) + "\")";
             webView->evaluateJS(js);
             std::cout << "Editor loaded with: " << scriptPath.filename() << "\n";
+
+            // Also load shader file if it exists
+            if (std::filesystem::exists(shaderPath)) {
+                std::string shaderContent = readFile(shaderPath);
+                std::string shaderJs = "setContent(\"" + escapeJS(shaderContent) + "\", \"" +
+                                escapeJS(shaderPath.filename().string()) + "\")";
+                webView->evaluateJS(shaderJs);
+                std::cout << "Editor loaded with: " << shaderPath.filename() << "\n";
+            }
         }
         else if (json.find("\"type\":\"save\"") != std::string::npos) {
-            // Extract and save text
+            // Extract path and text
+            std::string savedPath = extractJsonString(json, "path");
             std::string escapedText = extractJsonString(json, "text");
             std::string text = unescapeJS(escapedText);
 
-            if (writeFile(scriptPath, text)) {
+            // Determine which file to save
+            std::filesystem::path targetPath = scriptPath;
+            if (!savedPath.empty()) {
+                // Check if it's a shader or JS file
+                if (savedPath.find(".sksl") != std::string::npos) {
+                    targetPath = shaderPath.parent_path() / savedPath;
+                } else {
+                    targetPath = scriptPath.parent_path() / savedPath;
+                }
+            }
+
+            if (writeFile(targetPath, text)) {
                 webView->evaluateJS("markSaved()");
+                // Always reload JS (shader is loaded by JS via RuntimeShader.fromFile)
                 needsReload = true;
-                std::cout << "Saved and reloading...\n";
+                std::cout << "Saved: " << targetPath.filename() << "\n";
             } else {
-                std::cerr << "Failed to save: " << scriptPath << "\n";
+                std::cerr << "Failed to save: " << targetPath << "\n";
             }
         }
         else if (json.find("\"type\":\"dirty\"") != std::string::npos) {
@@ -237,17 +298,18 @@ int main(int argc, char* argv[]) {
         webView->loadFile("editor.html");
     });
 
-    // Calculate editor width
-    float editorWidth = window->width() * splitRatio;
-
     // Set Skia render callback BEFORE attaching WebView
     window->setSkiaRenderCallback([&](SkCanvas* canvas) {
         if (!canvas) return;
 
-        // Handle pending reload
+        // Handle pending reloads
         if (needsReload) {
             loadJS();
             needsReload = false;
+        }
+        if (shaderNeedsReload) {
+            loadShader();
+            shaderNeedsReload = false;
         }
 
         // Calculate canvas area (right half) in physical pixels
@@ -256,11 +318,31 @@ int main(int argc, char* argv[]) {
         float canvasWidth = (window->width() - editorWidth) * scale;
         float canvasHeight = static_cast<float>(window->height()) * scale;
 
-        // Clear right half with background
+        // Clear full canvas first (required for proper post-processing)
+        canvas->clear(SK_ColorTRANSPARENT);
+
+        // Clip to right half where we render
         canvas->save();
         SkRect canvasRect = SkRect::MakeXYWH(canvasX, 0, canvasWidth, canvasHeight);
         canvas->clipRect(canvasRect);
-        canvas->clear(SkColorSetRGB(30, 30, 46));
+
+        // Draw shader background if available
+        auto now = std::chrono::steady_clock::now();
+        float iTime = std::chrono::duration<float>(now - startTime).count();
+
+        if (backgroundShader) {
+            mgfx::UniformData uniforms;
+            uniforms.set("iResolution", canvasWidth, canvasHeight);
+            uniforms.set("iTime", iTime);
+
+            SkPaint shaderPaint;
+            shaderPaint.setShader(backgroundShader.makeShader(uniforms));
+            canvas->translate(canvasX, 0);
+            canvas->drawRect(SkRect::MakeWH(canvasWidth, canvasHeight), shaderPaint);
+            canvas->translate(-canvasX, 0);
+        } else {
+            canvas->clear(SkColorSetRGB(30, 30, 46));
+        }
 
         // Run JS with canvas translated to right half
         if (jsCtx) {
@@ -319,10 +401,17 @@ int main(int argc, char* argv[]) {
     // Handle resize and events
     window->setEventCallback([&](const mgfx::Event& event) {
         if (event.type == mgfx::Event::Type::WindowResized) {
-            editorWidth = window->width() * splitRatio;
-            if (window->subViewCount() > 0) {
-                window->subViewAt(0)->setBounds(0, 0, editorWidth, static_cast<float>(window->height()));
+            if (!editorCollapsed) {
+                editorWidth = window->width() * splitRatio;
+                if (window->subViewCount() > 0) {
+                    window->subViewAt(0)->setBounds(1, 0, editorWidth, static_cast<float>(window->height()));
+                }
             }
+        }
+
+        // Escape key toggles editor (SDLK_ESCAPE = 27)
+        if (event.type == mgfx::Event::Type::KeyDown && event.key.keycode == 27) {
+            toggleEditor();
         }
 
         // Pass events to JS
@@ -334,8 +423,8 @@ int main(int argc, char* argv[]) {
     std::cout << "\n";
     std::cout << "Monaco Editor Demo\n";
     std::cout << "------------------\n";
-    std::cout << "Edit code on the left, press Cmd+S (or Ctrl+S) to save.\n";
-    std::cout << "Changes will hot-reload instantly on the right.\n";
+    std::cout << "Edit code on the left, changes auto-save and hot-reload.\n";
+    std::cout << "Press Escape to toggle editor visibility.\n";
     std::cout << "\n";
 
     ctx->run(args.toRunOptions());

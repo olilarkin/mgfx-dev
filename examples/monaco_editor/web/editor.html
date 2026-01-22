@@ -6,77 +6,282 @@
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         html, body { width: 100%; height: 100%; overflow: hidden; }
-        #editor { width: 100%; height: 100%; }
+        #container { display: flex; flex-direction: column; height: 100%; }
+        #tabs {
+            display: flex;
+            background: var(--tab-bg);
+            border-bottom: 1px solid var(--border);
+            min-height: 35px;
+            overflow-x: auto;
+        }
+        .tab {
+            display: flex;
+            align-items: center;
+            padding: 8px 12px;
+            cursor: pointer;
+            border-right: 1px solid var(--border);
+            white-space: nowrap;
+            font-family: system-ui, sans-serif;
+            font-size: 13px;
+            color: var(--tab-fg);
+            background: var(--tab-inactive);
+        }
+        .tab:hover { background: var(--tab-hover); }
+        .tab.active { background: var(--tab-active); color: var(--tab-active-fg); }
+        .tab .dirty { color: var(--dirty); margin-left: 4px; }
+        .tab .close {
+            margin-left: 8px;
+            opacity: 0.5;
+            font-size: 16px;
+            line-height: 1;
+        }
+        .tab .close:hover { opacity: 1; }
+        #editor { flex: 1; }
+
+        /* Light theme */
+        :root {
+            --tab-bg: #f3f3f3;
+            --tab-fg: #333;
+            --tab-inactive: #ececec;
+            --tab-hover: #e0e0e0;
+            --tab-active: #fff;
+            --tab-active-fg: #000;
+            --border: #ccc;
+            --dirty: #c59000;
+        }
+        /* Dark theme */
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --tab-bg: #252526;
+                --tab-fg: #aaa;
+                --tab-inactive: #2d2d2d;
+                --tab-hover: #383838;
+                --tab-active: #1e1e1e;
+                --tab-active-fg: #fff;
+                --border: #3c3c3c;
+                --dirty: #e9c46a;
+            }
+        }
     </style>
 </head>
 <body>
-    <div id="editor"></div>
+    <div id="container">
+        <div id="tabs"></div>
+        <div id="editor"></div>
+    </div>
 
     <!-- Load Monaco from CDN -->
     <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.50.0/min/vs/loader.js"></script>
     <script>
         let editor = null;
+        const files = new Map();  // path -> { model, savedVersionId }
         let currentPath = '';
-        let savedVersionId = 0;
 
         require.config({ paths: { vs: 'https://cdn.jsdelivr.net/npm/monaco-editor@0.50.0/min/vs' }});
 
         require(['vs/editor/editor.main'], function() {
+            // Register color provider for JavaScript
+            monaco.languages.registerColorProvider('javascript', {
+                provideDocumentColors: function(model) {
+                    const colors = [];
+                    const text = model.getValue();
+                    const hexRegex = /['"]#([0-9A-Fa-f]{3,8})['"]/g;
+                    let match;
+                    while ((match = hexRegex.exec(text)) !== null) {
+                        const hex = match[1];
+                        const pos = model.getPositionAt(match.index + 1);
+                        const endPos = model.getPositionAt(match.index + match[0].length - 1);
+                        let r, g, b, a = 1;
+                        if (hex.length === 3) {
+                            r = parseInt(hex[0] + hex[0], 16) / 255;
+                            g = parseInt(hex[1] + hex[1], 16) / 255;
+                            b = parseInt(hex[2] + hex[2], 16) / 255;
+                        } else if (hex.length === 6 || hex.length === 8) {
+                            r = parseInt(hex.substr(0, 2), 16) / 255;
+                            g = parseInt(hex.substr(2, 2), 16) / 255;
+                            b = parseInt(hex.substr(4, 2), 16) / 255;
+                            if (hex.length === 8) a = parseInt(hex.substr(6, 2), 16) / 255;
+                        } else continue;
+                        colors.push({
+                            color: { red: r, green: g, blue: b, alpha: a },
+                            range: { startLineNumber: pos.lineNumber, startColumn: pos.column,
+                                     endLineNumber: endPos.lineNumber, endColumn: endPos.column }
+                        });
+                    }
+                    return colors;
+                },
+                provideColorPresentations: function(model, colorInfo) {
+                    const c = colorInfo.color;
+                    const toHex = (n) => Math.round(n * 255).toString(16).padStart(2, '0');
+                    const hex = '#' + toHex(c.red) + toHex(c.green) + toHex(c.blue);
+                    return [{ label: hex }];
+                }
+            });
+
+            // Detect system dark mode
+            const darkModeQuery = window.matchMedia('(prefers-color-scheme: dark)');
+            const getTheme = () => darkModeQuery.matches ? 'vs-dark' : 'vs';
+
             // Create editor
             editor = monaco.editor.create(document.getElementById('editor'), {
                 value: '',
                 language: 'javascript',
-                theme: 'vs-dark',
+                theme: getTheme(),
                 automaticLayout: true,
                 minimap: { enabled: false },
                 fontSize: 14,
                 lineNumbers: 'on',
                 scrollBeyondLastLine: false,
-                wordWrap: 'on'
+                wordWrap: 'on',
+                colorDecorators: true,
+                mouseWheelScrollSensitivity: 2,
+                fastScrollSensitivity: 7
             });
 
-            // Track dirty state
+            darkModeQuery.addEventListener('change', () => {
+                monaco.editor.setTheme(getTheme());
+            });
+
+            // Auto-save with debounce
+            let autoSaveTimer = null;
+            const AUTO_SAVE_DELAY = 300;
+
             editor.onDidChangeModelContent(() => {
-                const isDirty = editor.getModel().getAlternativeVersionId() !== savedVersionId;
-                mgfx.send({ type: 'dirty', dirty: isDirty });
+                if (!currentPath) return;
+                const file = files.get(currentPath);
+                if (!file) return;
+
+                const isDirty = file.model.getAlternativeVersionId() !== file.savedVersionId;
+                updateTabDirty(currentPath, isDirty);
+                mgfx.send({ type: 'dirty', dirty: isDirty, path: currentPath });
+
+                if (autoSaveTimer) clearTimeout(autoSaveTimer);
+                if (isDirty) {
+                    autoSaveTimer = setTimeout(() => save(), AUTO_SAVE_DELAY);
+                }
             });
 
             // Handle Cmd+S / Ctrl+S
-            editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
-                save();
-            });
+            editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => save());
 
             // Notify C++ we're ready
             mgfx.send({ type: 'ready' });
         });
 
-        // Called by C++ to set content
-        function setContent(text, path) {
-            if (editor) {
-                editor.setValue(text);
-                currentPath = path;
-                savedVersionId = editor.getModel().getAlternativeVersionId();
+        function getLanguage(path) {
+            const ext = path.split('.').pop().toLowerCase();
+            const langs = {
+                js: 'javascript', ts: 'typescript', json: 'json',
+                html: 'html', css: 'css', md: 'markdown',
+                sksl: 'c', glsl: 'c', frag: 'c', vert: 'c'  // Use C for shader syntax
+            };
+            return langs[ext] || 'plaintext';
+        }
 
-                // Set language based on extension
-                const ext = path.split('.').pop();
-                const lang = ext === 'js' ? 'javascript' : ext === 'json' ? 'json' : 'plaintext';
-                monaco.editor.setModelLanguage(editor.getModel(), lang);
+        // Called by C++ to set/add content
+        function setContent(text, path) {
+            if (!editor) return;
+
+            if (files.has(path)) {
+                // Update existing file
+                const file = files.get(path);
+                file.model.setValue(text);
+                file.savedVersionId = file.model.getAlternativeVersionId();
+            } else {
+                // Create new file
+                const model = monaco.editor.createModel(text, getLanguage(path));
+                files.set(path, { model, savedVersionId: model.getAlternativeVersionId() });
+                createTab(path);
+            }
+
+            switchToFile(path);
+        }
+
+        function switchToFile(path) {
+            if (!files.has(path)) return;
+            currentPath = path;
+            editor.setModel(files.get(path).model);
+            updateTabsUI();
+        }
+
+        function createTab(path) {
+            const tab = document.createElement('div');
+            tab.className = 'tab';
+            tab.dataset.path = path;
+
+            const name = document.createElement('span');
+            name.className = 'name';
+            name.textContent = path.split('/').pop();
+            tab.appendChild(name);
+
+            const dirty = document.createElement('span');
+            dirty.className = 'dirty';
+            dirty.style.display = 'none';
+            dirty.textContent = '●';
+            tab.appendChild(dirty);
+
+            if (files.size > 1) {
+                const close = document.createElement('span');
+                close.className = 'close';
+                close.textContent = '×';
+                close.onclick = (e) => { e.stopPropagation(); closeFile(path); };
+                tab.appendChild(close);
+            }
+
+            tab.onclick = () => switchToFile(path);
+            document.getElementById('tabs').appendChild(tab);
+        }
+
+        function updateTabsUI() {
+            document.querySelectorAll('.tab').forEach(tab => {
+                tab.classList.toggle('active', tab.dataset.path === currentPath);
+            });
+        }
+
+        function updateTabDirty(path, isDirty) {
+            const tab = document.querySelector(`.tab[data-path="${path}"]`);
+            if (tab) {
+                tab.querySelector('.dirty').style.display = isDirty ? 'inline' : 'none';
             }
         }
 
-        // Save current content
-        function save() {
-            if (editor) {
-                const text = editor.getValue();
-                mgfx.send({ type: 'save', text: text, path: currentPath });
-                savedVersionId = editor.getModel().getAlternativeVersionId();
+        function closeFile(path) {
+            if (files.size <= 1) return;
+
+            const file = files.get(path);
+            if (file) file.model.dispose();
+            files.delete(path);
+
+            const tab = document.querySelector(`.tab[data-path="${path}"]`);
+            if (tab) tab.remove();
+
+            if (currentPath === path) {
+                const nextPath = files.keys().next().value;
+                switchToFile(nextPath);
             }
+
+            mgfx.send({ type: 'fileClosed', path: path });
+        }
+
+        function save() {
+            if (!editor || !currentPath) return;
+            const file = files.get(currentPath);
+            if (!file) return;
+
+            const text = editor.getValue();
+            mgfx.send({ type: 'save', text: text, path: currentPath });
+            file.savedVersionId = file.model.getAlternativeVersionId();
+            updateTabDirty(currentPath, false);
         }
 
         // Called by C++ after successful save
-        function markSaved() {
-            savedVersionId = editor.getModel().getAlternativeVersionId();
-            mgfx.send({ type: 'dirty', dirty: false });
+        function markSaved(path) {
+            path = path || currentPath;
+            const file = files.get(path);
+            if (file) {
+                file.savedVersionId = file.model.getAlternativeVersionId();
+                updateTabDirty(path, false);
+            }
         }
     </script>
 </body>

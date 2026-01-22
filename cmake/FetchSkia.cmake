@@ -46,7 +46,8 @@ option(SKIA_USE_GRAPHITE "Use Skia Graphite GPU backend with Dawn" ON)
 
 # Auto-select Skia build type to match project build type (for runtime library compatibility)
 # On Windows, Debug builds use /MTd and Release builds use /MT - must match Skia
-if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+# On other platforms, release Skia works with all build types
+if(WIN32 AND CMAKE_BUILD_TYPE STREQUAL "Debug")
     set(SKIA_BUILD_TYPE_DEFAULT "debug")
 else()
     set(SKIA_BUILD_TYPE_DEFAULT "release")

@@ -72,6 +72,7 @@ public:
     const std::string& trace() const { return trace_; }
     const std::string& theme() const { return theme_; }
     bool help() const { return help_; }
+    bool headless() const { return headless_; }
     const std::vector<std::string>& positionalArgs() const { return positionalArgs_; }
 
     // Video recording args
@@ -133,6 +134,7 @@ private:
     int width_ = 0;
     int height_ = 0;
     int frames_ = 0;
+    bool headless_ = false;
     int quality_ = 70;
     int screenshotFrame_ = 1;
     std::string screenshot_;

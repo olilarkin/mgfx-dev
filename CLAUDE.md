@@ -223,6 +223,7 @@ if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
 | `args.screenshot()` | Screenshot output path |
 | `args.trace()` | Trace output path |
 | `args.help()` | True if --help was passed |
+| `args.headless()` | True if --headless was passed |
 | `args.positionalArgs()` | Non-flag arguments |
 | `args.wasProvided("name")` | Check if arg was on command line |
 
@@ -236,6 +237,20 @@ if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
 | `args.stopTracing()` | Stop trace and save file |
 
 For widget screenshot arguments and visual feedback, see the **mgfx-screenshot** skill.
+
+**Headless Mode (CI/Testing):**
+
+Run examples with a hidden window for automated testing and CI pipelines:
+
+```bash
+# Headless screenshot capture
+./build/release/triangle_demo --headless --screenshot /tmp/test.png --frames 2
+
+# Headless video recording
+./build/release/shader_demo --headless --video /tmp/demo.mp4 --frames 300
+```
+
+The `--headless` flag sets `config.hidden = true`, creating an invisible window suitable for batch processing.
 
 ## Skills Reference
 

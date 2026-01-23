@@ -44,6 +44,7 @@ ArgParser::ArgParser(const char* appName, const char* description)
     addInt("frames", 'f', "Exit after N frames", &frames_);
     addString("trace", 't', "Perfetto trace output path (.pftrace)", &trace_);
     addString("theme", '\0', "Color theme: dark, light", &theme_);
+    addFlag("headless", '\0', "Run with hidden window (CI mode)", &headless_);
     // --region is handled specially in parse() since it needs x,y,w,h parsing
 
     // Video recording arguments
@@ -326,6 +327,7 @@ void ArgParser::printHelp(FILE* out) const {
 void ArgParser::applyToConfig(Config& config) const {
     if (width_ > 0) config.width = width_;
     if (height_ > 0) config.height = height_;
+    if (headless_) config.hidden = true;
 }
 
 void ArgParser::applyTheme() const {

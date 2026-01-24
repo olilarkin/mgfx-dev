@@ -1261,6 +1261,46 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
             return choc::value::Value();
         });
 
+    // _pass_setScissorRect(passId, x, y, width, height)
+    jsContext.registerFunction("_pass_setScissorRect",
+        [&registry](choc::javascript::ArgumentList args) {
+            int passId = args.get<int>(0, -1);
+            uint32_t x = static_cast<uint32_t>(args.get<int>(1, 0));
+            uint32_t y = static_cast<uint32_t>(args.get<int>(2, 0));
+            uint32_t width = static_cast<uint32_t>(args.get<int>(3, 0));
+            uint32_t height = static_cast<uint32_t>(args.get<int>(4, 0));
+
+            auto it = registry.renderPassEncoders.find(passId);
+            if (it == registry.renderPassEncoders.end()) {
+                log::error("setScissorRect: render pass not found");
+                return choc::value::Value();
+            }
+
+            wgpuRenderPassEncoderSetScissorRect(it->second, x, y, width, height);
+            return choc::value::Value();
+        });
+
+    // _pass_setViewport(passId, x, y, width, height, minDepth, maxDepth)
+    jsContext.registerFunction("_pass_setViewport",
+        [&registry](choc::javascript::ArgumentList args) {
+            int passId = args.get<int>(0, -1);
+            float x = args.get<double>(1, 0.0);
+            float y = args.get<double>(2, 0.0);
+            float width = args.get<double>(3, 0.0);
+            float height = args.get<double>(4, 0.0);
+            float minDepth = args.get<double>(5, 0.0);
+            float maxDepth = args.get<double>(6, 1.0);
+
+            auto it = registry.renderPassEncoders.find(passId);
+            if (it == registry.renderPassEncoders.end()) {
+                log::error("setViewport: render pass not found");
+                return choc::value::Value();
+            }
+
+            wgpuRenderPassEncoderSetViewport(it->second, x, y, width, height, minDepth, maxDepth);
+            return choc::value::Value();
+        });
+
     // ---- Pipeline with vertex buffers ----
 
     // _device_createRenderPipelineWithBuffers(descJson) -> pipeline ID
@@ -2447,6 +2487,12 @@ class GPURenderPassEncoder {
     }
     setStencilReference(reference) {
         _pass_setStencilReference(this._id, reference);
+    }
+    setScissorRect(x, y, width, height) {
+        _pass_setScissorRect(this._id, x, y, width, height);
+    }
+    setViewport(x, y, width, height, minDepth = 0, maxDepth = 1) {
+        _pass_setViewport(this._id, x, y, width, height, minDepth, maxDepth);
     }
     end() {
         _pass_end(this._id);

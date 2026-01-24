@@ -45,6 +45,10 @@ struct WebGPURegistry {
     // Phase 4: Samplers
     std::map<int, WGPUSampler> samplers;
 
+    // Phase 6: Compute shaders
+    std::map<int, WGPUComputePipeline> computePipelines;
+    std::map<int, WGPUComputePassEncoder> computePassEncoders;
+
     int nextId = 1;
 
     // Current surface texture for getCurrentTexture()

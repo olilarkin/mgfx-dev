@@ -194,6 +194,14 @@ void WebGPURegistry::cleanup()
     }
     samplers.clear();
 
+    // Release compute pipelines (Phase 6)
+    for (auto& [id, pipeline] : computePipelines) {
+        if (pipeline) wgpuComputePipelineRelease(pipeline);
+    }
+    computePipelines.clear();
+
+    // Compute pass encoders are released when end() is called
+
     // Release current surface texture view
     if (currentSurfaceTextureView) {
         wgpuTextureViewRelease(currentSurfaceTextureView);
@@ -1546,6 +1554,140 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
 
             return result;
         });
+
+    // ==========================================================================
+    // Phase 6: Compute Shaders
+    // ==========================================================================
+
+    // _device_createComputePipeline(shaderModuleId, entryPoint, layoutId) -> pipeline ID
+    jsContext.registerFunction("_device_createComputePipeline",
+        [window, &registry](choc::javascript::ArgumentList args) {
+            if (!window) return choc::value::createInt32(-1);
+
+            int shaderModuleId = args.get<int>(0, -1);
+            auto entryPoint = args.get<std::string>(1, "main");
+            int layoutId = args.get<int>(2, 0);  // 0 = auto layout
+
+            auto shaderIt = registry.shaderModules.find(shaderModuleId);
+            if (shaderIt == registry.shaderModules.end()) {
+                log::error("createComputePipeline: shader module not found");
+                return choc::value::createInt32(-1);
+            }
+
+            WGPUDevice device = window->device();
+            if (!device) return choc::value::createInt32(-1);
+
+            WGPUComputePipelineDescriptor desc{};
+            desc.compute.module = shaderIt->second;
+            desc.compute.entryPoint = {entryPoint.c_str(), entryPoint.size()};
+
+            if (layoutId > 0) {
+                auto layoutIt = registry.pipelineLayouts.find(layoutId);
+                if (layoutIt != registry.pipelineLayouts.end()) {
+                    desc.layout = layoutIt->second;
+                }
+            }
+
+            WGPUComputePipeline pipeline = wgpuDeviceCreateComputePipeline(device, &desc);
+            if (!pipeline) {
+                log::error("Failed to create compute pipeline");
+                return choc::value::createInt32(-1);
+            }
+
+            int id = registry.nextId++;
+            registry.computePipelines[id] = pipeline;
+            return choc::value::createInt32(id);
+        });
+
+    // _encoder_beginComputePass(encoderId) -> compute pass ID
+    jsContext.registerFunction("_encoder_beginComputePass",
+        [&registry](choc::javascript::ArgumentList args) {
+            int encoderId = args.get<int>(0, -1);
+
+            auto encIt = registry.commandEncoders.find(encoderId);
+            if (encIt == registry.commandEncoders.end()) {
+                log::error("beginComputePass: encoder not found");
+                return choc::value::createInt32(-1);
+            }
+
+            WGPUComputePassDescriptor desc{};
+            WGPUComputePassEncoder pass = wgpuCommandEncoderBeginComputePass(encIt->second, &desc);
+            if (!pass) return choc::value::createInt32(-1);
+
+            int id = registry.nextId++;
+            registry.computePassEncoders[id] = pass;
+            return choc::value::createInt32(id);
+        });
+
+    // _computePass_setPipeline(passId, pipelineId)
+    jsContext.registerFunction("_computePass_setPipeline",
+        [&registry](choc::javascript::ArgumentList args) {
+            int passId = args.get<int>(0, -1);
+            int pipelineId = args.get<int>(1, -1);
+
+            auto passIt = registry.computePassEncoders.find(passId);
+            auto pipeIt = registry.computePipelines.find(pipelineId);
+
+            if (passIt == registry.computePassEncoders.end() ||
+                pipeIt == registry.computePipelines.end()) {
+                return choc::value::Value();
+            }
+
+            wgpuComputePassEncoderSetPipeline(passIt->second, pipeIt->second);
+            return choc::value::Value();
+        });
+
+    // _computePass_setBindGroup(passId, index, bindGroupId)
+    jsContext.registerFunction("_computePass_setBindGroup",
+        [&registry](choc::javascript::ArgumentList args) {
+            int passId = args.get<int>(0, -1);
+            int index = args.get<int>(1, 0);
+            int bindGroupId = args.get<int>(2, -1);
+
+            auto passIt = registry.computePassEncoders.find(passId);
+            auto bgIt = registry.bindGroups.find(bindGroupId);
+
+            if (passIt == registry.computePassEncoders.end() ||
+                bgIt == registry.bindGroups.end()) {
+                return choc::value::Value();
+            }
+
+            wgpuComputePassEncoderSetBindGroup(passIt->second, index, bgIt->second, 0, nullptr);
+            return choc::value::Value();
+        });
+
+    // _computePass_dispatchWorkgroups(passId, x, y, z)
+    jsContext.registerFunction("_computePass_dispatchWorkgroups",
+        [&registry](choc::javascript::ArgumentList args) {
+            int passId = args.get<int>(0, -1);
+            int x = args.get<int>(1, 1);
+            int y = args.get<int>(2, 1);
+            int z = args.get<int>(3, 1);
+
+            auto passIt = registry.computePassEncoders.find(passId);
+            if (passIt == registry.computePassEncoders.end()) {
+                return choc::value::Value();
+            }
+
+            wgpuComputePassEncoderDispatchWorkgroups(passIt->second, x, y, z);
+            return choc::value::Value();
+        });
+
+    // _computePass_end(passId)
+    jsContext.registerFunction("_computePass_end",
+        [&registry](choc::javascript::ArgumentList args) {
+            int passId = args.get<int>(0, -1);
+
+            auto passIt = registry.computePassEncoders.find(passId);
+            if (passIt == registry.computePassEncoders.end()) {
+                return choc::value::Value();
+            }
+
+            wgpuComputePassEncoderEnd(passIt->second);
+            wgpuComputePassEncoderRelease(passIt->second);
+            registry.computePassEncoders.erase(passIt);
+            return choc::value::Value();
+        });
 }
 
 void injectWebGPUPreamble(choc::javascript::Context& jsContext)
@@ -1662,6 +1804,30 @@ class GPUSampler {
     }
 }
 
+class GPUComputePipeline {
+    constructor(id) {
+        this._id = id;
+    }
+}
+
+class GPUComputePassEncoder {
+    constructor(id) {
+        this._id = id;
+    }
+    setPipeline(pipeline) {
+        _computePass_setPipeline(this._id, pipeline._id);
+    }
+    setBindGroup(index, bindGroup, dynamicOffsets) {
+        _computePass_setBindGroup(this._id, index, bindGroup._id);
+    }
+    dispatchWorkgroups(x, y = 1, z = 1) {
+        _computePass_dispatchWorkgroups(this._id, x, y, z);
+    }
+    end() {
+        _computePass_end(this._id);
+    }
+}
+
 class GPUPipelineLayout {
     constructor(id) {
         this._id = id;
@@ -1734,6 +1900,10 @@ class GPUCommandEncoder {
             loadOp, storeOp
         );
         return new GPURenderPassEncoder(passId);
+    }
+    beginComputePass(descriptor) {
+        const passId = _encoder_beginComputePass(this._id);
+        return new GPUComputePassEncoder(passId);
     }
     finish() {
         const cmdBufId = _encoder_finish(this._id);
@@ -1819,12 +1989,13 @@ class GPUDevice {
         const fragment = descriptor.fragment;
         const format = fragment?.targets?.[0]?.format || 'bgra8unorm';
 
-        // Check if vertex buffers, depth stencil, or cull mode are specified - use extended function
+        // Check if vertex buffers, depth stencil, cull mode, or explicit layout are specified - use extended function
         const hasVertexBuffers = vertex.buffers && vertex.buffers.length > 0;
         const hasDepthStencil = descriptor.depthStencil;
         const hasCullMode = descriptor.primitive?.cullMode;
+        const hasLayout = descriptor.layout && descriptor.layout._id;
 
-        if (hasVertexBuffers || hasDepthStencil || hasCullMode) {
+        if (hasVertexBuffers || hasDepthStencil || hasCullMode || hasLayout) {
             const pipelineConfig = {
                 vertexModuleId: vertex.module._id,
                 vertexEntry: vertex.entryPoint || 'main',
@@ -1858,6 +2029,16 @@ class GPUDevice {
             format
         );
         return new GPURenderPipeline(id);
+    }
+    createComputePipeline(descriptor) {
+        const compute = descriptor.compute;
+        const layoutId = descriptor.layout?._id || 0;
+        const id = _device_createComputePipeline(
+            compute.module._id,
+            compute.entryPoint || 'main',
+            layoutId
+        );
+        return new GPUComputePipeline(id);
     }
     createTexture(descriptor) {
         const id = _device_createTexture(

@@ -1371,7 +1371,7 @@ if(EMSCRIPTEN AND MGFX_ENABLE_JS)
 endif()
 
 # Waveform demo example
-if(MGFX_USE_GRAPHITE OR MGFX_USE_GANESH)
+if(SKIA_USE_GRAPHITE)
   add_executable(waveform_demo
       examples/waveform/main.cpp
       examples/waveform/waveform_demo.cpp

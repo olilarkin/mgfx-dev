@@ -94,6 +94,34 @@ WGPUMipmapFilterMode stringToMipmapFilterMode(const std::string& mode)
     return WGPUMipmapFilterMode_Nearest;
 }
 
+WGPUBlendFactor stringToBlendFactor(const std::string& str)
+{
+    if (str == "zero") return WGPUBlendFactor_Zero;
+    if (str == "one") return WGPUBlendFactor_One;
+    if (str == "src") return WGPUBlendFactor_Src;
+    if (str == "one-minus-src") return WGPUBlendFactor_OneMinusSrc;
+    if (str == "src-alpha") return WGPUBlendFactor_SrcAlpha;
+    if (str == "one-minus-src-alpha") return WGPUBlendFactor_OneMinusSrcAlpha;
+    if (str == "dst") return WGPUBlendFactor_Dst;
+    if (str == "one-minus-dst") return WGPUBlendFactor_OneMinusDst;
+    if (str == "dst-alpha") return WGPUBlendFactor_DstAlpha;
+    if (str == "one-minus-dst-alpha") return WGPUBlendFactor_OneMinusDstAlpha;
+    if (str == "src-alpha-saturated") return WGPUBlendFactor_SrcAlphaSaturated;
+    if (str == "constant") return WGPUBlendFactor_Constant;
+    if (str == "one-minus-constant") return WGPUBlendFactor_OneMinusConstant;
+    return WGPUBlendFactor_One;
+}
+
+WGPUBlendOperation stringToBlendOperation(const std::string& str)
+{
+    if (str == "add") return WGPUBlendOperation_Add;
+    if (str == "subtract") return WGPUBlendOperation_Subtract;
+    if (str == "reverse-subtract") return WGPUBlendOperation_ReverseSubtract;
+    if (str == "min") return WGPUBlendOperation_Min;
+    if (str == "max") return WGPUBlendOperation_Max;
+    return WGPUBlendOperation_Add;
+}
+
 WGPUTextureSampleType stringToTextureSampleType(const std::string& type)
 {
     if (type == "float") return WGPUTextureSampleType_Float;
@@ -1141,9 +1169,39 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
             pipelineDesc.vertex.bufferCount = vertexBuffers.size();
             pipelineDesc.vertex.buffers = vertexBuffers.empty() ? nullptr : vertexBuffers.data();
 
+            // Parse blend state if provided
+            WGPUBlendState blendState{};
+            bool hasBlend = desc.hasObjectMember("blend");
+            if (hasBlend) {
+                auto blend = desc["blend"];
+
+                // Color blend
+                if (blend.hasObjectMember("color")) {
+                    auto color = blend["color"];
+                    blendState.color.operation = stringToBlendOperation(
+                        color.hasObjectMember("operation") ? color["operation"].toString() : "add");
+                    blendState.color.srcFactor = stringToBlendFactor(
+                        color.hasObjectMember("srcFactor") ? color["srcFactor"].toString() : "one");
+                    blendState.color.dstFactor = stringToBlendFactor(
+                        color.hasObjectMember("dstFactor") ? color["dstFactor"].toString() : "zero");
+                }
+
+                // Alpha blend
+                if (blend.hasObjectMember("alpha")) {
+                    auto alpha = blend["alpha"];
+                    blendState.alpha.operation = stringToBlendOperation(
+                        alpha.hasObjectMember("operation") ? alpha["operation"].toString() : "add");
+                    blendState.alpha.srcFactor = stringToBlendFactor(
+                        alpha.hasObjectMember("srcFactor") ? alpha["srcFactor"].toString() : "one");
+                    blendState.alpha.dstFactor = stringToBlendFactor(
+                        alpha.hasObjectMember("dstFactor") ? alpha["dstFactor"].toString() : "zero");
+                }
+            }
+
             // Fragment state
             WGPUColorTargetState colorTarget{};
             colorTarget.format = format;
+            colorTarget.blend = hasBlend ? &blendState : nullptr;
             colorTarget.writeMask = WGPUColorWriteMask_All;
 
             WGPUFragmentState fragmentState{};
@@ -2160,13 +2218,14 @@ class GPUDevice {
         const fragment = descriptor.fragment;
         const format = fragment?.targets?.[0]?.format || 'bgra8unorm';
 
-        // Check if vertex buffers, depth stencil, cull mode, or explicit layout are specified - use extended function
+        // Check if vertex buffers, depth stencil, cull mode, explicit layout, or blend are specified - use extended function
         const hasVertexBuffers = vertex.buffers && vertex.buffers.length > 0;
         const hasDepthStencil = descriptor.depthStencil;
         const hasCullMode = descriptor.primitive?.cullMode;
         const hasLayout = descriptor.layout && descriptor.layout._id;
+        const hasBlend = fragment?.targets?.[0]?.blend;
 
-        if (hasVertexBuffers || hasDepthStencil || hasCullMode || hasLayout) {
+        if (hasVertexBuffers || hasDepthStencil || hasCullMode || hasLayout || hasBlend) {
             const pipelineConfig = {
                 vertexModuleId: vertex.module._id,
                 vertexEntry: vertex.entryPoint || 'main',
@@ -2185,6 +2244,10 @@ class GPUDevice {
                     depthWriteEnabled: descriptor.depthStencil.depthWriteEnabled !== false,
                     depthCompare: descriptor.depthStencil.depthCompare || 'less'
                 };
+            }
+
+            if (hasBlend) {
+                pipelineConfig.blend = fragment.targets[0].blend;
             }
 
             const id = _device_createRenderPipelineWithBuffers(JSON.stringify(pipelineConfig));

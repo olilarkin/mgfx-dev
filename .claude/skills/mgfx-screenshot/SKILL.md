@@ -136,6 +136,64 @@ On macOS, if the user wants to view the screenshot externally:
 open /tmp/knob.jpg
 ```
 
+## C++ FrameCapture API
+
+For programmatic screenshot capture in your own applications, use the `FrameCapture` class:
+
+```cpp
+#include <mgfx_framecapture.h>
+
+// Create capture for a window
+mgfx::FrameCapture capture(window);
+
+// One-shot capture to file
+capture.captureToFile("/tmp/screenshot.png", 90);  // quality 1-100
+
+// Callback-based capture
+capture.capture([](const mgfx::FrameData& frame, bool success) {
+    if (success) {
+        // Access frame.pixels, frame.width, frame.height
+        // frame.bytesPerRow includes 256-byte alignment padding
+    }
+});
+
+// Accessor-based capture (for polling in render loop)
+capture.requestCapture();
+// Later...
+if (capture.isReady()) {
+    const void* data = capture.getBufferData();
+    int w = capture.getWidth();
+    int h = capture.getHeight();
+    // Use the data...
+    capture.clearReady();  // Release buffer mapping
+}
+```
+
+### FrameData Struct
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `pixels` | `const uint8_t*` | Pointer to pixel data (BGRA/RGBA) |
+| `width` | `int` | Frame width in pixels |
+| `height` | `int` | Frame height in pixels |
+| `bytesPerRow` | `uint32_t` | Bytes per row (includes 256-byte alignment) |
+| `format` | `WGPUTextureFormat` | Pixel format |
+
+### FrameCapture Methods
+
+| Method | Description |
+|--------|-------------|
+| `capture(callback, region)` | One-shot capture with callback |
+| `captureToFile(path, quality, region)` | Save directly to PNG/JPEG |
+| `requestCapture(region)` | Start accessor-style capture |
+| `isPending()` | True while waiting for frame |
+| `isReady()` | True when data available |
+| `clearReady()` | Release buffer mapping |
+| `getBufferData()` | Get pixel data pointer |
+| `getWidth/Height()` | Get captured dimensions |
+| `getBytesPerRow()` | Get row stride |
+| `getFormat()` | Get pixel format |
+
 ## Important
 
 - For widget screenshots, don't use `--frames` - the app auto-exits after capture

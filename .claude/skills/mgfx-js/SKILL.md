@@ -27,6 +27,8 @@ Press `Cmd+R` (Mac) or `Ctrl+R` to hot-reload the script during development.
 | `postprocess` | Post-processing effect API |
 | `mgfx` | MGFX API for windows, utilities |
 | `console` | Logging (`log`, `warn`, `error`) |
+| `FrameCapture` | Class for capturing screenshots (see Frame Capture section) |
+| `CameraCapture` | Class for webcam capture (see Camera Capture section) |
 
 ## Canvas 2D API
 
@@ -415,6 +417,82 @@ camera.destroy();
 ```
 
 **Note:** Camera requires macOS app bundle with `NSCameraUsageDescription` in Info.plist.
+
+## Frame Capture (Screenshots)
+
+Capture the rendered frame programmatically:
+
+```javascript
+// Create capture object
+const capture = new FrameCapture();
+
+// Save to file (async - happens next frame)
+capture.saveToFile('/tmp/screenshot.png');
+capture.saveToFile('/tmp/screenshot.jpg', 90);  // JPEG with quality
+
+// Check capture state
+capture.isPending;   // true while waiting for frame
+capture.isReady;     // true when data available
+capture.width;       // captured frame width
+capture.height;      // captured frame height
+
+// Get as data URL (when isReady)
+const dataUrl = capture.getDataURL('image/png');
+const jpegUrl = capture.getDataURL('image/jpeg', 0.9);  // quality 0-1
+
+// Clear state after reading
+capture.clearReady();
+
+// Cleanup
+capture.destroy();
+```
+
+### Promise-based API
+
+```javascript
+const capture = new FrameCapture();
+
+// Capture and get data URL
+const frame = await capture.captureFrame({
+    mimeType: 'image/png',  // or 'image/jpeg'
+    quality: 0.92,          // for JPEG
+    region: { x: 0, y: 0, w: 100, h: 100 }  // optional
+});
+console.log(`Captured ${frame.width}x${frame.height}`);
+console.log(frame.dataURL);  // data:image/png;base64,...
+
+// Save to file and wait for completion
+await capture.saveToFileAsync('/tmp/screenshot.png');
+```
+
+### Capture with Region
+
+```javascript
+// Capture specific region
+capture.request({ x: 100, y: 100, w: 200, h: 150 });
+capture.saveToFile('/tmp/region.png', 90, { x: 100, y: 100, w: 200, h: 150 });
+```
+
+### Important Timing Note
+
+**Always use `requestAnimationFrame` when drawing content to capture.** Drawing in script load happens before the canvas is connected to the rendering surface.
+
+```javascript
+// CORRECT - draw in animation frame
+function draw() {
+    ctx.fillStyle = '#2288CC';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Now capture
+    const capture = new FrameCapture();
+    capture.saveToFile('/tmp/screenshot.png');
+}
+requestAnimationFrame(draw);
+
+// WRONG - drawing at script load time won't be captured
+ctx.fillRect(0, 0, 100, 100);  // This happens before render
+capture.saveToFile('/tmp/screenshot.png');  // Captures empty frame
+```
 
 ## Math Utilities
 

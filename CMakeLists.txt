@@ -238,6 +238,8 @@ if(SKIA_USE_GRAPHITE)
     src/mgfx_resources.h
     src/mgfx_resources.cpp
     src/mgfx_resources_bundle.h
+    src/mgfx_framecapture.h
+    src/mgfx_framecapture.cpp
   )
 endif()
 
@@ -557,6 +559,7 @@ if(SKIA_USE_GRAPHITE)
         src/mgfx_offscreen3d.h
         src/mgfx_resources.h
         src/mgfx_bloom.h
+        src/mgfx_framecapture.h
     )
     if(MGFX_ENABLE_SVG)
         list(APPEND MGFX_PUBLIC_HEADERS src/mgfx_svg.h)

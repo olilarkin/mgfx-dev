@@ -24,13 +24,18 @@
 #include "mgfx_controls.h"
 #include "mgfx_controls_vector.h"
 
+#include "include/core/SkBitmap.h"
 #include "include/core/SkCanvas.h"
+#include "include/core/SkData.h"
 #include "include/core/SkFont.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkPath.h"
 #include "include/core/SkRect.h"
 #include "include/core/SkShader.h"
+#include "include/core/SkStream.h"
+#include "include/encode/SkJpegEncoder.h"
+#include "include/encode/SkPngEncoder.h"
 
 #include <SDL3/SDL.h>
 
@@ -63,6 +68,7 @@
 #ifdef MGFX_HAS_GRAPHITE
 #include "mgfx_postprocess.h"
 #include "mgfx_postprocess_effects.h"
+#include "mgfx_framecapture.h"
 #endif
 
 #ifdef MGFX_HAS_IMGUI
@@ -284,6 +290,17 @@ struct JsContext::Impl {
 #ifdef MGFX_HAS_GRAPHITE
     // Post-processing pipeline
     std::unique_ptr<PostProcessPipeline> postProcessPipeline;
+
+    // Frame capture storage (id -> capture info)
+    struct FrameCaptureInfo {
+        std::unique_ptr<FrameCapture> capture;
+        std::string pendingBase64Type;  // For async data URL requests
+        int pendingBase64Quality = 92;
+        bool dataUrlReady = false;
+        std::string dataUrlResult;
+    };
+    std::map<int, FrameCaptureInfo> frameCaptures;
+    int nextFrameCaptureId = 1;
 #endif
 
     // WebGPU object registry (for WebGPU JS bindings)
@@ -507,6 +524,9 @@ struct JsContext::Impl {
 
         // Overlay canvas bindings (renders after post-processing)
         registerOverlayCanvasBindings();
+
+        // Frame capture bindings
+        registerFrameCaptureBindings();
 #endif
 
 #ifdef MGFX_HAS_IMGUI
@@ -4369,6 +4389,238 @@ struct JsContext::Impl {
             return choc::value::Value();
         });
     }
+
+    void registerFrameCaptureBindings()
+    {
+        // Create a FrameCapture object and return its ID
+        jsContext.registerFunction("_framecapture_create", [this](choc::javascript::ArgumentList args) {
+            auto windowId = args.get<int>(0, 0);
+            (void)windowId;  // TODO: Support multi-window when context is available
+
+            if (!window) return choc::value::createInt32(-1);
+
+            int id = nextFrameCaptureId++;
+            frameCaptures[id] = FrameCaptureInfo();
+            if (context) {
+                frameCaptures[id].capture = std::make_unique<FrameCapture>(*context, window);
+            } else {
+                frameCaptures[id].capture = std::make_unique<FrameCapture>(window);
+            }
+            return choc::value::createInt32(id);
+        });
+
+        // Destroy a FrameCapture object
+        jsContext.registerFunction("_framecapture_destroy", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            frameCaptures.erase(id);
+            return choc::value::Value();
+        });
+
+        // Request a frame capture (async)
+        jsContext.registerFunction("_framecapture_request", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (!frameCaptures.count(id) || !frameCaptures[id].capture) {
+                return choc::value::createBool(false);
+            }
+
+            // Parse optional region
+            ScreenshotRegion region;
+            if (args.size() > 1 && args[1] && args[1]->isObject()) {
+                auto& regionObj = *args[1];
+                if (regionObj["x"].isInt() || regionObj["x"].isFloat()) {
+                    region.x = static_cast<int>(regionObj["x"].getWithDefault(0.0));
+                    region.y = static_cast<int>(regionObj["y"].getWithDefault(0.0));
+                    region.w = static_cast<int>(regionObj["w"].getWithDefault(0.0));
+                    region.h = static_cast<int>(regionObj["h"].getWithDefault(0.0));
+                    region.valid = region.w > 0 && region.h > 0;
+                }
+            }
+
+            frameCaptures[id].capture->requestCapture(region);
+            return choc::value::createBool(true);
+        });
+
+        // Check if capture is pending
+        jsContext.registerFunction("_framecapture_isPending", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (!frameCaptures.count(id) || !frameCaptures[id].capture) {
+                return choc::value::createBool(false);
+            }
+            return choc::value::createBool(frameCaptures[id].capture->isPending());
+        });
+
+        // Check if captured data is ready
+        jsContext.registerFunction("_framecapture_isReady", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (!frameCaptures.count(id) || !frameCaptures[id].capture) {
+                return choc::value::createBool(false);
+            }
+            return choc::value::createBool(frameCaptures[id].capture->isReady());
+        });
+
+        // Clear ready state (must call before next capture)
+        jsContext.registerFunction("_framecapture_clearReady", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (frameCaptures.count(id) && frameCaptures[id].capture) {
+                frameCaptures[id].capture->clearReady();
+            }
+            return choc::value::Value();
+        });
+
+        // Get captured frame width
+        jsContext.registerFunction("_framecapture_getWidth", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (frameCaptures.count(id) && frameCaptures[id].capture) {
+                return choc::value::createInt32(frameCaptures[id].capture->getWidth());
+            }
+            return choc::value::createInt32(0);
+        });
+
+        // Get captured frame height
+        jsContext.registerFunction("_framecapture_getHeight", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (frameCaptures.count(id) && frameCaptures[id].capture) {
+                return choc::value::createInt32(frameCaptures[id].capture->getHeight());
+            }
+            return choc::value::createInt32(0);
+        });
+
+        // Get bytes per row (for manual buffer processing)
+        jsContext.registerFunction("_framecapture_getBytesPerRow", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            if (frameCaptures.count(id) && frameCaptures[id].capture) {
+                return choc::value::createInt32(static_cast<int>(frameCaptures[id].capture->getBytesPerRow()));
+            }
+            return choc::value::createInt32(0);
+        });
+
+        // Save captured frame to file
+        jsContext.registerFunction("_framecapture_saveToFile", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            auto path = args.get<std::string>(1, "");
+            auto quality = args.get<int>(2, 90);
+
+            if (!frameCaptures.count(id) || !frameCaptures[id].capture || path.empty()) {
+                return choc::value::createBool(false);
+            }
+
+            // Parse optional region
+            ScreenshotRegion region;
+            if (args.size() > 3 && args[3] && args[3]->isObject()) {
+                auto& regionObj = *args[3];
+                if (regionObj["x"].isInt() || regionObj["x"].isFloat()) {
+                    region.x = static_cast<int>(regionObj["x"].getWithDefault(0.0));
+                    region.y = static_cast<int>(regionObj["y"].getWithDefault(0.0));
+                    region.w = static_cast<int>(regionObj["w"].getWithDefault(0.0));
+                    region.h = static_cast<int>(regionObj["h"].getWithDefault(0.0));
+                    region.valid = region.w > 0 && region.h > 0;
+                }
+            }
+
+            frameCaptures[id].capture->captureToFile(path, quality, region);
+            return choc::value::createBool(true);
+        });
+
+        // Get captured frame as base64 data URL (PNG or JPEG)
+        // This returns null if not ready, or the data URL string if ready
+        jsContext.registerFunction("_framecapture_getDataURL", [this](choc::javascript::ArgumentList args) {
+            auto id = args.get<int>(0, -1);
+            auto mimeType = args.get<std::string>(1, "image/png");
+            auto quality = args.get<float>(2, 0.92f);
+
+            if (!frameCaptures.count(id) || !frameCaptures[id].capture) {
+                return choc::value::Value();  // null
+            }
+
+            auto& info = frameCaptures[id];
+            if (!info.capture->isReady()) {
+                return choc::value::Value();  // null - not ready yet
+            }
+
+            const void* data = info.capture->getBufferData();
+            if (!data) {
+                return choc::value::Value();  // null
+            }
+
+            int width = info.capture->getWidth();
+            int height = info.capture->getHeight();
+            uint32_t bytesPerRow = info.capture->getBytesPerRow();
+            WGPUTextureFormat format = info.capture->getFormat();
+
+            // Determine Skia color type
+            SkColorType colorType;
+            switch (format) {
+                case WGPUTextureFormat_RGBA8Unorm:
+                case WGPUTextureFormat_RGBA8UnormSrgb:
+                    colorType = kRGBA_8888_SkColorType;
+                    break;
+                case WGPUTextureFormat_BGRA8Unorm:
+                case WGPUTextureFormat_BGRA8UnormSrgb:
+                default:
+                    colorType = kBGRA_8888_SkColorType;
+                    break;
+            }
+
+            // Create bitmap and copy data
+            SkImageInfo imageInfo = SkImageInfo::Make(width, height, colorType, kPremul_SkAlphaType);
+            SkBitmap bitmap;
+            if (!bitmap.tryAllocPixels(imageInfo)) {
+                return choc::value::Value();
+            }
+
+            // Copy row by row (source may have padding)
+            const uint8_t* srcPixels = static_cast<const uint8_t*>(data);
+            for (int y = 0; y < height; ++y) {
+                memcpy(bitmap.getAddr(0, y), srcPixels + y * bytesPerRow, width * 4);
+            }
+
+            // Encode to PNG or JPEG
+            SkDynamicMemoryWStream stream;
+            bool success = false;
+
+            if (mimeType == "image/jpeg" || mimeType == "image/jpg") {
+                SkJpegEncoder::Options options;
+                options.fQuality = static_cast<int>(quality * 100);
+                success = SkJpegEncoder::Encode(&stream, bitmap.pixmap(), options);
+            } else {
+                // Default to PNG
+                SkPngEncoder::Options options;
+                success = SkPngEncoder::Encode(&stream, bitmap.pixmap(), options);
+                mimeType = "image/png";
+            }
+
+            if (!success) {
+                return choc::value::Value();
+            }
+
+            // Convert to base64
+            sk_sp<SkData> encodedData = stream.detachAsData();
+            const uint8_t* encodedBytes = static_cast<const uint8_t*>(encodedData->data());
+            size_t encodedSize = encodedData->size();
+
+            // Base64 encode
+            static const char base64Chars[] =
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+            std::string base64;
+            base64.reserve(((encodedSize + 2) / 3) * 4);
+
+            for (size_t i = 0; i < encodedSize; i += 3) {
+                uint32_t n = (encodedBytes[i] << 16);
+                if (i + 1 < encodedSize) n |= (encodedBytes[i + 1] << 8);
+                if (i + 2 < encodedSize) n |= encodedBytes[i + 2];
+
+                base64 += base64Chars[(n >> 18) & 0x3F];
+                base64 += base64Chars[(n >> 12) & 0x3F];
+                base64 += (i + 1 < encodedSize) ? base64Chars[(n >> 6) & 0x3F] : '=';
+                base64 += (i + 2 < encodedSize) ? base64Chars[n & 0x3F] : '=';
+            }
+
+            // Return data URL
+            std::string dataUrl = "data:" + mimeType + ";base64," + base64;
+            return choc::value::createString(dataUrl);
+        });
+    }
 #endif // MGFX_HAS_GRAPHITE
 
 #ifdef MGFX_HAS_IMGUI
@@ -5529,6 +5781,136 @@ class Image {
 
     get onerror() { return this._onerror; }
     set onerror(fn) { this._onerror = fn; }
+}
+
+)JS" R"JS(// FrameCapture class - Capture window framebuffer
+// Captures the rendered frame and provides access as data URL or saves to file
+class FrameCapture {
+    constructor(windowId = 0) {
+        // Check if frame capture support is available
+        if (typeof _framecapture_create !== 'function') {
+            throw new Error('FrameCapture not available. Ensure SKIA_USE_GRAPHITE=ON');
+        }
+        this._id = _framecapture_create(windowId);
+        if (this._id < 0) {
+            throw new Error('Failed to create FrameCapture');
+        }
+    }
+
+    // Request a frame capture (async - must wait for isReady)
+    // Optional region: {x, y, w, h} to capture a portion of the frame
+    request(region = null) {
+        return _framecapture_request(this._id, region);
+    }
+
+    // Check if a capture is pending (waiting for frame)
+    get isPending() {
+        return _framecapture_isPending(this._id);
+    }
+
+    // Check if captured data is ready to read
+    get isReady() {
+        return _framecapture_isReady(this._id);
+    }
+
+    // Get captured frame width
+    get width() {
+        return _framecapture_getWidth(this._id);
+    }
+
+    // Get captured frame height
+    get height() {
+        return _framecapture_getHeight(this._id);
+    }
+
+    // Get bytes per row (for raw buffer access)
+    get bytesPerRow() {
+        return _framecapture_getBytesPerRow(this._id);
+    }
+
+    // Clear ready state (must call before next capture)
+    clearReady() {
+        _framecapture_clearReady(this._id);
+    }
+
+    // Save captured frame to file (PNG or JPEG based on extension)
+    // quality: 1-100 for JPEG (ignored for PNG)
+    // region: optional {x, y, w, h} to save a portion
+    saveToFile(path, quality = 90, region = null) {
+        return _framecapture_saveToFile(this._id, path, quality, region);
+    }
+
+    // Get captured frame as base64 data URL
+    // mimeType: 'image/png' or 'image/jpeg'
+    // quality: 0.0-1.0 for JPEG (ignored for PNG)
+    // Returns null if not ready, data URL string if ready
+    getDataURL(mimeType = 'image/png', quality = 0.92) {
+        return _framecapture_getDataURL(this._id, mimeType, quality);
+    }
+
+    // Promise-based capture - request and wait for completion
+    // Returns: {width, height, dataURL}
+    async captureFrame(options = {}) {
+        const mimeType = options.mimeType || 'image/png';
+        const quality = options.quality || 0.92;
+        const region = options.region || null;
+
+        // Request capture
+        this.request(region);
+
+        // Wait for capture to complete (poll each frame)
+        return new Promise((resolve, reject) => {
+            const check = () => {
+                if (this.isReady) {
+                    const dataURL = this.getDataURL(mimeType, quality);
+                    const width = this.width;
+                    const height = this.height;
+                    this.clearReady();
+                    if (dataURL) {
+                        resolve({ width, height, dataURL });
+                    } else {
+                        reject(new Error('Failed to encode frame'));
+                    }
+                } else if (this.isPending) {
+                    requestAnimationFrame(check);
+                } else {
+                    reject(new Error('Capture failed'));
+                }
+            };
+            requestAnimationFrame(check);
+        });
+    }
+
+    // Promise-based save to file
+    async saveToFileAsync(path, quality = 90, region = null) {
+        // Request capture
+        this.request(region);
+
+        // Wait for capture to complete
+        return new Promise((resolve, reject) => {
+            const check = () => {
+                if (this.isReady) {
+                    const success = this.saveToFile(path, quality, region);
+                    this.clearReady();
+                    if (success) {
+                        resolve(path);
+                    } else {
+                        reject(new Error('Failed to save frame'));
+                    }
+                } else if (this.isPending) {
+                    requestAnimationFrame(check);
+                } else {
+                    reject(new Error('Capture failed'));
+                }
+            };
+            requestAnimationFrame(check);
+        });
+    }
+
+    // Destroy the FrameCapture (cleanup resources)
+    destroy() {
+        _framecapture_destroy(this._id);
+    }
 }
 
 )JS" R"JS(// CameraCapture class - Access device cameras

@@ -21,43 +21,49 @@
 namespace mgfx {
 
 // =============================================================================
-// Lanczos Sinc Interpolation
+// Sinc Interpolation for Sample-Level Rendering
 // =============================================================================
 
-// Normalized sinc function: sin(pi*t) / (pi*t)
-static double sinc(double t) {
-    if (std::abs(t) < 1e-10) return 1.0;
-    double x = M_PI * t;
-    return std::sin(x) / x;
+// Normalized sinc function: sin(pi*x) / (pi*x)
+static double sinc(double x) {
+    if (std::abs(x) < 1e-10) return 1.0;
+    double px = M_PI * x;
+    return std::sin(px) / px;
 }
 
-// Lanczos kernel: sinc(t) * sinc(t/a) for |t| < a, else 0
-static double lanczos(double t, int a) {
-    if (std::abs(t) >= a) return 0.0;
-    return sinc(t) * sinc(t / a);
+// Lanczos kernel: sinc(x) * sinc(x/a) for |x| < a, else 0
+static double lanczos(double x, int a) {
+    if (std::abs(x) >= a) return 0.0;
+    return sinc(x) * sinc(x / a);
 }
 
 // Lanczos interpolation at fractional position
-// data: sample buffer, count: number of samples, pos: fractional position, radius: kernel radius (typically 3-6)
-static double lanczosInterpolate(const float* data, size_t count, double pos, int radius = 6) {
+// samples: array of sample values, count: number of samples
+// pos: fractional position to interpolate at, radius: kernel radius (typically 3-6)
+static double lanczosInterpolate(const float* samples, size_t count, double pos, int radius = 4) {
     int i0 = static_cast<int>(std::floor(pos));
     double sum = 0.0;
-    double sumWeights = 0.0;
+    double weights = 0.0;
 
     for (int i = i0 - radius + 1; i <= i0 + radius; ++i) {
         if (i >= 0 && i < static_cast<int>(count)) {
             double t = pos - i;
             double w = lanczos(t, radius);
-            sum += data[i] * w;
-            sumWeights += w;
+            sum += samples[i] * w;
+            weights += w;
         }
     }
 
-    return sumWeights > 0.0 ? sum / sumWeights : 0.0;
+    return weights > 0.0 ? sum / weights : 0.0;
 }
 
-// Threshold: above this samples-per-pixel, use vertical bars; below, use sinc interpolation
-constexpr double BAR_PIXEL_BOUNDARY = 32.0;
+// Threshold: below this samples-per-pixel, switch to sample-level rendering
+constexpr double SAMPLE_LEVEL_THRESHOLD = 0.5;
+
+// Detail mode thresholds: between SAMPLE_LEVEL and DETAIL_MODE, use polyline
+constexpr double DETAIL_MODE_THRESHOLD = 64.0;  // Above this, use envelope
+constexpr int DETAIL_SAMPLES_PER_PIXEL = 4;     // Points per column
+constexpr uint64_t MAX_DETAIL_SAMPLES = 1000000; // Performance safeguard
 
 // Convert ARGB color to SkColor
 static SkColor toSkColor(uint32_t argb) {
@@ -81,12 +87,24 @@ struct WaveformEditor::Impl {
     std::unique_ptr<WaveformDecoder> decoder;
     std::string cachePath;
 
+    // Decoder for sample-level access (kept alive after loading)
+    std::unique_ptr<WaveformDecoder> sampleDecoder;
+
     // Interaction state
     bool isDragging = false;
     bool isSelecting = false;
     float lastMouseX = 0;
     float lastMouseY = 0;
     uint64_t selectionAnchor = 0;
+
+    // Click vs drag detection
+    float dragStartX = 0;
+    float dragStartY = 0;
+    bool potentialClick = true;
+    static constexpr float CLICK_THRESHOLD = 3.0f;
+
+    // Follow mode
+    bool followMode = false;
 
     // Callbacks
     SelectionCallback selectionCallback;
@@ -162,7 +180,12 @@ void WaveformEditor::unload() {
     impl_->view = WaveformView{};
     impl_->chunkCache.clear();
     impl_->decoder.reset();
+    impl_->sampleDecoder.reset();
     impl_->cachePath.clear();
+}
+
+void WaveformEditor::setSampleDecoder(std::unique_ptr<WaveformDecoder> decoder) {
+    impl_->sampleDecoder = std::move(decoder);
 }
 
 bool WaveformEditor::isLoaded() const {
@@ -278,6 +301,42 @@ std::optional<uint64_t> WaveformEditor::playhead() const {
     return impl_->view.playhead;
 }
 
+void WaveformEditor::updatePlayhead(uint64_t sample) {
+    impl_->view.playhead = sample;
+
+    if (!impl_->followMode) return;
+
+    // Calculate visible range and margin
+    double visibleRange = impl_->view.endSample - impl_->view.startSample;
+    double margin = visibleRange * 0.1;
+    double sampleD = static_cast<double>(sample);
+
+    // Scroll when playhead approaches edge or goes past it
+    if (sampleD > impl_->view.endSample - margin ||
+        sampleD < impl_->view.startSample) {
+        // Position playhead at 20% from left edge
+        double newStart = sampleD - visibleRange * 0.2;
+        impl_->view.targetStartSample = std::max(0.0, newStart);
+        impl_->view.targetEndSample = impl_->view.targetStartSample + visibleRange;
+
+        // Clamp end to total samples
+        if (impl_->view.targetEndSample > impl_->data.totalSamples) {
+            impl_->view.targetEndSample = static_cast<double>(impl_->data.totalSamples);
+            impl_->view.targetStartSample = impl_->view.targetEndSample - visibleRange;
+        }
+
+        impl_->view.zoomProgress = 0.0f;  // Animate the scroll
+    }
+}
+
+void WaveformEditor::setFollowMode(bool enabled) {
+    impl_->followMode = enabled;
+}
+
+bool WaveformEditor::isFollowMode() const {
+    return impl_->followMode;
+}
+
 void WaveformEditor::update(float deltaSeconds) {
     impl_->view.updateAnimation(deltaSeconds);
 }
@@ -354,17 +413,14 @@ void WaveformEditor::render(SkCanvas* canvas, float x, float y, float width, flo
             canvas->drawLine(x, zeroY, x + width, zeroY, gridPaint);
         }
 
-        // Calculate samples per pixel for this view
-        double samplesPerPixel = impl_->view.samplesPerPixel(width);
-
-        // Select LOD level and get mips
-        auto [lodLevel, samplesPerMip] = impl_->view.selectLOD(width);
-        if (lodLevel < impl_->data.channels[ch].lodLevels.size()) {
+        // Always use finest LOD (level 0) for the best detail
+        uint32_t renderLod = 0;
+        if (renderLod < impl_->data.channels[ch].lodLevels.size()) {
             std::vector<WaveformMip> mips;
             impl_->data.getMipsForRange(static_cast<uint32_t>(ch),
                                         static_cast<uint64_t>(impl_->view.startSample),
                                         static_cast<uint64_t>(impl_->view.endSample),
-                                        lodLevel, mips);
+                                        renderLod, mips);
 
             if (!mips.empty()) {
                 float yCenter = channelY + channelHeight / 2.0f;
@@ -372,77 +428,265 @@ void WaveformEditor::render(SkCanvas* canvas, float x, float y, float width, flo
                 float peakValue = impl_->data.channels[ch].peakValue;
                 float yScale = (channelHeight / 2.0f * 0.95f) / peakValue;
 
-                SkPaint waveformPaint;
-                waveformPaint.setColor(toSkColor(impl_->style.waveformColor));
-                waveformPaint.setAntiAlias(true);
+                float mipWidth = width / mips.size();
 
-                SkPaint rmsPaint;
-                rmsPaint.setColor(toSkColor(impl_->style.rmsColor));
-                rmsPaint.setAntiAlias(true);
+                // Calculate samples per pixel for mode selection
+                double samplesPerPixel = impl_->view.samplesPerPixel(width);
 
-                if (samplesPerPixel > BAR_PIXEL_BOUNDARY) {
-                    // =========================================================
-                    // LOW ZOOM: Vertical bars from center outward (Cool Edit style)
-                    // Each bar extends from center line to peak value
-                    // =========================================================
-                    float mipWidth = width / mips.size();
+                // Use sample-level rendering when zoomed in enough AND we have a decoder
+                // Threshold: less than 0.5 samples per pixel (each sample spans 2+ pixels)
+                bool sampleLevelMode = samplesPerPixel < SAMPLE_LEVEL_THRESHOLD && impl_->sampleDecoder;
 
-                    // Scale stroke width to fill the space - solid look
-                    float strokeWidth = std::max(1.0f, mipWidth * 0.95f);
+                // Detail mode: between sample-level and envelope, preserves oscillation shape
+                uint64_t viewStartForDetail = static_cast<uint64_t>(std::max(0.0, impl_->view.startSample));
+                uint64_t viewEndForDetail = static_cast<uint64_t>(std::min(
+                    static_cast<double>(impl_->data.totalSamples), impl_->view.endSample));
+                uint64_t visibleSamples = viewEndForDetail - viewStartForDetail;
 
-                    waveformPaint.setStyle(SkPaint::kStroke_Style);
-                    waveformPaint.setStrokeWidth(strokeWidth);
+                bool detailMode = !sampleLevelMode &&
+                                  samplesPerPixel < DETAIL_MODE_THRESHOLD &&
+                                  impl_->sampleDecoder &&
+                                  visibleSamples < MAX_DETAIL_SAMPLES;
+
+                if (sampleLevelMode) {
+                    // ==========================================================
+                    // TRUE SAMPLE-LEVEL RENDERING: Raw samples from decoder
+                    // ==========================================================
+
+                    uint64_t viewStart = static_cast<uint64_t>(std::max(0.0, impl_->view.startSample));
+                    uint64_t viewEnd = static_cast<uint64_t>(std::min(
+                        static_cast<double>(impl_->data.totalSamples), impl_->view.endSample));
+
+                    // Determine which chunks we need (with some padding for interpolation)
+                    int interpRadius = 4;  // Lanczos radius
+                    uint64_t paddedStart = viewStart > static_cast<uint64_t>(interpRadius) ?
+                        viewStart - interpRadius : 0;
+                    uint64_t paddedEnd = std::min(viewEnd + interpRadius, impl_->data.totalSamples);
+
+                    uint64_t startChunk = paddedStart / WaveformConfig::CHUNK_SIZE;
+                    uint64_t endChunk = paddedEnd / WaveformConfig::CHUNK_SIZE;
+
+                    // Collect raw samples for the visible range
+                    std::vector<float> rawSamples;
+                    uint64_t rawSamplesStart = startChunk * WaveformConfig::CHUNK_SIZE;
+
+                    for (uint64_t chunkIdx = startChunk; chunkIdx <= endChunk; ++chunkIdx) {
+                        // Check cache first
+                        WaveformChunk* cached = impl_->chunkCache.getChunk(
+                            static_cast<uint32_t>(ch), chunkIdx);
+
+                        if (!cached) {
+                            // Load from decoder
+                            WaveformChunk newChunk;
+                            auto result = impl_->cache.loadChunkFromDecoder(
+                                *impl_->sampleDecoder,
+                                static_cast<uint32_t>(ch), chunkIdx, newChunk);
+
+                            if (result.success) {
+                                impl_->chunkCache.insertChunk(
+                                    static_cast<uint32_t>(ch), chunkIdx, std::move(newChunk));
+                                cached = impl_->chunkCache.getChunk(
+                                    static_cast<uint32_t>(ch), chunkIdx);
+                            }
+                        }
+
+                        if (cached) {
+                            rawSamples.insert(rawSamples.end(),
+                                cached->samples.begin(), cached->samples.end());
+                        }
+                    }
+
+                    if (!rawSamples.empty()) {
+                        // Draw sinc-interpolated curve through actual samples
+                        SkPaint curvePaint;
+                        curvePaint.setColor(toSkColor(impl_->style.waveformColor));
+                        curvePaint.setAntiAlias(true);
+                        curvePaint.setStyle(SkPaint::kStroke_Style);
+                        curvePaint.setStrokeWidth(1.5f);
+
+                        SkPathBuilder curvePath;
+                        bool firstPoint = true;
+
+                        // Interpolate at sub-pixel resolution for smooth curve
+                        int pointsPerPixel = 4;
+                        int totalPoints = static_cast<int>(width * pointsPerPixel);
+
+                        for (int p = 0; p <= totalPoints; ++p) {
+                            float px = x + (p / static_cast<float>(pointsPerPixel));
+
+                            // Map pixel to sample position
+                            double samplePos = impl_->view.sampleAtPixel(
+                                p / static_cast<double>(pointsPerPixel), width);
+
+                            // Convert to index within our rawSamples array
+                            double localPos = samplePos - rawSamplesStart;
+
+                            // Clamp to valid range for interpolation (allows edge rendering)
+                            localPos = std::max(0.0, std::min(localPos,
+                                static_cast<double>(rawSamples.size()) - 1.0));
+
+                            double interpValue = lanczosInterpolate(
+                                rawSamples.data(), rawSamples.size(), localPos, interpRadius);
+
+                            float py = yCenter - static_cast<float>(interpValue) * yScale;
+
+                            if (firstPoint) {
+                                curvePath.moveTo(px, py);
+                                firstPoint = false;
+                            } else {
+                                curvePath.lineTo(px, py);
+                            }
+                        }
+
+                        canvas->drawPath(curvePath.detach(), curvePaint);
+
+                        // Draw control points (dots) at actual sample positions
+                        SkPaint dotPaint;
+                        dotPaint.setColor(toSkColor(impl_->style.waveformColor));
+                        dotPaint.setAntiAlias(true);
+                        dotPaint.setStyle(SkPaint::kFill_Style);
+
+                        // Calculate pixels per sample for dot sizing
+                        double pixelsPerSample = width / (impl_->view.endSample - impl_->view.startSample);
+                        float dotRadius = std::min(4.0f, static_cast<float>(pixelsPerSample * 0.2));
+                        dotRadius = std::max(2.0f, dotRadius);
+
+                        // Draw dots for visible samples
+                        for (uint64_t sampleIdx = viewStart; sampleIdx <= viewEnd; ++sampleIdx) {
+                            double px = x + impl_->view.pixelForSample(sampleIdx, width);
+
+                            uint64_t localIdx = sampleIdx - rawSamplesStart;
+                            if (localIdx < rawSamples.size()) {
+                                float sampleValue = rawSamples[localIdx];
+                                float py = yCenter - sampleValue * yScale;
+                                canvas->drawCircle(static_cast<float>(px), py, dotRadius, dotPaint);
+                            }
+                        }
+                    }
+
+                } else if (detailMode) {
+                    // ==========================================================
+                    // DETAIL MODE: Polyline preserving oscillation shape
+                    // Draws through actual sample values for mid-zoom levels
+                    // ==========================================================
+
+                    uint64_t viewStart = static_cast<uint64_t>(std::max(0.0, impl_->view.startSample));
+                    uint64_t viewEnd = static_cast<uint64_t>(std::min(
+                        static_cast<double>(impl_->data.totalSamples), impl_->view.endSample));
+
+                    // Determine which chunks we need
+                    uint64_t startChunk = viewStart / WaveformConfig::CHUNK_SIZE;
+                    uint64_t endChunk = viewEnd / WaveformConfig::CHUNK_SIZE;
+
+                    // Collect raw samples for the visible range
+                    std::vector<float> rawSamples;
+                    uint64_t rawSamplesStart = startChunk * WaveformConfig::CHUNK_SIZE;
+
+                    for (uint64_t chunkIdx = startChunk; chunkIdx <= endChunk; ++chunkIdx) {
+                        // Check cache first
+                        WaveformChunk* cached = impl_->chunkCache.getChunk(
+                            static_cast<uint32_t>(ch), chunkIdx);
+
+                        if (!cached) {
+                            // Load from decoder
+                            WaveformChunk newChunk;
+                            auto result = impl_->cache.loadChunkFromDecoder(
+                                *impl_->sampleDecoder,
+                                static_cast<uint32_t>(ch), chunkIdx, newChunk);
+
+                            if (result.success) {
+                                impl_->chunkCache.insertChunk(
+                                    static_cast<uint32_t>(ch), chunkIdx, std::move(newChunk));
+                                cached = impl_->chunkCache.getChunk(
+                                    static_cast<uint32_t>(ch), chunkIdx);
+                            }
+                        }
+
+                        if (cached) {
+                            rawSamples.insert(rawSamples.end(),
+                                cached->samples.begin(), cached->samples.end());
+                        }
+                    }
+
+                    if (!rawSamples.empty()) {
+                        // Draw polyline through sampled points
+                        SkPaint polyPaint;
+                        polyPaint.setColor(toSkColor(impl_->style.waveformColor));
+                        polyPaint.setAntiAlias(true);
+                        polyPaint.setStyle(SkPaint::kStroke_Style);
+                        polyPaint.setStrokeWidth(1.0f);
+
+                        SkPathBuilder polyPath;
+                        bool firstPoint = true;
+
+                        for (int col = 0; col <= static_cast<int>(width); ++col) {
+                            double colStartSample = impl_->view.sampleAtPixel(col, width);
+                            double colEndSample = impl_->view.sampleAtPixel(col + 1, width);
+                            double colRange = colEndSample - colStartSample;
+                            float px = x + col;
+
+                            // Sample multiple points within this column
+                            for (int s = 0; s < DETAIL_SAMPLES_PER_PIXEL; ++s) {
+                                double samplePos = colStartSample + (colRange * s / DETAIL_SAMPLES_PER_PIXEL);
+                                double localPos = samplePos - rawSamplesStart;
+
+                                if (localPos >= 0 && localPos < static_cast<double>(rawSamples.size())) {
+                                    // Linear interpolation
+                                    size_t idx = static_cast<size_t>(localPos);
+                                    float frac = static_cast<float>(localPos - idx);
+                                    float sampleValue = (idx + 1 < rawSamples.size())
+                                        ? rawSamples[idx] * (1.0f - frac) + rawSamples[idx + 1] * frac
+                                        : rawSamples[idx];
+
+                                    float subPx = px + (s / static_cast<float>(DETAIL_SAMPLES_PER_PIXEL));
+                                    float py = yCenter - sampleValue * yScale;
+
+                                    if (firstPoint) {
+                                        polyPath.moveTo(subPx, py);
+                                        firstPoint = false;
+                                    } else {
+                                        polyPath.lineTo(subPx, py);
+                                    }
+                                }
+                            }
+                        }
+
+                        canvas->drawPath(polyPath.detach(), polyPaint);
+                    }
+
+                } else {
+                    // ==========================================================
+                    // ENVELOPE RENDERING: Vertical lines for zoomed-out view
+                    // Each pixel column gets a vertical line from min to max,
+                    // similar to Adobe Audition's approach for smooth envelopes
+                    // ==========================================================
+
+                    SkPaint linePaint;
+                    linePaint.setColor(toSkColor(impl_->style.waveformColor));
+                    linePaint.setAntiAlias(true);
+                    linePaint.setStrokeWidth(1.0f);
 
                     for (size_t i = 0; i < mips.size(); ++i) {
                         float px = x + (i + 0.5f) * mipWidth;
-                        // Draw from center to max (positive peak)
-                        float yMax = yCenter - mips[i].max * yScale;
-                        // Draw from center to min (negative peak)
                         float yMin = yCenter - mips[i].min * yScale;
-
-                        // Single line from min to max covers both directions from center
-                        canvas->drawLine(px, yMin, px, yMax, waveformPaint);
+                        float yMax = yCenter - mips[i].max * yScale;
+                        canvas->drawLine(px, yMin, px, yMax, linePaint);
                     }
 
-                    // Optional RMS overlay
+                    // Optional RMS overlay using vertical lines
                     if (impl_->style.showRMS) {
-                        float rmsStrokeWidth = std::max(1.0f, strokeWidth * 0.5f);
-                        rmsPaint.setStyle(SkPaint::kStroke_Style);
-                        rmsPaint.setStrokeWidth(rmsStrokeWidth);
+                        SkPaint rmsPaint;
+                        rmsPaint.setColor(toSkColor(impl_->style.rmsColor));
+                        rmsPaint.setAntiAlias(true);
+                        rmsPaint.setStrokeWidth(1.0f);
 
                         for (size_t i = 0; i < mips.size(); ++i) {
                             float px = x + (i + 0.5f) * mipWidth;
-                            float yRmsTop = yCenter - mips[i].rms * yScale;
-                            float yRmsBot = yCenter + mips[i].rms * yScale;
-                            canvas->drawLine(px, yRmsTop, px, yRmsBot, rmsPaint);
+                            float rmsTop = yCenter - mips[i].rms * yScale;
+                            float rmsBottom = yCenter + mips[i].rms * yScale;
+                            canvas->drawLine(px, rmsTop, px, rmsBottom, rmsPaint);
                         }
                     }
-                } else {
-                    // =========================================================
-                    // HIGH ZOOM: Connected line graph
-                    // Use same LOD-selected mips but draw as connected lines
-                    // =========================================================
-                    waveformPaint.setStyle(SkPaint::kStroke_Style);
-                    waveformPaint.setStrokeWidth(1.5f);
-
-                    float mipWidth = width / mips.size();
-
-                    SkPathBuilder pathBuilder;
-
-                    // Draw as connected line using average of min/max
-                    for (size_t i = 0; i < mips.size(); ++i) {
-                        float px = x + (i + 0.5f) * mipWidth;
-                        float avgValue = (mips[i].min + mips[i].max) / 2.0f;
-                        float py = yCenter - avgValue * yScale;
-
-                        if (i == 0) {
-                            pathBuilder.moveTo(px, py);
-                        } else {
-                            pathBuilder.lineTo(px, py);
-                        }
-                    }
-
-                    canvas->drawPath(pathBuilder.detach(), waveformPaint);
                 }
             }
         }
@@ -496,7 +740,10 @@ bool WaveformEditor::handleEvent(const Event& event, float x, float y, float wid
             float mouseY = event.wheel.mouseY;
             if (!isInBounds(mouseX, mouseY)) return false;
 
-            if (event.wheel.y != 0) {
+            // Use dominant scroll direction to avoid accidental pan while zooming
+            bool verticalDominant = std::abs(event.wheel.y) >= std::abs(event.wheel.x);
+
+            if (verticalDominant && event.wheel.y != 0) {
                 // Zoom - proportional to scroll amount for smooth trackpad zooming
                 // Use exponential scaling: factor = e^(scroll * sensitivity)
                 // Negate direction so scroll-up (fingers up) zooms in
@@ -505,9 +752,7 @@ bool WaveformEditor::handleEvent(const Event& event, float x, float y, float wid
 
                 double pivotSample = impl_->view.sampleAtPixel(mouseX - x, width);
                 impl_->view.zoomAt(pivotSample, factor, impl_->data.totalSamples);
-            }
-
-            if (event.wheel.x != 0) {
+            } else if (!verticalDominant && event.wheel.x != 0) {
                 // Horizontal scroll = pan
                 double deltaSamples = event.wheel.x * impl_->view.samplesPerPixel(width) * 50.0;
                 impl_->view.pan(deltaSamples, impl_->data.totalSamples);
@@ -525,34 +770,40 @@ bool WaveformEditor::handleEvent(const Event& event, float x, float y, float wid
             impl_->lastMouseY = mouseY;
 
             if (event.button.button == 1) { // Left button
-                // Start selection
-                impl_->isSelecting = true;
+                // Record start position for click vs drag detection
+                impl_->dragStartX = mouseX;
+                impl_->dragStartY = mouseY;
+                impl_->potentialClick = true;
+                impl_->isSelecting = false;  // Not selecting until we detect drag
+
                 uint64_t sample = static_cast<uint64_t>(impl_->view.sampleAtPixel(mouseX - x, width));
                 impl_->selectionAnchor = sample;
-                impl_->view.selection = {sample, sample};
-            } else if (event.button.button == 2) { // Middle button
-                impl_->isDragging = true;
             }
+            // Middle-drag panning disabled while fixing scrolling
+            // else if (event.button.button == 2) { // Middle button
+            //     impl_->isDragging = true;
+            // }
 
             return true;
         }
 
         case Event::Type::MouseButtonUp: {
-            if (event.button.button == 1 && impl_->isSelecting) {
-                impl_->isSelecting = false;
-
-                // If selection is very small, treat as click
-                if (impl_->view.selection) {
-                    uint64_t range = impl_->view.selection->second - impl_->view.selection->first;
-                    if (range < 10) {
-                        clearSelection();
-                        if (impl_->clickCallback) {
-                            impl_->clickCallback(impl_->selectionAnchor);
-                        }
-                    } else if (impl_->selectionCallback) {
+            if (event.button.button == 1) {
+                if (impl_->potentialClick) {
+                    // This was a click, not a drag - set playhead
+                    clearSelection();
+                    setPlayhead(impl_->selectionAnchor);
+                    if (impl_->clickCallback) {
+                        impl_->clickCallback(impl_->selectionAnchor);
+                    }
+                } else if (impl_->isSelecting) {
+                    // Finalize selection
+                    impl_->isSelecting = false;
+                    if (impl_->view.selection && impl_->selectionCallback) {
                         impl_->selectionCallback(impl_->view.selection);
                     }
                 }
+                impl_->potentialClick = false;
             } else if (event.button.button == 2) {
                 impl_->isDragging = false;
             }
@@ -568,6 +819,22 @@ bool WaveformEditor::handleEvent(const Event& event, float x, float y, float wid
                 float deltaX = mouseX - impl_->lastMouseX;
                 double deltaSamples = deltaX * impl_->view.samplesPerPixel(width);
                 impl_->view.pan(deltaSamples, impl_->data.totalSamples);
+            }
+
+            // Check if we've exceeded the click threshold to start a drag/selection
+            if (impl_->potentialClick &&
+                (event.motion.state & MouseButton::Left) != MouseButton::None) {
+                float dx = mouseX - impl_->dragStartX;
+                float dy = mouseY - impl_->dragStartY;
+                float distance = std::sqrt(dx * dx + dy * dy);
+
+                if (distance >= impl_->CLICK_THRESHOLD) {
+                    // Exceeded threshold - this is a drag, start selection
+                    impl_->potentialClick = false;
+                    impl_->isSelecting = true;
+                    clearPlayhead();  // Clear playhead when starting selection
+                    impl_->view.selection = {impl_->selectionAnchor, impl_->selectionAnchor};
+                }
             }
 
             if (impl_->isSelecting) {
@@ -646,6 +913,10 @@ bool WaveformEditor::isChannelVisible(uint32_t channel) const {
 
 void WaveformEditor::setSelectionCallback(SelectionCallback callback) {
     impl_->selectionCallback = std::move(callback);
+}
+
+void WaveformEditor::setPlayheadCallback(PlayheadCallback callback) {
+    impl_->clickCallback = std::move(callback);
 }
 
 void WaveformEditor::setClickCallback(ClickCallback callback) {

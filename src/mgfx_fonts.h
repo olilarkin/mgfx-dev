@@ -10,7 +10,19 @@
 #include <string>
 #include <vector>
 
+#ifdef MGFX_HAS_GRAPHITE
+#include "include/core/SkRefCnt.h"
+class SkFontMgr;
+#endif
+
 namespace mgfx {
+
+#ifdef MGFX_HAS_GRAPHITE
+/// Get the platform-specific Skia font manager (cached singleton)
+/// Use this instead of creating SkFontMgr directly to ensure text renders correctly.
+/// @return Shared pointer to the platform font manager
+MGFX_API sk_sp<SkFontMgr> getFontManager();
+#endif
 
 /// Information about a font style variant
 struct FontStyle {

@@ -19,9 +19,7 @@
 
 namespace mgfx {
 
-namespace {
-
-// Get the platform-specific font manager (cached)
+// Get the platform-specific font manager (cached singleton)
 sk_sp<SkFontMgr> getFontManager() {
     static sk_sp<SkFontMgr> fontMgr = []() -> sk_sp<SkFontMgr> {
 #if defined(__APPLE__)
@@ -34,6 +32,8 @@ sk_sp<SkFontMgr> getFontManager() {
     }();
     return fontMgr;
 }
+
+namespace {
 
 // Convert SkFontStyle weight to integer (100-900)
 int weightToInt(SkFontStyle::Weight weight) {

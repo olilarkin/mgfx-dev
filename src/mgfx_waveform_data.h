@@ -143,6 +143,7 @@ struct WaveformChunk {
 // Per-channel waveform data with full LOD pyramid
 struct WaveformChannel {
     std::vector<WaveformLOD> lodLevels;  // [0] = finest, [N] = coarsest
+    float peakValue = 1.0f;               // Maximum absolute sample value (for auto-scaling)
 
     // Loaded raw sample chunks (chunk index -> data)
     std::unordered_map<uint64_t, WaveformChunk> loadedChunks;

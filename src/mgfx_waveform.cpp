@@ -368,7 +368,9 @@ void WaveformEditor::render(SkCanvas* canvas, float x, float y, float width, flo
 
             if (!mips.empty()) {
                 float yCenter = channelY + channelHeight / 2.0f;
-                float yScale = channelHeight / 2.0f * 0.95f;
+                // Scale to fill vertical space, normalized by peak value
+                float peakValue = impl_->data.channels[ch].peakValue;
+                float yScale = (channelHeight / 2.0f * 0.95f) / peakValue;
 
                 SkPaint waveformPaint;
                 waveformPaint.setColor(toSkColor(impl_->style.waveformColor));

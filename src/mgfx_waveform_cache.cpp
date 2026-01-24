@@ -226,6 +226,15 @@ CacheResult WaveformCache::loadFromFile(const std::string& cachePath, WaveformDa
 
             samplesPerMip *= WaveformConfig::MIP_FACTOR;
         }
+
+        // Compute peak value from coarsest LOD
+        float peak = 0.0f;
+        const auto& coarsestLod = outData.channels[ch].lodLevels.back();
+        for (const auto& mip : coarsestLod.mips) {
+            peak = std::max(peak, std::abs(mip.min));
+            peak = std::max(peak, std::abs(mip.max));
+        }
+        outData.channels[ch].peakValue = peak > 0.0f ? peak : 1.0f;
     }
 
     return CacheResult::ok();
@@ -334,6 +343,17 @@ void WaveformCache::buildLODPyramid(WaveformDecoder& decoder, WaveformData& data
             onProgress(progress);
             buildProgress_.store(progress);
         }
+    }
+
+    // Compute peak value for each channel from coarsest LOD
+    for (uint32_t ch = 0; ch < numChannels; ++ch) {
+        float peak = 0.0f;
+        const auto& coarsestLod = data.channels[ch].lodLevels.back();
+        for (const auto& mip : coarsestLod.mips) {
+            peak = std::max(peak, std::abs(mip.min));
+            peak = std::max(peak, std::abs(mip.max));
+        }
+        data.channels[ch].peakValue = peak > 0.0f ? peak : 1.0f;
     }
 
     if (onProgress) {

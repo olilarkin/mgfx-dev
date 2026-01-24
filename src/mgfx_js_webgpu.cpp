@@ -471,6 +471,72 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
             return choc::value::createInt32(id);
         });
 
+    // _encoder_beginRenderPassWithMSAA(encoderId, msaaViewId, resolveViewId, clearR, clearG, clearB, clearA, loadOp, storeOp)
+    jsContext.registerFunction("_encoder_beginRenderPassWithMSAA",
+        [&registry](choc::javascript::ArgumentList args) {
+            int encoderId = args.get<int>(0, -1);
+            int msaaViewId = args.get<int>(1, -1);
+            int resolveViewId = args.get<int>(2, -1);
+            double clearR = args.get<double>(3, 0.0);
+            double clearG = args.get<double>(4, 0.0);
+            double clearB = args.get<double>(5, 0.0);
+            double clearA = args.get<double>(6, 1.0);
+            auto loadOpStr = args.get<std::string>(7, "clear");
+            auto storeOpStr = args.get<std::string>(8, "store");
+
+            auto encIt = registry.commandEncoders.find(encoderId);
+            if (encIt == registry.commandEncoders.end()) {
+                log::error("beginRenderPassWithMSAA: encoder not found");
+                return choc::value::createInt32(-1);
+            }
+
+            // Get MSAA texture view
+            WGPUTextureView msaaView = nullptr;
+            auto msaaViewIt = registry.textureViews.find(msaaViewId);
+            if (msaaViewIt != registry.textureViews.end()) {
+                msaaView = msaaViewIt->second;
+            }
+            if (!msaaView) {
+                log::error("beginRenderPassWithMSAA: MSAA view not found");
+                return choc::value::createInt32(-1);
+            }
+
+            // Get resolve texture view
+            WGPUTextureView resolveView = nullptr;
+            if (resolveViewId == 0) {
+                resolveView = registry.currentSurfaceTextureView;
+            } else {
+                auto resolveViewIt = registry.textureViews.find(resolveViewId);
+                if (resolveViewIt != registry.textureViews.end()) {
+                    resolveView = resolveViewIt->second;
+                }
+            }
+            if (!resolveView) {
+                log::error("beginRenderPassWithMSAA: resolve view not found");
+                return choc::value::createInt32(-1);
+            }
+
+            // Create render pass descriptor with MSAA resolve
+            WGPURenderPassColorAttachment colorAttachment{};
+            colorAttachment.view = msaaView;
+            colorAttachment.resolveTarget = resolveView;
+            colorAttachment.loadOp = stringToLoadOp(loadOpStr);
+            colorAttachment.storeOp = WGPUStoreOp_Discard;  // MSAA texture doesn't need to be stored
+            colorAttachment.clearValue = {clearR, clearG, clearB, clearA};
+            colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+
+            WGPURenderPassDescriptor passDesc{};
+            passDesc.colorAttachmentCount = 1;
+            passDesc.colorAttachments = &colorAttachment;
+
+            WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(encIt->second, &passDesc);
+            if (!pass) return choc::value::createInt32(-1);
+
+            int id = registry.nextId++;
+            registry.renderPassEncoders[id] = pass;
+            return choc::value::createInt32(id);
+        });
+
     // _pass_setPipeline(passId, pipelineId)
     jsContext.registerFunction("_pass_setPipeline",
         [&registry](choc::javascript::ArgumentList args) {
@@ -1254,6 +1320,18 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
             // Multisample state
             pipelineDesc.multisample.count = 1;
             pipelineDesc.multisample.mask = 0xFFFFFFFF;
+            if (desc.hasObjectMember("multisample")) {
+                auto ms = desc["multisample"];
+                if (ms.hasObjectMember("count")) {
+                    pipelineDesc.multisample.count = static_cast<uint32_t>(ms["count"].getWithDefault<int64_t>(1));
+                }
+                if (ms.hasObjectMember("mask")) {
+                    pipelineDesc.multisample.mask = static_cast<uint32_t>(ms["mask"].getWithDefault<int64_t>(0xFFFFFFFF));
+                }
+                if (ms.hasObjectMember("alphaToCoverageEnabled")) {
+                    pipelineDesc.multisample.alphaToCoverageEnabled = ms["alphaToCoverageEnabled"].getWithDefault<bool>(false);
+                }
+            }
 
             WGPURenderPipeline pipeline = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
             if (!pipeline) {
@@ -1293,7 +1371,7 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
     // Phase 3: Depth Textures
     // ==========================================================================
 
-    // _device_createTexture(width, height, format, usage) -> texture ID
+    // _device_createTexture(width, height, format, usage, sampleCount) -> texture ID
     jsContext.registerFunction("_device_createTexture",
         [window, &registry](choc::javascript::ArgumentList args) {
             if (!window) return choc::value::createInt32(-1);
@@ -1302,6 +1380,7 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
             int height = args.get<int>(1, 0);
             auto formatStr = args.get<std::string>(2, "depth24plus");
             int usage = args.get<int>(3, 0);
+            int sampleCount = args.get<int>(4, 1);  // Default to 1 (no MSAA)
 
             if (width <= 0 || height <= 0) {
                 log::error("createTexture: invalid dimensions");
@@ -1316,7 +1395,7 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
             WGPUTextureDescriptor desc{};
             desc.size = {static_cast<uint32_t>(width), static_cast<uint32_t>(height), 1};
             desc.mipLevelCount = 1;
-            desc.sampleCount = 1;
+            desc.sampleCount = static_cast<uint32_t>(sampleCount);
             desc.dimension = WGPUTextureDimension_2D;
             desc.format = format;
             desc.usage = static_cast<WGPUTextureUsage>(usage);
@@ -2149,6 +2228,19 @@ class GPUCommandEncoder {
         const loadOp = colorAtt.loadOp || 'clear';
         const storeOp = colorAtt.storeOp || 'store';
 
+        // Check for MSAA resolve target
+        const resolveTarget = colorAtt.resolveTarget;
+        if (resolveTarget) {
+            const passId = _encoder_beginRenderPassWithMSAA(
+                this._id,
+                view._id,
+                resolveTarget._id,
+                clearValue.r, clearValue.g, clearValue.b, clearValue.a,
+                loadOp, storeOp
+            );
+            return new GPURenderPassEncoder(passId);
+        }
+
         // Check for depth attachment
         const depthAtt = descriptor.depthStencilAttachment;
         if (depthAtt) {
@@ -2272,14 +2364,15 @@ class GPUDevice {
         const fragment = descriptor.fragment;
         const format = fragment?.targets?.[0]?.format || 'bgra8unorm';
 
-        // Check if vertex buffers, depth stencil, cull mode, explicit layout, or blend are specified - use extended function
+        // Check if vertex buffers, depth stencil, cull mode, explicit layout, blend, or multisample are specified - use extended function
         const hasVertexBuffers = vertex.buffers && vertex.buffers.length > 0;
         const hasDepthStencil = descriptor.depthStencil;
         const hasCullMode = descriptor.primitive?.cullMode;
         const hasLayout = descriptor.layout && descriptor.layout._id;
         const hasBlend = fragment?.targets?.[0]?.blend;
+        const hasMultisample = descriptor.multisample;
 
-        if (hasVertexBuffers || hasDepthStencil || hasCullMode || hasLayout || hasBlend) {
+        if (hasVertexBuffers || hasDepthStencil || hasCullMode || hasLayout || hasBlend || hasMultisample) {
             const pipelineConfig = {
                 vertexModuleId: vertex.module._id,
                 vertexEntry: vertex.entryPoint || 'main',
@@ -2302,6 +2395,10 @@ class GPUDevice {
 
             if (hasBlend) {
                 pipelineConfig.blend = fragment.targets[0].blend;
+            }
+
+            if (hasMultisample) {
+                pipelineConfig.multisample = descriptor.multisample;
             }
 
             const id = _device_createRenderPipelineWithBuffers(JSON.stringify(pipelineConfig));
@@ -2329,15 +2426,19 @@ class GPUDevice {
         return new GPUComputePipeline(id);
     }
     createTexture(descriptor) {
+        const sampleCount = descriptor.sampleCount || 1;
         const id = _device_createTexture(
             descriptor.size.width || descriptor.size[0],
             descriptor.size.height || descriptor.size[1],
             descriptor.format,
-            descriptor.usage
+            descriptor.usage,
+            sampleCount
         );
         const width = descriptor.size.width || descriptor.size[0];
         const height = descriptor.size.height || descriptor.size[1];
-        return new GPUTexture(id, width, height, descriptor.format, false);
+        const tex = new GPUTexture(id, width, height, descriptor.format, false);
+        tex.sampleCount = sampleCount;
+        return tex;
     }
     createCommandEncoder(descriptor) {
         const id = _device_createCommandEncoder();

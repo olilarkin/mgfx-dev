@@ -227,6 +227,88 @@ For procedural/computer-generated graphics (sharp edges, solid colors, UI elemen
 
 For natural video (camera footage), `yuv420p` is fine. For procedural graphics, `yuv444p` is recommended.
 
+**Note:** H.264 with `yuv444p` is **not compatible with QuickTime Player**. Use ProRes for macOS compatibility (see below).
+
+## HEVC 10-bit for macOS/QuickTime (Recommended)
+
+For the best balance of quality and file size on macOS, use **HEVC 10-bit**. The 10-bit color depth eliminates gradient banding while maintaining small file sizes.
+
+**Two-step process** (required until video recorder adds `hvc1` tag support):
+
+```bash
+# Step 1: Record with HEVC 10-bit
+./build/release/showcase_demo --video /tmp/output.mov --codec libx265 --pix-fmt yuv420p10le --frames 300
+
+# Step 2: Add hvc1 tag for QuickTime compatibility (instant, just remuxes)
+ffmpeg -i /tmp/output.mov -c:v copy -tag:v hvc1 /tmp/output_qt.mov
+```
+
+**Why this works:**
+- `libx265` with `yuv420p10le` = HEVC with 10-bit color (1024 vs 256 levels per channel)
+- `-tag:v hvc1` = QuickTime-required HEVC tag (without it, QuickTime refuses to play)
+- `-c:v copy` = no re-encoding, instant remux
+
+**Controlling file size with --bitrate:**
+
+The default CRF 18 produces high bitrates (~40 Mbps at 4K) for "visually lossless" quality. Use `--bitrate` to cap the bitrate for smaller files:
+
+```bash
+# 8 Mbps - good balance of quality and size for 4K
+./build/release/showcase_demo --video /tmp/output.mov --codec libx265 --pix-fmt yuv420p10le --bitrate 8000 --frames 300
+
+# Then add hvc1 tag as above
+ffmpeg -i /tmp/output.mov -c:v copy -tag:v hvc1 /tmp/output_qt.mov
+```
+
+**File size comparison (90 seconds at 4K):**
+
+| Settings | Size | Bitrate | Quality |
+|----------|------|---------|---------|
+| CRF 18 (default) | 435 MB | ~40 Mbps | Visually lossless |
+| **--bitrate 8000** | **120 MB** | ~10 Mbps | Excellent |
+| --bitrate 4000 | ~60 MB | ~5 Mbps | Good |
+
+**Recommended for 4K:** `--bitrate 8000` (8 Mbps) provides excellent quality at reasonable file sizes.
+
+## ProRes for macOS/QuickTime
+
+For maximum quality or when you need alpha channel support, use **ProRes**:
+
+```bash
+# ProRes 4:4:4 - best quality, QuickTime compatible
+./build/release/showcase_demo --video /tmp/output.mov --codec prores_ks --pix-fmt yuva444p10le --frames 300
+```
+
+**ProRes benefits:**
+- Native QuickTime/macOS support
+- 10-bit color depth (no banding in gradients)
+- Full 4:4:4 chroma (sharp edges)
+- Professional editing software compatible (Final Cut, DaVinci Resolve)
+
+**ProRes tradeoff:**
+- **Much larger files** (~50× larger than H.264)
+- Example: 100 frames at 4K = ~6MB (H.264) vs ~300MB (ProRes)
+
+**When to use ProRes:**
+- Final delivery for macOS playback
+- Source footage for video editing
+- When gradient banding is unacceptable
+
+**When to use H.264:**
+- Web distribution
+- File size matters
+- Cross-platform compatibility
+
+**ProRes profiles** (via `-profile:v` in ffmpeg, not exposed in CLI):
+
+| Profile | Quality | Use Case |
+|---------|---------|----------|
+| proxy | Low | Offline editing |
+| lt | Medium | Standard editing |
+| standard | High | Broadcast |
+| hq | Higher | High-quality broadcast |
+| 4444 | Highest | With alpha channel |
+
 ## Integration with Animation Time
 
 For time-based animations, the shader/script receives incrementing time values each frame. At 120fps, you get twice as many time samples as 60fps, resulting in smoother motion:

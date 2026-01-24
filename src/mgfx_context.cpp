@@ -230,6 +230,8 @@ public:
         format_ = format;
         outputPath_ = options.videoPath;
         fps_ = options.videoFPS > 0 ? options.videoFPS : 60;
+        targetFrames_ = options.maxFrames;
+        lastProgressPct_ = -1;
 
         std::string cmd = buildCommand(options);
         log::info("VideoRecorder: Starting ffmpeg with command:\n  {}", cmd);
@@ -266,6 +268,26 @@ public:
             }
         }
         frameCount_++;
+
+        // Report progress every 5% or every 60 frames (whichever is more frequent)
+        if (targetFrames_ > 0) {
+            int pct = (frameCount_ * 100) / targetFrames_;
+            int progressInterval = std::max(1, targetFrames_ / 20);  // 5% intervals
+            if (pct != lastProgressPct_ && (frameCount_ % progressInterval == 0 || frameCount_ == targetFrames_)) {
+                float duration = static_cast<float>(frameCount_) / static_cast<float>(fps_);
+                float totalDuration = static_cast<float>(targetFrames_) / static_cast<float>(fps_);
+                printf("\rVideoRecorder: %d/%d frames (%d%%) - %.1fs/%.1fs   ",
+                       frameCount_, targetFrames_, pct, duration, totalDuration);
+                fflush(stdout);
+                lastProgressPct_ = pct;
+            }
+        } else if (frameCount_ % 60 == 0) {
+            // No target, just report frame count every second
+            float duration = static_cast<float>(frameCount_) / static_cast<float>(fps_);
+            printf("\rVideoRecorder: %d frames (%.1fs)   ", frameCount_, duration);
+            fflush(stdout);
+        }
+
         return true;
     }
 
@@ -282,6 +304,9 @@ public:
         }
 
         recording_ = false;
+
+        // Clear progress line and print final output
+        printf("\r                                                                        \r");
         auto absPath = std::filesystem::absolute(outputPath_);
         printf("VIDEO:%s\n", absPath.string().c_str());
         fflush(stdout);
@@ -359,6 +384,8 @@ private:
     FILE* pipe_ = nullptr;
     bool recording_ = false;
     int frameCount_ = 0;
+    int targetFrames_ = 0;
+    int lastProgressPct_ = -1;
     int width_ = 0;
     int height_ = 0;
     int fps_ = 60;

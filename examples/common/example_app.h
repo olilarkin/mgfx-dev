@@ -261,62 +261,6 @@ private:
     void advanceOverlayState();
 };
 
-// Video recorder utility
-// Records frames to video using ffmpeg (must be in PATH)
-// Captures framebuffer data and pipes to ffmpeg for encoding
-class VideoRecorder {
-public:
-    // Settings for video recording
-    struct Settings {
-        std::string outputPath;           // Output video file path
-        int width = 0;                    // Video width (set from first frame)
-        int height = 0;                   // Video height (set from first frame)
-        int fps = 60;                     // Frame rate
-        std::string codec;                // Video codec (empty = auto-detect from extension)
-        int bitrate = 0;                  // Bitrate in kbps (0 = let ffmpeg decide)
-        std::string pixelFormat;          // Output pixel format (empty = yuv420p)
-        WGPUTextureFormat inputFormat = WGPUTextureFormat_BGRA8Unorm;  // Input texture format
-    };
-
-    VideoRecorder();
-    ~VideoRecorder();
-
-    // Non-copyable
-    VideoRecorder(const VideoRecorder&) = delete;
-    VideoRecorder& operator=(const VideoRecorder&) = delete;
-
-    // Start recording with the given settings
-    // Width/height will be set from first frame if 0
-    bool start(const Settings& settings);
-
-    // Write a frame to the video
-    // pixels: raw pixel data (RGBA or BGRA depending on inputFormat)
-    // width, height: frame dimensions
-    // rowBytes: bytes per row (may include padding for alignment)
-    bool writeFrame(const uint8_t* pixels, int width, int height, size_t rowBytes);
-
-    // Stop recording and finalize the video
-    void stop();
-
-    // Check if recording is active
-    bool isRecording() const { return recording_; }
-
-    // Get number of frames written
-    int frameCount() const { return frameCount_; }
-
-    // Get the output path
-    const std::string& outputPath() const { return settings_.outputPath; }
-
-private:
-    Settings settings_;
-    FILE* ffmpegPipe_ = nullptr;
-    bool recording_ = false;
-    int frameCount_ = 0;
-
-    std::string buildFFmpegCommand() const;
-    std::string detectCodecFromExtension() const;
-};
-
 // Forward declaration
 class WidgetContext;
 

@@ -153,6 +153,26 @@ For JavaScript scripting documentation, see the **mgfx-js** skill.
 - C++20 required
 - Skia and Dawn are fetched via CMake on first build (when SKIA_USE_GRAPHITE=ON)
 
+## Skia Text Rendering
+
+**Important:** Default `SkFont` objects won't render text without a platform font manager. Use `mgfx::getFontManager()` from `mgfx_fonts.h`:
+
+```cpp
+#include "include/core/SkFont.h"
+#include "include/core/SkFontMgr.h"
+#include "include/core/SkFontStyle.h"
+#include "mgfx_fonts.h"
+
+// Create font with system default typeface
+auto fontMgr = mgfx::getFontManager();
+SkFont font(fontMgr->matchFamilyStyle(nullptr, SkFontStyle::Normal()), 14);
+
+// Or match a specific family
+SkFont monoFont(fontMgr->matchFamilyStyle("Menlo", SkFontStyle::Normal()), 12);
+```
+
+The `getFontManager()` function returns a cached platform-specific font manager (CoreText on macOS, DirectWrite on Windows). Without this, `canvas->drawString()` will silently fail to render.
+
 ## FetchContent Caching
 
 The Makefile automatically caches all FetchContent downloads (Skia, cmark, etc.) in platform-specific subdirectories under `../mgfx-cache/`. This is shared across git worktrees.

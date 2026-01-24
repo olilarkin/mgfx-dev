@@ -8310,6 +8310,9 @@ void JsContext::processTimers()
         }
     }
     impl_->timers = std::move(remaining);
+
+    // Pump Promise job queue (resolves async/await)
+    impl_->jsContext.pumpMessageLoop();
 }
 
 bool JsContext::hasAnimationFrameCallbacks() const

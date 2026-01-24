@@ -239,37 +239,60 @@ int main(int argc, char* argv[]) {
         availableScripts.clear();
         selectedScriptIndex = -1;
 
-        // Get executable directory
-        std::filesystem::path exePath = std::filesystem::canonical(argv[0]);
-        std::filesystem::path scriptsDir = exePath.parent_path() / "js_canvas_scripts";
-
-        // macOS app bundle: look in Resources folder
-#ifdef __APPLE__
-        if (!std::filesystem::exists(scriptsDir)) {
-            scriptsDir = exePath.parent_path().parent_path() / "Resources" / "js_canvas_scripts";
-        }
-#endif
-
-        if (std::filesystem::exists(scriptsDir) && std::filesystem::is_directory(scriptsDir)) {
-            for (const auto& entry : std::filesystem::directory_iterator(scriptsDir)) {
-                if (entry.is_regular_file() && entry.path().extension() == ".js") {
-                    availableScripts.push_back(entry.path());
+        auto addScriptsFromDir = [&](const std::filesystem::path& dir) {
+            if (std::filesystem::exists(dir) && std::filesystem::is_directory(dir)) {
+                for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+                    if (entry.is_regular_file() && entry.path().extension() == ".js") {
+                        // Avoid duplicates
+                        bool exists = false;
+                        for (const auto& existing : availableScripts) {
+                            if (existing.filename() == entry.path().filename()) {
+                                exists = true;
+                                break;
+                            }
+                        }
+                        if (!exists) {
+                            availableScripts.push_back(entry.path());
+                        }
+                    }
                 }
             }
-            // Sort alphabetically by filename
-            std::sort(availableScripts.begin(), availableScripts.end(),
-                      [](const auto& a, const auto& b) {
-                          return a.filename().string() < b.filename().string();
-                      });
+        };
+
+        // Add scripts from the directory of the currently loaded script
+        if (!currentScriptPath.empty()) {
+            std::filesystem::path scriptDir = std::filesystem::path(currentScriptPath).parent_path();
+            addScriptsFromDir(scriptDir);
+        } else {
+            // No script loaded - show scripts from js_canvas_scripts folder
+            std::filesystem::path exePath = std::filesystem::canonical(argv[0]);
+            std::filesystem::path scriptsDir = exePath.parent_path() / "js_canvas_scripts";
+
+            // macOS app bundle: look in Resources folder
+#ifdef __APPLE__
+            if (!std::filesystem::exists(scriptsDir)) {
+                scriptsDir = exePath.parent_path().parent_path() / "Resources" / "js_canvas_scripts";
+            }
+#endif
+
+            addScriptsFromDir(scriptsDir);
         }
+
+        // Sort alphabetically by filename
+        std::sort(availableScripts.begin(), availableScripts.end(),
+                  [](const auto& a, const auto& b) {
+                      return a.filename().string() < b.filename().string();
+                  });
 
         // Find currently loaded script in list
         if (!currentScriptPath.empty()) {
             for (size_t i = 0; i < availableScripts.size(); ++i) {
-                if (std::filesystem::equivalent(availableScripts[i], currentScriptPath)) {
-                    selectedScriptIndex = static_cast<int>(i);
-                    break;
-                }
+                try {
+                    if (std::filesystem::equivalent(availableScripts[i], currentScriptPath)) {
+                        selectedScriptIndex = static_cast<int>(i);
+                        break;
+                    }
+                } catch (...) {}
             }
         }
     };

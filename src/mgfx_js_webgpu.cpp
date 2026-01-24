@@ -122,6 +122,32 @@ WGPUBlendOperation stringToBlendOperation(const std::string& str)
     return WGPUBlendOperation_Add;
 }
 
+WGPUCompareFunction stringToCompareFunction(const std::string& str)
+{
+    if (str == "never") return WGPUCompareFunction_Never;
+    if (str == "less") return WGPUCompareFunction_Less;
+    if (str == "equal") return WGPUCompareFunction_Equal;
+    if (str == "less-equal") return WGPUCompareFunction_LessEqual;
+    if (str == "greater") return WGPUCompareFunction_Greater;
+    if (str == "not-equal") return WGPUCompareFunction_NotEqual;
+    if (str == "greater-equal") return WGPUCompareFunction_GreaterEqual;
+    if (str == "always") return WGPUCompareFunction_Always;
+    return WGPUCompareFunction_Always;
+}
+
+WGPUStencilOperation stringToStencilOperation(const std::string& str)
+{
+    if (str == "keep") return WGPUStencilOperation_Keep;
+    if (str == "zero") return WGPUStencilOperation_Zero;
+    if (str == "replace") return WGPUStencilOperation_Replace;
+    if (str == "invert") return WGPUStencilOperation_Invert;
+    if (str == "increment-clamp") return WGPUStencilOperation_IncrementClamp;
+    if (str == "decrement-clamp") return WGPUStencilOperation_DecrementClamp;
+    if (str == "increment-wrap") return WGPUStencilOperation_IncrementWrap;
+    if (str == "decrement-wrap") return WGPUStencilOperation_DecrementWrap;
+    return WGPUStencilOperation_Keep;
+}
+
 WGPUTextureSampleType stringToTextureSampleType(const std::string& type)
 {
     if (type == "float") return WGPUTextureSampleType_Float;
@@ -1219,6 +1245,22 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
             return choc::value::Value();
         });
 
+    // _pass_setStencilReference(passId, reference)
+    jsContext.registerFunction("_pass_setStencilReference",
+        [&registry](choc::javascript::ArgumentList args) {
+            int passId = args.get<int>(0, -1);
+            uint32_t reference = static_cast<uint32_t>(args.get<int>(1, 0));
+
+            auto it = registry.renderPassEncoders.find(passId);
+            if (it == registry.renderPassEncoders.end()) {
+                log::error("setStencilReference: render pass not found");
+                return choc::value::Value();
+            }
+
+            wgpuRenderPassEncoderSetStencilReference(it->second, reference);
+            return choc::value::Value();
+        });
+
     // ---- Pipeline with vertex buffers ----
 
     // _device_createRenderPipelineWithBuffers(descJson) -> pipeline ID
@@ -1426,21 +1468,82 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
                 depthStencil.format = stringToTextureFormat(depthFormatStr);
                 depthStencil.depthWriteEnabled = WGPUOptionalBool_True;
                 depthStencil.depthCompare = WGPUCompareFunction_Less;
+
+                // Depth state
                 if (ds.hasObjectMember("depthWriteEnabled")) {
                     depthStencil.depthWriteEnabled = ds["depthWriteEnabled"].getWithDefault<bool>(true)
                         ? WGPUOptionalBool_True : WGPUOptionalBool_False;
                 }
                 if (ds.hasObjectMember("depthCompare")) {
-                    auto cmpStr = ds["depthCompare"].toString();
-                    if (cmpStr == "less") depthStencil.depthCompare = WGPUCompareFunction_Less;
-                    else if (cmpStr == "less-equal") depthStencil.depthCompare = WGPUCompareFunction_LessEqual;
-                    else if (cmpStr == "greater") depthStencil.depthCompare = WGPUCompareFunction_Greater;
-                    else if (cmpStr == "greater-equal") depthStencil.depthCompare = WGPUCompareFunction_GreaterEqual;
-                    else if (cmpStr == "equal") depthStencil.depthCompare = WGPUCompareFunction_Equal;
-                    else if (cmpStr == "not-equal") depthStencil.depthCompare = WGPUCompareFunction_NotEqual;
-                    else if (cmpStr == "always") depthStencil.depthCompare = WGPUCompareFunction_Always;
-                    else if (cmpStr == "never") depthStencil.depthCompare = WGPUCompareFunction_Never;
+                    depthStencil.depthCompare = stringToCompareFunction(ds["depthCompare"].toString());
                 }
+
+                // Depth bias
+                if (ds.hasObjectMember("depthBias")) {
+                    depthStencil.depthBias = static_cast<int32_t>(ds["depthBias"].getWithDefault<int64_t>(0));
+                }
+                if (ds.hasObjectMember("depthBiasSlopeScale")) {
+                    depthStencil.depthBiasSlopeScale = static_cast<float>(ds["depthBiasSlopeScale"].getWithDefault<double>(0.0));
+                }
+                if (ds.hasObjectMember("depthBiasClamp")) {
+                    depthStencil.depthBiasClamp = static_cast<float>(ds["depthBiasClamp"].getWithDefault<double>(0.0));
+                }
+
+                // Stencil read/write masks
+                depthStencil.stencilReadMask = 0xFFFFFFFF;
+                depthStencil.stencilWriteMask = 0xFFFFFFFF;
+                if (ds.hasObjectMember("stencilReadMask")) {
+                    depthStencil.stencilReadMask = static_cast<uint32_t>(ds["stencilReadMask"].getWithDefault<int64_t>(0xFFFFFFFF));
+                }
+                if (ds.hasObjectMember("stencilWriteMask")) {
+                    depthStencil.stencilWriteMask = static_cast<uint32_t>(ds["stencilWriteMask"].getWithDefault<int64_t>(0xFFFFFFFF));
+                }
+
+                // Helper to parse stencil face state
+                auto parseStencilFace = [](const choc::value::ValueView& face) -> WGPUStencilFaceState {
+                    WGPUStencilFaceState state{};
+                    state.compare = WGPUCompareFunction_Always;
+                    state.failOp = WGPUStencilOperation_Keep;
+                    state.depthFailOp = WGPUStencilOperation_Keep;
+                    state.passOp = WGPUStencilOperation_Keep;
+
+                    if (face.hasObjectMember("compare")) {
+                        state.compare = stringToCompareFunction(face["compare"].toString());
+                    }
+                    if (face.hasObjectMember("failOp")) {
+                        state.failOp = stringToStencilOperation(face["failOp"].toString());
+                    }
+                    if (face.hasObjectMember("depthFailOp")) {
+                        state.depthFailOp = stringToStencilOperation(face["depthFailOp"].toString());
+                    }
+                    if (face.hasObjectMember("passOp")) {
+                        state.passOp = stringToStencilOperation(face["passOp"].toString());
+                    }
+                    return state;
+                };
+
+                // Stencil front face
+                if (ds.hasObjectMember("stencilFront")) {
+                    depthStencil.stencilFront = parseStencilFace(ds["stencilFront"]);
+                } else {
+                    // Default stencil state
+                    depthStencil.stencilFront.compare = WGPUCompareFunction_Always;
+                    depthStencil.stencilFront.failOp = WGPUStencilOperation_Keep;
+                    depthStencil.stencilFront.depthFailOp = WGPUStencilOperation_Keep;
+                    depthStencil.stencilFront.passOp = WGPUStencilOperation_Keep;
+                }
+
+                // Stencil back face
+                if (ds.hasObjectMember("stencilBack")) {
+                    depthStencil.stencilBack = parseStencilFace(ds["stencilBack"]);
+                } else {
+                    // Default stencil state
+                    depthStencil.stencilBack.compare = WGPUCompareFunction_Always;
+                    depthStencil.stencilBack.failOp = WGPUStencilOperation_Keep;
+                    depthStencil.stencilBack.depthFailOp = WGPUStencilOperation_Keep;
+                    depthStencil.stencilBack.passOp = WGPUStencilOperation_Keep;
+                }
+
                 pipelineDesc.depthStencil = &depthStencil;
             }
 
@@ -1603,6 +1706,12 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
             auto storeOpStr = args.get<std::string>(7, "store");
             int depthViewId = args.get<int>(8, -1);
             double depthClearValue = args.get<double>(9, 1.0);
+            // Optional stencil parameters (args 10-13)
+            auto depthLoadOpStr = args.get<std::string>(10, "clear");
+            auto depthStoreOpStr = args.get<std::string>(11, "store");
+            auto stencilLoadOpStr = args.get<std::string>(12, "clear");
+            auto stencilStoreOpStr = args.get<std::string>(13, "store");
+            int stencilClearValue = args.get<int>(14, 0);
 
             auto encIt = registry.commandEncoders.find(encoderId);
             if (encIt == registry.commandEncoders.end()) {
@@ -1646,12 +1755,15 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
             colorAttachment.clearValue = {clearR, clearG, clearB, clearA};
             colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
 
-            // Depth attachment
+            // Depth/stencil attachment
             WGPURenderPassDepthStencilAttachment depthAttachment{};
             depthAttachment.view = depthView;
-            depthAttachment.depthLoadOp = WGPULoadOp_Clear;
-            depthAttachment.depthStoreOp = WGPUStoreOp_Store;
+            depthAttachment.depthLoadOp = stringToLoadOp(depthLoadOpStr);
+            depthAttachment.depthStoreOp = stringToStoreOp(depthStoreOpStr);
             depthAttachment.depthClearValue = static_cast<float>(depthClearValue);
+            depthAttachment.stencilLoadOp = stringToLoadOp(stencilLoadOpStr);
+            depthAttachment.stencilStoreOp = stringToStoreOp(stencilStoreOpStr);
+            depthAttachment.stencilClearValue = static_cast<uint32_t>(stencilClearValue);
 
             WGPURenderPassDescriptor passDesc{};
             passDesc.colorAttachmentCount = 1;
@@ -2333,6 +2445,9 @@ class GPURenderPassEncoder {
     drawIndexed(indexCount, instanceCount = 1, firstIndex = 0, baseVertex = 0, firstInstance = 0) {
         _pass_drawIndexed(this._id, indexCount, instanceCount, firstIndex, baseVertex, firstInstance);
     }
+    setStencilReference(reference) {
+        _pass_setStencilReference(this._id, reference);
+    }
     end() {
         _pass_end(this._id);
     }
@@ -2383,17 +2498,25 @@ class GPUCommandEncoder {
             return new GPURenderPassEncoder(passId);
         }
 
-        // Check for depth attachment
+        // Check for depth/stencil attachment
         const depthAtt = descriptor.depthStencilAttachment;
         if (depthAtt) {
             const depthClearValue = depthAtt.depthClearValue !== undefined ? depthAtt.depthClearValue : 1.0;
+            const depthLoadOp = depthAtt.depthLoadOp || 'clear';
+            const depthStoreOp = depthAtt.depthStoreOp || 'store';
+            const stencilLoadOp = depthAtt.stencilLoadOp || 'clear';
+            const stencilStoreOp = depthAtt.stencilStoreOp || 'store';
+            const stencilClearValue = depthAtt.stencilClearValue !== undefined ? depthAtt.stencilClearValue : 0;
             const passId = _encoder_beginRenderPassWithDepth(
                 this._id,
                 view._id,
                 clearValue.r, clearValue.g, clearValue.b, clearValue.a,
                 loadOp, storeOp,
                 depthAtt.view._id,
-                depthClearValue
+                depthClearValue,
+                depthLoadOp, depthStoreOp,
+                stencilLoadOp, stencilStoreOp,
+                stencilClearValue
             );
             return new GPURenderPassEncoder(passId);
         }
@@ -2529,10 +2652,21 @@ class GPUDevice {
             };
 
             if (hasDepthStencil) {
+                const ds = descriptor.depthStencil;
                 pipelineConfig.depthStencil = {
-                    format: descriptor.depthStencil.format,
-                    depthWriteEnabled: descriptor.depthStencil.depthWriteEnabled !== false,
-                    depthCompare: descriptor.depthStencil.depthCompare || 'less'
+                    format: ds.format,
+                    depthWriteEnabled: ds.depthWriteEnabled !== false,
+                    depthCompare: ds.depthCompare || 'less',
+                    // Depth bias
+                    depthBias: ds.depthBias,
+                    depthBiasSlopeScale: ds.depthBiasSlopeScale,
+                    depthBiasClamp: ds.depthBiasClamp,
+                    // Stencil masks
+                    stencilReadMask: ds.stencilReadMask,
+                    stencilWriteMask: ds.stencilWriteMask,
+                    // Stencil front/back face state
+                    stencilFront: ds.stencilFront,
+                    stencilBack: ds.stencilBack
                 };
             }
 

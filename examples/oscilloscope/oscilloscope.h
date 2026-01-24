@@ -6,6 +6,8 @@
 #include "mgfx_dialogs.h"
 #include "mgfx_player.h"
 #include <webgpu/webgpu.h>
+#include <SDL3/SDL_audio.h>
+#include <SDL3/SDL_log.h>
 #include <SDL3/SDL_properties.h>
 #include <SDL3/SDL_video.h>
 #include <glm/glm.hpp>
@@ -78,6 +80,7 @@ public:
     }
 
     ~Oscilloscope() {
+        cleanupAudioOutput();
         bloom_.reset();
         releaseCRTPipeline();
         releaseGridPipeline();
@@ -160,14 +163,16 @@ public:
 
                 // Timebase control (logarithmic for better range)
                 float logTime = std::log10(timePerDiv_ * 1000.0f);
-                if (ImGui::SliderFloat("Time/Div", &logTime, 0.0f, 2.3f, "")) {
+                if (ImGui::SliderFloat("Time/Div", &logTime, 0.0f, 4.0f, "")) {
                     timePerDiv_ = std::pow(10.0f, logTime) / 1000.0f;
                 }
                 if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("Time per division (1ms - 200ms)\nControls horizontal zoom/timebase");
+                    ImGui::SetTooltip("Time per division (1ms - 10s)\nControls horizontal zoom/timebase");
                 }
                 ImGui::SameLine();
-                if (timePerDiv_ >= 0.1f) {
+                if (timePerDiv_ >= 1.0f) {
+                    ImGui::Text("%.1f s", timePerDiv_);
+                } else if (timePerDiv_ >= 0.1f) {
                     ImGui::Text("%.0f ms", timePerDiv_ * 1000.0f);
                 } else {
                     ImGui::Text("%.1f ms", timePerDiv_ * 1000.0f);
@@ -289,6 +294,26 @@ public:
             ImGui::SliderFloat("Frequency", &frequency_, 0.1f, 20.0f, "%.1f Hz");
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip("Base frequency of the signal generator");
+            }
+
+            // Audio output toggle (only for generated signals, not audio files)
+            if (signalSource_ < 7) {
+                if (ImGui::Checkbox("Audio Output", &audioOutputEnabled_)) {
+                    if (audioOutputEnabled_) {
+                        initAudioOutput();
+                    } else {
+                        cleanupAudioOutput();
+                    }
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("Listen to the generated signal through speakers");
+                }
+
+                if (audioOutputEnabled_) {
+                    ImGui::SameLine();
+                    ImGui::SetNextItemWidth(100);
+                    ImGui::SliderFloat("##vol", &audioOutputVolume_, 0.0f, 1.0f, "%.2f");
+                }
             }
 
             // Sync mode for stable display
@@ -547,7 +572,7 @@ public:
     }
 
 private:
-    static constexpr int kMaxSamples = 8192;
+    static constexpr int kMaxSamples = 16384;
     static constexpr int kMaxLineVertices = kMaxSamples * 6; // 2 triangles per segment
 
     mgfx::Context& ctx_;
@@ -570,7 +595,7 @@ private:
     // ─────────────────────────────────────────────────────────────────────────
     // Display Settings
     // ─────────────────────────────────────────────────────────────────────────
-    int displayMode_ = 1;          // 0=Waveform, 1=Lissajous, 2=Goniometer
+    int displayMode_ = 0;          // 0=Waveform, 1=Lissajous, 2=Goniometer
     bool dualChannel_ = true;
     float amplitude_ = 0.8f;
 
@@ -590,12 +615,12 @@ private:
     float timeSinceLastTrigger_ = 1000.0f; // Start high to allow immediate trigger
 
     // Timebase (time per division, 10 divisions total)
-    float timePerDiv_ = 0.05f;     // 50ms per division = 500ms total = 10 cycles at 20Hz
+    float timePerDiv_ = 0.01f;     // 10ms per division = 100ms total window
 
     // ─────────────────────────────────────────────────────────────────────────
     // Signal Generator
     // ─────────────────────────────────────────────────────────────────────────
-    int signalSource_ = 0;         // 0=Quad, 1=Sine, 2=Square, 3=Saw, 4=FM, 5=Lissajous, 6=Noise
+    int signalSource_ = 1;         // 0=Quad, 1=Sine, 2=Square, 3=Saw, 4=FM, 5=Lissajous, 6=Noise
     float frequency_ = 3.0f;
     float freqRatio_ = 1.5f;
     float phaseOffset_ = static_cast<float>(M_PI / 2.0);
@@ -604,6 +629,15 @@ private:
     float signalPhaseL_ = 0.0f;
     float signalPhaseR_ = 0.0f;
     bool syncMode_ = true;         // When true, signal starts at phase 0 each frame (stable display)
+
+    // Audio output (listen to the generated signal)
+    bool audioOutputEnabled_ = false;
+    float audioOutputVolume_ = 0.3f;
+    SDL_AudioDeviceID audioOutputDevice_ = 0;
+    SDL_AudioStream* audioOutputStream_ = nullptr;
+    std::atomic<double> audioOutputPhaseL_{0.0};
+    std::atomic<double> audioOutputPhaseR_{0.0};
+    std::atomic<double> audioOutputModPhase_{0.0};
 
     // ─────────────────────────────────────────────────────────────────────────
     // Phosphor Settings
@@ -833,10 +867,13 @@ private:
             signalPhaseR_ = 0.0f;
         }
 
-        float phaseInc = 2.0f * static_cast<float>(M_PI) * frequency_ / sampleRate;
+        // Calculate phase increment based on effective sample rate
+        // (when samples are capped, each sample represents more time)
+        float effectiveSampleRate = static_cast<float>(numSamples) / totalTime;
+        float phaseInc = 2.0f * static_cast<float>(M_PI) * frequency_ / effectiveSampleRate;
 
         for (int i = 0; i < sampleCount2_; i++) {
-            float t = static_cast<float>(i) / sampleRate;
+            float t = static_cast<float>(i) / effectiveSampleRate;
             float sampleL = 0.0f;
             float sampleR = 0.0f;
 
@@ -1034,6 +1071,148 @@ private:
                 audioPlayer_->play();
             }
         }
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Audio Output (listen to generated signals)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    void initAudioOutput() {
+        if (audioOutputDevice_) return; // Already initialized
+
+        SDL_AudioSpec spec = {};
+        spec.freq = 44100;
+        spec.format = SDL_AUDIO_F32;
+        spec.channels = 2;
+
+        audioOutputDevice_ = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec);
+        if (!audioOutputDevice_) {
+            SDL_Log("Failed to open audio output device: %s", SDL_GetError());
+            audioOutputEnabled_ = false;
+            return;
+        }
+
+        audioOutputStream_ = SDL_CreateAudioStream(&spec, &spec);
+        if (!audioOutputStream_) {
+            SDL_Log("Failed to create audio stream: %s", SDL_GetError());
+            SDL_CloseAudioDevice(audioOutputDevice_);
+            audioOutputDevice_ = 0;
+            audioOutputEnabled_ = false;
+            return;
+        }
+
+        SDL_BindAudioStream(audioOutputDevice_, audioOutputStream_);
+        SDL_SetAudioStreamGetCallback(audioOutputStream_, audioOutputCallback, this);
+
+        audioOutputPhaseL_.store(0.0);
+        audioOutputPhaseR_.store(0.0);
+    }
+
+    void cleanupAudioOutput() {
+        if (audioOutputStream_) {
+            SDL_DestroyAudioStream(audioOutputStream_);
+            audioOutputStream_ = nullptr;
+        }
+        if (audioOutputDevice_) {
+            SDL_CloseAudioDevice(audioOutputDevice_);
+            audioOutputDevice_ = 0;
+        }
+    }
+
+    static void SDLCALL audioOutputCallback(void* userdata, SDL_AudioStream* stream,
+                                             int additional_amount, int /*total_amount*/) {
+        auto* self = static_cast<Oscilloscope*>(userdata);
+        if (additional_amount <= 0 || !self->audioOutputEnabled_) return;
+
+        // Don't output for audio file mode - it has its own playback
+        if (self->signalSource_ == 7) return;
+
+        constexpr int sampleRate = 44100;
+        int frameCount = additional_amount / (2 * sizeof(float)); // stereo float32
+        std::vector<float> buffer(frameCount * 2);
+
+        double phaseL = self->audioOutputPhaseL_.load(std::memory_order_relaxed);
+        double phaseR = self->audioOutputPhaseR_.load(std::memory_order_relaxed);
+        double modPhase = self->audioOutputModPhase_.load(std::memory_order_relaxed);
+        double phaseInc = 2.0 * M_PI * self->frequency_ * 440.0 / sampleRate; // Scale to audible
+        double modPhaseInc = 2.0 * M_PI * self->modFrequency_ * 440.0 / sampleRate;
+        float volume = self->audioOutputVolume_;
+
+        for (int i = 0; i < frameCount; i++) {
+            float sampleL = 0.0f;
+            float sampleR = 0.0f;
+
+            switch (self->signalSource_) {
+                case 0: // Quadrature Oscillator
+                    sampleL = static_cast<float>(std::sin(phaseL));
+                    sampleR = static_cast<float>(std::cos(phaseR * self->freqRatio_ + self->phaseOffset_));
+                    phaseL += phaseInc;
+                    phaseR += phaseInc;
+                    break;
+
+                case 1: // Sine Wave
+                    sampleL = static_cast<float>(std::sin(phaseL));
+                    sampleR = static_cast<float>(std::sin(phaseR + self->phaseOffset_));
+                    phaseL += phaseInc;
+                    phaseR += phaseInc;
+                    break;
+
+                case 2: // Square Wave
+                    sampleL = std::sin(phaseL) > 0.0 ? 1.0f : -1.0f;
+                    sampleR = std::sin(phaseR + self->phaseOffset_) > 0.0 ? 1.0f : -1.0f;
+                    phaseL += phaseInc;
+                    phaseR += phaseInc;
+                    break;
+
+                case 3: // Sawtooth
+                    sampleL = static_cast<float>(2.0 * std::fmod(phaseL / (2.0 * M_PI), 1.0) - 1.0);
+                    sampleR = static_cast<float>(2.0 * std::fmod((phaseR + self->phaseOffset_) / (2.0 * M_PI), 1.0) - 1.0);
+                    phaseL += phaseInc;
+                    phaseR += phaseInc;
+                    break;
+
+                case 4: { // FM Synthesis
+                    double mod = std::sin(modPhase) * self->modDepth_;
+                    sampleL = static_cast<float>(std::sin(phaseL + mod));
+                    sampleR = static_cast<float>(std::sin(phaseR + mod * 0.7 + self->phaseOffset_));
+                    phaseL += phaseInc;
+                    phaseR += phaseInc;
+                    modPhase += modPhaseInc;
+                    break;
+                }
+
+                case 5: { // Lissajous Pattern
+                    sampleL = static_cast<float>(std::sin(phaseL));
+                    sampleR = static_cast<float>(std::sin(phaseR + self->phaseOffset_));
+                    phaseL += phaseInc;
+                    phaseR += phaseInc * self->freqRatio_;
+                    break;
+                }
+
+                case 6: { // Noise
+                    sampleL = static_cast<float>(rand()) / RAND_MAX * 2.0f - 1.0f;
+                    sampleR = static_cast<float>(rand()) / RAND_MAX * 2.0f - 1.0f;
+                    break;
+                }
+
+                default:
+                    break;
+            }
+
+            buffer[i * 2] = sampleL * volume;
+            buffer[i * 2 + 1] = sampleR * volume;
+        }
+
+        // Wrap phases
+        while (phaseL > 2.0 * M_PI * 1000.0) phaseL -= 2.0 * M_PI * 1000.0;
+        while (phaseR > 2.0 * M_PI * 1000.0) phaseR -= 2.0 * M_PI * 1000.0;
+        while (modPhase > 2.0 * M_PI * 1000.0) modPhase -= 2.0 * M_PI * 1000.0;
+
+        self->audioOutputPhaseL_.store(phaseL, std::memory_order_relaxed);
+        self->audioOutputPhaseR_.store(phaseR, std::memory_order_relaxed);
+        self->audioOutputModPhase_.store(modPhase, std::memory_order_relaxed);
+
+        SDL_PutAudioStreamData(stream, buffer.data(), static_cast<int>(buffer.size() * sizeof(float)));
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -1316,30 +1495,9 @@ private:
             return {x, y};
         };
 
-        // First pass: compute positions and cumulative arc length
-        std::vector<float> arcLengths(displaySamples);
-        std::vector<std::pair<float, float>> positions(displaySamples);
-
-        arcLengths[0] = 0.0f;
-        positions[0] = getSamplePos(adjustedTrigger);
-
-        for (int i = 1; i < displaySamples; i++) {
-            float sampleIdx = adjustedTrigger + static_cast<float>(i);
-            if (sampleIdx >= static_cast<float>(sampleCount2_ - 1)) {
-                displaySamples = i;
-                break;
-            }
-
-            positions[i] = getSamplePos(sampleIdx);
-            float dx = positions[i].first - positions[i - 1].first;
-            float dy = positions[i].second - positions[i - 1].second;
-            arcLengths[i] = arcLengths[i - 1] + std::sqrt(dx * dx + dy * dy);
-        }
-
-        float totalArcLength = arcLengths[displaySamples - 1];
-        if (totalArcLength < 0.001f) {
-            return 0;
-        }
+        // Determine number of channels to render
+        int numChannels = (displayMode_ == 0 && dualChannel_) ? 2 : 1;
+        int particlesPerChannel = particleCount_ / numChannels;
 
         // Simple RNG for jitter
         auto fastRand = [](uint32_t& seed) -> float {
@@ -1348,60 +1506,87 @@ private:
         };
         uint32_t rngSeed = static_cast<uint32_t>(time_ * 1000.0f);
 
-        // Second pass: distribute particles evenly along arc length
-        std::vector<ParticleVertex> particles;
-        particles.reserve(particleCount_);
+        std::vector<ParticleVertex> allParticles;
+        allParticles.reserve(particleCount_);
 
-        float arcStep = totalArcLength / static_cast<float>(particleCount_);
-        int searchIdx = 0;  // Current position in arc length array
+        for (int channel = 0; channel < numChannels; channel++) {
+            // First pass: compute positions and cumulative arc length for this channel
+            std::vector<float> arcLengths(displaySamples);
+            std::vector<std::pair<float, float>> positions(displaySamples);
 
-        for (int p = 0; p < particleCount_; p++) {
-            float targetArc = static_cast<float>(p) * arcStep;
+            arcLengths[0] = 0.0f;
+            positions[0] = getSamplePos(adjustedTrigger, channel);
 
-            // Find segment containing this arc length
-            while (searchIdx < displaySamples - 1 && arcLengths[searchIdx + 1] < targetArc) {
-                searchIdx++;
+            int actualDisplaySamples = displaySamples;
+            for (int i = 1; i < displaySamples; i++) {
+                float sampleIdx = adjustedTrigger + static_cast<float>(i);
+                if (sampleIdx >= static_cast<float>(sampleCount2_ - 1)) {
+                    actualDisplaySamples = i;
+                    break;
+                }
+
+                positions[i] = getSamplePos(sampleIdx, channel);
+                float dx = positions[i].first - positions[i - 1].first;
+                float dy = positions[i].second - positions[i - 1].second;
+                arcLengths[i] = arcLengths[i - 1] + std::sqrt(dx * dx + dy * dy);
             }
 
-            // Interpolate within segment
-            float segmentStart = arcLengths[searchIdx];
-            float segmentEnd = (searchIdx + 1 < displaySamples) ? arcLengths[searchIdx + 1] : segmentStart;
-            float segmentLen = segmentEnd - segmentStart;
-
-            float t = 0.0f;
-            if (segmentLen > 0.0001f) {
-                t = (targetArc - segmentStart) / segmentLen;
+            float totalArcLength = arcLengths[actualDisplaySamples - 1];
+            if (totalArcLength < 0.001f) {
+                continue; // Skip this channel if no arc length
             }
 
-            int idx0 = searchIdx;
-            int idx1 = std::min(searchIdx + 1, displaySamples - 1);
+            // Second pass: distribute particles evenly along arc length
+            float arcStep = totalArcLength / static_cast<float>(particlesPerChannel);
+            int searchIdx = 0;
 
-            float x = positions[idx0].first + t * (positions[idx1].first - positions[idx0].first);
-            float y = positions[idx0].second + t * (positions[idx1].second - positions[idx0].second);
+            for (int p = 0; p < particlesPerChannel; p++) {
+                float targetArc = static_cast<float>(p) * arcStep;
 
-            // Calculate intensity based on local velocity (segment length)
-            // Shorter segments = slower beam = brighter
-            float localVel = segmentLen;
-            float velFactor = 1.0f / (1.0f + localVel * velocityIntensity_ * 100.0f);
-            float intensity = 0.4f + 0.6f * velFactor;
+                // Find segment containing this arc length
+                while (searchIdx < actualDisplaySamples - 1 && arcLengths[searchIdx + 1] < targetArc) {
+                    searchIdx++;
+                }
 
-            // Add jitter for analog feel
-            float jitterX = fastRand(rngSeed) * particleJitter_;
-            float jitterY = fastRand(rngSeed) * particleJitter_;
+                // Interpolate within segment
+                float segmentStart = arcLengths[searchIdx];
+                float segmentEnd = (searchIdx + 1 < actualDisplaySamples) ? arcLengths[searchIdx + 1] : segmentStart;
+                float segmentLen = segmentEnd - segmentStart;
 
-            ParticleVertex particle;
-            particle.position[0] = x + jitterX;
-            particle.position[1] = y + jitterY;
-            particle.intensity = intensity;
-            particle.size = particleSize_ * (0.8f + 0.4f * intensity);
+                float t = 0.0f;
+                if (segmentLen > 0.0001f) {
+                    t = (targetArc - segmentStart) / segmentLen;
+                }
 
-            particles.push_back(particle);
-        }
+                int idx0 = searchIdx;
+                int idx1 = std::min(searchIdx + 1, actualDisplaySamples - 1);
 
-        int numParticles = static_cast<int>(particles.size());
+                float x = positions[idx0].first + t * (positions[idx1].first - positions[idx0].first);
+                float y = positions[idx0].second + t * (positions[idx1].second - positions[idx0].second);
+
+                // Calculate intensity based on local velocity (segment length)
+                float localVel = segmentLen;
+                float velFactor = 1.0f / (1.0f + localVel * velocityIntensity_ * 100.0f);
+                float intensity = 0.4f + 0.6f * velFactor;
+
+                // Add jitter for analog feel
+                float jitterX = fastRand(rngSeed) * particleJitter_;
+                float jitterY = fastRand(rngSeed) * particleJitter_;
+
+                ParticleVertex particle;
+                particle.position[0] = x + jitterX;
+                particle.position[1] = y + jitterY;
+                particle.intensity = intensity;
+                particle.size = particleSize_ * (0.8f + 0.4f * intensity);
+
+                allParticles.push_back(particle);
+            }
+        } // end channel loop
+
+        int numParticles = static_cast<int>(allParticles.size());
         if (numParticles > 0) {
             wgpuQueueWriteBuffer(ctx_.queue(), particleVertexBuffer_, 0,
-                                 particles.data(), sizeof(ParticleVertex) * numParticles);
+                                 allParticles.data(), sizeof(ParticleVertex) * numParticles);
         }
 
         return numParticles;

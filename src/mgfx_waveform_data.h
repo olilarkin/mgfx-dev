@@ -178,6 +178,10 @@ struct WaveformView {
     // Channel visibility
     std::vector<bool> channelVisible;
 
+    // Visual gain multiplier (affects display only, not audio)
+    // 1.0 = normal, >1.0 = amplified, <1.0 = attenuated
+    float visualGain = 1.0f;
+
     // Computed properties
     double samplesPerPixel(double viewportWidth) const {
         return (endSample - startSample) / viewportWidth;
@@ -266,12 +270,11 @@ struct WaveformView {
             targetEndSample = static_cast<double>(totalSamples);
         }
 
-        // Minimum zoom: at least 4096 samples visible (~93ms at 44.1kHz)
-        // This ensures ~16 mips visible at finest LOD (256 samples/mip)
-        if (targetEndSample - targetStartSample < 4096.0) {
+        // Minimum zoom: at least 16 samples visible for sample-level viewing
+        if (targetEndSample - targetStartSample < 16.0) {
             double center = (targetStartSample + targetEndSample) / 2.0;
-            targetStartSample = center - 2048.0;
-            targetEndSample = center + 2048.0;
+            targetStartSample = center - 8.0;
+            targetEndSample = center + 8.0;
         }
 
         zoomProgress = 0.0f;

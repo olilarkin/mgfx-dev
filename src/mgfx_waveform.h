@@ -11,6 +11,16 @@ namespace mgfx {
 class Context;
 struct Event;
 
+namespace dialogs { class DialogContext; }
+
+// Time display format for ruler
+enum class TimeFormat {
+    Seconds,      // 0.500 (default)
+    Milliseconds, // 500ms
+    Samples,      // 22050
+    HMS           // 0:00.50
+};
+
 // User-provided audio decoder interface
 // Implement this to provide audio samples to the waveform editor
 class WaveformDecoder {
@@ -54,6 +64,20 @@ struct WaveformStyle {
     bool showTimeRuler = true;
     bool showChannelLabels = true;
     bool showRMS = false;                     // Show RMS overlay (disabled for classic look)
+
+    // Ruler settings
+    bool showDbScale = true;                  // Show dB scale on right side
+    float timeRulerHeight = 20.0f;            // Height of time ruler at top
+    float dbScaleWidth = 40.0f;               // Width of dB scale on right
+    uint32_t rulerBackgroundColor = 0xFF1A1A1A;  // Dark gray
+    uint32_t rulerTextColor = 0xFFAAAAAA;        // Light gray
+    uint32_t rulerTickColor = 0xFF666666;        // Medium gray
+    float rulerFontSize = 10.0f;
+
+    // Grid and time format settings
+    bool showGridLines = true;                // Vertical grid lines at time ticks
+    uint32_t gridLineColor = 0x20FFFFFF;      // Very faint white (alpha ~12%)
+    TimeFormat timeFormat = TimeFormat::Seconds;
 };
 
 // Main waveform editor class
@@ -82,6 +106,11 @@ public:
 
     // Clear loaded data
     void unload();
+
+    // Set a decoder for sample-level rendering (optional)
+    // This decoder is used when zoomed in enough to see individual samples
+    // Must have same sample rate, channel count as the loaded data
+    void setSampleDecoder(std::unique_ptr<WaveformDecoder> decoder);
 
     // Check loading state
     bool isLoaded() const;
@@ -122,6 +151,16 @@ public:
     void clearPlayhead();
     std::optional<uint64_t> playhead() const;
 
+    // Update playhead from external source (e.g., audio player)
+    // If follow mode is enabled, auto-scrolls to keep playhead visible
+    void updatePlayhead(uint64_t sample);
+
+    // --- Follow Mode ---
+
+    // When enabled, view auto-scrolls during playback to keep playhead visible
+    void setFollowMode(bool enabled);
+    bool isFollowMode() const;
+
     // --- Rendering ---
 
     // Call from Skia render callback
@@ -144,6 +183,9 @@ public:
     void setStyle(const WaveformStyle& style);
     const WaveformStyle& style() const;
 
+    // Set dialog context for popup menus (optional, enables right-click menus)
+    void setDialogContext(dialogs::DialogContext* ctx);
+
     // --- Channel Visibility ---
 
     void setChannelVisible(uint32_t channel, bool visible);
@@ -151,12 +193,16 @@ public:
 
     // --- Callbacks ---
 
-    // Called when selection changes
+    // Called when selection changes (drag to select)
     using SelectionCallback = std::function<void(std::optional<std::pair<uint64_t, uint64_t>>)>;
     void setSelectionCallback(SelectionCallback callback);
 
-    // Called when user clicks (not on selection handles)
-    using ClickCallback = std::function<void(uint64_t sample)>;
+    // Called when user clicks to set playhead position (single click, not drag)
+    using PlayheadCallback = std::function<void(uint64_t sample)>;
+    void setPlayheadCallback(PlayheadCallback callback);
+
+    // Legacy alias for PlayheadCallback
+    using ClickCallback = PlayheadCallback;
     void setClickCallback(ClickCallback callback);
 
 private:

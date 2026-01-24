@@ -3,6 +3,7 @@
 #include "mgfx_waveform_render.h"
 #include "mgfx_context.h"
 #include "mgfx_events.h"
+#include "mgfx_dialogs.h"
 
 #ifdef MGFX_HAS_GRAPHITE
 #include "include/core/SkCanvas.h"
@@ -10,9 +11,12 @@
 #include "include/core/SkPath.h"
 #include "include/core/SkPathBuilder.h"
 #include "include/core/SkFont.h"
+#include "include/core/SkFontMgr.h"
+#include "include/core/SkFontStyle.h"
 #include "include/core/SkImage.h"
 #include "include/gpu/graphite/Recorder.h"
 #include "mgfx_graphite.h"
+#include "mgfx_fonts.h"
 #endif
 
 #include <chrono>
@@ -75,6 +79,51 @@ static SkColor toSkColor(uint32_t argb) {
     );
 }
 
+// Calculate appropriate tick interval for time ruler
+static double calculateTimeTickInterval(double visibleDuration, float widthPixels) {
+    // Target: roughly one label every 80-100 pixels
+    double targetTicks = widthPixels / 90.0;
+    double rawInterval = visibleDuration / targetTicks;
+
+    // Round to nice values: 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10...
+    const double niceValues[] = {
+        0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5,
+        1, 2, 5, 10, 20, 30, 60, 120, 300, 600
+    };
+    for (double nice : niceValues) {
+        if (nice >= rawInterval) return nice;
+    }
+    return 600.0;  // Max 10 minute intervals
+}
+
+// Format time for display based on selected format
+static void formatTime(double seconds, double sampleRate, TimeFormat format,
+                       char* buf, size_t bufSize) {
+    switch (format) {
+        case TimeFormat::Seconds:
+            if (seconds < 1.0) {
+                snprintf(buf, bufSize, "%.3f", seconds);
+            } else if (seconds < 60.0) {
+                snprintf(buf, bufSize, "%.2f", seconds);
+            } else {
+                snprintf(buf, bufSize, "%.1f", seconds);
+            }
+            break;
+        case TimeFormat::Milliseconds:
+            snprintf(buf, bufSize, "%dms", static_cast<int>(seconds * 1000));
+            break;
+        case TimeFormat::Samples:
+            snprintf(buf, bufSize, "%llu", static_cast<unsigned long long>(seconds * sampleRate));
+            break;
+        case TimeFormat::HMS: {
+            int mins = static_cast<int>(seconds) / 60;
+            double secs = seconds - mins * 60;
+            snprintf(buf, bufSize, "%d:%05.2f", mins, secs);
+            break;
+        }
+    }
+}
+
 struct WaveformEditor::Impl {
     Context& ctx;
     WaveformData data;
@@ -103,12 +152,20 @@ struct WaveformEditor::Impl {
     bool potentialClick = true;
     static constexpr float CLICK_THRESHOLD = 3.0f;
 
+    // dB scale gain adjustment
+    bool isDraggingGain = false;
+    float gainDragStartY = 0;
+    float gainDragStartValue = 1.0f;
+
     // Follow mode
     bool followMode = false;
 
     // Callbacks
     SelectionCallback selectionCallback;
     ClickCallback clickCallback;
+
+    // Dialog context for popup menus (optional)
+    dialogs::DialogContext* dialogContext = nullptr;
 
     // Timing for animation
     std::chrono::steady_clock::time_point lastFrameTime;
@@ -341,6 +398,108 @@ void WaveformEditor::update(float deltaSeconds) {
     impl_->view.updateAnimation(deltaSeconds);
 }
 
+// Render time ruler at top of waveform area
+static void renderTimeRuler(SkCanvas* canvas, const WaveformStyle& style,
+                            const WaveformView& view, const WaveformData& data,
+                            float x, float y, float width, float height, float waveWidth) {
+    // Background
+    SkPaint bgPaint;
+    bgPaint.setColor(toSkColor(style.rulerBackgroundColor));
+    canvas->drawRect(SkRect::MakeXYWH(x, y, width, height), bgPaint);
+
+    // Setup font
+    auto fontMgr = mgfx::getFontManager();
+    SkFont font(fontMgr->matchFamilyStyle(nullptr, SkFontStyle::Normal()),
+                style.rulerFontSize);
+
+    SkPaint textPaint;
+    textPaint.setColor(toSkColor(style.rulerTextColor));
+    textPaint.setAntiAlias(true);
+
+    SkPaint tickPaint;
+    tickPaint.setColor(toSkColor(style.rulerTickColor));
+
+    // Calculate appropriate tick interval based on zoom
+    double visibleDuration = (view.endSample - view.startSample) / data.sampleRate;
+    double tickInterval = calculateTimeTickInterval(visibleDuration, waveWidth);
+
+    // Draw ticks and labels
+    double startTime = view.startSample / data.sampleRate;
+    double endTime = view.endSample / data.sampleRate;
+    double firstTick = std::ceil(startTime / tickInterval) * tickInterval;
+
+    for (double t = firstTick; t <= endTime; t += tickInterval) {
+        double sample = t * data.sampleRate;
+        float px = x + static_cast<float>(view.pixelForSample(sample, waveWidth));
+
+        // Major tick
+        canvas->drawLine(px, y + height - 6, px, y + height, tickPaint);
+
+        // Label
+        char buf[32];
+        formatTime(t, data.sampleRate, style.timeFormat, buf, sizeof(buf));
+        SkRect textBounds;
+        font.measureText(buf, strlen(buf), SkTextEncoding::kUTF8, &textBounds);
+        float textWidth = textBounds.width();
+        canvas->drawString(buf, px - textWidth / 2, y + height - 8, font, textPaint);
+    }
+}
+
+// Render dB scale on right side of waveform area
+static void renderDbScale(SkCanvas* canvas, const WaveformStyle& style,
+                          float x, float y, float width, float height) {
+    (void)width;  // Reserved for future use
+
+    // Background
+    SkPaint bgPaint;
+    bgPaint.setColor(toSkColor(style.rulerBackgroundColor));
+    canvas->drawRect(SkRect::MakeXYWH(x, y, style.dbScaleWidth, height), bgPaint);
+
+    // Setup font and paints
+    auto fontMgr = mgfx::getFontManager();
+    SkFont font(fontMgr->matchFamilyStyle(nullptr, SkFontStyle::Normal()),
+                style.rulerFontSize);
+
+    SkPaint textPaint;
+    textPaint.setColor(toSkColor(style.rulerTextColor));
+    textPaint.setAntiAlias(true);
+
+    SkPaint tickPaint;
+    tickPaint.setColor(toSkColor(style.rulerTickColor));
+
+    float yCenter = y + height / 2.0f;
+    float yScale = height / 2.0f * 0.95f;  // Match waveform scaling
+
+    // dB values to display (Adobe-style spacing)
+    const float dbValues[] = {0, -3, -6, -12, -18, -24};
+
+    for (float db : dbValues) {
+        // Convert dB to linear amplitude: amplitude = 10^(dB/20)
+        float amplitude = (db == 0) ? 1.0f : std::pow(10.0f, db / 20.0f);
+
+        // Draw on both sides (positive and negative)
+        for (int sign : {1, -1}) {
+            float py = yCenter - sign * amplitude * yScale;
+
+            // Tick mark
+            canvas->drawLine(x, py, x + 4, py, tickPaint);
+
+            // Label on both sides
+            char buf[16];
+            if (db == 0) {
+                snprintf(buf, sizeof(buf), "0");
+            } else {
+                snprintf(buf, sizeof(buf), "%d", static_cast<int>(db));
+            }
+            canvas->drawString(buf, x + 6, py + 4, font, textPaint);
+        }
+    }
+
+    // Draw -∞ at center line (silence point)
+    canvas->drawLine(x, yCenter, x + 4, yCenter, tickPaint);
+    canvas->drawString("-\xE2\x88\x9E", x + 6, yCenter + 4, font, textPaint);  // UTF-8 for ∞
+}
+
 void WaveformEditor::render(SkCanvas* canvas, float x, float y, float width, float height) {
 #ifdef MGFX_HAS_GRAPHITE
     if (!isLoaded() || width <= 0 || height <= 0) {
@@ -367,6 +526,16 @@ void WaveformEditor::render(SkCanvas* canvas, float x, float y, float width, flo
         return;
     }
 
+    // Calculate ruler offsets
+    float rulerTop = impl_->style.showTimeRuler ? impl_->style.timeRulerHeight : 0;
+    float rulerRight = impl_->style.showDbScale ? impl_->style.dbScaleWidth : 0;
+
+    // Waveform area (excluding rulers)
+    float waveX = x;
+    float waveY = y + rulerTop;
+    float waveW = width - rulerRight;
+    float waveH = height - rulerTop;
+
     // Update timing
     auto now = std::chrono::steady_clock::now();
     float deltaSeconds = std::chrono::duration<float>(now - impl_->lastFrameTime).count();
@@ -376,16 +545,48 @@ void WaveformEditor::render(SkCanvas* canvas, float x, float y, float width, flo
     impl_->view.updateAnimation(deltaSeconds);
 
     // Render waveform to offscreen texture
-    impl_->renderer->render(impl_->data, impl_->view, impl_->style, width, height);
+    impl_->renderer->render(impl_->data, impl_->view, impl_->style, waveW, waveH);
 
     // Get rendered image and draw to canvas
     // Note: This requires access to the Graphite recorder
     // For now, we'll do software fallback rendering
 
-    // Draw background
+    // Draw background for entire area
     SkPaint bgPaint;
     bgPaint.setColor(toSkColor(impl_->style.backgroundColor));
     canvas->drawRect(SkRect::MakeXYWH(x, y, width, height), bgPaint);
+
+    // Draw rulers first (background)
+    if (impl_->style.showTimeRuler) {
+        renderTimeRuler(canvas, impl_->style, impl_->view, impl_->data,
+                        x, y, width, rulerTop, waveW);
+    }
+    if (impl_->style.showDbScale) {
+        renderDbScale(canvas, impl_->style, x + waveW, waveY, rulerRight, waveH);
+    }
+
+    // Draw vertical grid lines aligned with time ruler ticks
+    if (impl_->style.showGridLines && impl_->style.showTimeRuler) {
+        SkPaint gridPaint;
+        gridPaint.setColor(toSkColor(impl_->style.gridLineColor));
+        gridPaint.setStrokeWidth(1.0f);
+        gridPaint.setAntiAlias(false);  // Crisp 1px lines
+
+        // Use same tick interval calculation as time ruler
+        double visibleDuration = (impl_->view.endSample - impl_->view.startSample)
+                               / impl_->data.sampleRate;
+        double tickInterval = calculateTimeTickInterval(visibleDuration, waveW);
+
+        double startTime = impl_->view.startSample / impl_->data.sampleRate;
+        double endTime = impl_->view.endSample / impl_->data.sampleRate;
+        double firstTick = std::ceil(startTime / tickInterval) * tickInterval;
+
+        for (double t = firstTick; t <= endTime; t += tickInterval) {
+            double sample = t * impl_->data.sampleRate;
+            float px = waveX + static_cast<float>(impl_->view.pixelForSample(sample, waveW));
+            canvas->drawLine(px, waveY, px, waveY + waveH, gridPaint);
+        }
+    }
 
     // Calculate channel layout
     uint32_t visibleChannels = 0;
@@ -397,8 +598,8 @@ void WaveformEditor::render(SkCanvas* canvas, float x, float y, float width, flo
     if (visibleChannels == 0) visibleChannels = static_cast<uint32_t>(impl_->data.channels.size());
 
     float totalSpacing = impl_->style.channelSpacing * (visibleChannels - 1);
-    float channelHeight = (height - totalSpacing) / visibleChannels;
-    float channelY = y;
+    float channelHeight = (waveH - totalSpacing) / visibleChannels;
+    float channelY = waveY;
 
     // Draw waveform using Skia (software fallback)
     for (size_t ch = 0; ch < impl_->data.channels.size(); ++ch) {
@@ -410,7 +611,7 @@ void WaveformEditor::render(SkCanvas* canvas, float x, float y, float width, flo
             gridPaint.setColor(toSkColor(impl_->style.gridColor));
             gridPaint.setStrokeWidth(1.0f);
             float zeroY = channelY + channelHeight / 2.0f;
-            canvas->drawLine(x, zeroY, x + width, zeroY, gridPaint);
+            canvas->drawLine(waveX, zeroY, waveX + waveW, zeroY, gridPaint);
         }
 
         // Always use finest LOD (level 0) for the best detail
@@ -425,13 +626,14 @@ void WaveformEditor::render(SkCanvas* canvas, float x, float y, float width, flo
             if (!mips.empty()) {
                 float yCenter = channelY + channelHeight / 2.0f;
                 // Scale to fill vertical space, normalized by peak value
+                // Apply visual gain for amplitude zoom (display only)
                 float peakValue = impl_->data.channels[ch].peakValue;
-                float yScale = (channelHeight / 2.0f * 0.95f) / peakValue;
+                float yScale = (channelHeight / 2.0f * 0.95f) / peakValue * impl_->view.visualGain;
 
-                float mipWidth = width / mips.size();
+                float mipWidth = waveW / mips.size();
 
                 // Calculate samples per pixel for mode selection
-                double samplesPerPixel = impl_->view.samplesPerPixel(width);
+                double samplesPerPixel = impl_->view.samplesPerPixel(waveW);
 
                 // Use sample-level rendering when zoomed in enough AND we have a decoder
                 // Threshold: less than 0.5 samples per pixel (each sample spans 2+ pixels)
@@ -509,14 +711,14 @@ void WaveformEditor::render(SkCanvas* canvas, float x, float y, float width, flo
 
                         // Interpolate at sub-pixel resolution for smooth curve
                         int pointsPerPixel = 4;
-                        int totalPoints = static_cast<int>(width * pointsPerPixel);
+                        int totalPoints = static_cast<int>(waveW * pointsPerPixel);
 
                         for (int p = 0; p <= totalPoints; ++p) {
-                            float px = x + (p / static_cast<float>(pointsPerPixel));
+                            float px = waveX + (p / static_cast<float>(pointsPerPixel));
 
                             // Map pixel to sample position
                             double samplePos = impl_->view.sampleAtPixel(
-                                p / static_cast<double>(pointsPerPixel), width);
+                                p / static_cast<double>(pointsPerPixel), waveW);
 
                             // Convert to index within our rawSamples array
                             double localPos = samplePos - rawSamplesStart;
@@ -547,13 +749,13 @@ void WaveformEditor::render(SkCanvas* canvas, float x, float y, float width, flo
                         dotPaint.setStyle(SkPaint::kFill_Style);
 
                         // Calculate pixels per sample for dot sizing
-                        double pixelsPerSample = width / (impl_->view.endSample - impl_->view.startSample);
+                        double pixelsPerSample = waveW / (impl_->view.endSample - impl_->view.startSample);
                         float dotRadius = std::min(4.0f, static_cast<float>(pixelsPerSample * 0.2));
                         dotRadius = std::max(2.0f, dotRadius);
 
                         // Draw dots for visible samples
                         for (uint64_t sampleIdx = viewStart; sampleIdx <= viewEnd; ++sampleIdx) {
-                            double px = x + impl_->view.pixelForSample(sampleIdx, width);
+                            double px = waveX + impl_->view.pixelForSample(sampleIdx, waveW);
 
                             uint64_t localIdx = sampleIdx - rawSamplesStart;
                             if (localIdx < rawSamples.size()) {
@@ -619,11 +821,11 @@ void WaveformEditor::render(SkCanvas* canvas, float x, float y, float width, flo
                         SkPathBuilder polyPath;
                         bool firstPoint = true;
 
-                        for (int col = 0; col <= static_cast<int>(width); ++col) {
-                            double colStartSample = impl_->view.sampleAtPixel(col, width);
-                            double colEndSample = impl_->view.sampleAtPixel(col + 1, width);
+                        for (int col = 0; col <= static_cast<int>(waveW); ++col) {
+                            double colStartSample = impl_->view.sampleAtPixel(col, waveW);
+                            double colEndSample = impl_->view.sampleAtPixel(col + 1, waveW);
                             double colRange = colEndSample - colStartSample;
-                            float px = x + col;
+                            float px = waveX + col;
 
                             // Sample multiple points within this column
                             for (int s = 0; s < DETAIL_SAMPLES_PER_PIXEL; ++s) {
@@ -667,7 +869,7 @@ void WaveformEditor::render(SkCanvas* canvas, float x, float y, float width, flo
                     linePaint.setStrokeWidth(1.0f);
 
                     for (size_t i = 0; i < mips.size(); ++i) {
-                        float px = x + (i + 0.5f) * mipWidth;
+                        float px = waveX + (i + 0.5f) * mipWidth;
                         float yMin = yCenter - mips[i].min * yScale;
                         float yMax = yCenter - mips[i].max * yScale;
                         canvas->drawLine(px, yMin, px, yMax, linePaint);
@@ -681,7 +883,7 @@ void WaveformEditor::render(SkCanvas* canvas, float x, float y, float width, flo
                         rmsPaint.setStrokeWidth(1.0f);
 
                         for (size_t i = 0; i < mips.size(); ++i) {
-                            float px = x + (i + 0.5f) * mipWidth;
+                            float px = waveX + (i + 0.5f) * mipWidth;
                             float rmsTop = yCenter - mips[i].rms * yScale;
                             float rmsBottom = yCenter + mips[i].rms * yScale;
                             canvas->drawLine(px, rmsTop, px, rmsBottom, rmsPaint);
@@ -694,34 +896,39 @@ void WaveformEditor::render(SkCanvas* canvas, float x, float y, float width, flo
         channelY += channelHeight + impl_->style.channelSpacing;
     }
 
-    // Draw selection overlay
+    // Draw selection overlay (clipped to waveform area)
     if (impl_->view.selection) {
+        canvas->save();
+        canvas->clipRect(SkRect::MakeXYWH(waveX, waveY, waveW, waveH));
+
         float selStartX = static_cast<float>(impl_->view.pixelForSample(
-            impl_->view.selection->first, width));
+            impl_->view.selection->first, waveW));
         float selEndX = static_cast<float>(impl_->view.pixelForSample(
-            impl_->view.selection->second, width));
+            impl_->view.selection->second, waveW));
 
         SkPaint selPaint;
         selPaint.setColor(toSkColor(impl_->style.selectionColor));
-        canvas->drawRect(SkRect::MakeXYWH(x + selStartX, y, selEndX - selStartX, height), selPaint);
+        canvas->drawRect(SkRect::MakeXYWH(waveX + selStartX, waveY, selEndX - selStartX, waveH), selPaint);
 
         // Selection handles
         SkPaint handlePaint;
         handlePaint.setColor(toSkColor(impl_->style.waveformColor));
         float handleWidth = impl_->style.selectionHandleWidth;
-        canvas->drawRect(SkRect::MakeXYWH(x + selStartX - handleWidth/2, y, handleWidth, height), handlePaint);
-        canvas->drawRect(SkRect::MakeXYWH(x + selEndX - handleWidth/2, y, handleWidth, height), handlePaint);
+        canvas->drawRect(SkRect::MakeXYWH(waveX + selStartX - handleWidth/2, waveY, handleWidth, waveH), handlePaint);
+        canvas->drawRect(SkRect::MakeXYWH(waveX + selEndX - handleWidth/2, waveY, handleWidth, waveH), handlePaint);
+
+        canvas->restore();
     }
 
     // Draw playhead
     if (impl_->view.playhead) {
         float playheadX = static_cast<float>(impl_->view.pixelForSample(
-            *impl_->view.playhead, width));
+            *impl_->view.playhead, waveW));
 
         SkPaint playheadPaint;
         playheadPaint.setColor(toSkColor(impl_->style.playheadColor));
         playheadPaint.setStrokeWidth(2.0f);
-        canvas->drawLine(x + playheadX, y, x + playheadX, y + height, playheadPaint);
+        canvas->drawLine(waveX + playheadX, waveY, waveX + playheadX, waveY + waveH, playheadPaint);
     }
 #else
     (void)canvas; (void)x; (void)y; (void)width; (void)height;
@@ -729,16 +936,26 @@ void WaveformEditor::render(SkCanvas* canvas, float x, float y, float width, flo
 }
 
 bool WaveformEditor::handleEvent(const Event& event, float x, float y, float width, float height) {
-    // Check if event is within bounds
-    auto isInBounds = [&](float px, float py) {
-        return px >= x && px < x + width && py >= y && py < y + height;
+    // Calculate ruler offsets for waveform area
+    float rulerTop = impl_->style.showTimeRuler ? impl_->style.timeRulerHeight : 0;
+    float rulerRight = impl_->style.showDbScale ? impl_->style.dbScaleWidth : 0;
+
+    // Waveform area bounds
+    float waveX = x;
+    float waveY = y + rulerTop;
+    float waveW = width - rulerRight;
+    float waveH = height - rulerTop;
+
+    // Check if event is within waveform bounds
+    auto isInWaveformBounds = [&](float px, float py) {
+        return px >= waveX && px < waveX + waveW && py >= waveY && py < waveY + waveH;
     };
 
     switch (event.type) {
         case Event::Type::MouseWheel: {
             float mouseX = event.wheel.mouseX;
             float mouseY = event.wheel.mouseY;
-            if (!isInBounds(mouseX, mouseY)) return false;
+            if (!isInWaveformBounds(mouseX, mouseY)) return false;
 
             // Use dominant scroll direction to avoid accidental pan while zooming
             bool verticalDominant = std::abs(event.wheel.y) >= std::abs(event.wheel.x);
@@ -750,11 +967,11 @@ bool WaveformEditor::handleEvent(const Event& event, float x, float y, float wid
                 float sensitivity = 0.3f;
                 float factor = std::exp(-event.wheel.y * sensitivity);
 
-                double pivotSample = impl_->view.sampleAtPixel(mouseX - x, width);
+                double pivotSample = impl_->view.sampleAtPixel(mouseX - waveX, waveW);
                 impl_->view.zoomAt(pivotSample, factor, impl_->data.totalSamples);
             } else if (!verticalDominant && event.wheel.x != 0) {
                 // Horizontal scroll = pan
-                double deltaSamples = event.wheel.x * impl_->view.samplesPerPixel(width) * 50.0;
+                double deltaSamples = event.wheel.x * impl_->view.samplesPerPixel(waveW) * 50.0;
                 impl_->view.pan(deltaSamples, impl_->data.totalSamples);
             }
 
@@ -764,7 +981,47 @@ bool WaveformEditor::handleEvent(const Event& event, float x, float y, float wid
         case Event::Type::MouseButtonDown: {
             float mouseX = event.button.x;
             float mouseY = event.button.y;
-            if (!isInBounds(mouseX, mouseY)) return false;
+
+            // Check for right-click on time ruler (for format menu)
+            if (event.button.button == 3) {  // Right-click
+                bool inTimeRuler = impl_->style.showTimeRuler &&
+                                   mouseX >= x && mouseX < x + width &&
+                                   mouseY >= y && mouseY < y + rulerTop;
+                if (inTimeRuler && impl_->dialogContext) {
+                    // Show time format popup menu
+                    using namespace mgfx::dialogs;
+
+                    auto menu = PopupMenuBuilder("Time Format")
+                        .item("Seconds (0.500)", static_cast<int>(TimeFormat::Seconds))
+                        .item("Milliseconds (500ms)", static_cast<int>(TimeFormat::Milliseconds))
+                        .item("Samples (22050)", static_cast<int>(TimeFormat::Samples))
+                        .item("H:M:S (0:00.50)", static_cast<int>(TimeFormat::HMS))
+                        .build();
+
+                    // Mark current selection
+                    menu->setRadioCheckedByTag(static_cast<int>(impl_->style.timeFormat));
+
+                    auto selection = impl_->dialogContext->showPopupMenu(*menu, mouseX, mouseY);
+                    if (selection.hasSelection()) {
+                        impl_->style.timeFormat = static_cast<TimeFormat>(selection.tag);
+                    }
+                    return true;
+                }
+            }
+
+            // Check for left-click on dB scale area (for gain adjustment)
+            if (event.button.button == 1 && impl_->style.showDbScale) {
+                bool inDbScale = mouseX >= x + waveW && mouseX < x + width &&
+                                 mouseY >= waveY && mouseY < waveY + waveH;
+                if (inDbScale) {
+                    impl_->isDraggingGain = true;
+                    impl_->gainDragStartY = mouseY;
+                    impl_->gainDragStartValue = impl_->view.visualGain;
+                    return true;
+                }
+            }
+
+            if (!isInWaveformBounds(mouseX, mouseY)) return false;
 
             impl_->lastMouseX = mouseX;
             impl_->lastMouseY = mouseY;
@@ -776,8 +1033,15 @@ bool WaveformEditor::handleEvent(const Event& event, float x, float y, float wid
                 impl_->potentialClick = true;
                 impl_->isSelecting = false;  // Not selecting until we detect drag
 
-                uint64_t sample = static_cast<uint64_t>(impl_->view.sampleAtPixel(mouseX - x, width));
+                uint64_t sample = static_cast<uint64_t>(impl_->view.sampleAtPixel(mouseX - waveX, waveW));
                 impl_->selectionAnchor = sample;
+
+                // Immediately set playhead on mouse down
+                clearSelection();
+                setPlayhead(sample);
+                if (impl_->clickCallback) {
+                    impl_->clickCallback(sample);
+                }
             }
             // Middle-drag panning disabled while fixing scrolling
             // else if (event.button.button == 2) { // Middle button
@@ -789,18 +1053,23 @@ bool WaveformEditor::handleEvent(const Event& event, float x, float y, float wid
 
         case Event::Type::MouseButtonUp: {
             if (event.button.button == 1) {
-                if (impl_->potentialClick) {
-                    // This was a click, not a drag - set playhead
-                    clearSelection();
-                    setPlayhead(impl_->selectionAnchor);
-                    if (impl_->clickCallback) {
-                        impl_->clickCallback(impl_->selectionAnchor);
-                    }
-                } else if (impl_->isSelecting) {
-                    // Finalize selection
+                // Stop gain dragging
+                if (impl_->isDraggingGain) {
+                    impl_->isDraggingGain = false;
+                    return true;
+                }
+
+                if (impl_->isSelecting) {
+                    // Finalize selection - move playhead to selection start
                     impl_->isSelecting = false;
-                    if (impl_->view.selection && impl_->selectionCallback) {
-                        impl_->selectionCallback(impl_->view.selection);
+                    if (impl_->view.selection) {
+                        setPlayhead(impl_->view.selection->first);
+                        if (impl_->clickCallback) {
+                            impl_->clickCallback(impl_->view.selection->first);
+                        }
+                        if (impl_->selectionCallback) {
+                            impl_->selectionCallback(impl_->view.selection);
+                        }
                     }
                 }
                 impl_->potentialClick = false;
@@ -814,10 +1083,21 @@ bool WaveformEditor::handleEvent(const Event& event, float x, float y, float wid
             float mouseX = event.motion.x;
             float mouseY = event.motion.y;
 
+            // Handle gain adjustment drag on dB scale
+            if (impl_->isDraggingGain) {
+                // Drag up = increase gain, drag down = decrease gain
+                // Use exponential scaling for natural feel
+                float deltaY = impl_->gainDragStartY - mouseY;  // Positive when dragging up
+                float sensitivity = 0.01f;  // Adjust for desired responsiveness
+                float factor = std::exp(deltaY * sensitivity);
+                impl_->view.visualGain = std::clamp(impl_->gainDragStartValue * factor, 0.1f, 100.0f);
+                return true;
+            }
+
             if (impl_->isDragging) {
                 // Pan
                 float deltaX = mouseX - impl_->lastMouseX;
-                double deltaSamples = deltaX * impl_->view.samplesPerPixel(width);
+                double deltaSamples = deltaX * impl_->view.samplesPerPixel(waveW);
                 impl_->view.pan(deltaSamples, impl_->data.totalSamples);
             }
 
@@ -840,7 +1120,7 @@ bool WaveformEditor::handleEvent(const Event& event, float x, float y, float wid
             if (impl_->isSelecting) {
                 // Update selection
                 uint64_t sample = static_cast<uint64_t>(
-                    std::max(0.0, impl_->view.sampleAtPixel(mouseX - x, width)));
+                    std::max(0.0, impl_->view.sampleAtPixel(mouseX - waveX, waveW)));
                 sample = std::min(sample, impl_->data.totalSamples);
 
                 impl_->view.selection = {
@@ -897,6 +1177,10 @@ void WaveformEditor::setStyle(const WaveformStyle& style) {
 
 const WaveformStyle& WaveformEditor::style() const {
     return impl_->style;
+}
+
+void WaveformEditor::setDialogContext(dialogs::DialogContext* ctx) {
+    impl_->dialogContext = ctx;
 }
 
 void WaveformEditor::setChannelVisible(uint32_t channel, bool visible) {

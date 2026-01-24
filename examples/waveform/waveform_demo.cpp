@@ -2,6 +2,7 @@
 #include "mgfx_context.h"
 #include "mgfx_window.h"
 #include "mgfx_events.h"
+#include <SDL3/SDL.h>
 
 #ifdef MGFX_HAS_GRAPHITE
 #include "include/core/SkCanvas.h"
@@ -79,10 +80,34 @@ private:
 WaveformDemo::WaveformDemo(mgfx::Context& ctx, mgfx::Window* window)
     : ctx_(ctx)
     , window_(window)
-    , editor_(ctx) {
+    , editor_(ctx)
+    , player_(std::make_unique<mgfx::AudioPlayer>()) {
 
     // Suppress unused warning
     (void)ctx_;
+
+    // Get native window handle for dialog context
+    void* nativeHandle = nullptr;
+    SDL_Window* sdlWindow = window->sdlWindow();
+    if (sdlWindow) {
+#ifdef __APPLE__
+        nativeHandle = SDL_GetPointerProperty(
+            SDL_GetWindowProperties(sdlWindow),
+            SDL_PROP_WINDOW_COCOA_WINDOW_POINTER,
+            nullptr
+        );
+#elif defined(_WIN32)
+        nativeHandle = SDL_GetPointerProperty(
+            SDL_GetWindowProperties(sdlWindow),
+            SDL_PROP_WINDOW_WIN32_HWND_POINTER,
+            nullptr
+        );
+#endif
+    }
+    dialogContext_ = std::make_unique<mgfx::dialogs::DialogContext>(nativeHandle);
+
+    // Set dialog context for popup menus (enables right-click menu on rulers)
+    editor_.setDialogContext(dialogContext_.get());
 
     // Set up style (Cool Edit classic look)
     mgfx::WaveformStyle style;
@@ -97,6 +122,9 @@ WaveformDemo::WaveformDemo(mgfx::Context& ctx, mgfx::Window* window)
 
     editor_.setStyle(style);
 
+    // Enable follow mode by default
+    editor_.setFollowMode(true);
+
     // Set up callbacks
     editor_.setSelectionCallback([this](auto selection) {
         if (selection) {
@@ -107,6 +135,23 @@ WaveformDemo::WaveformDemo(mgfx::Context& ctx, mgfx::Window* window)
             statusMessage_ = buf;
         } else {
             statusMessage_.clear();
+        }
+    });
+
+    // Playhead callback - seek audio when user clicks
+    editor_.setPlayheadCallback([this](uint64_t sample) {
+        if (player_->isLoaded() && editor_.sampleRate() > 0) {
+            double seconds = static_cast<double>(sample) / editor_.sampleRate();
+            player_->seek(static_cast<float>(seconds));
+        }
+    });
+
+    // Sample callback - update position from audio thread
+    player_->setSampleCallback([this](const float*, size_t, int) {
+        if (editor_.sampleRate() > 0) {
+            uint64_t sample = static_cast<uint64_t>(
+                player_->position() * editor_.sampleRate());
+            currentPlayheadSample_.store(sample, std::memory_order_relaxed);
         }
     });
 
@@ -128,11 +173,34 @@ void WaveformDemo::loadFile(const std::string& path) {
         snprintf(buf, sizeof(buf), "Loading: %s", path.c_str());
         statusMessage_ = buf;
 
-        editor_.load(std::move(decoder), cachePath, [this](float progress) {
+        editor_.load(std::move(decoder), cachePath, [this, path](float progress) {
             char buf[256];
             snprintf(buf, sizeof(buf), "Building cache: %.0f%%", progress * 100.0f);
             statusMessage_ = buf;
+
+            // When loading completes, set a sample decoder for sample-level rendering
+            if (progress >= 1.0f) {
+                try {
+                    editor_.setSampleDecoder(std::make_unique<ChocDecoder>(path));
+                } catch (...) {
+                    // Ignore - sample-level rendering just won't work
+                }
+            }
         });
+
+        // Also set sample decoder immediately if cache was already valid
+        // (in that case, progress callback might not reach 1.0)
+        try {
+            editor_.setSampleDecoder(std::make_unique<ChocDecoder>(path));
+        } catch (...) {
+            // Ignore
+        }
+
+        // Load audio into player for playback
+        if (!player_->loadAudio(path)) {
+            // Not a fatal error - just won't have playback
+            fprintf(stderr, "Warning: Could not load audio for playback: %s\n", path.c_str());
+        }
 
     } catch (const std::exception& e) {
         statusMessage_ = std::string("Error: ") + e.what();
@@ -141,6 +209,9 @@ void WaveformDemo::loadFile(const std::string& path) {
 
 void WaveformDemo::render(SkCanvas* canvas) {
 #ifdef MGFX_HAS_GRAPHITE
+    // Update playback state from audio thread
+    updatePlaybackState();
+
     // Apply HiDPI scale transform for Retina displays
     float displayScale = window_->displayScale();
     canvas->save();
@@ -181,14 +252,18 @@ void WaveformDemo::render(SkCanvas* canvas) {
         canvas->drawString(statusMessage_.c_str(), 8, textY, font, textPaint);
     }
 
-    // Right: zoom info
+    // Right: playback state and zoom info
     if (editor_.isLoaded()) {
         const auto& view = editor_.view();
         double startSec = view.startSample / editor_.sampleRate();
         double endSec = view.endSample / editor_.sampleRate();
 
+        // Build right-side status
         char buf[128];
-        snprintf(buf, sizeof(buf), "%.3f - %.3f sec (%.1fx)",
+        const char* playState = isPlaying_ ? "PLAY" : "STOP";
+        const char* loopState = loopSelection_ ? " [L]" : "";
+        snprintf(buf, sizeof(buf), "%s%s | %.3f - %.3f sec (%.1fx)",
+                 playState, loopState,
                  startSec, endSec,
                  editor_.durationSeconds() / (endSec - startSec));
 
@@ -205,7 +280,7 @@ void WaveformDemo::render(SkCanvas* canvas) {
         SkFont helpFont;
         helpFont.setSize(16);
 
-        const char* helpText = "Scroll: Zoom | Middle-drag: Pan | Left-drag: Select | F: Fit | S: Zoom to selection";
+        const char* helpText = "Space: Play/Pause | L: Loop | Scroll: Zoom | Drag: Select | Click: Set playhead";
         float textWidth = helpFont.measureText(helpText, strlen(helpText), SkTextEncoding::kUTF8);
         canvas->drawString(helpText, (w - textWidth) / 2, h / 2 + 40, helpFont, helpPaint);
     }
@@ -221,7 +296,23 @@ void WaveformDemo::handleEvent(const mgfx::Event& event) {
     float w = static_cast<float>(window_->width());
     float h = static_cast<float>(window_->height());
 
-    // Let editor handle first
+    // Handle keyboard events for playback control
+    if (event.type == mgfx::Event::Type::KeyDown) {
+        switch (event.key.keycode) {
+            case 32:  // SDLK_SPACE
+                togglePlayback();
+                return;
+            case 108: // 'l' - toggle loop
+                loopSelection_ = !loopSelection_;
+                player_->setLooping(loopSelection_);
+                return;
+            case 102: // 'f' - toggle follow mode
+                // Let editor handle 'f' for zoom fit, but could add shift+f for follow
+                break;
+        }
+    }
+
+    // Let editor handle other events
     // Note: SDL3 reports mouse coordinates in logical coordinates, matching window_->width()/height()
     if (editor_.handleEvent(event, 0, 0, w, h)) {
         return;
@@ -233,4 +324,54 @@ void WaveformDemo::handleEvent(const mgfx::Event& event) {
             loadFile(event.drop.data);
         }
     }
+}
+
+void WaveformDemo::togglePlayback() {
+    if (!player_->isLoaded()) return;
+
+    if (player_->isPlaying()) {
+        player_->pause();
+        isPlaying_ = false;
+    } else {
+        // If there's a selection, start from selection start
+        // Otherwise start from playhead position
+        if (auto sel = editor_.selection(); sel) {
+            float startSec = static_cast<float>(sel->first) / editor_.sampleRate();
+            player_->seek(startSec);
+        } else if (auto ph = editor_.playhead()) {
+            float posSec = static_cast<float>(*ph) / editor_.sampleRate();
+            player_->seek(posSec);
+        }
+        player_->play();
+        isPlaying_ = true;
+    }
+}
+
+void WaveformDemo::updatePlaybackState() {
+    if (!player_->isLoaded() || !isPlaying_) return;
+
+    isPlaying_ = player_->isPlaying();
+
+    // Get current playhead position
+    uint64_t sample = currentPlayheadSample_.load(std::memory_order_relaxed);
+
+    // Handle selection boundary - only play within selection if one exists
+    if (isPlaying_) {
+        if (auto sel = editor_.selection(); sel && sample >= sel->second) {
+            if (loopSelection_) {
+                // Loop back to selection start
+                float startSec = static_cast<float>(sel->first) / editor_.sampleRate();
+                player_->seek(startSec);
+                sample = sel->first;
+            } else {
+                // Stop at selection end
+                player_->pause();
+                isPlaying_ = false;
+                sample = sel->second;
+            }
+        }
+    }
+
+    // Update editor playhead (this may trigger follow mode scrolling)
+    editor_.updatePlayhead(sample);
 }

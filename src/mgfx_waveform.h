@@ -59,7 +59,7 @@ struct WaveformStyle {
 
     float channelSpacing = 4.0f;              // Pixels between channels
     float waveformLineWidth = 1.0f;           // Line width at sample level
-    float selectionHandleWidth = 6.0f;        // Width of selection drag handles
+    float selectionHandleWidth = 2.0f;        // Width of selection drag handles
     bool showGrid = true;
     bool showTimeRuler = true;
     bool showChannelLabels = true;

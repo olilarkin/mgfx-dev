@@ -329,19 +329,22 @@ void WaveformDemo::handleEvent(const mgfx::Event& event) {
 void WaveformDemo::togglePlayback() {
     if (!player_->isLoaded()) return;
 
-    if (player_->isPlaying()) {
-        player_->pause();
+    if (isPlaying_) {
+        player_->stop();
         isPlaying_ = false;
     } else {
-        // If there's a selection, start from selection start
-        // Otherwise start from playhead position
+        uint64_t startSample = 0;
         if (auto sel = editor_.selection(); sel) {
             float startSec = static_cast<float>(sel->first) / editor_.sampleRate();
+            startSample = sel->first;
             player_->seek(startSec);
         } else if (auto ph = editor_.playhead()) {
             float posSec = static_cast<float>(*ph) / editor_.sampleRate();
+            startSample = *ph;
             player_->seek(posSec);
         }
+        // Reset the playhead sample to avoid immediate stop detection
+        currentPlayheadSample_.store(startSample, std::memory_order_relaxed);
         player_->play();
         isPlaying_ = true;
     }
@@ -350,6 +353,7 @@ void WaveformDemo::togglePlayback() {
 void WaveformDemo::updatePlaybackState() {
     if (!player_->isLoaded() || !isPlaying_) return;
 
+    bool wasPlaying = isPlaying_;
     isPlaying_ = player_->isPlaying();
 
     // Get current playhead position
@@ -364,11 +368,16 @@ void WaveformDemo::updatePlaybackState() {
                 player_->seek(startSec);
                 sample = sel->first;
             } else {
-                // Stop at selection end
-                player_->pause();
+                // Stop at selection end, reset to left locator
+                player_->stop();
                 isPlaying_ = false;
-                sample = sel->second;
+                sample = sel->first;
             }
+        }
+    } else if (wasPlaying) {
+        // Playback just stopped - reset to left locator if selection exists
+        if (auto sel = editor_.selection(); sel) {
+            sample = sel->first;
         }
     }
 

@@ -910,12 +910,46 @@ void WaveformEditor::render(SkCanvas* canvas, float x, float y, float width, flo
         selPaint.setColor(toSkColor(impl_->style.selectionColor));
         canvas->drawRect(SkRect::MakeXYWH(waveX + selStartX, waveY, selEndX - selStartX, waveH), selPaint);
 
-        // Selection handles
+        // Selection handles (vertical lines with arrow indicators at top)
         SkPaint handlePaint;
         handlePaint.setColor(toSkColor(impl_->style.waveformColor));
+        handlePaint.setAntiAlias(true);
         float handleWidth = impl_->style.selectionHandleWidth;
+
+        // Left handle - vertical line
         canvas->drawRect(SkRect::MakeXYWH(waveX + selStartX - handleWidth/2, waveY, handleWidth, waveH), handlePaint);
+
+        // Right handle - vertical line
         canvas->drawRect(SkRect::MakeXYWH(waveX + selEndX - handleWidth/2, waveY, handleWidth, waveH), handlePaint);
+
+        // Marker dimensions - triangular flags pointing down, overlapping ruler
+        float markerHeight = 10.0f;
+        float markerWidth = 8.0f;
+        float rulerOverlap = 4.0f;  // How far into the ruler the marker extends
+
+        // Left handle marker (downward-pointing triangle)
+        {
+            SkPathBuilder markerPath;
+            float mx = waveX + selStartX;
+            float my = waveY - rulerOverlap;  // Start above waveform area (in ruler)
+            markerPath.moveTo(mx - markerWidth/2, my);              // Top-left
+            markerPath.lineTo(mx + markerWidth/2, my);              // Top-right
+            markerPath.lineTo(mx, my + markerHeight);               // Bottom point
+            markerPath.close();
+            canvas->drawPath(markerPath.detach(), handlePaint);
+        }
+
+        // Right handle marker (downward-pointing triangle)
+        {
+            SkPathBuilder markerPath;
+            float mx = waveX + selEndX;
+            float my = waveY - rulerOverlap;  // Start above waveform area (in ruler)
+            markerPath.moveTo(mx - markerWidth/2, my);              // Top-left
+            markerPath.lineTo(mx + markerWidth/2, my);              // Top-right
+            markerPath.lineTo(mx, my + markerHeight);               // Bottom point
+            markerPath.close();
+            canvas->drawPath(markerPath.detach(), handlePaint);
+        }
 
         canvas->restore();
     }

@@ -16,7 +16,11 @@
 
 #include "mgfx_js_webgpu.h"
 #include "mgfx_window.h"
+#include "mgfx_resources.h"
 #include "mgfx_log.h"
+
+#include "include/core/SkImage.h"
+#include "include/core/SkPixmap.h"
 
 #include <choc/javascript/choc_javascript_QuickJS.h>
 #include <iostream>
@@ -233,7 +237,8 @@ void releaseSurfaceTextureView(WebGPURegistry& registry)
 
 void registerWebGPUBindings(choc::javascript::Context& jsContext,
                             Window* window,
-                            WebGPURegistry& registry)
+                            WebGPURegistry& registry,
+                            ResourceManager** resources)
 {
     // ==========================================================================
     // Native binding functions (prefixed with _gpu_)
@@ -1474,6 +1479,73 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
 
             return choc::value::Value();
         });
+
+    // ==========================================================================
+    // Phase 5: Image Loading
+    // ==========================================================================
+
+    // _loadImageData(path) -> { width, height, data: [bytes] }
+    jsContext.registerFunction("_loadImageData",
+        [resources](choc::javascript::ArgumentList args) {
+            auto path = args.get<std::string>(0, "");
+            if (path.empty()) {
+                log::warn("loadImageData: empty path");
+                return choc::value::Value();
+            }
+
+            // Get ResourceManager (may be null during early initialization)
+            ResourceManager* rm = resources ? *resources : nullptr;
+            if (!rm) {
+                log::warn("loadImageData: no ResourceManager available");
+                return choc::value::Value();
+            }
+
+            // Load image via ResourceManager
+            auto image = rm->loadImage(path);
+            if (!image) {
+                log::warn("loadImageData: failed to load '{}'", path);
+                return choc::value::Value();
+            }
+
+            int width = image->width();
+            int height = image->height();
+
+            // Convert to raster image and extract RGBA pixels
+            auto rasterImage = image->makeRasterImage();
+            if (!rasterImage) {
+                log::warn("loadImageData: failed to convert to raster image");
+                return choc::value::Value();
+            }
+
+            SkPixmap pixmap;
+            if (!rasterImage->peekPixels(&pixmap)) {
+                log::warn("loadImageData: failed to peek pixels");
+                return choc::value::Value();
+            }
+
+            // Read pixels as RGBA8 unpremultiplied
+            std::vector<uint8_t> pixels(width * height * 4);
+            SkImageInfo dstInfo = SkImageInfo::Make(
+                width, height, kRGBA_8888_SkColorType, kUnpremul_SkAlphaType);
+            if (!pixmap.readPixels(dstInfo, pixels.data(), width * 4, 0, 0)) {
+                log::warn("loadImageData: failed to read pixels");
+                return choc::value::Value();
+            }
+
+            // Build result object
+            auto result = choc::value::createObject("ImageData");
+            result.addMember("width", choc::value::createInt32(width));
+            result.addMember("height", choc::value::createInt32(height));
+
+            // Convert pixels to array (same pattern as writeBuffer)
+            auto dataArray = choc::value::createEmptyArray();
+            for (uint8_t byte : pixels) {
+                dataArray.addArrayElement(choc::value::createInt32(byte));
+            }
+            result.addMember("data", dataArray);
+
+            return result;
+        });
 }
 
 void injectWebGPUPreamble(choc::javascript::Context& jsContext)
@@ -1869,6 +1941,44 @@ class GPUDevice {
         const id = _device_createBindGroup(descriptor.layout._id, JSON.stringify(entries));
         return new GPUBindGroup(id);
     }
+    // Phase 5: Create texture directly from image file
+    createTextureFromImage(path, options = {}) {
+        const imageData = loadImageData(path);
+        if (!imageData) return null;
+
+        const texture = this.createTexture({
+            size: { width: imageData.width, height: imageData.height },
+            format: options.format || 'rgba8unorm',
+            usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+        });
+
+        this.queue.writeTexture(
+            { texture },
+            imageData.data,
+            { bytesPerRow: imageData.width * 4 },
+            { width: imageData.width, height: imageData.height }
+        );
+
+        return texture;
+    }
+}
+
+// ==========================================================================
+// Phase 5: Image Loading Helpers
+// ==========================================================================
+
+// Load image and return pixel data for WebGPU textures
+function loadImageData(path) {
+    const result = _loadImageData(path);
+    if (!result) {
+        console.warn('loadImageData: failed to load ' + path);
+        return null;
+    }
+    return {
+        width: result.width,
+        height: result.height,
+        data: new Uint8Array(result.data)
+    };
 }
 
 class GPUAdapter {

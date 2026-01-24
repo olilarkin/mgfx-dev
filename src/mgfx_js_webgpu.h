@@ -18,6 +18,7 @@ class Context;
 namespace mgfx {
 
 class Window;
+class ResourceManager;
 
 /**
  * Registry for WebGPU objects created via JavaScript.
@@ -66,10 +67,12 @@ struct WebGPURegistry {
  * @param jsContext The CHOC JavaScript context
  * @param window The MGFX window (provides device, queue, surface)
  * @param registry The per-context WebGPU object registry
+ * @param resources Pointer to ResourceManager pointer (for image loading)
  */
 void registerWebGPUBindings(choc::javascript::Context& jsContext,
                             Window* window,
-                            WebGPURegistry& registry);
+                            WebGPURegistry& registry,
+                            ResourceManager** resources = nullptr);
 
 /**
  * Inject the WebGPU JavaScript preamble.

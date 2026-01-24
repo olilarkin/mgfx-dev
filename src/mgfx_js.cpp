@@ -333,7 +333,8 @@ struct JsContext::Impl {
         injectPreamble();
 
         // WebGPU bindings (after main preamble so canvas object exists)
-        registerWebGPUBindings(jsContext, window, webgpuRegistry);
+        // Pass pointer to resourceManager so it can be accessed when JS runs
+        registerWebGPUBindings(jsContext, window, webgpuRegistry, &resourceManager);
         injectWebGPUPreamble(jsContext);
     }
 

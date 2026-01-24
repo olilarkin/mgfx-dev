@@ -102,6 +102,30 @@ void WebGPURegistry::cleanup()
     }
     commandBuffers.clear();
 
+    // Release buffers (Phase 2)
+    for (auto& [id, buffer] : buffers) {
+        if (buffer) wgpuBufferRelease(buffer);
+    }
+    buffers.clear();
+
+    // Release bind groups (Phase 2)
+    for (auto& [id, bg] : bindGroups) {
+        if (bg) wgpuBindGroupRelease(bg);
+    }
+    bindGroups.clear();
+
+    // Release bind group layouts (Phase 2)
+    for (auto& [id, layout] : bindGroupLayouts) {
+        if (layout) wgpuBindGroupLayoutRelease(layout);
+    }
+    bindGroupLayouts.clear();
+
+    // Release pipeline layouts (Phase 2)
+    for (auto& [id, layout] : pipelineLayouts) {
+        if (layout) wgpuPipelineLayoutRelease(layout);
+    }
+    pipelineLayouts.clear();
+
     // Release current surface texture view
     if (currentSurfaceTextureView) {
         wgpuTextureViewRelease(currentSurfaceTextureView);
@@ -547,6 +571,498 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
                 default: return choc::value::createString("bgra8unorm");
             }
         });
+
+    // ==========================================================================
+    // Phase 2: Buffers and Bind Groups
+    // ==========================================================================
+
+    // ---- Buffers ----
+
+    // _device_createBuffer(size, usage, mappedAtCreation) -> buffer ID
+    jsContext.registerFunction("_device_createBuffer",
+        [window, &registry](choc::javascript::ArgumentList args) {
+            if (!window) return choc::value::createInt32(-1);
+
+            int64_t size = args.get<int64_t>(0, 0);
+            int usage = args.get<int>(1, 0);
+            bool mappedAtCreation = args.get<bool>(2, false);
+
+            if (size <= 0) {
+                log::error("createBuffer: invalid size");
+                return choc::value::createInt32(-1);
+            }
+
+            WGPUDevice device = window->device();
+            if (!device) return choc::value::createInt32(-1);
+
+            WGPUBufferDescriptor desc{};
+            desc.size = static_cast<uint64_t>(size);
+            desc.usage = static_cast<WGPUBufferUsage>(usage);
+            desc.mappedAtCreation = mappedAtCreation;
+
+            WGPUBuffer buffer = wgpuDeviceCreateBuffer(device, &desc);
+            if (!buffer) {
+                log::error("Failed to create buffer");
+                return choc::value::createInt32(-1);
+            }
+
+            int id = registry.nextId++;
+            registry.buffers[id] = buffer;
+            return choc::value::createInt32(id);
+        });
+
+    // _buffer_destroy(bufferId)
+    jsContext.registerFunction("_buffer_destroy",
+        [&registry](choc::javascript::ArgumentList args) {
+            int bufferId = args.get<int>(0, -1);
+            auto it = registry.buffers.find(bufferId);
+            if (it != registry.buffers.end()) {
+                if (it->second) wgpuBufferRelease(it->second);
+                registry.buffers.erase(it);
+            }
+            return choc::value::Value();
+        });
+
+    // _queue_writeBuffer(bufferId, bufferOffset, dataPtr, dataSize)
+    // dataPtr is passed as a pointer from JS ArrayBuffer
+    jsContext.registerFunction("_queue_writeBuffer",
+        [window, &registry](choc::javascript::ArgumentList args) {
+            if (!window) return choc::value::Value();
+
+            int bufferId = args.get<int>(0, -1);
+            int64_t bufferOffset = args.get<int64_t>(1, 0);
+
+            auto bufIt = registry.buffers.find(bufferId);
+            if (bufIt == registry.buffers.end()) {
+                log::error("writeBuffer: buffer not found");
+                return choc::value::Value();
+            }
+
+            // Get the data from the choc::value (should be an array of numbers)
+            const choc::value::Value* dataArg = args[2];
+            if (!dataArg || !dataArg->isArray()) {
+                log::error("writeBuffer: data must be an array");
+                return choc::value::Value();
+            }
+
+            // Convert array to bytes
+            std::vector<uint8_t> data;
+            auto arraySize = dataArg->size();
+            data.reserve(arraySize);
+            for (uint32_t i = 0; i < arraySize; ++i) {
+                auto val = (*dataArg)[i];
+                data.push_back(static_cast<uint8_t>(val.getWithDefault<int64_t>(0)));
+            }
+
+            WGPUQueue queue = window->queue();
+            if (queue && !data.empty()) {
+                wgpuQueueWriteBuffer(queue, bufIt->second,
+                                     static_cast<uint64_t>(bufferOffset),
+                                     data.data(), data.size());
+            }
+
+            return choc::value::Value();
+        });
+
+    // ---- Bind Group Layouts ----
+
+    // _device_createBindGroupLayout(entriesJson) -> layout ID
+    jsContext.registerFunction("_device_createBindGroupLayout",
+        [window, &registry](choc::javascript::ArgumentList args) {
+            if (!window) return choc::value::createInt32(-1);
+
+            auto entriesJson = args.get<std::string>(0, "[]");
+            WGPUDevice device = window->device();
+            if (!device) return choc::value::createInt32(-1);
+
+            // Parse JSON entries
+            auto entriesValue = choc::json::parse(entriesJson);
+            if (!entriesValue.isArray()) {
+                log::error("createBindGroupLayout: entries must be an array");
+                return choc::value::createInt32(-1);
+            }
+
+            std::vector<WGPUBindGroupLayoutEntry> entries;
+            for (uint32_t i = 0; i < entriesValue.size(); ++i) {
+                auto e = entriesValue[i];
+                WGPUBindGroupLayoutEntry entry{};
+                entry.binding = static_cast<uint32_t>(e["binding"].getWithDefault<int64_t>(0));
+                entry.visibility = static_cast<WGPUShaderStage>(e["visibility"].getWithDefault<int64_t>(0));
+
+                // Check for buffer binding
+                if (e.hasObjectMember("buffer")) {
+                    auto buf = e["buffer"];
+                    entry.buffer.type = WGPUBufferBindingType_Uniform;
+                    auto typeStr = buf["type"].toString();
+                    if (typeStr == "storage") entry.buffer.type = WGPUBufferBindingType_Storage;
+                    else if (typeStr == "read-only-storage") entry.buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
+                }
+
+                entries.push_back(entry);
+            }
+
+            WGPUBindGroupLayoutDescriptor desc{};
+            desc.entryCount = entries.size();
+            desc.entries = entries.data();
+
+            WGPUBindGroupLayout layout = wgpuDeviceCreateBindGroupLayout(device, &desc);
+            if (!layout) {
+                log::error("Failed to create bind group layout");
+                return choc::value::createInt32(-1);
+            }
+
+            int id = registry.nextId++;
+            registry.bindGroupLayouts[id] = layout;
+            return choc::value::createInt32(id);
+        });
+
+    // ---- Pipeline Layouts ----
+
+    // _device_createPipelineLayout(bindGroupLayoutIdsJson) -> layout ID
+    jsContext.registerFunction("_device_createPipelineLayout",
+        [window, &registry](choc::javascript::ArgumentList args) {
+            if (!window) return choc::value::createInt32(-1);
+
+            auto idsJson = args.get<std::string>(0, "[]");
+            WGPUDevice device = window->device();
+            if (!device) return choc::value::createInt32(-1);
+
+            auto idsValue = choc::json::parse(idsJson);
+            if (!idsValue.isArray()) {
+                log::error("createPipelineLayout: bindGroupLayouts must be an array");
+                return choc::value::createInt32(-1);
+            }
+
+            std::vector<WGPUBindGroupLayout> layouts;
+            for (uint32_t i = 0; i < idsValue.size(); ++i) {
+                int layoutId = static_cast<int>(idsValue[i].getWithDefault<int64_t>(0));
+                auto it = registry.bindGroupLayouts.find(layoutId);
+                if (it != registry.bindGroupLayouts.end()) {
+                    layouts.push_back(it->second);
+                }
+            }
+
+            WGPUPipelineLayoutDescriptor desc{};
+            desc.bindGroupLayoutCount = layouts.size();
+            desc.bindGroupLayouts = layouts.data();
+
+            WGPUPipelineLayout layout = wgpuDeviceCreatePipelineLayout(device, &desc);
+            if (!layout) {
+                log::error("Failed to create pipeline layout");
+                return choc::value::createInt32(-1);
+            }
+
+            int id = registry.nextId++;
+            registry.pipelineLayouts[id] = layout;
+            return choc::value::createInt32(id);
+        });
+
+    // ---- Bind Groups ----
+
+    // _device_createBindGroup(layoutId, entriesJson) -> bind group ID
+    jsContext.registerFunction("_device_createBindGroup",
+        [window, &registry](choc::javascript::ArgumentList args) {
+            if (!window) return choc::value::createInt32(-1);
+
+            int layoutId = args.get<int>(0, -1);
+            auto entriesJson = args.get<std::string>(1, "[]");
+
+            auto layoutIt = registry.bindGroupLayouts.find(layoutId);
+            if (layoutIt == registry.bindGroupLayouts.end()) {
+                log::error("createBindGroup: layout not found");
+                return choc::value::createInt32(-1);
+            }
+
+            WGPUDevice device = window->device();
+            if (!device) return choc::value::createInt32(-1);
+
+            auto entriesValue = choc::json::parse(entriesJson);
+            if (!entriesValue.isArray()) {
+                log::error("createBindGroup: entries must be an array");
+                return choc::value::createInt32(-1);
+            }
+
+            std::vector<WGPUBindGroupEntry> entries;
+            for (uint32_t i = 0; i < entriesValue.size(); ++i) {
+                auto e = entriesValue[i];
+                WGPUBindGroupEntry entry{};
+                entry.binding = static_cast<uint32_t>(e["binding"].getWithDefault<int64_t>(0));
+
+                int bufferId = static_cast<int>(e["bufferId"].getWithDefault<int64_t>(0));
+                auto bufIt = registry.buffers.find(bufferId);
+                if (bufIt != registry.buffers.end()) {
+                    entry.buffer = bufIt->second;
+                    entry.offset = static_cast<uint64_t>(e["offset"].getWithDefault<int64_t>(0));
+                    entry.size = static_cast<uint64_t>(e["size"].getWithDefault<int64_t>(0));
+                }
+
+                entries.push_back(entry);
+            }
+
+            WGPUBindGroupDescriptor desc{};
+            desc.layout = layoutIt->second;
+            desc.entryCount = entries.size();
+            desc.entries = entries.data();
+
+            WGPUBindGroup bindGroup = wgpuDeviceCreateBindGroup(device, &desc);
+            if (!bindGroup) {
+                log::error("Failed to create bind group");
+                return choc::value::createInt32(-1);
+            }
+
+            int id = registry.nextId++;
+            registry.bindGroups[id] = bindGroup;
+            return choc::value::createInt32(id);
+        });
+
+    // ---- Render Pass Commands (Phase 2 additions) ----
+
+    // _pass_setVertexBuffer(passId, slot, bufferId, offset, size)
+    jsContext.registerFunction("_pass_setVertexBuffer",
+        [&registry](choc::javascript::ArgumentList args) {
+            int passId = args.get<int>(0, -1);
+            int slot = args.get<int>(1, 0);
+            int bufferId = args.get<int>(2, -1);
+            int64_t offset = args.get<int64_t>(3, 0);
+            int64_t size = args.get<int64_t>(4, 0);  // 0 means whole buffer
+
+            auto passIt = registry.renderPassEncoders.find(passId);
+            auto bufIt = registry.buffers.find(bufferId);
+
+            if (passIt == registry.renderPassEncoders.end() ||
+                bufIt == registry.buffers.end()) {
+                return choc::value::Value();
+            }
+
+            wgpuRenderPassEncoderSetVertexBuffer(
+                passIt->second,
+                static_cast<uint32_t>(slot),
+                bufIt->second,
+                static_cast<uint64_t>(offset),
+                size > 0 ? static_cast<uint64_t>(size) : WGPU_WHOLE_SIZE
+            );
+
+            return choc::value::Value();
+        });
+
+    // _pass_setIndexBuffer(passId, bufferId, format, offset, size)
+    jsContext.registerFunction("_pass_setIndexBuffer",
+        [&registry](choc::javascript::ArgumentList args) {
+            int passId = args.get<int>(0, -1);
+            int bufferId = args.get<int>(1, -1);
+            auto formatStr = args.get<std::string>(2, "uint16");
+            int64_t offset = args.get<int64_t>(3, 0);
+            int64_t size = args.get<int64_t>(4, 0);
+
+            auto passIt = registry.renderPassEncoders.find(passId);
+            auto bufIt = registry.buffers.find(bufferId);
+
+            if (passIt == registry.renderPassEncoders.end() ||
+                bufIt == registry.buffers.end()) {
+                return choc::value::Value();
+            }
+
+            WGPUIndexFormat format = WGPUIndexFormat_Uint16;
+            if (formatStr == "uint32") format = WGPUIndexFormat_Uint32;
+
+            wgpuRenderPassEncoderSetIndexBuffer(
+                passIt->second,
+                bufIt->second,
+                format,
+                static_cast<uint64_t>(offset),
+                size > 0 ? static_cast<uint64_t>(size) : WGPU_WHOLE_SIZE
+            );
+
+            return choc::value::Value();
+        });
+
+    // _pass_setBindGroup(passId, index, bindGroupId)
+    jsContext.registerFunction("_pass_setBindGroup",
+        [&registry](choc::javascript::ArgumentList args) {
+            int passId = args.get<int>(0, -1);
+            int index = args.get<int>(1, 0);
+            int bindGroupId = args.get<int>(2, -1);
+
+            auto passIt = registry.renderPassEncoders.find(passId);
+            auto bgIt = registry.bindGroups.find(bindGroupId);
+
+            if (passIt == registry.renderPassEncoders.end() ||
+                bgIt == registry.bindGroups.end()) {
+                return choc::value::Value();
+            }
+
+            wgpuRenderPassEncoderSetBindGroup(
+                passIt->second,
+                static_cast<uint32_t>(index),
+                bgIt->second,
+                0, nullptr  // No dynamic offsets for now
+            );
+
+            return choc::value::Value();
+        });
+
+    // _pass_drawIndexed(passId, indexCount, instanceCount, firstIndex, baseVertex, firstInstance)
+    jsContext.registerFunction("_pass_drawIndexed",
+        [&registry](choc::javascript::ArgumentList args) {
+            int passId = args.get<int>(0, -1);
+            int indexCount = args.get<int>(1, 0);
+            int instanceCount = args.get<int>(2, 1);
+            int firstIndex = args.get<int>(3, 0);
+            int baseVertex = args.get<int>(4, 0);
+            int firstInstance = args.get<int>(5, 0);
+
+            auto passIt = registry.renderPassEncoders.find(passId);
+            if (passIt == registry.renderPassEncoders.end()) {
+                return choc::value::Value();
+            }
+
+            wgpuRenderPassEncoderDrawIndexed(
+                passIt->second,
+                static_cast<uint32_t>(indexCount),
+                static_cast<uint32_t>(instanceCount),
+                static_cast<uint32_t>(firstIndex),
+                static_cast<int32_t>(baseVertex),
+                static_cast<uint32_t>(firstInstance)
+            );
+
+            return choc::value::Value();
+        });
+
+    // ---- Pipeline with vertex buffers ----
+
+    // _device_createRenderPipelineWithBuffers(descJson) -> pipeline ID
+    // Supports vertex buffer layouts
+    jsContext.registerFunction("_device_createRenderPipelineWithBuffers",
+        [window, &registry](choc::javascript::ArgumentList args) {
+            if (!window) return choc::value::createInt32(-1);
+
+            auto descJson = args.get<std::string>(0, "{}");
+            WGPUDevice device = window->device();
+            if (!device) return choc::value::createInt32(-1);
+
+            auto desc = choc::json::parse(descJson);
+
+            // Get shader modules
+            int vsId = static_cast<int>(desc["vertexModuleId"].getWithDefault<int64_t>(0));
+            int fsId = static_cast<int>(desc["fragmentModuleId"].getWithDefault<int64_t>(0));
+            auto vsEntry = desc["vertexEntry"].toString();
+            auto fsEntry = desc["fragmentEntry"].toString();
+            auto formatStr = desc["format"].toString();
+
+            auto vsIt = registry.shaderModules.find(vsId);
+            auto fsIt = registry.shaderModules.find(fsId);
+            if (vsIt == registry.shaderModules.end() || fsIt == registry.shaderModules.end()) {
+                log::error("createRenderPipelineWithBuffers: shader module not found");
+                return choc::value::createInt32(-1);
+            }
+
+            WGPUTextureFormat format = stringToTextureFormat(formatStr);
+
+            // Parse vertex buffer layouts
+            std::vector<WGPUVertexBufferLayout> vertexBuffers;
+            std::vector<std::vector<WGPUVertexAttribute>> allAttributes;
+
+            if (desc.hasObjectMember("vertexBuffers") && desc["vertexBuffers"].isArray()) {
+                auto vbs = desc["vertexBuffers"];
+                for (uint32_t i = 0; i < vbs.size(); ++i) {
+                    auto vb = vbs[i];
+                    WGPUVertexBufferLayout layout{};
+                    layout.arrayStride = static_cast<uint64_t>(vb["arrayStride"].getWithDefault<int64_t>(0));
+                    layout.stepMode = WGPUVertexStepMode_Vertex;
+
+                    if (vb.hasObjectMember("stepMode")) {
+                        auto stepMode = vb["stepMode"].toString();
+                        if (stepMode == "instance") layout.stepMode = WGPUVertexStepMode_Instance;
+                    }
+
+                    // Parse attributes
+                    std::vector<WGPUVertexAttribute> attrs;
+                    if (vb.hasObjectMember("attributes") && vb["attributes"].isArray()) {
+                        auto attrsArr = vb["attributes"];
+                        for (uint32_t j = 0; j < attrsArr.size(); ++j) {
+                            auto a = attrsArr[j];
+                            WGPUVertexAttribute attr{};
+                            attr.shaderLocation = static_cast<uint32_t>(a["shaderLocation"].getWithDefault<int64_t>(0));
+                            attr.offset = static_cast<uint64_t>(a["offset"].getWithDefault<int64_t>(0));
+
+                            auto formatName = a["format"].toString();
+                            if (formatName == "float32") attr.format = WGPUVertexFormat_Float32;
+                            else if (formatName == "float32x2") attr.format = WGPUVertexFormat_Float32x2;
+                            else if (formatName == "float32x3") attr.format = WGPUVertexFormat_Float32x3;
+                            else if (formatName == "float32x4") attr.format = WGPUVertexFormat_Float32x4;
+                            else if (formatName == "uint32") attr.format = WGPUVertexFormat_Uint32;
+                            else if (formatName == "sint32") attr.format = WGPUVertexFormat_Sint32;
+                            else attr.format = WGPUVertexFormat_Float32;
+
+                            attrs.push_back(attr);
+                        }
+                    }
+
+                    allAttributes.push_back(std::move(attrs));
+                    vertexBuffers.push_back(layout);
+                }
+
+                // Set attribute pointers after all are allocated
+                for (size_t i = 0; i < vertexBuffers.size(); ++i) {
+                    vertexBuffers[i].attributeCount = allAttributes[i].size();
+                    vertexBuffers[i].attributes = allAttributes[i].data();
+                }
+            }
+
+            // Pipeline layout
+            WGPUPipelineLayout pipelineLayout = nullptr;
+            if (desc.hasObjectMember("layoutId")) {
+                int layoutId = static_cast<int>(desc["layoutId"].getWithDefault<int64_t>(0));
+                auto it = registry.pipelineLayouts.find(layoutId);
+                if (it != registry.pipelineLayouts.end()) {
+                    pipelineLayout = it->second;
+                }
+            }
+
+            // Create pipeline descriptor
+            WGPURenderPipelineDescriptor pipelineDesc{};
+            pipelineDesc.layout = pipelineLayout;  // nullptr means auto layout
+
+            // Vertex state
+            pipelineDesc.vertex.module = vsIt->second;
+            pipelineDesc.vertex.entryPoint = {vsEntry.c_str(), vsEntry.size()};
+            pipelineDesc.vertex.bufferCount = vertexBuffers.size();
+            pipelineDesc.vertex.buffers = vertexBuffers.empty() ? nullptr : vertexBuffers.data();
+
+            // Fragment state
+            WGPUColorTargetState colorTarget{};
+            colorTarget.format = format;
+            colorTarget.writeMask = WGPUColorWriteMask_All;
+
+            WGPUFragmentState fragmentState{};
+            fragmentState.module = fsIt->second;
+            fragmentState.entryPoint = {fsEntry.c_str(), fsEntry.size()};
+            fragmentState.targetCount = 1;
+            fragmentState.targets = &colorTarget;
+            pipelineDesc.fragment = &fragmentState;
+
+            // Primitive state
+            pipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+            if (desc.hasObjectMember("topology")) {
+                pipelineDesc.primitive.topology = stringToTopology(desc["topology"].toString());
+            }
+            pipelineDesc.primitive.frontFace = WGPUFrontFace_CCW;
+            pipelineDesc.primitive.cullMode = WGPUCullMode_None;
+
+            // Multisample state
+            pipelineDesc.multisample.count = 1;
+            pipelineDesc.multisample.mask = 0xFFFFFFFF;
+
+            WGPURenderPipeline pipeline = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
+            if (!pipeline) {
+                log::error("Failed to create render pipeline with buffers");
+                return choc::value::createInt32(-1);
+            }
+
+            int id = registry.nextId++;
+            registry.renderPipelines[id] = pipeline;
+            return choc::value::createInt32(id);
+        });
 }
 
 void injectWebGPUPreamble(choc::javascript::Context& jsContext)
@@ -620,6 +1136,35 @@ class GPUTexture {
     }
 }
 
+class GPUBuffer {
+    constructor(id, size) {
+        this._id = id;
+        this.size = size;
+    }
+    destroy() {
+        _buffer_destroy(this._id);
+    }
+    // mapAsync, getMappedRange, unmap - defer to Phase 3
+}
+
+class GPUBindGroupLayout {
+    constructor(id) {
+        this._id = id;
+    }
+}
+
+class GPUBindGroup {
+    constructor(id) {
+        this._id = id;
+    }
+}
+
+class GPUPipelineLayout {
+    constructor(id) {
+        this._id = id;
+    }
+}
+
 class GPURenderPassEncoder {
     constructor(id) {
         this._id = id;
@@ -627,8 +1172,20 @@ class GPURenderPassEncoder {
     setPipeline(pipeline) {
         _pass_setPipeline(this._id, pipeline._id);
     }
+    setVertexBuffer(slot, buffer, offset = 0, size) {
+        _pass_setVertexBuffer(this._id, slot, buffer._id, offset, size || buffer.size);
+    }
+    setIndexBuffer(buffer, format, offset = 0, size) {
+        _pass_setIndexBuffer(this._id, buffer._id, format, offset, size || buffer.size);
+    }
+    setBindGroup(index, bindGroup, dynamicOffsets) {
+        _pass_setBindGroup(this._id, index, bindGroup._id);
+    }
     draw(vertexCount, instanceCount = 1, firstVertex = 0, firstInstance = 0) {
         _pass_draw(this._id, vertexCount, instanceCount, firstVertex, firstInstance);
+    }
+    drawIndexed(indexCount, instanceCount = 1, firstIndex = 0, baseVertex = 0, firstInstance = 0) {
+        _pass_drawIndexed(this._id, indexCount, instanceCount, firstIndex, baseVertex, firstInstance);
     }
     end() {
         _pass_end(this._id);
@@ -683,9 +1240,29 @@ class GPUQueue {
         const ids = commandBuffers.map(buf => buf._id);
         _queue_submit(...ids);
     }
-    writeBuffer(buffer, bufferOffset, data, dataOffset, size) {
-        // TODO: Implement buffer writes
-        console.warn('queue.writeBuffer not yet implemented');
+    writeBuffer(buffer, bufferOffset, data, dataOffset = 0, size) {
+        // Convert TypedArray to byte array for native function
+        let bytes;
+        if (data instanceof ArrayBuffer) {
+            bytes = Array.from(new Uint8Array(data));
+        } else if (ArrayBuffer.isView(data)) {
+            // TypedArray (Float32Array, Uint8Array, etc.)
+            const byteArray = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+            bytes = Array.from(byteArray);
+        } else if (Array.isArray(data)) {
+            bytes = data;
+        } else {
+            console.warn('writeBuffer: unsupported data type');
+            return;
+        }
+
+        // Apply dataOffset and size
+        if (dataOffset > 0 || size !== undefined) {
+            const actualSize = size !== undefined ? size : bytes.length - dataOffset;
+            bytes = bytes.slice(dataOffset, dataOffset + actualSize);
+        }
+
+        _queue_writeBuffer(buffer._id, bufferOffset, bytes);
     }
 }
 
@@ -702,6 +1279,23 @@ class GPUDevice {
         const fragment = descriptor.fragment;
         const format = fragment?.targets?.[0]?.format || 'bgra8unorm';
 
+        // Check if vertex buffers are specified - use extended function
+        if (vertex.buffers && vertex.buffers.length > 0) {
+            const json = JSON.stringify({
+                vertexModuleId: vertex.module._id,
+                vertexEntry: vertex.entryPoint || 'main',
+                vertexBuffers: vertex.buffers,
+                fragmentModuleId: fragment.module._id,
+                fragmentEntry: fragment.entryPoint || 'main',
+                format: format,
+                topology: descriptor.primitive?.topology || 'triangle-list',
+                layoutId: descriptor.layout?._id
+            });
+            const id = _device_createRenderPipelineWithBuffers(json);
+            return new GPURenderPipeline(id);
+        }
+
+        // Simple pipeline without vertex buffers
         const id = _device_createRenderPipeline(
             vertex.module._id,
             vertex.entryPoint || 'main',
@@ -716,24 +1310,36 @@ class GPUDevice {
         return new GPUCommandEncoder(id);
     }
     createBuffer(descriptor) {
-        // TODO: Implement buffer creation
-        console.warn('device.createBuffer not yet implemented');
-        return null;
-    }
-    createBindGroup(descriptor) {
-        // TODO: Implement bind group creation
-        console.warn('device.createBindGroup not yet implemented');
-        return null;
+        const id = _device_createBuffer(
+            descriptor.size,
+            descriptor.usage,
+            descriptor.mappedAtCreation || false
+        );
+        return new GPUBuffer(id, descriptor.size);
     }
     createBindGroupLayout(descriptor) {
-        // TODO: Implement bind group layout creation
-        console.warn('device.createBindGroupLayout not yet implemented');
-        return null;
+        const entries = descriptor.entries.map(e => ({
+            binding: e.binding,
+            visibility: e.visibility,
+            buffer: e.buffer
+        }));
+        const id = _device_createBindGroupLayout(JSON.stringify(entries));
+        return new GPUBindGroupLayout(id);
     }
     createPipelineLayout(descriptor) {
-        // TODO: Implement pipeline layout creation
-        console.warn('device.createPipelineLayout not yet implemented');
-        return null;
+        const layoutIds = descriptor.bindGroupLayouts.map(l => l._id);
+        const id = _device_createPipelineLayout(JSON.stringify(layoutIds));
+        return new GPUPipelineLayout(id);
+    }
+    createBindGroup(descriptor) {
+        const entries = descriptor.entries.map(e => ({
+            binding: e.binding,
+            bufferId: e.resource.buffer._id,
+            offset: e.resource.offset || 0,
+            size: e.resource.size || e.resource.buffer.size
+        }));
+        const id = _device_createBindGroup(descriptor.layout._id, JSON.stringify(entries));
+        return new GPUBindGroup(id);
     }
 }
 

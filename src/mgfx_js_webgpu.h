@@ -24,12 +24,20 @@ class Window;
  * Stored per-JsContext to avoid global state.
  */
 struct WebGPURegistry {
+    // Phase 1: Basic rendering
     std::map<int, WGPUShaderModule> shaderModules;
     std::map<int, WGPURenderPipeline> renderPipelines;
     std::map<int, WGPUCommandEncoder> commandEncoders;
     std::map<int, WGPURenderPassEncoder> renderPassEncoders;
     std::map<int, WGPUTextureView> textureViews;
     std::map<int, WGPUCommandBuffer> commandBuffers;
+
+    // Phase 2: Buffers and bind groups
+    std::map<int, WGPUBuffer> buffers;
+    std::map<int, WGPUBindGroup> bindGroups;
+    std::map<int, WGPUBindGroupLayout> bindGroupLayouts;
+    std::map<int, WGPUPipelineLayout> pipelineLayouts;
+
     int nextId = 1;
 
     // Current surface texture for getCurrentTexture()

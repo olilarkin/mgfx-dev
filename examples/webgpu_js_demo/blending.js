@@ -30,21 +30,8 @@ struct Uniforms {
 }
 `});
 
-    // Create explicit bind group layout
-    const bindGroupLayout = device.createBindGroupLayout({
-        entries: [{
-            binding: 0,
-            visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
-            buffer: { type: 'uniform' }
-        }]
-    });
-
-    const pipelineLayout = device.createPipelineLayout({
-        bindGroupLayouts: [bindGroupLayout]
-    });
-
     const pipeline = device.createRenderPipeline({
-        layout: pipelineLayout,
+        layout: 'auto',
         vertex: { module: shader, entryPoint: 'vs' },
         fragment: {
             module: shader,
@@ -84,7 +71,7 @@ struct Uniforms {
         device.queue.writeBuffer(uniformBuffer, 0, uniformData);
 
         const bindGroup = device.createBindGroup({
-            layout: bindGroupLayout,
+            layout: pipeline.getBindGroupLayout(0),
             entries: [{ binding: 0, resource: { buffer: uniformBuffer } }]
         });
 

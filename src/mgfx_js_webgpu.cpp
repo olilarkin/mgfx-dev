@@ -1266,6 +1266,29 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
             return choc::value::createInt32(id);
         });
 
+    // _renderPipeline_getBindGroupLayout(pipelineId, groupIndex) -> bind group layout ID
+    jsContext.registerFunction("_renderPipeline_getBindGroupLayout",
+        [&registry](choc::javascript::ArgumentList args) {
+            int pipelineId = args.get<int>(0, -1);
+            int groupIndex = args.get<int>(1, 0);
+
+            auto it = registry.renderPipelines.find(pipelineId);
+            if (it == registry.renderPipelines.end()) {
+                log::error("getBindGroupLayout: render pipeline not found");
+                return choc::value::createInt32(-1);
+            }
+
+            WGPUBindGroupLayout layout = wgpuRenderPipelineGetBindGroupLayout(it->second, groupIndex);
+            if (!layout) {
+                log::error("getBindGroupLayout: failed to get layout for group {}", groupIndex);
+                return choc::value::createInt32(-1);
+            }
+
+            int id = registry.nextId++;
+            registry.bindGroupLayouts[id] = layout;
+            return choc::value::createInt32(id);
+        });
+
     // ==========================================================================
     // Phase 3: Depth Textures
     // ==========================================================================
@@ -1789,6 +1812,29 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
             return choc::value::createInt32(id);
         });
 
+    // _computePipeline_getBindGroupLayout(pipelineId, groupIndex) -> bind group layout ID
+    jsContext.registerFunction("_computePipeline_getBindGroupLayout",
+        [&registry](choc::javascript::ArgumentList args) {
+            int pipelineId = args.get<int>(0, -1);
+            int groupIndex = args.get<int>(1, 0);
+
+            auto it = registry.computePipelines.find(pipelineId);
+            if (it == registry.computePipelines.end()) {
+                log::error("getBindGroupLayout: compute pipeline not found");
+                return choc::value::createInt32(-1);
+            }
+
+            WGPUBindGroupLayout layout = wgpuComputePipelineGetBindGroupLayout(it->second, groupIndex);
+            if (!layout) {
+                log::error("getBindGroupLayout: failed to get layout for group {}", groupIndex);
+                return choc::value::createInt32(-1);
+            }
+
+            int id = registry.nextId++;
+            registry.bindGroupLayouts[id] = layout;
+            return choc::value::createInt32(id);
+        });
+
     // _encoder_beginComputePass(encoderId) -> compute pass ID
     jsContext.registerFunction("_encoder_beginComputePass",
         [&registry](choc::javascript::ArgumentList args) {
@@ -2029,6 +2075,10 @@ class GPUComputePipeline {
     constructor(id) {
         this._id = id;
     }
+    getBindGroupLayout(index) {
+        const layoutId = _computePipeline_getBindGroupLayout(this._id, index);
+        return new GPUBindGroupLayout(layoutId);
+    }
 }
 
 class GPUComputePassEncoder {
@@ -2143,6 +2193,10 @@ class GPUCommandEncoder {
 class GPURenderPipeline {
     constructor(id) {
         this._id = id;
+    }
+    getBindGroupLayout(index) {
+        const layoutId = _renderPipeline_getBindGroupLayout(this._id, index);
+        return new GPUBindGroupLayout(layoutId);
     }
 }
 

@@ -45,29 +45,15 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 }
 `});
 
-// Create bind group layout and pipeline layout
-const bindGroupLayout = device.createBindGroupLayout({
-    entries: [
-        { binding: 0, visibility: GPUShaderStage.COMPUTE,
-          buffer: { type: 'read-only-storage' } },
-        { binding: 1, visibility: GPUShaderStage.COMPUTE,
-          buffer: { type: 'storage' } }
-    ]
-});
-
-const pipelineLayout = device.createPipelineLayout({
-    bindGroupLayouts: [bindGroupLayout]
-});
-
-// Create compute pipeline
+// Create compute pipeline with auto layout
 const computePipeline = device.createComputePipeline({
-    layout: pipelineLayout,
+    layout: 'auto',
     compute: { module: computeShader, entryPoint: 'main' }
 });
 
-// Create bind group
+// Create bind group using getBindGroupLayout
 const bindGroup = device.createBindGroup({
-    layout: bindGroupLayout,
+    layout: computePipeline.getBindGroupLayout(0),
     entries: [
         { binding: 0, resource: { buffer: inputBuffer } },
         { binding: 1, resource: { buffer: outputBuffer } }

@@ -8,15 +8,15 @@ int main(int argc, char* argv[]) {
     mgfx::Config config;
     config.title = "Waveform Editor Demo";
     config.width = 1200;
-    config.height = 600;
+    config.height = 500;
     config.resizable = true;
 
     args.applyToConfig(config);
 
-    mgfx::Context ctx(config);
-    auto* window = ctx.windows()[0];
+    auto ctx = mgfx::Context::Create(config);
+    auto* window = ctx->windows()[0];
 
-    WaveformDemo demo(ctx, window);
+    WaveformDemo demo(*ctx, window);
 
     // Load audio file from positional argument if provided
     if (!args.positionalArgs().empty()) {
@@ -31,6 +31,6 @@ int main(int argc, char* argv[]) {
         demo.handleEvent(event);
     });
 
-    ctx.run(args.toRunOptions());
+    ctx->run(args.toRunOptions());
     return 0;
 }

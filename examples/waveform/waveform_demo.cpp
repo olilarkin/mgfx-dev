@@ -7,6 +7,9 @@
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkFont.h"
+#include "include/core/SkFontMgr.h"
+#include "include/core/SkFontStyle.h"
+#include "mgfx_fonts.h"
 #endif
 
 // CHOC audio file reader
@@ -146,28 +149,26 @@ void WaveformDemo::render(SkCanvas* canvas) {
     float w = static_cast<float>(window_->width());
     float h = static_cast<float>(window_->height());
 
-    // Leave room for status bar at bottom
-    float statusHeight = 30.0f;
-    float waveformHeight = h - statusHeight;
+    // Render waveform (full height)
+    editor_.render(canvas, 0, 0, w, h);
 
-    // Render waveform
-    editor_.render(canvas, 0, 0, w, waveformHeight);
+    // Draw semi-transparent status overlay at bottom
+    float overlayHeight = 24.0f;
+    SkPaint overlayBg;
+    overlayBg.setColor(SkColorSetARGB(180, 0, 0, 0));
+    canvas->drawRect(SkRect::MakeXYWH(0, h - overlayHeight, w, overlayHeight), overlayBg);
 
-    // Draw status bar background
-    SkPaint statusBg;
-    statusBg.setColor(SkColorSetARGB(255, 30, 30, 40));
-    canvas->drawRect(SkRect::MakeXYWH(0, waveformHeight, w, statusHeight), statusBg);
+    // Status text with proper font (use mgfx::getFontManager for D.R.Y.)
+    auto fontMgr = mgfx::getFontManager();
+    SkFont font(fontMgr->matchFamilyStyle(nullptr, SkFontStyle::Normal()), 13);
 
-    // Draw status text
     SkPaint textPaint;
-    textPaint.setColor(SkColorSetARGB(255, 200, 200, 200));
+    textPaint.setColor(SK_ColorWHITE);
     textPaint.setAntiAlias(true);
 
-    SkFont font;
-    font.setSize(14);
+    float textY = h - 7.0f;
 
     // Left: file info
-    std::string fileInfo;
     if (editor_.isLoaded()) {
         char buf[256];
         snprintf(buf, sizeof(buf), "%s | %u Hz | %u ch | %.1f sec",
@@ -175,14 +176,10 @@ void WaveformDemo::render(SkCanvas* canvas) {
                  editor_.sampleRate(),
                  editor_.channelCount(),
                  editor_.durationSeconds());
-        fileInfo = buf;
-    } else if (editor_.isBuilding()) {
-        fileInfo = statusMessage_;
-    } else {
-        fileInfo = statusMessage_;
+        canvas->drawString(buf, 8, textY, font, textPaint);
+    } else if (editor_.isBuilding() || !statusMessage_.empty()) {
+        canvas->drawString(statusMessage_.c_str(), 8, textY, font, textPaint);
     }
-
-    canvas->drawString(fileInfo.c_str(), 10, waveformHeight + 20, font, textPaint);
 
     // Right: zoom info
     if (editor_.isLoaded()) {
@@ -191,14 +188,12 @@ void WaveformDemo::render(SkCanvas* canvas) {
         double endSec = view.endSample / editor_.sampleRate();
 
         char buf[128];
-        snprintf(buf, sizeof(buf), "%.3f - %.3f sec (%.1fx zoom)",
+        snprintf(buf, sizeof(buf), "%.3f - %.3f sec (%.1fx)",
                  startSec, endSec,
                  editor_.durationSeconds() / (endSec - startSec));
 
-        SkFont smallFont;
-        smallFont.setSize(12);
-        float textWidth = smallFont.measureText(buf, strlen(buf), SkTextEncoding::kUTF8);
-        canvas->drawString(buf, w - textWidth - 10, waveformHeight + 20, smallFont, textPaint);
+        float textWidth = font.measureText(buf, strlen(buf), SkTextEncoding::kUTF8);
+        canvas->drawString(buf, w - textWidth - 8, textY, font, textPaint);
     }
 
     // Draw help text if no file loaded
@@ -224,7 +219,7 @@ void WaveformDemo::render(SkCanvas* canvas) {
 
 void WaveformDemo::handleEvent(const mgfx::Event& event) {
     float w = static_cast<float>(window_->width());
-    float h = static_cast<float>(window_->height()) - 30.0f; // Exclude status bar
+    float h = static_cast<float>(window_->height());
 
     // Let editor handle first
     // Note: SDL3 reports mouse coordinates in logical coordinates, matching window_->width()/height()

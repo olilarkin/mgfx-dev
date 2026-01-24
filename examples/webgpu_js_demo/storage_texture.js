@@ -9,15 +9,20 @@ const context = canvas.getContext('webgpu');
 const format = navigator.gpu.getPreferredCanvasFormat();
 context.configure({ device, format });
 
-const pixelWidth = _gpu_getCanvasWidth();
-const pixelHeight = _gpu_getCanvasHeight();
+// Track canvas dimensions
+let pixelWidth = _gpu_getCanvasWidth();
+let pixelHeight = _gpu_getCanvasHeight();
 
 // Create storage texture (compute shader will write to this)
-const storageTexture = device.createTexture({
-    size: { width: pixelWidth, height: pixelHeight },
-    format: 'rgba8unorm',
-    usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC
-});
+function createStorageTexture() {
+    return device.createTexture({
+        size: { width: pixelWidth, height: pixelHeight },
+        format: 'rgba8unorm',
+        usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC
+    });
+}
+
+let storageTexture = createStorageTexture();
 
 // Compute shader that generates a gradient pattern
 const computeShader = device.createShaderModule({ code: `
@@ -47,10 +52,17 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 }
 `});
 
-// Render shader to display the texture
+// Render shader to display the texture (uses uniforms for dimensions)
 const renderShader = device.createShaderModule({ code: `
 @group(0) @binding(0) var tex: texture_2d<f32>;
 @group(0) @binding(1) var texSampler: sampler;
+
+struct RenderParams {
+    width: f32,
+    height: f32,
+    _pad: vec2f
+}
+@group(0) @binding(2) var<uniform> params: RenderParams;
 
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
     var pos = array<vec2f, 4>(
@@ -60,7 +72,7 @@ const renderShader = device.createShaderModule({ code: `
 }
 
 @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-    let uv = pos.xy / vec2f(${pixelWidth}.0, ${pixelHeight}.0);
+    let uv = pos.xy / vec2f(params.width, params.height);
     return textureSample(tex, texSampler, uv);
 }
 `});
@@ -94,7 +106,8 @@ const computePipeline = device.createComputePipeline({
 const renderBindGroupLayout = device.createBindGroupLayout({
     entries: [
         { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-        { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } }
+        { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+        { binding: 2, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } }
     ]
 });
 
@@ -119,27 +132,52 @@ const paramsBuffer = device.createBuffer({
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
 });
 
+// Uniform buffer for render shader params
+const renderParamsBuffer = device.createBuffer({
+    size: 16,
+    usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
+});
+
 // Sampler for rendering
 const sampler = device.createSampler({
     magFilter: 'linear',
     minFilter: 'linear'
 });
 
-// Bind groups
-const computeBindGroup = device.createBindGroup({
-    layout: computeBindGroupLayout,
-    entries: [
-        { binding: 0, resource: storageTexture.createView() },
-        { binding: 1, resource: { buffer: paramsBuffer } }
-    ]
-});
+// Bind groups (will be recreated on resize)
+function createComputeBindGroup() {
+    return device.createBindGroup({
+        layout: computeBindGroupLayout,
+        entries: [
+            { binding: 0, resource: storageTexture.createView() },
+            { binding: 1, resource: { buffer: paramsBuffer } }
+        ]
+    });
+}
 
-const renderBindGroup = device.createBindGroup({
-    layout: renderBindGroupLayout,
-    entries: [
-        { binding: 0, resource: storageTexture.createView() },
-        { binding: 1, resource: sampler }
-    ]
+function createRenderBindGroup() {
+    return device.createBindGroup({
+        layout: renderBindGroupLayout,
+        entries: [
+            { binding: 0, resource: storageTexture.createView() },
+            { binding: 1, resource: sampler },
+            { binding: 2, resource: { buffer: renderParamsBuffer } }
+        ]
+    });
+}
+
+let computeBindGroup = createComputeBindGroup();
+let renderBindGroup = createRenderBindGroup();
+
+// Handle resize
+canvas.addEventListener('resize', function(event) {
+    pixelWidth = _gpu_getCanvasWidth();
+    pixelHeight = _gpu_getCanvasHeight();
+
+    storageTexture.destroy();
+    storageTexture = createStorageTexture();
+    computeBindGroup = createComputeBindGroup();
+    renderBindGroup = createRenderBindGroup();
 });
 
 let frame = 0;
@@ -150,6 +188,7 @@ function render() {
 
     // Update params
     device.queue.writeBuffer(paramsBuffer, 0, new Float32Array([time, pixelWidth, pixelHeight, 0]));
+    device.queue.writeBuffer(renderParamsBuffer, 0, new Float32Array([pixelWidth, pixelHeight, 0, 0]));
 
     const commandEncoder = device.createCommandEncoder();
 

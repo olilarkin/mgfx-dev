@@ -10,30 +10,35 @@ const context = canvas.getContext('webgpu');
 const format = navigator.gpu.getPreferredCanvasFormat();
 context.configure({ device, format });
 
-const pixelWidth = _gpu_getCanvasWidth();
-const pixelHeight = _gpu_getCanvasHeight();
+// Track canvas dimensions
+let pixelWidth = _gpu_getCanvasWidth();
+let pixelHeight = _gpu_getCanvasHeight();
 
 // Create G-buffer textures (color, normals, position)
 const gBufferFormat = 'rgba16float';
 const gBufferUsage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING;
 
-const colorTexture = device.createTexture({
-    size: { width: pixelWidth, height: pixelHeight },
-    format: gBufferFormat,
-    usage: gBufferUsage
-});
+function createGBufferTextures() {
+    return {
+        color: device.createTexture({
+            size: { width: pixelWidth, height: pixelHeight },
+            format: gBufferFormat,
+            usage: gBufferUsage
+        }),
+        normal: device.createTexture({
+            size: { width: pixelWidth, height: pixelHeight },
+            format: gBufferFormat,
+            usage: gBufferUsage
+        }),
+        position: device.createTexture({
+            size: { width: pixelWidth, height: pixelHeight },
+            format: gBufferFormat,
+            usage: gBufferUsage
+        })
+    };
+}
 
-const normalTexture = device.createTexture({
-    size: { width: pixelWidth, height: pixelHeight },
-    format: gBufferFormat,
-    usage: gBufferUsage
-});
-
-const positionTexture = device.createTexture({
-    size: { width: pixelWidth, height: pixelHeight },
-    format: gBufferFormat,
-    usage: gBufferUsage
-});
+let gBufferTextures = createGBufferTextures();
 
 // G-buffer shader - outputs to 3 render targets
 const gBufferShader = device.createShaderModule({ code: `
@@ -107,6 +112,13 @@ const compositeShader = device.createShaderModule({ code: `
 @group(0) @binding(1) var normalTex: texture_2d<f32>;
 @group(0) @binding(2) var positionTex: texture_2d<f32>;
 
+struct CompositeParams {
+    width: f32,
+    height: f32,
+    _pad: vec2f
+}
+@group(0) @binding(3) var<uniform> params: CompositeParams;
+
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
     var pos = array<vec2f, 4>(
         vec2f(-1, -1), vec2f(1, -1), vec2f(-1, 1), vec2f(1, 1)
@@ -116,7 +128,7 @@ const compositeShader = device.createShaderModule({ code: `
 
 @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let pixelCoord = vec2i(pos.xy);
-    let width = ${pixelWidth};
+    let width = i32(params.width);
 
     // Split screen into 3 vertical sections using textureLoad (uniform control flow)
     let section = i32(pos.x) / (width / 3);
@@ -169,7 +181,8 @@ const compositeBindGroupLayout = device.createBindGroupLayout({
     entries: [
         { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } },
         { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } },
-        { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } }
+        { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } },
+        { binding: 3, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } }
     ]
 });
 
@@ -194,19 +207,42 @@ const uniformBuffer = device.createBuffer({
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
 });
 
+// Composite params buffer
+const compositeParamsBuffer = device.createBuffer({
+    size: 16,
+    usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
+});
+
 // Bind groups
 const gBufferBindGroup = device.createBindGroup({
     layout: gBufferBindGroupLayout,
     entries: [{ binding: 0, resource: { buffer: uniformBuffer } }]
 });
 
-const compositeBindGroup = device.createBindGroup({
-    layout: compositeBindGroupLayout,
-    entries: [
-        { binding: 0, resource: colorTexture.createView() },
-        { binding: 1, resource: normalTexture.createView() },
-        { binding: 2, resource: positionTexture.createView() }
-    ]
+function createCompositeBindGroup() {
+    return device.createBindGroup({
+        layout: compositeBindGroupLayout,
+        entries: [
+            { binding: 0, resource: gBufferTextures.color.createView() },
+            { binding: 1, resource: gBufferTextures.normal.createView() },
+            { binding: 2, resource: gBufferTextures.position.createView() },
+            { binding: 3, resource: { buffer: compositeParamsBuffer } }
+        ]
+    });
+}
+
+let compositeBindGroup = createCompositeBindGroup();
+
+// Handle resize
+canvas.addEventListener('resize', function(event) {
+    pixelWidth = _gpu_getCanvasWidth();
+    pixelHeight = _gpu_getCanvasHeight();
+
+    gBufferTextures.color.destroy();
+    gBufferTextures.normal.destroy();
+    gBufferTextures.position.destroy();
+    gBufferTextures = createGBufferTextures();
+    compositeBindGroup = createCompositeBindGroup();
 });
 
 let frame = 0;
@@ -216,6 +252,7 @@ function render() {
     const time = frame * 0.02;
 
     device.queue.writeBuffer(uniformBuffer, 0, new Float32Array([time, 0, 0, 0]));
+    device.queue.writeBuffer(compositeParamsBuffer, 0, new Float32Array([pixelWidth, pixelHeight, 0, 0]));
 
     const commandEncoder = device.createCommandEncoder();
 
@@ -223,19 +260,19 @@ function render() {
     const gBufferPass = commandEncoder.beginRenderPass({
         colorAttachments: [
             {
-                view: colorTexture.createView(),
+                view: gBufferTextures.color.createView(),
                 loadOp: 'clear',
                 storeOp: 'store',
                 clearValue: { r: 0, g: 0, b: 0, a: 1 }
             },
             {
-                view: normalTexture.createView(),
+                view: gBufferTextures.normal.createView(),
                 loadOp: 'clear',
                 storeOp: 'store',
                 clearValue: { r: 0.5, g: 0.5, b: 1, a: 1 }  // Default normal pointing up
             },
             {
-                view: positionTexture.createView(),
+                view: gBufferTextures.position.createView(),
                 loadOp: 'clear',
                 storeOp: 'store',
                 clearValue: { r: 0, g: 0, b: 0, a: 1 }

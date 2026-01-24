@@ -9,14 +9,28 @@ const context = canvas.getContext('webgpu');
 const format = navigator.gpu.getPreferredCanvasFormat();
 context.configure({ device, format });
 
-const pixelWidth = _gpu_getCanvasWidth();
-const pixelHeight = _gpu_getCanvasHeight();
+// Track canvas dimensions
+let pixelWidth = _gpu_getCanvasWidth();
+let pixelHeight = _gpu_getCanvasHeight();
 
 // Create depth-stencil texture
-const depthStencilTexture = device.createTexture({
-    size: { width: pixelWidth, height: pixelHeight },
-    format: 'depth24plus-stencil8',
-    usage: GPUTextureUsage.RENDER_ATTACHMENT
+function createDepthStencilTexture() {
+    return device.createTexture({
+        size: { width: pixelWidth, height: pixelHeight },
+        format: 'depth24plus-stencil8',
+        usage: GPUTextureUsage.RENDER_ATTACHMENT
+    });
+}
+
+let depthStencilTexture = createDepthStencilTexture();
+
+// Handle resize
+canvas.addEventListener('resize', function(event) {
+    pixelWidth = _gpu_getCanvasWidth();
+    pixelHeight = _gpu_getCanvasHeight();
+
+    depthStencilTexture.destroy();
+    depthStencilTexture = createDepthStencilTexture();
 });
 
 // Stencil write shader - writes circle to stencil buffer
@@ -24,7 +38,8 @@ const stencilWriteShader = device.createShaderModule({ code: `
 struct Uniforms {
     time: f32,
     aspect: f32,
-    _pad: vec2f
+    width: f32,
+    height: f32
 }
 @group(0) @binding(0) var<uniform> u: Uniforms;
 
@@ -66,7 +81,8 @@ const renderShader = device.createShaderModule({ code: `
 struct Uniforms {
     time: f32,
     aspect: f32,
-    _pad: vec2f
+    width: f32,
+    height: f32
 }
 @group(0) @binding(0) var<uniform> u: Uniforms;
 
@@ -78,7 +94,7 @@ struct Uniforms {
 }
 
 @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-    let uv = pos.xy / vec2f(${pixelWidth}.0, ${pixelHeight}.0);
+    let uv = pos.xy / vec2f(u.width, u.height);
 
     // Animated plasma-like pattern
     let t = u.time;
@@ -98,7 +114,8 @@ const bgShader = device.createShaderModule({ code: `
 struct Uniforms {
     time: f32,
     aspect: f32,
-    _pad: vec2f
+    width: f32,
+    height: f32
 }
 @group(0) @binding(0) var<uniform> u: Uniforms;
 
@@ -110,7 +127,7 @@ struct Uniforms {
 }
 
 @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-    let uv = pos.xy / vec2f(${pixelWidth}.0, ${pixelHeight}.0);
+    let uv = pos.xy / vec2f(u.width, u.height);
     // Subtle dark gradient for background
     let darkness = 0.12 + 0.03 * (uv.x + uv.y);
     return vec4f(darkness, darkness, darkness * 1.2, 1.0);
@@ -237,13 +254,13 @@ const bgPipeline = device.createRenderPipeline({
 });
 
 let frame = 0;
-const aspect = pixelWidth / pixelHeight;
 
 function render() {
     frame++;
     const time = frame * 0.02;
+    const aspect = pixelWidth / pixelHeight;
 
-    device.queue.writeBuffer(uniformBuffer, 0, new Float32Array([time, aspect, 0, 0]));
+    device.queue.writeBuffer(uniformBuffer, 0, new Float32Array([time, aspect, pixelWidth, pixelHeight]));
 
     const commandEncoder = device.createCommandEncoder();
     const depthStencilView = depthStencilTexture.createView();

@@ -11,18 +11,32 @@ context.configure({ device, format });
 
 const SAMPLE_COUNT = 4;
 
-// Get canvas dimensions
-const pixelWidth = _gpu_getCanvasWidth();
-const pixelHeight = _gpu_getCanvasHeight();
+// Track canvas dimensions
+let pixelWidth = _gpu_getCanvasWidth();
+let pixelHeight = _gpu_getCanvasHeight();
 
 // Create MSAA texture (multisampled render target)
-const msaaTexture = device.createTexture({
-    size: { width: pixelWidth, height: pixelHeight },
-    format: format,
-    usage: GPUTextureUsage.RENDER_ATTACHMENT,
-    sampleCount: SAMPLE_COUNT
+function createMsaaTexture() {
+    return device.createTexture({
+        size: { width: pixelWidth, height: pixelHeight },
+        format: format,
+        usage: GPUTextureUsage.RENDER_ATTACHMENT,
+        sampleCount: SAMPLE_COUNT
+    });
+}
+
+let msaaTexture = createMsaaTexture();
+let msaaView = msaaTexture.createView();
+
+// Handle resize
+canvas.addEventListener('resize', function(event) {
+    pixelWidth = _gpu_getCanvasWidth();
+    pixelHeight = _gpu_getCanvasHeight();
+
+    msaaTexture.destroy();
+    msaaTexture = createMsaaTexture();
+    msaaView = msaaTexture.createView();
 });
-const msaaView = msaaTexture.createView();
 
 // Shader with rotation
 const shader = device.createShaderModule({ code: `

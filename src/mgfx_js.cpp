@@ -8741,13 +8741,13 @@ void JsContext::reload()
     bool watcherWasEnabled = impl_->fileWatcher != nullptr;
 #endif
 
-    // Clear window's post-process pipeline before destroying impl
-    // (otherwise window holds a dangling pointer)
-#ifdef MGFX_HAS_GRAPHITE
+    // Reset window state before destroying impl
     if (win) {
+        win->setAspectRatio(0, 0);  // Clear aspect ratio constraint
+#ifdef MGFX_HAS_GRAPHITE
         win->setPostProcessPipeline(nullptr);
-    }
 #endif
+    }
 
     // Recreate context
     impl_ = std::make_unique<Impl>(win);

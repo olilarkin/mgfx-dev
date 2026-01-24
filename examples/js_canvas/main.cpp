@@ -196,6 +196,9 @@ int main(int argc, char* argv[]) {
         auto absolutePath = std::filesystem::absolute(path);
         auto basePath = absolutePath.parent_path();
 
+        // Reset window state before destroying old context
+        window->setAspectRatio(0, 0);
+
         // Create or reset JavaScript context (with Context* for multi-window support)
         jsCtx = std::make_unique<mgfx::JsContext>(ctx.get(), window);
         jsCtx->setBasePath(basePath);

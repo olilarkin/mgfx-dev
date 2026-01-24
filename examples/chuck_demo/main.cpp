@@ -316,6 +316,7 @@ int main(int argc, char* argv[]) {
     // State
     float splitRatio = 0.5f;
     float editorWidth = offline ? 0 : window->width() * splitRatio;
+    bool editorCollapsed = false;
     bool needsChuckReload = false;
     bool needsJsReload = false;
     bool isDirty = false;
@@ -401,8 +402,8 @@ int main(int argc, char* argv[]) {
         });
 
         // Initialize chuck global object (use globalThis for QuickJS compatibility)
-        // canvasWidth/canvasHeight are updated each frame by C++
-        jsCtx->run("globalThis.chuck = { beat: 0, phase: 0, bar: 0, bpm: 120, freq: 0, canvasWidth: 800, canvasHeight: 600 };");
+        // All values are updated each frame by C++
+        jsCtx->run("globalThis.chuck = { beat: 0, phase: 0, bar: 0, bpm: 120, freq: 0, modIndex: 0, modRatio: 0, cutoff: 1000, resonance: 0.5, filterEnv: 0, canvasWidth: 800, canvasHeight: 600 };");
 
         bool loaded = false;
         if (std::filesystem::exists(jsPath)) {
@@ -440,6 +441,7 @@ int main(int argc, char* argv[]) {
         webConfig.enableDevTools = true;
         webConfig.customUrlScheme = "mgfx";
         webConfig.webRoot = "chuck_demo_web";
+        webConfig.backgroundColor = 0x1e1e1e;  // Match Monaco dark theme
 
         auto webViewPtr = std::make_unique<mgfx::WebViewSubView>(webConfig);
         webView = webViewPtr.get();
@@ -509,15 +511,15 @@ int main(int argc, char* argv[]) {
 
     auto toggleEditor = [&]() {
         if (offline || window->subViewCount() == 0) return;
-        static bool collapsed = false;
-        collapsed = !collapsed;
+        editorCollapsed = !editorCollapsed;
         auto* subView = window->subViewAt(0);
-        if (collapsed) {
-            subView->setBounds(-1, 0, 1, static_cast<float>(window->height()));
+        if (editorCollapsed) {
+            subView->hide();
             editorWidth = 0;
         } else {
             editorWidth = window->width() * splitRatio;
             subView->setBounds(1, 0, editorWidth, static_cast<float>(window->height()));
+            subView->show();
         }
     };
 #endif
@@ -541,8 +543,13 @@ int main(int argc, char* argv[]) {
         float bpm = sync.bpm.load();
         int bar = sync.bar.load();
 
-        // Get freq from Chuck global (if available)
+        // Get additional globals from Chuck (if available)
         float freq = chuck->getGlobalFloat("gFreq");
+        float modIndex = chuck->getGlobalFloat("gModIndex");
+        float modRatio = chuck->getGlobalFloat("gModRatio");
+        float cutoff = chuck->getGlobalFloat("gCutoff");
+        float resonance = chuck->getGlobalFloat("gResonance");
+        float filterEnv = chuck->getGlobalFloat("gFilterEnv");
 
         // Calculate canvas area in logical coordinates
         float logicalCanvasX = editorWidth;
@@ -557,6 +564,11 @@ int main(int argc, char* argv[]) {
         syncJs << "chuck.bar=" << bar << ";";
         syncJs << "chuck.bpm=" << bpm << ";";
         syncJs << "chuck.freq=" << freq << ";";
+        syncJs << "chuck.modIndex=" << modIndex << ";";
+        syncJs << "chuck.modRatio=" << modRatio << ";";
+        syncJs << "chuck.cutoff=" << cutoff << ";";
+        syncJs << "chuck.resonance=" << resonance << ";";
+        syncJs << "chuck.filterEnv=" << filterEnv << ";";
         syncJs << "chuck.canvasWidth=" << logicalCanvasW << ";";
         syncJs << "chuck.canvasHeight=" << logicalCanvasH << ";";
         jsCtx->run(syncJs.str());
@@ -626,7 +638,7 @@ int main(int argc, char* argv[]) {
     // Event handling
     window->setEventCallback([&](const mgfx::Event& event) {
 #ifdef MGFX_HAS_WEBVIEW
-        if (event.type == mgfx::Event::Type::WindowResized && !offline) {
+        if (event.type == mgfx::Event::Type::WindowResized && !offline && !editorCollapsed) {
             editorWidth = window->width() * splitRatio;
             if (window->subViewCount() > 0) {
                 window->subViewAt(0)->setBounds(1, 0, editorWidth, static_cast<float>(window->height()));

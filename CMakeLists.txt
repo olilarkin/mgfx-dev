@@ -1061,6 +1061,39 @@ if(SKIA_USE_GRAPHITE)
   target_copy_mgfx_binaries(postprocess_demo)
 endif()
 
+# Showcase demo for marketing video (requires Graphite)
+if(SKIA_USE_GRAPHITE)
+  add_executable(showcase_demo
+      examples/showcase/main.cpp
+      examples/showcase/showcase_demo.cpp
+      examples/showcase/showcase_demo.h
+  )
+  target_link_libraries(showcase_demo PRIVATE mgfx glm::glm example_common)
+  set_target_properties(showcase_demo PROPERTIES CXX_STANDARD 20)
+  target_treat_all_warnings_as_errors(showcase_demo)
+  target_copy_webgpu_binaries(showcase_demo)
+  target_copy_sdl3_binaries(showcase_demo)
+  target_copy_mgfx_binaries(showcase_demo)
+
+  # Embed shaders for showcase
+  mgfx_embed_resources(TARGET showcase_demo
+      BASE_DIR examples/shader/shaders
+      RESOURCES
+          neon_plasma.sksl
+          star_nest.sksl
+          metaballs.sksl
+          mandelbrot.sksl
+          plasma.sksl
+  )
+
+  # Embed SVG for 3D scene
+  mgfx_embed_resources(TARGET showcase_demo
+      BASE_DIR examples/offscreen3d/resources
+      RESOURCES
+          webgpu.svg
+  )
+endif()
+
 # Offscreen 3D to Skia example (requires Graphite)
 if(SKIA_USE_GRAPHITE)
   add_executable(offscreen3d_demo

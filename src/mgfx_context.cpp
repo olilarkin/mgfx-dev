@@ -247,7 +247,9 @@ public:
 
         recording_ = true;
         frameCount_ = 0;
-        log::info("VideoRecorder: Recording to {} at {}x{}, {} fps", outputPath_, width_, height_, fps_);
+        int outW = (options.videoScale > 1) ? width_ / options.videoScale : width_;
+        int outH = (options.videoScale > 1) ? height_ / options.videoScale : height_;
+        log::info("VideoRecorder: Recording to {} at {}x{}, {} fps", outputPath_, outW, outH, fps_);
         return true;
     }
 
@@ -315,6 +317,13 @@ private:
         cmd += " -s " + std::to_string(width_) + "x" + std::to_string(height_);
         cmd += " -r " + std::to_string(fps_);
         cmd += " -i -";
+
+        // Scale down for HiDPI (e.g., scale=2 halves dimensions for Retina)
+        if (options.videoScale > 1) {
+            int outW = width_ / options.videoScale;
+            int outH = height_ / options.videoScale;
+            cmd += " -vf scale=" + std::to_string(outW) + ":" + std::to_string(outH) + ":flags=lanczos";
+        }
 
         std::string codec = options.videoCodec.empty() ? detectCodec() : options.videoCodec;
         cmd += " -c:v " + codec;

@@ -248,6 +248,9 @@ Run examples with a hidden window for automated testing and CI pipelines:
 
 # Headless video recording
 ./build/release/shader_demo --headless --video /tmp/demo.mp4 --frames 300
+
+# Headless video with Retina scaling (outputs at half resolution for correct playback size)
+./build/release/lygia_demo --headless --video /tmp/demo.mp4 --video-scale 2 --frames 300
 ```
 
 The `--headless` flag sets `config.hidden = true`, creating an invisible window suitable for batch processing.
@@ -260,7 +263,7 @@ Specialized documentation is available via skills. Use these when working on spe
 |-------|---------|
 | **mgfx-js** | JavaScript canvas scripting, multi-window JS API, camera from JS |
 | **mgfx-screenshot** | Screenshots, region capture, widget screenshots, visual feedback |
-| **mgfx-video** | Offline video recording, ffmpeg integration, codec options |
+| **mgfx-video** | Offline video recording, ffmpeg integration, Retina scaling, codec options |
 | **mgfx-trace** | Performance profiling with Perfetto, trace capture |
 | **mgfx-resources** | Resource loading (`res://`), embedding assets, audio/image loading |
 | **mgfx-camera** | Camera capture, webcam integration, Skia texture conversion |

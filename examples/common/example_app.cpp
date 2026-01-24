@@ -53,6 +53,7 @@ ArgParser::ArgParser(const char* appName, const char* description)
     addString("codec", '\0', "Video codec (e.g., libx264, libx265, libvpx-vp9)", &videoCodec_);
     addInt("bitrate", '\0', "Video bitrate in kbps (0 = auto)", &videoBitrate_);
     addString("pix-fmt", '\0', "Pixel format (e.g., yuv420p)", &videoPixelFormat_);
+    addInt("video-scale", '\0', "Output scale divisor (2 = half size for Retina)", &videoScale_);
 }
 
 void ArgParser::addWidgetArgs(int* widgetTag, std::string* widgetName,
@@ -355,6 +356,7 @@ RunOptions ArgParser::toRunOptions() const {
     opts.videoCodec = videoCodec_;
     opts.videoBitrate = videoBitrate_;
     opts.videoPixelFormat = videoPixelFormat_;
+    opts.videoScale = videoScale_;
 
     return opts;
 }

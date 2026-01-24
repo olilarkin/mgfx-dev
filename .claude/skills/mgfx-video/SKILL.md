@@ -32,6 +32,7 @@ Record high-quality videos offline by capturing framebuffers and piping them to 
 | `--codec <codec>` | Video codec (e.g., libx264, libx265, libvpx-vp9) |
 | `--bitrate <kbps>` | Video bitrate in kbps (0 = auto/CRF mode) |
 | `--pix-fmt <fmt>` | Output pixel format (default: yuv420p) |
+| `--video-scale <n>` | Output scale divisor (2 = half size for Retina) |
 
 **Codec auto-detection:**
 
@@ -151,30 +152,34 @@ Videos are recorded at the **framebuffer resolution**, which respects HiDPI/Reti
 ./build/release/shader_demo --video /tmp/1080p.mp4 -w 960 --height 540 --frames 300
 ```
 
-### HiDPI Playback Size Issue
+### HiDPI/Retina Playback Size
 
-On Retina displays, videos are recorded at **framebuffer resolution** (2× the window size), so a 600×600 window produces a 1200×1200 video. QuickTime displays this at 1:1 pixel mapping, making the video appear **double the intended size**.
+On Retina displays, videos are recorded at **framebuffer resolution** (2× the window size), so an 800×600 window produces a 1600×1200 video. Video players display this at 1:1 pixel mapping, making the video appear **double the intended size**.
 
-**Solutions:**
+**Solution: Use `--video-scale 2`**
 
-1. **Record at logical resolution** - Use half the window size:
-   ```bash
-   # Want 600×600 video on Retina? Use 300×300 window
-   ./build/release/js_canvas_demo script.js --video /tmp/out.mp4 -w 300 --height 300 --frames 300
-   ```
-   Downside: Window is small during recording.
+```bash
+# Record with automatic Retina scaling
+./build/release/lygia_demo --video /tmp/demo.mp4 --video-scale 2 --frames 300
+```
 
-2. **Scale down after recording** - Record at full Retina quality, then scale:
-   ```bash
-   # Record at Retina resolution (1200×1200 from 600×600 window)
-   ./build/release/js_canvas_demo script.js --video /tmp/retina.mp4 -w 600 --height 600 --frames 300
+This captures the full 1600×1200 Retina framebuffer and downscales to 800×600 using high-quality Lanczos filtering during encoding. The result is a crisp video that plays at the correct size - sharper than recording at native 800×600 because it's supersampled from 2× resolution.
 
-   # Scale down with high-quality Lanczos filter
-   ffmpeg -i /tmp/retina.mp4 -vf scale=600:600:flags=lanczos -c:v libx264 -crf 18 -pix_fmt yuv444p /tmp/final.mp4
-   ```
-   This preserves the anti-aliasing benefits of Retina rendering while producing a video that plays at the correct size.
+**How it works:**
+- Input: 1600×1200 pixels from Retina framebuffer
+- Lanczos downscale during ffmpeg encoding
+- Output: 800×600 video with supersampled quality
 
-**Recommendation:** For best quality at correct playback size, record at full Retina resolution then scale down. The high-resolution source produces better anti-aliased edges in the final output.
+**Alternative: Record at smaller window size**
+
+```bash
+# Use half the window size (300×300 window → 600×600 framebuffer → 600×600 video)
+./build/release/js_canvas_demo script.js --video /tmp/out.mp4 -w 300 --height 300 --frames 300
+```
+
+Downside: Window is small during recording, no supersampling benefit.
+
+**Recommendation:** Use `--video-scale 2` on Retina displays for the best combination of quality and correct playback size.
 
 ## Codec and Quality Options
 

@@ -149,6 +149,7 @@ private:
     std::string videoCodec_;
     int videoBitrate_ = 0;
     std::string videoPixelFormat_;
+    int videoScale_ = 1;
 
     // Find argument by long or short name
     ArgDef* findArg(const std::string& name);

@@ -545,6 +545,72 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
             return choc::value::createInt32(id);
         });
 
+    // _encoder_beginRenderPassMRT(encoderId, colorAttachmentsJson) -> render pass ID
+    jsContext.registerFunction("_encoder_beginRenderPassMRT",
+        [&registry](choc::javascript::ArgumentList args) {
+            int encoderId = args.get<int>(0, -1);
+            auto attachmentsJson = args.get<std::string>(1, "[]");
+
+            auto encIt = registry.commandEncoders.find(encoderId);
+            if (encIt == registry.commandEncoders.end()) {
+                log::error("beginRenderPassMRT: encoder not found");
+                return choc::value::createInt32(-1);
+            }
+
+            auto attachmentsValue = choc::json::parse(attachmentsJson);
+            if (!attachmentsValue.isArray() || attachmentsValue.size() == 0) {
+                log::error("beginRenderPassMRT: colorAttachments must be non-empty array");
+                return choc::value::createInt32(-1);
+            }
+
+            std::vector<WGPURenderPassColorAttachment> colorAttachments;
+            for (uint32_t i = 0; i < attachmentsValue.size(); ++i) {
+                auto att = attachmentsValue[i];
+                WGPURenderPassColorAttachment colorAttachment{};
+
+                // Get view ID
+                int viewId = static_cast<int>(att["viewId"].getWithDefault<int64_t>(-1));
+                if (viewId == 0) {
+                    colorAttachment.view = registry.currentSurfaceTextureView;
+                } else {
+                    auto viewIt = registry.textureViews.find(viewId);
+                    if (viewIt != registry.textureViews.end()) {
+                        colorAttachment.view = viewIt->second;
+                    }
+                }
+
+                if (!colorAttachment.view) {
+                    log::error("beginRenderPassMRT: view not found for attachment {}", i);
+                    return choc::value::createInt32(-1);
+                }
+
+                // Clear value
+                colorAttachment.clearValue = {
+                    att["clearR"].getWithDefault<double>(0.0),
+                    att["clearG"].getWithDefault<double>(0.0),
+                    att["clearB"].getWithDefault<double>(0.0),
+                    att["clearA"].getWithDefault<double>(1.0)
+                };
+
+                colorAttachment.loadOp = stringToLoadOp(att["loadOp"].toString());
+                colorAttachment.storeOp = stringToStoreOp(att["storeOp"].toString());
+                colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+
+                colorAttachments.push_back(colorAttachment);
+            }
+
+            WGPURenderPassDescriptor passDesc{};
+            passDesc.colorAttachmentCount = colorAttachments.size();
+            passDesc.colorAttachments = colorAttachments.data();
+
+            WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(encIt->second, &passDesc);
+            if (!pass) return choc::value::createInt32(-1);
+
+            int id = registry.nextId++;
+            registry.renderPassEncoders[id] = pass;
+            return choc::value::createInt32(id);
+        });
+
     // _pass_setPipeline(passId, pipelineId)
     jsContext.registerFunction("_pass_setPipeline",
         [&registry](choc::javascript::ArgumentList args) {
@@ -1283,17 +1349,59 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
                 }
             }
 
-            // Fragment state
-            WGPUColorTargetState colorTarget{};
-            colorTarget.format = format;
-            colorTarget.blend = hasBlend ? &blendState : nullptr;
-            colorTarget.writeMask = WGPUColorWriteMask_All;
+            // Fragment state - support multiple render targets
+            std::vector<WGPUColorTargetState> colorTargets;
+            std::vector<WGPUBlendState> blendStates;  // Keep blend states alive
+
+            if (desc.hasObjectMember("targets") && desc["targets"].isArray()) {
+                // Multiple render targets
+                auto targetsArr = desc["targets"];
+                blendStates.resize(targetsArr.size());
+                for (uint32_t i = 0; i < targetsArr.size(); ++i) {
+                    auto t = targetsArr[i];
+                    WGPUColorTargetState target{};
+                    target.format = stringToTextureFormat(t["format"].toString());
+                    target.writeMask = WGPUColorWriteMask_All;
+
+                    // Per-target blend state
+                    if (t.hasObjectMember("blend")) {
+                        auto blend = t["blend"];
+                        if (blend.hasObjectMember("color")) {
+                            auto color = blend["color"];
+                            blendStates[i].color.operation = stringToBlendOperation(
+                                color.hasObjectMember("operation") ? color["operation"].toString() : "add");
+                            blendStates[i].color.srcFactor = stringToBlendFactor(
+                                color.hasObjectMember("srcFactor") ? color["srcFactor"].toString() : "one");
+                            blendStates[i].color.dstFactor = stringToBlendFactor(
+                                color.hasObjectMember("dstFactor") ? color["dstFactor"].toString() : "zero");
+                        }
+                        if (blend.hasObjectMember("alpha")) {
+                            auto alpha = blend["alpha"];
+                            blendStates[i].alpha.operation = stringToBlendOperation(
+                                alpha.hasObjectMember("operation") ? alpha["operation"].toString() : "add");
+                            blendStates[i].alpha.srcFactor = stringToBlendFactor(
+                                alpha.hasObjectMember("srcFactor") ? alpha["srcFactor"].toString() : "one");
+                            blendStates[i].alpha.dstFactor = stringToBlendFactor(
+                                alpha.hasObjectMember("dstFactor") ? alpha["dstFactor"].toString() : "zero");
+                        }
+                        target.blend = &blendStates[i];
+                    }
+                    colorTargets.push_back(target);
+                }
+            } else {
+                // Single target (backward compatibility)
+                WGPUColorTargetState colorTarget{};
+                colorTarget.format = format;
+                colorTarget.blend = hasBlend ? &blendState : nullptr;
+                colorTarget.writeMask = WGPUColorWriteMask_All;
+                colorTargets.push_back(colorTarget);
+            }
 
             WGPUFragmentState fragmentState{};
             fragmentState.module = fsIt->second;
             fragmentState.entryPoint = {fsEntry.c_str(), fsEntry.size()};
-            fragmentState.targetCount = 1;
-            fragmentState.targets = &colorTarget;
+            fragmentState.targetCount = colorTargets.size();
+            fragmentState.targets = colorTargets.data();
             pipelineDesc.fragment = &fragmentState;
 
             // Primitive state
@@ -2241,6 +2349,21 @@ class GPUCommandEncoder {
         this._id = id;
     }
     beginRenderPass(descriptor) {
+        // Check for multiple render targets
+        if (descriptor.colorAttachments.length > 1) {
+            const attachments = descriptor.colorAttachments.map(att => {
+                const cv = att.clearValue || { r: 0, g: 0, b: 0, a: 1 };
+                return {
+                    viewId: att.view._id,
+                    clearR: cv.r, clearG: cv.g, clearB: cv.b, clearA: cv.a,
+                    loadOp: att.loadOp || 'clear',
+                    storeOp: att.storeOp || 'store'
+                };
+            });
+            const passId = _encoder_beginRenderPassMRT(this._id, JSON.stringify(attachments));
+            return new GPURenderPassEncoder(passId);
+        }
+
         const colorAtt = descriptor.colorAttachments[0];
         const view = colorAtt.view;
         const clearValue = colorAtt.clearValue || { r: 0, g: 0, b: 0, a: 1 };
@@ -2383,15 +2506,16 @@ class GPUDevice {
         const fragment = descriptor.fragment;
         const format = fragment?.targets?.[0]?.format || 'bgra8unorm';
 
-        // Check if vertex buffers, depth stencil, cull mode, explicit layout, blend, or multisample are specified - use extended function
+        // Check if vertex buffers, depth stencil, cull mode, explicit layout, blend, multisample, or MRT are specified - use extended function
         const hasVertexBuffers = vertex.buffers && vertex.buffers.length > 0;
         const hasDepthStencil = descriptor.depthStencil;
         const hasCullMode = descriptor.primitive?.cullMode;
         const hasLayout = descriptor.layout && descriptor.layout._id;
         const hasBlend = fragment?.targets?.[0]?.blend;
         const hasMultisample = descriptor.multisample;
+        const hasMRT = fragment?.targets?.length > 1;
 
-        if (hasVertexBuffers || hasDepthStencil || hasCullMode || hasLayout || hasBlend || hasMultisample) {
+        if (hasVertexBuffers || hasDepthStencil || hasCullMode || hasLayout || hasBlend || hasMultisample || hasMRT) {
             const pipelineConfig = {
                 vertexModuleId: vertex.module._id,
                 vertexEntry: vertex.entryPoint || 'main',
@@ -2418,6 +2542,11 @@ class GPUDevice {
 
             if (hasMultisample) {
                 pipelineConfig.multisample = descriptor.multisample;
+            }
+
+            // Multiple render targets
+            if (hasMRT) {
+                pipelineConfig.targets = fragment.targets;
             }
 
             const id = _device_createRenderPipelineWithBuffers(JSON.stringify(pipelineConfig));

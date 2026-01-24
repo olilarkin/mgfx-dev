@@ -69,6 +69,16 @@
 #include "mgfx_postprocess.h"
 #include "mgfx_postprocess_effects.h"
 #include "mgfx_framecapture.h"
+#include "mgfx_offscreen3d.h"
+#ifndef MGFX_HAS_CAMERA
+// Need Graphite includes for Offscreen3DTexture if camera is not enabled
+#include "mgfx_graphite.h"
+#include "include/gpu/graphite/BackendTexture.h"
+#include "include/gpu/graphite/Image.h"
+#include "include/gpu/graphite/Recorder.h"
+#include "include/gpu/graphite/dawn/DawnGraphiteTypes.h"
+#include "include/core/SkColorSpace.h"
+#endif
 #endif
 
 #ifdef MGFX_HAS_IMGUI
@@ -301,6 +311,18 @@ struct JsContext::Impl {
     };
     std::map<int, FrameCaptureInfo> frameCaptures;
     int nextFrameCaptureId = 1;
+
+    // Offscreen 3D texture storage (id -> offscreen info)
+    // Enables rendering WebGPU 3D content and drawing it to Canvas 2D
+    struct Offscreen3DInfo {
+        std::unique_ptr<Offscreen3DTexture> texture;
+        sk_sp<SkImage> currentImage;  // Cached SkImage from makeImage()
+        int colorViewId = -1;         // Registered view ID in WebGPURegistry
+        int depthViewId = -1;
+        int msaaViewId = -1;
+    };
+    std::map<int, Offscreen3DInfo> offscreen3DTextures;
+    int nextOffscreen3DId = 1;
 #endif
 
     // WebGPU object registry (for WebGPU JS bindings)
@@ -528,6 +550,9 @@ struct JsContext::Impl {
 
         // Frame capture bindings
         registerFrameCaptureBindings();
+
+        // Offscreen 3D texture bindings (WebGPU 3D -> Canvas 2D)
+        registerOffscreen3DBindings();
 #endif
 
 #ifdef MGFX_HAS_IMGUI
@@ -4622,6 +4647,301 @@ struct JsContext::Impl {
             return choc::value::createString(dataUrl);
         });
     }
+
+    // Offscreen 3D texture bindings - enables rendering WebGPU 3D content
+    // and drawing it to Canvas 2D using Skia Graphite
+    void registerOffscreen3DBindings()
+    {
+        // Create an offscreen 3D texture
+        // Args: width, height, format, sampleCount, withDepth
+        // Returns: offscreen ID or -1 on failure
+        jsContext.registerFunction("_offscreen3d_create",
+            [this](choc::javascript::ArgumentList args) {
+                if (!window) return choc::value::createInt32(-1);
+
+                int width = args.get<int>(0, 256);
+                int height = args.get<int>(1, 256);
+                auto formatStr = args.get<std::string>(2, "bgra8unorm");
+                int sampleCount = args.get<int>(3, 1);
+                bool withDepth = args.get<bool>(4, true);
+
+                // Validate sample count (must be 1 or 4)
+                if (sampleCount != 1 && sampleCount != 4) {
+                    sampleCount = 1;
+                }
+
+                // Convert format string to WGPUTextureFormat
+                WGPUTextureFormat format = WGPUTextureFormat_BGRA8Unorm;
+                if (formatStr == "rgba8unorm") {
+                    format = WGPUTextureFormat_RGBA8Unorm;
+                }
+
+                // Create the offscreen texture
+                auto texture = Offscreen3DTexture::Create(
+                    window->device(),
+                    window->queue(),
+                    width, height,
+                    format,
+                    withDepth,
+                    sampleCount
+                );
+
+                if (!texture) {
+                    log::error("[JS] Failed to create Offscreen3DTexture");
+                    return choc::value::createInt32(-1);
+                }
+
+                int id = nextOffscreen3DId++;
+                auto& info = offscreen3DTextures[id];
+                info.texture = std::move(texture);
+
+                // Register texture views in WebGPU registry for JS access
+                // Color view (resolve target)
+                if (info.texture->textureView()) {
+                    info.colorViewId = webgpuRegistry.nextId++;
+                    webgpuRegistry.textureViews[info.colorViewId] = info.texture->textureView();
+                }
+
+                return choc::value::createInt32(id);
+            });
+
+        // Destroy an offscreen 3D texture
+        jsContext.registerFunction("_offscreen3d_destroy",
+            [this](choc::javascript::ArgumentList args) {
+                int id = args.get<int>(0, -1);
+                auto it = offscreen3DTextures.find(id);
+                if (it != offscreen3DTextures.end()) {
+                    auto& info = it->second;
+                    // Remove views from registry (don't release - texture owns them)
+                    if (info.colorViewId >= 0) {
+                        webgpuRegistry.textureViews.erase(info.colorViewId);
+                    }
+                    if (info.depthViewId >= 0) {
+                        webgpuRegistry.textureViews.erase(info.depthViewId);
+                    }
+                    if (info.msaaViewId >= 0) {
+                        webgpuRegistry.textureViews.erase(info.msaaViewId);
+                    }
+                    offscreen3DTextures.erase(it);
+                }
+                return choc::value::Value();
+            });
+
+        // Resize an offscreen 3D texture
+        jsContext.registerFunction("_offscreen3d_resize",
+            [this](choc::javascript::ArgumentList args) {
+                int id = args.get<int>(0, -1);
+                int width = args.get<int>(1, 0);
+                int height = args.get<int>(2, 0);
+
+                auto it = offscreen3DTextures.find(id);
+                if (it == offscreen3DTextures.end() || !it->second.texture) {
+                    return choc::value::createBool(false);
+                }
+
+                auto& info = it->second;
+
+                // Remove old views from registry before resize
+                if (info.colorViewId >= 0) {
+                    webgpuRegistry.textureViews.erase(info.colorViewId);
+                    info.colorViewId = -1;
+                }
+                if (info.depthViewId >= 0) {
+                    webgpuRegistry.textureViews.erase(info.depthViewId);
+                    info.depthViewId = -1;
+                }
+                if (info.msaaViewId >= 0) {
+                    webgpuRegistry.textureViews.erase(info.msaaViewId);
+                    info.msaaViewId = -1;
+                }
+
+                // Clear cached image
+                info.currentImage = nullptr;
+
+                // Resize
+                bool success = info.texture->resize(width, height);
+
+                // Re-register views
+                if (success && info.texture->textureView()) {
+                    info.colorViewId = webgpuRegistry.nextId++;
+                    webgpuRegistry.textureViews[info.colorViewId] = info.texture->textureView();
+                }
+
+                return choc::value::createBool(success);
+            });
+
+        // Get dimensions
+        jsContext.registerFunction("_offscreen3d_getWidth",
+            [this](choc::javascript::ArgumentList args) {
+                int id = args.get<int>(0, -1);
+                auto it = offscreen3DTextures.find(id);
+                if (it != offscreen3DTextures.end() && it->second.texture) {
+                    return choc::value::createInt32(it->second.texture->width());
+                }
+                return choc::value::createInt32(0);
+            });
+
+        jsContext.registerFunction("_offscreen3d_getHeight",
+            [this](choc::javascript::ArgumentList args) {
+                int id = args.get<int>(0, -1);
+                auto it = offscreen3DTextures.find(id);
+                if (it != offscreen3DTextures.end() && it->second.texture) {
+                    return choc::value::createInt32(it->second.texture->height());
+                }
+                return choc::value::createInt32(0);
+            });
+
+        jsContext.registerFunction("_offscreen3d_getSampleCount",
+            [this](choc::javascript::ArgumentList args) {
+                int id = args.get<int>(0, -1);
+                auto it = offscreen3DTextures.find(id);
+                if (it != offscreen3DTextures.end() && it->second.texture) {
+                    return choc::value::createInt32(it->second.texture->sampleCount());
+                }
+                return choc::value::createInt32(1);
+            });
+
+        // Get view IDs for WebGPU rendering
+        jsContext.registerFunction("_offscreen3d_getColorViewId",
+            [this](choc::javascript::ArgumentList args) {
+                int id = args.get<int>(0, -1);
+                auto it = offscreen3DTextures.find(id);
+                if (it != offscreen3DTextures.end()) {
+                    return choc::value::createInt32(it->second.colorViewId);
+                }
+                return choc::value::createInt32(-1);
+            });
+
+        // Begin a render pass targeting the offscreen texture
+        // This is a convenience method that sets up the render pass correctly
+        // Args: id, encoderId, clearR, clearG, clearB, clearA, loadOp, storeOp
+        // Returns: render pass ID
+        jsContext.registerFunction("_offscreen3d_beginRenderPass",
+            [this](choc::javascript::ArgumentList args) {
+                int id = args.get<int>(0, -1);
+                int encoderId = args.get<int>(1, -1);
+                double clearR = args.get<double>(2, 0.0);
+                double clearG = args.get<double>(3, 0.0);
+                double clearB = args.get<double>(4, 0.0);
+                double clearA = args.get<double>(5, 1.0);
+                auto loadOpStr = args.get<std::string>(6, "clear");
+                auto storeOpStr = args.get<std::string>(7, "store");
+
+                auto it = offscreen3DTextures.find(id);
+                if (it == offscreen3DTextures.end() || !it->second.texture) {
+                    log::error("[JS] offscreen3d_beginRenderPass: invalid offscreen ID");
+                    return choc::value::createInt32(-1);
+                }
+
+                auto encIt = webgpuRegistry.commandEncoders.find(encoderId);
+                if (encIt == webgpuRegistry.commandEncoders.end()) {
+                    log::error("[JS] offscreen3d_beginRenderPass: encoder not found");
+                    return choc::value::createInt32(-1);
+                }
+
+                auto& info = it->second;
+                auto* tex = info.texture.get();
+
+                // Convert string to enums
+                WGPULoadOp loadOp = (loadOpStr == "load") ? WGPULoadOp_Load : WGPULoadOp_Clear;
+                WGPUStoreOp storeOp = (storeOpStr == "discard") ? WGPUStoreOp_Discard : WGPUStoreOp_Store;
+
+                // Create render pass descriptor
+                WGPURenderPassColorAttachment colorAttachment{};
+                colorAttachment.view = tex->textureView();
+                colorAttachment.loadOp = loadOp;
+                colorAttachment.storeOp = storeOp;
+                colorAttachment.clearValue = {clearR, clearG, clearB, clearA};
+                colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+
+                WGPURenderPassDescriptor passDesc{};
+                passDesc.colorAttachmentCount = 1;
+                passDesc.colorAttachments = &colorAttachment;
+
+                WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(
+                    encIt->second, &passDesc);
+                if (!pass) {
+                    return choc::value::createInt32(-1);
+                }
+
+                // Set viewport to match texture size
+                wgpuRenderPassEncoderSetViewport(pass, 0, 0,
+                    static_cast<float>(tex->width()),
+                    static_cast<float>(tex->height()),
+                    0.0f, 1.0f);
+                wgpuRenderPassEncoderSetScissorRect(pass, 0, 0,
+                    static_cast<uint32_t>(tex->width()),
+                    static_cast<uint32_t>(tex->height()));
+
+                int passId = webgpuRegistry.nextId++;
+                webgpuRegistry.renderPassEncoders[passId] = pass;
+                return choc::value::createInt32(passId);
+            });
+
+        // Update the cached SkImage from the texture
+        // Must be called before drawing to canvas
+        jsContext.registerFunction("_offscreen3d_updateImage",
+            [this](choc::javascript::ArgumentList args) {
+                int id = args.get<int>(0, -1);
+
+                auto it = offscreen3DTextures.find(id);
+                if (it == offscreen3DTextures.end() || !it->second.texture) {
+                    return choc::value::createBool(false);
+                }
+
+                auto* recorder = window->graphiteRecorder();
+                if (!recorder) {
+                    return choc::value::createBool(false);
+                }
+
+                auto& info = it->second;
+                info.currentImage = info.texture->makeImage(recorder);
+                return choc::value::createBool(info.currentImage != nullptr);
+            });
+
+        // Draw the offscreen texture to the current canvas
+        // Args: id, dx, dy, [dw, dh] or [sx, sy, sw, sh, dx, dy, dw, dh]
+        jsContext.registerFunction("_offscreen3d_drawImage",
+            [this](choc::javascript::ArgumentList args) {
+                if (!currentCanvas) return choc::value::Value();
+
+                int id = args.get<int>(0, -1);
+                auto it = offscreen3DTextures.find(id);
+                if (it == offscreen3DTextures.end() || !it->second.currentImage) {
+                    return choc::value::Value();
+                }
+
+                auto* img = it->second.currentImage.get();
+                auto numArgs = args.size();
+
+                if (numArgs == 3) {
+                    // drawImage(id, dx, dy)
+                    auto dx = args.get<float>(1, 0.0f);
+                    auto dy = args.get<float>(2, 0.0f);
+                    currentCanvas->drawImage(img, dx, dy);
+                } else if (numArgs == 5) {
+                    // drawImage(id, dx, dy, dWidth, dHeight)
+                    auto dx = args.get<float>(1, 0.0f);
+                    auto dy = args.get<float>(2, 0.0f);
+                    auto dw = args.get<float>(3, 0.0f);
+                    auto dh = args.get<float>(4, 0.0f);
+                    currentCanvas->drawImage(img, dx, dy, dw, dh);
+                } else if (numArgs == 9) {
+                    // drawImage(id, sx, sy, sWidth, sHeight, dx, dy, dWidth, dHeight)
+                    auto sx = args.get<float>(1, 0.0f);
+                    auto sy = args.get<float>(2, 0.0f);
+                    auto sw = args.get<float>(3, 0.0f);
+                    auto sh = args.get<float>(4, 0.0f);
+                    auto dx = args.get<float>(5, 0.0f);
+                    auto dy = args.get<float>(6, 0.0f);
+                    auto dw = args.get<float>(7, 0.0f);
+                    auto dh = args.get<float>(8, 0.0f);
+                    currentCanvas->drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
+                }
+
+                return choc::value::Value();
+            });
+    }
 #endif // MGFX_HAS_GRAPHITE
 
 #ifdef MGFX_HAS_IMGUI
@@ -6596,8 +6916,17 @@ class CanvasRenderingContext2D {
 
     // Images
     drawImage(image, ...args) {
+        // Handle Offscreen3DTexture
+        if (typeof Offscreen3DTexture !== 'undefined' && image instanceof Offscreen3DTexture) {
+            // Update the SkImage wrapper before drawing
+            image.updateImage();
+            _offscreen3d_drawImage(image._id, ...args);
+            return;
+        }
+
+        // Handle regular Image
         if (!(image instanceof Image)) {
-            console.error('drawImage: first argument must be an Image');
+            console.error('drawImage: first argument must be an Image or Offscreen3DTexture');
             return;
         }
         if (!image.complete) {

@@ -2908,6 +2908,81 @@ class GPUCanvasContext {
 }
 
 // ==========================================================================
+// Offscreen3DTexture - Render WebGPU 3D content and draw to Canvas 2D
+// ==========================================================================
+class Offscreen3DTexture {
+    constructor(id) {
+        this._id = id;
+    }
+
+    // Dimensions
+    get width() { return _offscreen3d_getWidth(this._id); }
+    get height() { return _offscreen3d_getHeight(this._id); }
+    get sampleCount() { return _offscreen3d_getSampleCount(this._id); }
+
+    // Get color texture view for WebGPU rendering
+    getColorView() {
+        const viewId = _offscreen3d_getColorViewId(this._id);
+        if (viewId < 0) return null;
+        return new GPUTextureView(viewId);
+    }
+
+    // Begin a render pass targeting this offscreen texture
+    // Returns a GPURenderPassEncoder
+    beginRenderPass(encoder, options = {}) {
+        const clearColor = options.clearColor || [0, 0, 0, 1];
+        const loadOp = options.loadOp || 'clear';
+        const storeOp = options.storeOp || 'store';
+
+        const passId = _offscreen3d_beginRenderPass(
+            this._id,
+            encoder._id,
+            clearColor[0], clearColor[1], clearColor[2], clearColor[3],
+            loadOp, storeOp
+        );
+
+        if (passId < 0) return null;
+        return new GPURenderPassEncoder(passId);
+    }
+
+    // Resize the texture
+    resize(width, height) {
+        return _offscreen3d_resize(this._id, width, height);
+    }
+
+    // Update internal SkImage for drawing to canvas
+    // Must be called after WebGPU rendering and before drawImage
+    updateImage() {
+        return _offscreen3d_updateImage(this._id);
+    }
+
+    // Draw to canvas (must call updateImage() first after rendering)
+    // Supports same signatures as ctx.drawImage():
+    //   draw(ctx, dx, dy)
+    //   draw(ctx, dx, dy, dWidth, dHeight)
+    //   draw(ctx, sx, sy, sWidth, sHeight, dx, dy, dWidth, dHeight)
+    draw(ctx, ...args) {
+        _offscreen3d_drawImage(this._id, ...args);
+    }
+
+    // Cleanup
+    destroy() {
+        _offscreen3d_destroy(this._id);
+    }
+}
+
+// Factory function to create offscreen 3D textures
+function createOffscreen3DTexture(width, height, options = {}) {
+    const format = options.format || 'bgra8unorm';
+    const sampleCount = options.sampleCount || 1;
+    const depth = options.depth !== false;  // Default true
+
+    const id = _offscreen3d_create(width, height, format, sampleCount, depth);
+    if (id < 0) return null;
+    return new Offscreen3DTexture(id);
+}
+
+// ==========================================================================
 // navigator.gpu
 // ==========================================================================
 if (typeof navigator === 'undefined') {

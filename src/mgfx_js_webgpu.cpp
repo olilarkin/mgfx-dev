@@ -1556,6 +1556,138 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
         });
 
     // ==========================================================================
+    // Phase 7: Buffer Mapping (read back compute results)
+    // ==========================================================================
+
+    // _buffer_mapAsync(bufferId, mode, offset, size) -> bool (success)
+    jsContext.registerFunction("_buffer_mapAsync",
+        [window, &registry](choc::javascript::ArgumentList args) -> choc::value::Value {
+            if (!window) return choc::value::createBool(false);
+
+            int bufferId = args.get<int>(0, -1);
+            int mode = args.get<int>(1, 0);
+            int64_t offset = args.get<int64_t>(2, 0);
+            int64_t size = args.get<int64_t>(3, 0);
+
+            auto bufIt = registry.buffers.find(bufferId);
+            if (bufIt == registry.buffers.end()) {
+                log::error("mapAsync: buffer not found");
+                return choc::value::createBool(false);
+            }
+
+            bool mappingSuccess = false;
+
+            WGPUBufferMapCallbackInfo callbackInfo = {};
+            callbackInfo.mode = WGPUCallbackMode_WaitAnyOnly;
+            callbackInfo.callback = [](WGPUMapAsyncStatus status, WGPUStringView message, void* userdata1, void* userdata2) {
+                (void)message;
+                (void)userdata2;
+                auto* success = static_cast<bool*>(userdata1);
+                *success = (status == WGPUMapAsyncStatus_Success);
+            };
+            callbackInfo.userdata1 = &mappingSuccess;
+            callbackInfo.userdata2 = nullptr;
+
+            WGPUFuture future = wgpuBufferMapAsync(
+                bufIt->second,
+                static_cast<WGPUMapMode>(mode),
+                static_cast<size_t>(offset),
+                static_cast<size_t>(size),
+                callbackInfo
+            );
+
+            // Wait for mapping to complete (5 second timeout)
+            WGPUFutureWaitInfo waitInfo = {};
+            waitInfo.future = future;
+            waitInfo.completed = false;
+
+            WGPUWaitStatus waitStatus = wgpuInstanceWaitAny(
+                window->instance(),
+                1, &waitInfo,
+                5000000000ULL  // 5 seconds in nanoseconds
+            );
+
+            bool success = (waitStatus == WGPUWaitStatus_Success && waitInfo.completed && mappingSuccess);
+            return choc::value::createBool(success);
+        });
+
+    // _buffer_getMappedRange(bufferId, offset, size) -> array of bytes
+    jsContext.registerFunction("_buffer_getMappedRange",
+        [&registry](choc::javascript::ArgumentList args) {
+            int bufferId = args.get<int>(0, -1);
+            int64_t offset = args.get<int64_t>(1, 0);
+            int64_t size = args.get<int64_t>(2, 0);
+
+            auto bufIt = registry.buffers.find(bufferId);
+            if (bufIt == registry.buffers.end()) {
+                log::error("getMappedRange: buffer not found");
+                return choc::value::Value();
+            }
+
+            const void* data = wgpuBufferGetConstMappedRange(
+                bufIt->second,
+                static_cast<size_t>(offset),
+                static_cast<size_t>(size)
+            );
+
+            if (!data) {
+                log::error("getMappedRange: failed to get mapped range");
+                return choc::value::Value();
+            }
+
+            // Convert to array of bytes
+            auto arr = choc::value::createEmptyArray();
+            const uint8_t* bytes = static_cast<const uint8_t*>(data);
+            for (int64_t i = 0; i < size; i++) {
+                arr.addArrayElement(choc::value::createInt32(bytes[i]));
+            }
+            return arr;
+        });
+
+    // _buffer_unmap(bufferId)
+    jsContext.registerFunction("_buffer_unmap",
+        [&registry](choc::javascript::ArgumentList args) {
+            int bufferId = args.get<int>(0, -1);
+
+            auto bufIt = registry.buffers.find(bufferId);
+            if (bufIt != registry.buffers.end()) {
+                wgpuBufferUnmap(bufIt->second);
+            }
+            return choc::value::Value();
+        });
+
+    // _encoder_copyBufferToBuffer(encoderId, srcBufferId, srcOffset, dstBufferId, dstOffset, size)
+    jsContext.registerFunction("_encoder_copyBufferToBuffer",
+        [&registry](choc::javascript::ArgumentList args) {
+            int encoderId = args.get<int>(0, -1);
+            int srcBufferId = args.get<int>(1, -1);
+            int64_t srcOffset = args.get<int64_t>(2, 0);
+            int dstBufferId = args.get<int>(3, -1);
+            int64_t dstOffset = args.get<int64_t>(4, 0);
+            int64_t size = args.get<int64_t>(5, 0);
+
+            auto encIt = registry.commandEncoders.find(encoderId);
+            auto srcIt = registry.buffers.find(srcBufferId);
+            auto dstIt = registry.buffers.find(dstBufferId);
+
+            if (encIt == registry.commandEncoders.end() ||
+                srcIt == registry.buffers.end() ||
+                dstIt == registry.buffers.end()) {
+                log::error("copyBufferToBuffer: invalid encoder or buffer");
+                return choc::value::Value();
+            }
+
+            wgpuCommandEncoderCopyBufferToBuffer(
+                encIt->second,
+                srcIt->second, static_cast<uint64_t>(srcOffset),
+                dstIt->second, static_cast<uint64_t>(dstOffset),
+                static_cast<uint64_t>(size)
+            );
+
+            return choc::value::Value();
+        });
+
+    // ==========================================================================
     // Phase 6: Compute Shaders
     // ==========================================================================
 
@@ -1776,11 +1908,42 @@ class GPUBuffer {
     constructor(id, size) {
         this._id = id;
         this.size = size;
+        this._mappedRanges = [];
     }
     destroy() {
         _buffer_destroy(this._id);
     }
-    // mapAsync, getMappedRange, unmap - defer to Phase 3
+    async mapAsync(mode, offset = 0, size) {
+        const actualSize = size !== undefined ? size : this.size - offset;
+        const success = _buffer_mapAsync(this._id, mode, offset, actualSize);
+        if (!success) {
+            throw new Error('Failed to map buffer');
+        }
+        this._mapOffset = offset;
+        this._mapSize = actualSize;
+    }
+    getMappedRange(offset = 0, size) {
+        const actualOffset = this._mapOffset + offset;
+        const actualSize = size !== undefined ? size : this._mapSize - offset;
+        const bytes = _buffer_getMappedRange(this._id, actualOffset, actualSize);
+        if (!bytes) {
+            throw new Error('Failed to get mapped range');
+        }
+        // Convert to ArrayBuffer
+        const arrayBuffer = new ArrayBuffer(actualSize);
+        const view = new Uint8Array(arrayBuffer);
+        for (let i = 0; i < actualSize; i++) {
+            view[i] = bytes[i];
+        }
+        this._mappedRanges.push(arrayBuffer);
+        return arrayBuffer;
+    }
+    unmap() {
+        _buffer_unmap(this._id);
+        this._mappedRanges = [];
+        this._mapOffset = undefined;
+        this._mapSize = undefined;
+    }
 }
 
 class GPUBindGroupLayout {
@@ -1904,6 +2067,14 @@ class GPUCommandEncoder {
     beginComputePass(descriptor) {
         const passId = _encoder_beginComputePass(this._id);
         return new GPUComputePassEncoder(passId);
+    }
+    copyBufferToBuffer(source, sourceOffset, destination, destinationOffset, size) {
+        _encoder_copyBufferToBuffer(
+            this._id,
+            source._id, sourceOffset,
+            destination._id, destinationOffset,
+            size
+        );
     }
     finish() {
         const cmdBufId = _encoder_finish(this._id);

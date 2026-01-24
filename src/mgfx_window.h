@@ -63,6 +63,7 @@ public:
     // WebGPU resources (shared via Context)
     WGPUDevice device() const;
     WGPUQueue queue() const;
+    WGPUInstance instance() const;
 
     // Window control
     void setTitle(const char* title);

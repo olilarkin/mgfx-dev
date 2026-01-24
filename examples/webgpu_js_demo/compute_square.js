@@ -1,12 +1,12 @@
-// Compute Shader Demo - Parallel Array Squaring
-// Demonstrates: compute pipelines, storage buffers, workgroup dispatch
+// Compute Shader Demo - Parallel Array Squaring with Readback
+// Demonstrates: compute pipelines, storage buffers, buffer mapping
 
 (async function() {
 
 const adapter = await navigator.gpu.requestAdapter();
 const device = await adapter.requestDevice();
 
-const ARRAY_SIZE = 1024;
+const ARRAY_SIZE = 16;  // Small for easy verification
 const WORKGROUP_SIZE = 64;
 
 // Create input buffer with values 0, 1, 2, ...
@@ -19,10 +19,16 @@ const inputBuffer = device.createBuffer({
 });
 device.queue.writeBuffer(inputBuffer, 0, inputData);
 
-// Create output buffer
+// Create output buffer (with COPY_SRC for readback)
 const outputBuffer = device.createBuffer({
     size: ARRAY_SIZE * 4,
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+});
+
+// Create staging buffer for readback (MAP_READ)
+const stagingBuffer = device.createBuffer({
+    size: ARRAY_SIZE * 4,
+    usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
 });
 
 // Compute shader: squares each element
@@ -68,37 +74,62 @@ const bindGroup = device.createBindGroup({
     ]
 });
 
-// Dispatch compute shader
-const computeEncoder = device.createCommandEncoder();
-const computePass = computeEncoder.beginComputePass();
+// Dispatch compute shader and copy to staging buffer
+const encoder = device.createCommandEncoder();
+
+const computePass = encoder.beginComputePass();
 computePass.setPipeline(computePipeline);
 computePass.setBindGroup(0, bindGroup);
 computePass.dispatchWorkgroups(Math.ceil(ARRAY_SIZE / WORKGROUP_SIZE));
 computePass.end();
-device.queue.submit([computeEncoder.finish()]);
 
-console.log('Compute shader dispatched: squaring ' + ARRAY_SIZE + ' values');
-console.log('Input[0..4]: ' + Array.from(inputData.slice(0, 5)).join(', '));
-console.log('Expected output[0..4]: 0, 1, 4, 9, 16');
+// Copy output to staging buffer for readback
+encoder.copyBufferToBuffer(outputBuffer, 0, stagingBuffer, 0, ARRAY_SIZE * 4);
 
-// Visual feedback: render a green quad to indicate success
+device.queue.submit([encoder.finish()]);
+
+// Read back results
+await stagingBuffer.mapAsync(GPUMapMode.READ);
+const resultData = new Float32Array(stagingBuffer.getMappedRange());
+
+// Verify results
+console.log('=== Compute Shader Verification ===');
+console.log('Input:    [' + Array.from(inputData).join(', ') + ']');
+console.log('Output:   [' + Array.from(resultData).join(', ') + ']');
+
+let allCorrect = true;
+for (let i = 0; i < ARRAY_SIZE; i++) {
+    const expected = i * i;
+    if (resultData[i] !== expected) {
+        console.log('ERROR: index ' + i + ' expected ' + expected + ' got ' + resultData[i]);
+        allCorrect = false;
+    }
+}
+
+if (allCorrect) {
+    console.log('SUCCESS: All ' + ARRAY_SIZE + ' values verified correctly!');
+}
+
+stagingBuffer.unmap();
+
+// Visual feedback
 const context = canvas.getContext('webgpu');
 const format = navigator.gpu.getPreferredCanvasFormat();
 context.configure({ device, format });
 
-// Render loop for visual feedback
 function frame() {
     const renderEncoder = device.createCommandEncoder();
     const renderPass = renderEncoder.beginRenderPass({
         colorAttachments: [{
             view: context.getCurrentTexture().createView(),
-            clearValue: { r: 0.2, g: 0.8, b: 0.4, a: 1.0 },  // Green = success
+            clearValue: allCorrect
+                ? { r: 0.2, g: 0.8, b: 0.4, a: 1.0 }   // Green = success
+                : { r: 0.8, g: 0.2, b: 0.2, a: 1.0 },  // Red = failure
             loadOp: 'clear', storeOp: 'store'
         }]
     });
     renderPass.end();
     device.queue.submit([renderEncoder.finish()]);
-
     requestAnimationFrame(frame);
 }
 

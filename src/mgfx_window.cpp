@@ -851,6 +851,10 @@ WGPUQueue Window::queue() const {
     return impl_->context.queue();
 }
 
+WGPUInstance Window::instance() const {
+    return impl_->context.instance();
+}
+
 void Window::setTitle(const char* title) {
     if (impl_->window) {
         SDL_SetWindowTitle(impl_->window, title);

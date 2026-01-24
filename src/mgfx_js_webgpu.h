@@ -41,6 +41,9 @@ struct WebGPURegistry {
     // Phase 3: Textures (for depth buffers, etc.)
     std::map<int, WGPUTexture> textures;
 
+    // Phase 4: Samplers
+    std::map<int, WGPUSampler> samplers;
+
     int nextId = 1;
 
     // Current surface texture for getCurrentTexture()

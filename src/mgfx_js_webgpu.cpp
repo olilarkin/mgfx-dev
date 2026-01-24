@@ -66,6 +66,58 @@ WGPUPrimitiveTopology stringToTopology(const std::string& topology)
     return WGPUPrimitiveTopology_TriangleList;
 }
 
+// Phase 4: Sampler string-to-enum conversions
+
+WGPUAddressMode stringToAddressMode(const std::string& mode)
+{
+    if (mode == "repeat") return WGPUAddressMode_Repeat;
+    if (mode == "mirror-repeat") return WGPUAddressMode_MirrorRepeat;
+    if (mode == "clamp-to-edge") return WGPUAddressMode_ClampToEdge;
+    return WGPUAddressMode_ClampToEdge;
+}
+
+WGPUFilterMode stringToFilterMode(const std::string& mode)
+{
+    if (mode == "nearest") return WGPUFilterMode_Nearest;
+    if (mode == "linear") return WGPUFilterMode_Linear;
+    return WGPUFilterMode_Nearest;
+}
+
+WGPUMipmapFilterMode stringToMipmapFilterMode(const std::string& mode)
+{
+    if (mode == "nearest") return WGPUMipmapFilterMode_Nearest;
+    if (mode == "linear") return WGPUMipmapFilterMode_Linear;
+    return WGPUMipmapFilterMode_Nearest;
+}
+
+WGPUTextureSampleType stringToTextureSampleType(const std::string& type)
+{
+    if (type == "float") return WGPUTextureSampleType_Float;
+    if (type == "unfilterable-float") return WGPUTextureSampleType_UnfilterableFloat;
+    if (type == "depth") return WGPUTextureSampleType_Depth;
+    if (type == "sint") return WGPUTextureSampleType_Sint;
+    if (type == "uint") return WGPUTextureSampleType_Uint;
+    return WGPUTextureSampleType_Float;
+}
+
+WGPUTextureViewDimension stringToTextureViewDimension(const std::string& dim)
+{
+    if (dim == "2d") return WGPUTextureViewDimension_2D;
+    if (dim == "cube") return WGPUTextureViewDimension_Cube;
+    if (dim == "2d-array") return WGPUTextureViewDimension_2DArray;
+    if (dim == "3d") return WGPUTextureViewDimension_3D;
+    if (dim == "1d") return WGPUTextureViewDimension_1D;
+    return WGPUTextureViewDimension_2D;
+}
+
+WGPUSamplerBindingType stringToSamplerBindingType(const std::string& type)
+{
+    if (type == "filtering") return WGPUSamplerBindingType_Filtering;
+    if (type == "non-filtering") return WGPUSamplerBindingType_NonFiltering;
+    if (type == "comparison") return WGPUSamplerBindingType_Comparison;
+    return WGPUSamplerBindingType_Filtering;
+}
+
 } // anonymous namespace
 
 void WebGPURegistry::cleanup()
@@ -131,6 +183,12 @@ void WebGPURegistry::cleanup()
         if (tex) wgpuTextureRelease(tex);
     }
     textures.clear();
+
+    // Release samplers (Phase 4)
+    for (auto& [id, sampler] : samplers) {
+        if (sampler) wgpuSamplerRelease(sampler);
+    }
+    samplers.clear();
 
     // Release current surface texture view
     if (currentSurfaceTextureView) {
@@ -704,6 +762,20 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
                     else if (typeStr == "read-only-storage") entry.buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
                 }
 
+                // Check for texture binding (Phase 4)
+                if (e.hasObjectMember("texture")) {
+                    auto tex = e["texture"];
+                    entry.texture.sampleType = stringToTextureSampleType(tex["sampleType"].toString());
+                    entry.texture.viewDimension = stringToTextureViewDimension(tex["viewDimension"].toString());
+                    entry.texture.multisampled = tex["multisampled"].getWithDefault<bool>(false);
+                }
+
+                // Check for sampler binding (Phase 4)
+                if (e.hasObjectMember("sampler")) {
+                    auto samp = e["sampler"];
+                    entry.sampler.type = stringToSamplerBindingType(samp["type"].toString());
+                }
+
                 entries.push_back(entry);
             }
 
@@ -794,12 +866,33 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
                 WGPUBindGroupEntry entry{};
                 entry.binding = static_cast<uint32_t>(e["binding"].getWithDefault<int64_t>(0));
 
-                int bufferId = static_cast<int>(e["bufferId"].getWithDefault<int64_t>(0));
-                auto bufIt = registry.buffers.find(bufferId);
-                if (bufIt != registry.buffers.end()) {
-                    entry.buffer = bufIt->second;
-                    entry.offset = static_cast<uint64_t>(e["offset"].getWithDefault<int64_t>(0));
-                    entry.size = static_cast<uint64_t>(e["size"].getWithDefault<int64_t>(0));
+                // Check for buffer binding
+                if (e.hasObjectMember("bufferId")) {
+                    int bufferId = static_cast<int>(e["bufferId"].getWithDefault<int64_t>(0));
+                    auto bufIt = registry.buffers.find(bufferId);
+                    if (bufIt != registry.buffers.end()) {
+                        entry.buffer = bufIt->second;
+                        entry.offset = static_cast<uint64_t>(e["offset"].getWithDefault<int64_t>(0));
+                        entry.size = static_cast<uint64_t>(e["size"].getWithDefault<int64_t>(0));
+                    }
+                }
+
+                // Check for texture view binding (Phase 4)
+                if (e.hasObjectMember("textureViewId")) {
+                    int viewId = static_cast<int>(e["textureViewId"].getWithDefault<int64_t>(-1));
+                    auto viewIt = registry.textureViews.find(viewId);
+                    if (viewIt != registry.textureViews.end()) {
+                        entry.textureView = viewIt->second;
+                    }
+                }
+
+                // Check for sampler binding (Phase 4)
+                if (e.hasObjectMember("samplerId")) {
+                    int samplerId = static_cast<int>(e["samplerId"].getWithDefault<int64_t>(-1));
+                    auto sampIt = registry.samplers.find(samplerId);
+                    if (sampIt != registry.samplers.end()) {
+                        entry.sampler = sampIt->second;
+                    }
                 }
 
                 entries.push_back(entry);
@@ -1272,6 +1365,115 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
             registry.renderPassEncoders[id] = pass;
             return choc::value::createInt32(id);
         });
+
+    // ==========================================================================
+    // Phase 4: Samplers and Texture Data
+    // ==========================================================================
+
+    // _device_createSampler(descJson) -> sampler ID
+    jsContext.registerFunction("_device_createSampler",
+        [window, &registry](choc::javascript::ArgumentList args) {
+            if (!window) return choc::value::createInt32(-1);
+
+            auto descJson = args.get<std::string>(0, "{}");
+            WGPUDevice device = window->device();
+            if (!device) return choc::value::createInt32(-1);
+
+            auto desc = choc::json::parse(descJson);
+
+            WGPUSamplerDescriptor samplerDesc{};
+            samplerDesc.addressModeU = stringToAddressMode(desc["addressModeU"].toString());
+            samplerDesc.addressModeV = stringToAddressMode(desc["addressModeV"].toString());
+            samplerDesc.addressModeW = stringToAddressMode(desc["addressModeW"].toString());
+            samplerDesc.magFilter = stringToFilterMode(desc["magFilter"].toString());
+            samplerDesc.minFilter = stringToFilterMode(desc["minFilter"].toString());
+            samplerDesc.mipmapFilter = stringToMipmapFilterMode(desc["mipmapFilter"].toString());
+            samplerDesc.lodMinClamp = static_cast<float>(desc["lodMinClamp"].getWithDefault<double>(0.0));
+            samplerDesc.lodMaxClamp = static_cast<float>(desc["lodMaxClamp"].getWithDefault<double>(32.0));
+            samplerDesc.maxAnisotropy = static_cast<uint16_t>(desc["maxAnisotropy"].getWithDefault<int64_t>(1));
+
+            WGPUSampler sampler = wgpuDeviceCreateSampler(device, &samplerDesc);
+            if (!sampler) {
+                log::error("Failed to create sampler");
+                return choc::value::createInt32(-1);
+            }
+
+            int id = registry.nextId++;
+            registry.samplers[id] = sampler;
+            return choc::value::createInt32(id);
+        });
+
+    // _sampler_destroy(samplerId)
+    jsContext.registerFunction("_sampler_destroy",
+        [&registry](choc::javascript::ArgumentList args) {
+            int samplerId = args.get<int>(0, -1);
+            auto it = registry.samplers.find(samplerId);
+            if (it != registry.samplers.end()) {
+                if (it->second) wgpuSamplerRelease(it->second);
+                registry.samplers.erase(it);
+            }
+            return choc::value::Value();
+        });
+
+    // _queue_writeTexture(textureId, data, bytesPerRow, width, height, mipLevel)
+    jsContext.registerFunction("_queue_writeTexture",
+        [window, &registry](choc::javascript::ArgumentList args) {
+            if (!window) return choc::value::Value();
+
+            int textureId = args.get<int>(0, -1);
+
+            auto texIt = registry.textures.find(textureId);
+            if (texIt == registry.textures.end()) {
+                log::error("writeTexture: texture not found");
+                return choc::value::Value();
+            }
+
+            // Get the data array
+            const choc::value::Value* dataArg = args[1];
+            if (!dataArg || !dataArg->isArray()) {
+                log::error("writeTexture: data must be an array");
+                return choc::value::Value();
+            }
+
+            // Convert array to bytes
+            std::vector<uint8_t> data;
+            auto arraySize = dataArg->size();
+            data.reserve(arraySize);
+            for (uint32_t i = 0; i < arraySize; ++i) {
+                auto val = (*dataArg)[i];
+                data.push_back(static_cast<uint8_t>(val.getWithDefault<int64_t>(0)));
+            }
+
+            int bytesPerRow = args.get<int>(2, 0);
+            int width = args.get<int>(3, 0);
+            int height = args.get<int>(4, 0);
+            int mipLevel = args.get<int>(5, 0);
+
+            WGPUQueue queue = window->queue();
+            if (!queue || data.empty()) {
+                return choc::value::Value();
+            }
+
+            WGPUTexelCopyTextureInfo destination{};
+            destination.texture = texIt->second;
+            destination.mipLevel = static_cast<uint32_t>(mipLevel);
+            destination.origin = {0, 0, 0};
+            destination.aspect = WGPUTextureAspect_All;
+
+            WGPUTexelCopyBufferLayout dataLayout{};
+            dataLayout.offset = 0;
+            dataLayout.bytesPerRow = static_cast<uint32_t>(bytesPerRow);
+            dataLayout.rowsPerImage = static_cast<uint32_t>(height);
+
+            WGPUExtent3D writeSize{};
+            writeSize.width = static_cast<uint32_t>(width);
+            writeSize.height = static_cast<uint32_t>(height);
+            writeSize.depthOrArrayLayers = 1;
+
+            wgpuQueueWriteTexture(queue, &destination, data.data(), data.size(), &dataLayout, &writeSize);
+
+            return choc::value::Value();
+        });
 }
 
 void injectWebGPUPreamble(choc::javascript::Context& jsContext)
@@ -1376,6 +1578,15 @@ class GPUBindGroupLayout {
 class GPUBindGroup {
     constructor(id) {
         this._id = id;
+    }
+}
+
+class GPUSampler {
+    constructor(id) {
+        this._id = id;
+    }
+    destroy() {
+        _sampler_destroy(this._id);
     }
 }
 
@@ -1499,6 +1710,28 @@ class GPUQueue {
 
         _queue_writeBuffer(buffer._id, bufferOffset, bytes);
     }
+    writeTexture(destination, data, dataLayout, size) {
+        // Convert TypedArray to byte array for native function
+        let bytes;
+        if (data instanceof ArrayBuffer) {
+            bytes = Array.from(new Uint8Array(data));
+        } else if (ArrayBuffer.isView(data)) {
+            const byteArray = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+            bytes = Array.from(byteArray);
+        } else if (Array.isArray(data)) {
+            bytes = data;
+        } else {
+            console.warn('writeTexture: unsupported data type');
+            return;
+        }
+
+        const width = size.width || size[0];
+        const height = size.height || size[1];
+        const bytesPerRow = dataLayout.bytesPerRow;
+        const mipLevel = destination.mipLevel || 0;
+
+        _queue_writeTexture(destination.texture._id, bytes, bytesPerRow, width, height, mipLevel);
+    }
 }
 
 class GPUDevice {
@@ -1578,13 +1811,33 @@ class GPUDevice {
         return new GPUBuffer(id, descriptor.size);
     }
     createBindGroupLayout(descriptor) {
-        const entries = descriptor.entries.map(e => ({
-            binding: e.binding,
-            visibility: e.visibility,
-            buffer: e.buffer
-        }));
+        const entries = descriptor.entries.map(e => {
+            const entry = {
+                binding: e.binding,
+                visibility: e.visibility
+            };
+            if (e.buffer) entry.buffer = e.buffer;
+            if (e.texture) entry.texture = e.texture;
+            if (e.sampler) entry.sampler = e.sampler;
+            return entry;
+        });
         const id = _device_createBindGroupLayout(JSON.stringify(entries));
         return new GPUBindGroupLayout(id);
+    }
+    createSampler(descriptor = {}) {
+        const desc = {
+            addressModeU: descriptor.addressModeU || 'clamp-to-edge',
+            addressModeV: descriptor.addressModeV || 'clamp-to-edge',
+            addressModeW: descriptor.addressModeW || 'clamp-to-edge',
+            magFilter: descriptor.magFilter || 'nearest',
+            minFilter: descriptor.minFilter || 'nearest',
+            mipmapFilter: descriptor.mipmapFilter || 'nearest',
+            lodMinClamp: descriptor.lodMinClamp || 0,
+            lodMaxClamp: descriptor.lodMaxClamp || 32,
+            maxAnisotropy: descriptor.maxAnisotropy || 1
+        };
+        const id = _device_createSampler(JSON.stringify(desc));
+        return new GPUSampler(id);
     }
     createPipelineLayout(descriptor) {
         const layoutIds = descriptor.bindGroupLayouts.map(l => l._id);
@@ -1592,12 +1845,27 @@ class GPUDevice {
         return new GPUPipelineLayout(id);
     }
     createBindGroup(descriptor) {
-        const entries = descriptor.entries.map(e => ({
-            binding: e.binding,
-            bufferId: e.resource.buffer._id,
-            offset: e.resource.offset || 0,
-            size: e.resource.size || e.resource.buffer.size
-        }));
+        const entries = descriptor.entries.map(e => {
+            const entry = { binding: e.binding };
+            const res = e.resource;
+
+            // Buffer resource: { buffer, offset?, size? }
+            if (res.buffer) {
+                entry.bufferId = res.buffer._id;
+                entry.offset = res.offset || 0;
+                entry.size = res.size || res.buffer.size;
+            }
+            // Texture view resource
+            else if (res instanceof GPUTextureView) {
+                entry.textureViewId = res._id;
+            }
+            // Sampler resource
+            else if (res instanceof GPUSampler) {
+                entry.samplerId = res._id;
+            }
+
+            return entry;
+        });
         const id = _device_createBindGroup(descriptor.layout._id, JSON.stringify(entries));
         return new GPUBindGroup(id);
     }

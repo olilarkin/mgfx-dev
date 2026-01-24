@@ -38,6 +38,9 @@ struct WebGPURegistry {
     std::map<int, WGPUBindGroupLayout> bindGroupLayouts;
     std::map<int, WGPUPipelineLayout> pipelineLayouts;
 
+    // Phase 3: Textures (for depth buffers, etc.)
+    std::map<int, WGPUTexture> textures;
+
     int nextId = 1;
 
     // Current surface texture for getCurrentTexture()

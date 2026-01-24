@@ -113,6 +113,16 @@ const pipelineLayout = device.createPipelineLayout({
     bindGroupLayouts: [bindGroupLayout]
 });
 
+// Create depth texture (use pixel dimensions, not logical dimensions)
+const pixelWidth = _gpu_getCanvasWidth();
+const pixelHeight = _gpu_getCanvasHeight();
+const depthTexture = device.createTexture({
+    size: { width: pixelWidth, height: pixelHeight },
+    format: 'depth24plus',
+    usage: GPUTextureUsage.RENDER_ATTACHMENT,
+});
+const depthView = depthTexture.createView();
+
 const pipeline = device.createRenderPipeline({
     layout: pipelineLayout,
     vertex: {
@@ -130,7 +140,15 @@ const pipeline = device.createRenderPipeline({
         module: shader,
         entryPoint: 'fs',
         targets: [{ format }]
-    }
+    },
+    primitive: {
+        cullMode: 'back',
+    },
+    depthStencil: {
+        format: 'depth24plus',
+        depthWriteEnabled: true,
+        depthCompare: 'less',
+    },
 });
 
 const bindGroup = device.createBindGroup({
@@ -194,7 +212,7 @@ function translation(x, y, z) {
 }
 
 let angle = 0;
-const aspect = canvas.width / canvas.height;
+const aspect = pixelWidth / pixelHeight;
 
 function frame() {
     angle += 0.01;
@@ -222,7 +240,13 @@ function frame() {
             view: context.getCurrentTexture().createView(),
             clearValue: { r: 0.1, g: 0.1, b: 0.15, a: 1.0 },
             loadOp: 'clear', storeOp: 'store'
-        }]
+        }],
+        depthStencilAttachment: {
+            view: depthView,
+            depthClearValue: 1.0,
+            depthLoadOp: 'clear',
+            depthStoreOp: 'store',
+        }
     });
 
     pass.setPipeline(pipeline);

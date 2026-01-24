@@ -126,6 +126,12 @@ void WebGPURegistry::cleanup()
     }
     pipelineLayouts.clear();
 
+    // Release textures (Phase 3)
+    for (auto& [id, tex] : textures) {
+        if (tex) wgpuTextureRelease(tex);
+    }
+    textures.clear();
+
     // Release current surface texture view
     if (currentSurfaceTextureView) {
         wgpuTextureViewRelease(currentSurfaceTextureView);
@@ -1048,6 +1054,38 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
             }
             pipelineDesc.primitive.frontFace = WGPUFrontFace_CCW;
             pipelineDesc.primitive.cullMode = WGPUCullMode_None;
+            if (desc.hasObjectMember("cullMode")) {
+                auto cullStr = desc["cullMode"].toString();
+                if (cullStr == "back") pipelineDesc.primitive.cullMode = WGPUCullMode_Back;
+                else if (cullStr == "front") pipelineDesc.primitive.cullMode = WGPUCullMode_Front;
+            }
+
+            // Depth/stencil state (optional)
+            WGPUDepthStencilState depthStencil{};
+            bool hasDepth = desc.hasObjectMember("depthStencil");
+            if (hasDepth) {
+                auto ds = desc["depthStencil"];
+                auto depthFormatStr = ds["format"].toString();
+                depthStencil.format = stringToTextureFormat(depthFormatStr);
+                depthStencil.depthWriteEnabled = WGPUOptionalBool_True;
+                depthStencil.depthCompare = WGPUCompareFunction_Less;
+                if (ds.hasObjectMember("depthWriteEnabled")) {
+                    depthStencil.depthWriteEnabled = ds["depthWriteEnabled"].getWithDefault<bool>(true)
+                        ? WGPUOptionalBool_True : WGPUOptionalBool_False;
+                }
+                if (ds.hasObjectMember("depthCompare")) {
+                    auto cmpStr = ds["depthCompare"].toString();
+                    if (cmpStr == "less") depthStencil.depthCompare = WGPUCompareFunction_Less;
+                    else if (cmpStr == "less-equal") depthStencil.depthCompare = WGPUCompareFunction_LessEqual;
+                    else if (cmpStr == "greater") depthStencil.depthCompare = WGPUCompareFunction_Greater;
+                    else if (cmpStr == "greater-equal") depthStencil.depthCompare = WGPUCompareFunction_GreaterEqual;
+                    else if (cmpStr == "equal") depthStencil.depthCompare = WGPUCompareFunction_Equal;
+                    else if (cmpStr == "not-equal") depthStencil.depthCompare = WGPUCompareFunction_NotEqual;
+                    else if (cmpStr == "always") depthStencil.depthCompare = WGPUCompareFunction_Always;
+                    else if (cmpStr == "never") depthStencil.depthCompare = WGPUCompareFunction_Never;
+                }
+                pipelineDesc.depthStencil = &depthStencil;
+            }
 
             // Multisample state
             pipelineDesc.multisample.count = 1;
@@ -1061,6 +1099,177 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
 
             int id = registry.nextId++;
             registry.renderPipelines[id] = pipeline;
+            return choc::value::createInt32(id);
+        });
+
+    // ==========================================================================
+    // Phase 3: Depth Textures
+    // ==========================================================================
+
+    // _device_createTexture(width, height, format, usage) -> texture ID
+    jsContext.registerFunction("_device_createTexture",
+        [window, &registry](choc::javascript::ArgumentList args) {
+            if (!window) return choc::value::createInt32(-1);
+
+            int width = args.get<int>(0, 0);
+            int height = args.get<int>(1, 0);
+            auto formatStr = args.get<std::string>(2, "depth24plus");
+            int usage = args.get<int>(3, 0);
+
+            if (width <= 0 || height <= 0) {
+                log::error("createTexture: invalid dimensions");
+                return choc::value::createInt32(-1);
+            }
+
+            WGPUDevice device = window->device();
+            if (!device) return choc::value::createInt32(-1);
+
+            WGPUTextureFormat format = stringToTextureFormat(formatStr);
+
+            WGPUTextureDescriptor desc{};
+            desc.size = {static_cast<uint32_t>(width), static_cast<uint32_t>(height), 1};
+            desc.mipLevelCount = 1;
+            desc.sampleCount = 1;
+            desc.dimension = WGPUTextureDimension_2D;
+            desc.format = format;
+            desc.usage = static_cast<WGPUTextureUsage>(usage);
+
+            WGPUTexture texture = wgpuDeviceCreateTexture(device, &desc);
+            if (!texture) {
+                log::error("Failed to create texture");
+                return choc::value::createInt32(-1);
+            }
+
+            int id = registry.nextId++;
+            registry.textures[id] = texture;
+            return choc::value::createInt32(id);
+        });
+
+    // _texture_destroy(textureId)
+    jsContext.registerFunction("_texture_destroy",
+        [&registry](choc::javascript::ArgumentList args) {
+            int textureId = args.get<int>(0, -1);
+            auto it = registry.textures.find(textureId);
+            if (it != registry.textures.end()) {
+                if (it->second) wgpuTextureRelease(it->second);
+                registry.textures.erase(it);
+            }
+            // Also remove any views for this texture
+            auto viewIt = registry.textureViews.find(textureId);
+            if (viewIt != registry.textureViews.end()) {
+                if (viewIt->second) wgpuTextureViewRelease(viewIt->second);
+                registry.textureViews.erase(viewIt);
+            }
+            return choc::value::Value();
+        });
+
+    // _texture_createViewForTexture(textureId, format) -> view ID
+    jsContext.registerFunction("_texture_createViewForTexture",
+        [&registry](choc::javascript::ArgumentList args) {
+            int textureId = args.get<int>(0, -1);
+            auto formatStr = args.get<std::string>(1, "depth24plus");
+
+            auto texIt = registry.textures.find(textureId);
+            if (texIt == registry.textures.end() || !texIt->second) {
+                log::error("createViewForTexture: texture not found");
+                return choc::value::createInt32(-1);
+            }
+
+            WGPUTextureFormat format = stringToTextureFormat(formatStr);
+
+            WGPUTextureViewDescriptor viewDesc{};
+            viewDesc.format = format;
+            viewDesc.dimension = WGPUTextureViewDimension_2D;
+            viewDesc.baseMipLevel = 0;
+            viewDesc.mipLevelCount = 1;
+            viewDesc.baseArrayLayer = 0;
+            viewDesc.arrayLayerCount = 1;
+            viewDesc.aspect = WGPUTextureAspect_All;
+
+            WGPUTextureView view = wgpuTextureCreateView(texIt->second, &viewDesc);
+            if (!view) {
+                log::error("Failed to create texture view");
+                return choc::value::createInt32(-1);
+            }
+
+            int id = registry.nextId++;
+            registry.textureViews[id] = view;
+            return choc::value::createInt32(id);
+        });
+
+    // _encoder_beginRenderPassWithDepth(encoderId, colorViewId, clearR, clearG, clearB, clearA, loadOp, storeOp, depthViewId, depthClearValue)
+    jsContext.registerFunction("_encoder_beginRenderPassWithDepth",
+        [&registry](choc::javascript::ArgumentList args) {
+            int encoderId = args.get<int>(0, -1);
+            int colorViewId = args.get<int>(1, -1);
+            double clearR = args.get<double>(2, 0.0);
+            double clearG = args.get<double>(3, 0.0);
+            double clearB = args.get<double>(4, 0.0);
+            double clearA = args.get<double>(5, 1.0);
+            auto loadOpStr = args.get<std::string>(6, "clear");
+            auto storeOpStr = args.get<std::string>(7, "store");
+            int depthViewId = args.get<int>(8, -1);
+            double depthClearValue = args.get<double>(9, 1.0);
+
+            auto encIt = registry.commandEncoders.find(encoderId);
+            if (encIt == registry.commandEncoders.end()) {
+                log::error("beginRenderPassWithDepth: encoder not found");
+                return choc::value::createInt32(-1);
+            }
+
+            // Get color texture view
+            WGPUTextureView colorView = nullptr;
+            if (colorViewId == 0) {
+                colorView = registry.currentSurfaceTextureView;
+            } else {
+                auto viewIt = registry.textureViews.find(colorViewId);
+                if (viewIt != registry.textureViews.end()) {
+                    colorView = viewIt->second;
+                }
+            }
+
+            if (!colorView) {
+                log::error("beginRenderPassWithDepth: color view not found");
+                return choc::value::createInt32(-1);
+            }
+
+            // Get depth texture view
+            WGPUTextureView depthView = nullptr;
+            auto depthViewIt = registry.textureViews.find(depthViewId);
+            if (depthViewIt != registry.textureViews.end()) {
+                depthView = depthViewIt->second;
+            }
+
+            if (!depthView) {
+                log::error("beginRenderPassWithDepth: depth view not found");
+                return choc::value::createInt32(-1);
+            }
+
+            // Color attachment
+            WGPURenderPassColorAttachment colorAttachment{};
+            colorAttachment.view = colorView;
+            colorAttachment.loadOp = stringToLoadOp(loadOpStr);
+            colorAttachment.storeOp = stringToStoreOp(storeOpStr);
+            colorAttachment.clearValue = {clearR, clearG, clearB, clearA};
+            colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+
+            // Depth attachment
+            WGPURenderPassDepthStencilAttachment depthAttachment{};
+            depthAttachment.view = depthView;
+            depthAttachment.depthLoadOp = WGPULoadOp_Clear;
+            depthAttachment.depthStoreOp = WGPUStoreOp_Store;
+            depthAttachment.depthClearValue = static_cast<float>(depthClearValue);
+
+            WGPURenderPassDescriptor passDesc{};
+            passDesc.colorAttachmentCount = 1;
+            passDesc.colorAttachments = &colorAttachment;
+            passDesc.depthStencilAttachment = &depthAttachment;
+
+            WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(encIt->second, &passDesc);
+            if (!pass) return choc::value::createInt32(-1);
+
+            int id = registry.nextId++;
+            registry.renderPassEncoders[id] = pass;
             return choc::value::createInt32(id);
         });
 }
@@ -1122,17 +1331,28 @@ class GPUTextureView {
 }
 
 class GPUTexture {
-    constructor(id, width, height) {
+    constructor(id, width, height, format, isSurface = false) {
         this._id = id;
         this.width = width;
         this.height = height;
+        this.format = format;
+        this._isSurface = isSurface;
     }
     createView(descriptor) {
-        const viewId = _texture_createView(this._id);
-        return new GPUTextureView(viewId);
+        if (this._isSurface) {
+            // Surface texture uses special view creation
+            const viewId = _texture_createView(this._id);
+            return new GPUTextureView(viewId);
+        } else {
+            // User-created texture
+            const viewId = _texture_createViewForTexture(this._id, this.format);
+            return new GPUTextureView(viewId);
+        }
     }
     destroy() {
-        // Surface textures shouldn't be destroyed by user code
+        if (!this._isSurface) {
+            _texture_destroy(this._id);
+        }
     }
 }
 
@@ -1209,6 +1429,21 @@ class GPUCommandEncoder {
         const loadOp = colorAtt.loadOp || 'clear';
         const storeOp = colorAtt.storeOp || 'store';
 
+        // Check for depth attachment
+        const depthAtt = descriptor.depthStencilAttachment;
+        if (depthAtt) {
+            const depthClearValue = depthAtt.depthClearValue !== undefined ? depthAtt.depthClearValue : 1.0;
+            const passId = _encoder_beginRenderPassWithDepth(
+                this._id,
+                view._id,
+                clearValue.r, clearValue.g, clearValue.b, clearValue.a,
+                loadOp, storeOp,
+                depthAtt.view._id,
+                depthClearValue
+            );
+            return new GPURenderPassEncoder(passId);
+        }
+
         const passId = _encoder_beginRenderPass(
             this._id,
             view._id,
@@ -1279,19 +1514,33 @@ class GPUDevice {
         const fragment = descriptor.fragment;
         const format = fragment?.targets?.[0]?.format || 'bgra8unorm';
 
-        // Check if vertex buffers are specified - use extended function
-        if (vertex.buffers && vertex.buffers.length > 0) {
-            const json = JSON.stringify({
+        // Check if vertex buffers, depth stencil, or cull mode are specified - use extended function
+        const hasVertexBuffers = vertex.buffers && vertex.buffers.length > 0;
+        const hasDepthStencil = descriptor.depthStencil;
+        const hasCullMode = descriptor.primitive?.cullMode;
+
+        if (hasVertexBuffers || hasDepthStencil || hasCullMode) {
+            const pipelineConfig = {
                 vertexModuleId: vertex.module._id,
                 vertexEntry: vertex.entryPoint || 'main',
-                vertexBuffers: vertex.buffers,
+                vertexBuffers: vertex.buffers || [],
                 fragmentModuleId: fragment.module._id,
                 fragmentEntry: fragment.entryPoint || 'main',
                 format: format,
                 topology: descriptor.primitive?.topology || 'triangle-list',
-                layoutId: descriptor.layout?._id
-            });
-            const id = _device_createRenderPipelineWithBuffers(json);
+                layoutId: descriptor.layout?._id,
+                cullMode: descriptor.primitive?.cullMode || 'none'
+            };
+
+            if (hasDepthStencil) {
+                pipelineConfig.depthStencil = {
+                    format: descriptor.depthStencil.format,
+                    depthWriteEnabled: descriptor.depthStencil.depthWriteEnabled !== false,
+                    depthCompare: descriptor.depthStencil.depthCompare || 'less'
+                };
+            }
+
+            const id = _device_createRenderPipelineWithBuffers(JSON.stringify(pipelineConfig));
             return new GPURenderPipeline(id);
         }
 
@@ -1304,6 +1553,17 @@ class GPUDevice {
             format
         );
         return new GPURenderPipeline(id);
+    }
+    createTexture(descriptor) {
+        const id = _device_createTexture(
+            descriptor.size.width || descriptor.size[0],
+            descriptor.size.height || descriptor.size[1],
+            descriptor.format,
+            descriptor.usage
+        );
+        const width = descriptor.size.width || descriptor.size[0];
+        const height = descriptor.size.height || descriptor.size[1];
+        return new GPUTexture(id, width, height, descriptor.format, false);
     }
     createCommandEncoder(descriptor) {
         const id = _device_createCommandEncoder();
@@ -1354,15 +1614,16 @@ class GPUAdapter {
 class GPUCanvasContext {
     constructor() {
         this._configured = false;
+        this._format = 'bgra8unorm';
     }
     configure(config) {
-        const format = config.format || 'bgra8unorm';
-        _gpuContext_configure(format);
+        this._format = config.format || 'bgra8unorm';
+        _gpuContext_configure(this._format);
         this._configured = true;
     }
     getCurrentTexture() {
         const textureId = _gpuContext_getCurrentTexture();
-        return new GPUTexture(textureId, _gpu_getCanvasWidth(), _gpu_getCanvasHeight());
+        return new GPUTexture(textureId, _gpu_getCanvasWidth(), _gpu_getCanvasHeight(), this._format, true);
     }
     getPreferredFormat() {
         return _gpu_getSurfaceFormat();

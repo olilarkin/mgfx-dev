@@ -150,6 +150,14 @@ WGPUSamplerBindingType stringToSamplerBindingType(const std::string& type)
     return WGPUSamplerBindingType_Filtering;
 }
 
+WGPUStorageTextureAccess stringToStorageTextureAccess(const std::string& access)
+{
+    if (access == "write-only") return WGPUStorageTextureAccess_WriteOnly;
+    if (access == "read-only") return WGPUStorageTextureAccess_ReadOnly;
+    if (access == "read-write") return WGPUStorageTextureAccess_ReadWrite;
+    return WGPUStorageTextureAccess_WriteOnly;
+}
+
 } // anonymous namespace
 
 void WebGPURegistry::cleanup()
@@ -881,6 +889,17 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
                 if (e.hasObjectMember("sampler")) {
                     auto samp = e["sampler"];
                     entry.sampler.type = stringToSamplerBindingType(samp["type"].toString());
+                }
+
+                // Check for storage texture binding (Phase 12)
+                if (e.hasObjectMember("storageTexture")) {
+                    auto st = e["storageTexture"];
+                    entry.storageTexture.access = stringToStorageTextureAccess(
+                        st.hasObjectMember("access") ? st["access"].toString() : "write-only");
+                    entry.storageTexture.format = stringToTextureFormat(
+                        st.hasObjectMember("format") ? st["format"].toString() : "rgba8unorm");
+                    entry.storageTexture.viewDimension = stringToTextureViewDimension(
+                        st.hasObjectMember("viewDimension") ? st["viewDimension"].toString() : "2d");
                 }
 
                 entries.push_back(entry);
@@ -2461,6 +2480,7 @@ class GPUDevice {
             if (e.buffer) entry.buffer = e.buffer;
             if (e.texture) entry.texture = e.texture;
             if (e.sampler) entry.sampler = e.sampler;
+            if (e.storageTexture) entry.storageTexture = e.storageTexture;
             return entry;
         });
         const id = _device_createBindGroupLayout(JSON.stringify(entries));

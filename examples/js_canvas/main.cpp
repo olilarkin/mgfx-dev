@@ -490,6 +490,18 @@ int main(int argc, char* argv[]) {
             return;
         }
 
+        // WebGPU JS mode: skip Skia rendering, let WebGPU handle it
+        if (jsCtx && jsCtx->isWebGPUModeActive()) {
+            // Get current timestamp in milliseconds
+            auto now = std::chrono::steady_clock::now();
+            double timestamp = std::chrono::duration<double, std::milli>(now - startTime).count();
+
+            // Process timers and animation frames (WebGPU rendering happens here)
+            jsCtx->processTimers();
+            jsCtx->processAnimationFrame(timestamp);
+            return;
+        }
+
         // Script mode: render JavaScript canvas
         // Use actual pixel/logical ratio for Windows DPI virtualization
         float displayScale = window->displayScale();

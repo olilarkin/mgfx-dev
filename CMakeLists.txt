@@ -339,6 +339,8 @@ if(MGFX_ENABLE_JS)
   list(APPEND MGFX_SOURCES
     src/mgfx_js.h
     src/mgfx_js.cpp
+    src/mgfx_js_webgpu.h
+    src/mgfx_js_webgpu.cpp
     src/mgfx_audio.h
     src/mgfx_audio.cpp
   )

@@ -154,6 +154,10 @@ public:
     // Call JavaScript ImGui render callback (for use in setImGuiCallback)
     void callImGuiRender();
 
+    // Check if WebGPU JS mode is active (canvas.getContext('webgpu') was used)
+    // When true, Skia rendering should be skipped as WebGPU handles rendering
+    bool isWebGPUModeActive() const;
+
 private:
     // Allow audio bridge bindings to access internal jsContext
     friend void registerAudioBridgeBindings(JsContext& js, class AudioDataBridge& bridge, const char* name);

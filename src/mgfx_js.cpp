@@ -4,6 +4,7 @@
 // the QuickJS implementation from CHOC.
 
 #include "mgfx_js.h"
+#include "mgfx_js_webgpu.h"
 #include "mgfx_log.h"
 
 #ifdef MGFX_HAS_JS
@@ -285,6 +286,9 @@ struct JsContext::Impl {
     std::unique_ptr<PostProcessPipeline> postProcessPipeline;
 #endif
 
+    // WebGPU object registry (for WebGPU JS bindings)
+    WebGPURegistry webgpuRegistry;
+
     // File watcher for hot reload (macOS only - requires FSEvents)
 #ifdef MGFX_HAS_FILE_WATCHER
     std::unique_ptr<choc::file::Watcher> fileWatcher;
@@ -310,6 +314,10 @@ struct JsContext::Impl {
         setupFontEnumerationBindings();
         setupTextInputBindings();
         injectPreamble();
+
+        // WebGPU bindings (after main preamble so canvas object exists)
+        registerWebGPUBindings(jsContext, window, webgpuRegistry);
+        injectWebGPUPreamble(jsContext);
     }
 
     void registerBindings()
@@ -8401,6 +8409,11 @@ void JsContext::callImGuiRender()
     } catch (const choc::javascript::Error& e) {
         impl_->reportError(e.what());
     }
+}
+
+bool JsContext::isWebGPUModeActive() const
+{
+    return impl_->webgpuRegistry.contextConfigured;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

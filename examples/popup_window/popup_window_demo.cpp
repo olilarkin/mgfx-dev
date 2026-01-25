@@ -255,6 +255,8 @@ void PopupWindowDemo::onPopupRender(SkCanvas* canvas) {
 }
 
 void PopupWindowDemo::onPopupEvent(const mgfx::Event& event) {
+    if (!popupWindow_) return;  // Guard against callbacks after close
+
     using Type = mgfx::Event::Type;
 
     if (event.type == Type::MouseMotion) {

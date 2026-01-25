@@ -30,7 +30,7 @@ option(MGFX_ENABLE_AUDIO_CODECS "Enable MP3/OGG audio decoding (requires dr_libs
 option(MGFX_ENABLE_MARKDOWN "Enable Markdown rendering support (requires SkParagraph)" ON)
 option(MGFX_BUILD_EXAMPLES "Build example applications" ON)
 option(MGFX_ENABLE_TRACING "Enable Perfetto tracing for performance profiling" OFF)
-option(MGFX_ENABLE_WEBVIEW "Enable WebView support (WKWebView on macOS, WebView2 on Windows)" OFF)
+option(MGFX_ENABLE_WEBVIEW "Enable WebView support (WKWebView on macOS, WebView2 on Windows)" ON)
 
 # On Windows, use static runtime to match Skia prebuilt libraries (/MT, /MTd)
 if(WIN32)

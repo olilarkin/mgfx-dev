@@ -10,7 +10,7 @@ MGFX provides WebView integration for embedding web content within windows. Two 
 2. **SubView WebView** - Positioned WebView with transparency, layered over Skia/WebGPU content
 
 **Requirements:**
-- `MGFX_ENABLE_WEBVIEW=ON` (default: OFF)
+- `MGFX_ENABLE_WEBVIEW=ON` (default: ON)
 - macOS: WKWebView (always available)
 - Windows: WebView2 (planned, not yet implemented)
 

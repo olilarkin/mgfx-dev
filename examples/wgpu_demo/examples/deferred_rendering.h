@@ -68,6 +68,7 @@ public:
         createSSAOBlurPipeline();
         createIBLResources();
         createSSRResources();
+        createHiZResources();
         createLightingPipeline();
         createBlitPipeline();  // Must be before createTAAResources (TAA needs blitBindGroupLayout_)
         createTAAResources();
@@ -88,6 +89,7 @@ public:
         if (envCubemapView_) wgpuTextureViewRelease(envCubemapView_);
         if (envSampler_) wgpuSamplerRelease(envSampler_);
         releaseSSRResources();
+        releaseHiZResources();
         releaseTAAResources();
         releaseBloomResources();
         if (ssaoKernelBuffer_) wgpuBufferRelease(ssaoKernelBuffer_);
@@ -198,6 +200,11 @@ public:
         // G-Buffer pass
         renderGBufferPass();
 
+        // Generate Hi-Z depth pyramid (for accelerated SSR)
+        if (hiZEnabled_) {
+            generateHiZ();
+        }
+
         // Light culling pass (tiled deferred lighting)
         if (tiledLightingEnabled_) {
             runLightCulling(invProj);
@@ -295,6 +302,7 @@ public:
         ImGui::Separator();
         ImGui::Text("SSR (Screen Space Reflections):");
         ImGui::Checkbox("Enable SSR", &ssrEnabled_);
+        ImGui::Checkbox("Hi-Z Acceleration", &hiZEnabled_);
         ImGui::SliderFloat("SSR Max Distance", &ssrMaxDistance_, 1.0f, 30.0f);
         ImGui::SliderFloat("SSR Thickness", &ssrThickness_, 0.01f, 0.5f);
         ImGui::SliderInt("SSR Max Steps", &ssrMaxSteps_, 16, 128);
@@ -491,6 +499,21 @@ private:
     WGPUBindGroup ssrBindGroup_ = nullptr;
     WGPUBindGroupLayout ssrBindGroupLayout_ = nullptr;
     WGPUBuffer ssrUniformBuffer_ = nullptr;
+
+    // Hi-Z (Hierarchical-Z) depth pyramid for accelerated SSR
+    static constexpr uint32_t kMaxHiZMipLevels = 12;  // Supports up to 4096x4096
+    WGPUTexture hiZTexture_ = nullptr;
+    WGPUTextureView hiZTextureView_ = nullptr;  // Full mip chain view
+    std::vector<WGPUTextureView> hiZMipViews_;  // Per-mip views for writing
+    WGPUComputePipeline hiZCopyPipeline_ = nullptr;  // Copy depth to mip 0
+    WGPUComputePipeline hiZPipeline_ = nullptr;       // Downsample mips
+    WGPUBindGroup hiZBindGroup_ = nullptr;  // For mip 0 (copy from depth)
+    std::vector<WGPUBindGroup> hiZDownsampleBindGroups_;  // For mips 1+
+    WGPUBindGroupLayout hiZCopyBindGroupLayout_ = nullptr;  // For depth input
+    WGPUBindGroupLayout hiZBindGroupLayout_ = nullptr;      // For float input
+    std::vector<WGPUBuffer> hiZUniformBuffers_;  // Keep for bind group references
+    uint32_t hiZMipCount_ = 0;
+    bool hiZEnabled_ = true;
 
     // TAA (Temporal Anti-Aliasing)
     WGPUTexture taaHistoryTexture_[2] = {nullptr, nullptr};  // Ping-pong history
@@ -690,6 +713,7 @@ private:
         releaseBlitResources();
         releaseLightingResources();
         releaseTAAResources();
+        releaseHiZResources();
         releaseSSRResources();
         releaseSSAOBlurResources();
         releaseSSAOResources();
@@ -700,6 +724,7 @@ private:
         createSSAOPipeline();
         createSSAOBlurPipeline();
         createSSRResources();
+        createHiZResources();
         createLightingPipeline();
         createBlitPipeline();  // Must be before createTAAResources (TAA needs blitBindGroupLayout_)
         createTAAResources();
@@ -1046,6 +1071,327 @@ private:
         if (ssrTexture_) { wgpuTextureRelease(ssrTexture_); ssrTexture_ = nullptr; }
         if (ssrTextureView_) { wgpuTextureViewRelease(ssrTextureView_); ssrTextureView_ = nullptr; }
         if (ssrUniformBuffer_) { wgpuBufferRelease(ssrUniformBuffer_); ssrUniformBuffer_ = nullptr; }
+    }
+
+    void releaseHiZResources() {
+        for (auto& buf : hiZUniformBuffers_) {
+            if (buf) wgpuBufferRelease(buf);
+        }
+        hiZUniformBuffers_.clear();
+        for (auto& bindGroup : hiZDownsampleBindGroups_) {
+            if (bindGroup) wgpuBindGroupRelease(bindGroup);
+        }
+        hiZDownsampleBindGroups_.clear();
+        if (hiZBindGroup_) { wgpuBindGroupRelease(hiZBindGroup_); hiZBindGroup_ = nullptr; }
+        if (hiZCopyBindGroupLayout_) { wgpuBindGroupLayoutRelease(hiZCopyBindGroupLayout_); hiZCopyBindGroupLayout_ = nullptr; }
+        if (hiZBindGroupLayout_) { wgpuBindGroupLayoutRelease(hiZBindGroupLayout_); hiZBindGroupLayout_ = nullptr; }
+        if (hiZCopyPipeline_) { wgpuComputePipelineRelease(hiZCopyPipeline_); hiZCopyPipeline_ = nullptr; }
+        if (hiZPipeline_) { wgpuComputePipelineRelease(hiZPipeline_); hiZPipeline_ = nullptr; }
+        for (auto& view : hiZMipViews_) {
+            if (view) wgpuTextureViewRelease(view);
+        }
+        hiZMipViews_.clear();
+        if (hiZTextureView_) { wgpuTextureViewRelease(hiZTextureView_); hiZTextureView_ = nullptr; }
+        if (hiZTexture_) { wgpuTextureRelease(hiZTexture_); hiZTexture_ = nullptr; }
+    }
+
+    void createHiZResources() {
+        WGPUDevice device = ctx_.device();
+
+        // Calculate mip count based on screen dimensions
+        uint32_t maxDim = std::max(textureWidth_, textureHeight_);
+        hiZMipCount_ = static_cast<uint32_t>(std::floor(std::log2(static_cast<float>(maxDim)))) + 1;
+        hiZMipCount_ = std::min(hiZMipCount_, kMaxHiZMipLevels);
+
+        // Create Hi-Z texture with mip chain (R32Float for precise depth)
+        WGPUTextureDescriptor hiZDesc = {};
+        hiZDesc.size = {textureWidth_, textureHeight_, 1};
+        hiZDesc.format = WGPUTextureFormat_R32Float;
+        hiZDesc.usage = WGPUTextureUsage_StorageBinding | WGPUTextureUsage_TextureBinding;
+        hiZDesc.dimension = WGPUTextureDimension_2D;
+        hiZDesc.mipLevelCount = hiZMipCount_;
+        hiZDesc.sampleCount = 1;
+        hiZTexture_ = wgpuDeviceCreateTexture(device, &hiZDesc);
+
+        // Full texture view for sampling
+        WGPUTextureViewDescriptor viewDesc = {};
+        viewDesc.format = WGPUTextureFormat_R32Float;
+        viewDesc.dimension = WGPUTextureViewDimension_2D;
+        viewDesc.baseMipLevel = 0;
+        viewDesc.mipLevelCount = hiZMipCount_;
+        viewDesc.baseArrayLayer = 0;
+        viewDesc.arrayLayerCount = 1;
+        hiZTextureView_ = wgpuTextureCreateView(hiZTexture_, &viewDesc);
+
+        // Per-mip views for writing (storage textures)
+        hiZMipViews_.resize(hiZMipCount_);
+        for (uint32_t i = 0; i < hiZMipCount_; i++) {
+            WGPUTextureViewDescriptor mipViewDesc = {};
+            mipViewDesc.format = WGPUTextureFormat_R32Float;
+            mipViewDesc.dimension = WGPUTextureViewDimension_2D;
+            mipViewDesc.baseMipLevel = i;
+            mipViewDesc.mipLevelCount = 1;
+            mipViewDesc.baseArrayLayer = 0;
+            mipViewDesc.arrayLayerCount = 1;
+            hiZMipViews_[i] = wgpuTextureCreateView(hiZTexture_, &mipViewDesc);
+        }
+
+        // Hi-Z compute shader for downsampling
+        const char* hiZShaderSource = R"(
+// Hi-Z depth pyramid generation
+// Mip 0: copy from depth buffer
+// Mip N: downsample from mip N-1, taking max (reverse-Z: further = larger value)
+
+@group(0) @binding(0) var inputTex: texture_2d<f32>;
+@group(0) @binding(1) var outputTex: texture_storage_2d<r32float, write>;
+
+struct PushConstants {
+    mipLevel: u32,
+    inputWidth: u32,
+    inputHeight: u32,
+    padding: u32,
+}
+@group(0) @binding(2) var<uniform> params: PushConstants;
+
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) globalId: vec3u) {
+    let outputSize = vec2u(params.inputWidth >> 1u, params.inputHeight >> 1u);
+    if (globalId.x >= outputSize.x || globalId.y >= outputSize.y) {
+        return;
+    }
+
+    // Sample 2x2 region from input
+    let baseCoord = vec2i(globalId.xy) * 2;
+
+    let d00 = textureLoad(inputTex, baseCoord + vec2i(0, 0), 0).r;
+    let d10 = textureLoad(inputTex, baseCoord + vec2i(1, 0), 0).r;
+    let d01 = textureLoad(inputTex, baseCoord + vec2i(0, 1), 0).r;
+    let d11 = textureLoad(inputTex, baseCoord + vec2i(1, 1), 0).r;
+
+    // Take max for reverse-Z (further geometry has larger depth value)
+    let maxDepth = max(max(d00, d10), max(d01, d11));
+
+    textureStore(outputTex, vec2i(globalId.xy), vec4f(maxDepth, 0.0, 0.0, 1.0));
+}
+)";
+
+        // Shader for copying depth buffer to mip 0
+        const char* hiZCopyShaderSource = R"(
+// Copy depth buffer to Hi-Z mip 0
+
+@group(0) @binding(0) var depthTex: texture_depth_2d;
+@group(0) @binding(1) var outputTex: texture_storage_2d<r32float, write>;
+
+struct PushConstants {
+    mipLevel: u32,
+    inputWidth: u32,
+    inputHeight: u32,
+    padding: u32,
+}
+@group(0) @binding(2) var<uniform> params: PushConstants;
+
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) globalId: vec3u) {
+    if (globalId.x >= params.inputWidth || globalId.y >= params.inputHeight) {
+        return;
+    }
+
+    let depth = textureLoad(depthTex, vec2i(globalId.xy), 0);
+    textureStore(outputTex, vec2i(globalId.xy), vec4f(depth, 0.0, 0.0, 1.0));
+}
+)";
+
+        // Create shader modules
+        WGPUShaderSourceWGSL wgslSource = {};
+        wgslSource.chain.sType = WGPUSType_ShaderSourceWGSL;
+
+        wgslSource.code = toStringView(hiZCopyShaderSource);
+        WGPUShaderModuleDescriptor shaderDesc = {};
+        shaderDesc.nextInChain = &wgslSource.chain;
+        WGPUShaderModule copyShaderModule = wgpuDeviceCreateShaderModule(device, &shaderDesc);
+
+        wgslSource.code = toStringView(hiZShaderSource);
+        WGPUShaderModule downsampleShaderModule = wgpuDeviceCreateShaderModule(device, &shaderDesc);
+
+        // Bind group layout for copy (depth texture input)
+        WGPUBindGroupLayoutEntry copyLayoutEntries[3] = {};
+        copyLayoutEntries[0].binding = 0;
+        copyLayoutEntries[0].visibility = WGPUShaderStage_Compute;
+        copyLayoutEntries[0].texture.sampleType = WGPUTextureSampleType_Depth;
+        copyLayoutEntries[0].texture.viewDimension = WGPUTextureViewDimension_2D;
+
+        copyLayoutEntries[1].binding = 1;
+        copyLayoutEntries[1].visibility = WGPUShaderStage_Compute;
+        copyLayoutEntries[1].storageTexture.access = WGPUStorageTextureAccess_WriteOnly;
+        copyLayoutEntries[1].storageTexture.format = WGPUTextureFormat_R32Float;
+        copyLayoutEntries[1].storageTexture.viewDimension = WGPUTextureViewDimension_2D;
+
+        copyLayoutEntries[2].binding = 2;
+        copyLayoutEntries[2].visibility = WGPUShaderStage_Compute;
+        copyLayoutEntries[2].buffer.type = WGPUBufferBindingType_Uniform;
+
+        WGPUBindGroupLayoutDescriptor copyLayoutDesc = {};
+        copyLayoutDesc.entryCount = 3;
+        copyLayoutDesc.entries = copyLayoutEntries;
+        hiZCopyBindGroupLayout_ = wgpuDeviceCreateBindGroupLayout(device, &copyLayoutDesc);
+
+        // Bind group layout for downsample (float texture input)
+        WGPUBindGroupLayoutEntry dsLayoutEntries[3] = {};
+        dsLayoutEntries[0].binding = 0;
+        dsLayoutEntries[0].visibility = WGPUShaderStage_Compute;
+        dsLayoutEntries[0].texture.sampleType = WGPUTextureSampleType_UnfilterableFloat;
+        dsLayoutEntries[0].texture.viewDimension = WGPUTextureViewDimension_2D;
+
+        dsLayoutEntries[1].binding = 1;
+        dsLayoutEntries[1].visibility = WGPUShaderStage_Compute;
+        dsLayoutEntries[1].storageTexture.access = WGPUStorageTextureAccess_WriteOnly;
+        dsLayoutEntries[1].storageTexture.format = WGPUTextureFormat_R32Float;
+        dsLayoutEntries[1].storageTexture.viewDimension = WGPUTextureViewDimension_2D;
+
+        dsLayoutEntries[2].binding = 2;
+        dsLayoutEntries[2].visibility = WGPUShaderStage_Compute;
+        dsLayoutEntries[2].buffer.type = WGPUBufferBindingType_Uniform;
+
+        WGPUBindGroupLayoutDescriptor dsLayoutDesc = {};
+        dsLayoutDesc.entryCount = 3;
+        dsLayoutDesc.entries = dsLayoutEntries;
+        hiZBindGroupLayout_ = wgpuDeviceCreateBindGroupLayout(device, &dsLayoutDesc);
+
+        // Create pipelines
+        WGPUPipelineLayoutDescriptor pipelineLayoutDesc = {};
+        pipelineLayoutDesc.bindGroupLayoutCount = 1;
+        pipelineLayoutDesc.bindGroupLayouts = &hiZCopyBindGroupLayout_;
+        WGPUPipelineLayout copyPipelineLayout = wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc);
+
+        pipelineLayoutDesc.bindGroupLayouts = &hiZBindGroupLayout_;
+        WGPUPipelineLayout dsPipelineLayout = wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc);
+
+        WGPUComputePipelineDescriptor copyPipelineDesc = {};
+        copyPipelineDesc.layout = copyPipelineLayout;
+        copyPipelineDesc.compute.module = copyShaderModule;
+        copyPipelineDesc.compute.entryPoint = toStringView("main");
+        hiZCopyPipeline_ = wgpuDeviceCreateComputePipeline(device, &copyPipelineDesc);
+
+        WGPUComputePipelineDescriptor dsPipelineDesc = {};
+        dsPipelineDesc.layout = dsPipelineLayout;
+        dsPipelineDesc.compute.module = downsampleShaderModule;
+        dsPipelineDesc.compute.entryPoint = toStringView("main");
+        hiZPipeline_ = wgpuDeviceCreateComputePipeline(device, &dsPipelineDesc);
+
+        // Create uniform buffers for each mip level (stored for bind group references)
+        hiZUniformBuffers_.resize(hiZMipCount_);
+        for (uint32_t i = 0; i < hiZMipCount_; i++) {
+            WGPUBufferDescriptor bufDesc = {};
+            bufDesc.size = 16;  // 4 u32s
+            bufDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+            hiZUniformBuffers_[i] = wgpuDeviceCreateBuffer(device, &bufDesc);
+
+            // Write params
+            uint32_t mipWidth = std::max(1u, textureWidth_ >> i);
+            uint32_t mipHeight = std::max(1u, textureHeight_ >> i);
+            uint32_t params[4] = {i, mipWidth, mipHeight, 0};
+            wgpuQueueWriteBuffer(ctx_.queue(), hiZUniformBuffers_[i], 0, params, sizeof(params));
+        }
+
+        // Create bind group for mip 0 (copy from depth)
+        // Need depth-only view
+        WGPUTextureViewDescriptor depthOnlyViewDesc = {};
+        depthOnlyViewDesc.format = WGPUTextureFormat_Depth24Plus;
+        depthOnlyViewDesc.dimension = WGPUTextureViewDimension_2D;
+        depthOnlyViewDesc.aspect = WGPUTextureAspect_DepthOnly;
+        depthOnlyViewDesc.baseMipLevel = 0;
+        depthOnlyViewDesc.mipLevelCount = 1;
+        depthOnlyViewDesc.baseArrayLayer = 0;
+        depthOnlyViewDesc.arrayLayerCount = 1;
+        WGPUTextureView depthOnlyView = wgpuTextureCreateView(gBufferDepthStencil_, &depthOnlyViewDesc);
+
+        WGPUBindGroupEntry copyEntries[3] = {};
+        copyEntries[0].binding = 0;
+        copyEntries[0].textureView = depthOnlyView;
+        copyEntries[1].binding = 1;
+        copyEntries[1].textureView = hiZMipViews_[0];
+        copyEntries[2].binding = 2;
+        copyEntries[2].buffer = hiZUniformBuffers_[0];
+        copyEntries[2].size = 16;
+
+        WGPUBindGroupDescriptor copyBindGroupDesc = {};
+        copyBindGroupDesc.layout = hiZCopyBindGroupLayout_;
+        copyBindGroupDesc.entryCount = 3;
+        copyBindGroupDesc.entries = copyEntries;
+        hiZBindGroup_ = wgpuDeviceCreateBindGroup(device, &copyBindGroupDesc);
+
+        // Create bind groups for downsample passes (mip 1+)
+        hiZDownsampleBindGroups_.resize(hiZMipCount_ - 1);
+        for (uint32_t i = 1; i < hiZMipCount_; i++) {
+            WGPUBindGroupEntry dsEntries[3] = {};
+            dsEntries[0].binding = 0;
+            dsEntries[0].textureView = hiZMipViews_[i - 1];  // Read from previous mip
+            dsEntries[1].binding = 1;
+            dsEntries[1].textureView = hiZMipViews_[i];       // Write to current mip
+            dsEntries[2].binding = 2;
+            dsEntries[2].buffer = hiZUniformBuffers_[i];
+            dsEntries[2].size = 16;
+
+            WGPUBindGroupDescriptor dsBindGroupDesc = {};
+            dsBindGroupDesc.layout = hiZBindGroupLayout_;
+            dsBindGroupDesc.entryCount = 3;
+            dsBindGroupDesc.entries = dsEntries;
+            hiZDownsampleBindGroups_[i - 1] = wgpuDeviceCreateBindGroup(device, &dsBindGroupDesc);
+        }
+
+        // Cleanup temporary resources
+        wgpuPipelineLayoutRelease(copyPipelineLayout);
+        wgpuPipelineLayoutRelease(dsPipelineLayout);
+        wgpuTextureViewRelease(depthOnlyView);
+        wgpuShaderModuleRelease(copyShaderModule);
+        wgpuShaderModuleRelease(downsampleShaderModule);
+    }
+
+    void generateHiZ() {
+        if (!hiZEnabled_ || !hiZCopyPipeline_ || hiZMipCount_ == 0) return;
+
+        WGPUDevice device = ctx_.device();
+        WGPUQueue queue = ctx_.queue();
+
+        WGPUCommandEncoderDescriptor encoderDesc = {};
+        WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device, &encoderDesc);
+
+        // Pass 0: Copy depth buffer to Hi-Z mip 0
+        {
+            WGPUComputePassDescriptor passDesc = {};
+            WGPUComputePassEncoder computePass = wgpuCommandEncoderBeginComputePass(encoder, &passDesc);
+            wgpuComputePassEncoderSetPipeline(computePass, hiZCopyPipeline_);
+            wgpuComputePassEncoderSetBindGroup(computePass, 0, hiZBindGroup_, 0, nullptr);
+
+            uint32_t groupsX = (textureWidth_ + 7) / 8;
+            uint32_t groupsY = (textureHeight_ + 7) / 8;
+            wgpuComputePassEncoderDispatchWorkgroups(computePass, groupsX, groupsY, 1);
+            wgpuComputePassEncoderEnd(computePass);
+            wgpuComputePassEncoderRelease(computePass);
+        }
+
+        // Passes 1+: Downsample each mip level
+        for (uint32_t mip = 1; mip < hiZMipCount_; mip++) {
+            WGPUComputePassDescriptor passDesc = {};
+            WGPUComputePassEncoder computePass = wgpuCommandEncoderBeginComputePass(encoder, &passDesc);
+            wgpuComputePassEncoderSetPipeline(computePass, hiZPipeline_);
+            wgpuComputePassEncoderSetBindGroup(computePass, 0, hiZDownsampleBindGroups_[mip - 1], 0, nullptr);
+
+            uint32_t mipWidth = std::max(1u, textureWidth_ >> mip);
+            uint32_t mipHeight = std::max(1u, textureHeight_ >> mip);
+            uint32_t groupsX = (mipWidth + 7) / 8;
+            uint32_t groupsY = (mipHeight + 7) / 8;
+            wgpuComputePassEncoderDispatchWorkgroups(computePass, groupsX, groupsY, 1);
+            wgpuComputePassEncoderEnd(computePass);
+            wgpuComputePassEncoderRelease(computePass);
+        }
+
+        WGPUCommandBufferDescriptor cmdDesc = {};
+        WGPUCommandBuffer cmdBuffer = wgpuCommandEncoderFinish(encoder, &cmdDesc);
+        wgpuQueueSubmit(queue, 1, &cmdBuffer);
+
+        wgpuCommandBufferRelease(cmdBuffer);
+        wgpuCommandEncoderRelease(encoder);
     }
 
     void createSSRResources() {

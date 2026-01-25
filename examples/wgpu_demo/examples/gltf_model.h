@@ -193,7 +193,7 @@ public:
         // Create dialog context for file open dialog (nullptr = standalone dialogs)
         dialogCtx_ = std::make_unique<mgfx::dialogs::DialogContext>(nullptr);
 
-        loadModel();
+        loadDefaultModel();
         createIBLResources();
         createSkyboxPipeline();
         createOffscreenResources();
@@ -806,7 +806,7 @@ private:
         createBlitPipeline();
     }
 
-    void loadModel() {
+    void loadDefaultModel() {
         cgltf_options options = {};
         cgltf_data* data = nullptr;
         cgltf_result result;

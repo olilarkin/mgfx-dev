@@ -30,6 +30,7 @@
 #include "examples/stack_blur.h"
 #include "examples/gltf_model.h"
 #include "examples/pristine_grid.h"
+#include "examples/deferred_rendering.h"
 
 WgpuDemo::WgpuDemo(mgfx::Context& ctx) : ctx_(ctx) {
     lastFrameTime_ = std::chrono::high_resolution_clock::now();
@@ -77,6 +78,8 @@ void WgpuDemo::initializeExamples() {
         [](mgfx::Context& ctx) { return std::make_unique<ShadowMappingExample>(ctx); });
     registry.addExample("Advanced", "Stencil Mask",
         [](mgfx::Context& ctx) { return std::make_unique<StencilMaskExample>(ctx); });
+    registry.addExample("Advanced", "Deferred Rendering",
+        [](mgfx::Context& ctx) { return std::make_unique<DeferredRenderingExample>(ctx); });
 
     registry.addCategory("Effects");
     registry.addExample("Effects", "Animated Gradient",

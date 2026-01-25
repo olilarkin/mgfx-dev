@@ -24,6 +24,9 @@ public:
     // Returns true if the example was found and selected
     bool selectExampleByName(const std::string& name);
 
+    // Get the current example (for calling example-specific methods)
+    Example* currentExample() { return currentExample_.get(); }
+
 private:
     mgfx::Context& ctx_;
     std::unique_ptr<Example> currentExample_;

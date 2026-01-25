@@ -1,0 +1,4266 @@
+#pragma once
+
+#include "../example.h"
+#include "../orbit_controls.h"
+#include <imgui.h>
+#include <webgpu/webgpu.h>
+#include <cstring>
+#include <array>
+
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/type_ptr.hpp>
+#include <random>
+#include <vector>
+#include <string>
+#include <filesystem>
+
+// Suppress MSVC warnings for cgltf
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable: 4706)  // assignment within conditional
+#endif
+#include <cgltf.h>
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
+
+#include "mgfx_resources.h"
+#include "mgfx_dialogs.h"
+// stb_image.h is already included by gltf_model.h
+
+// Deferred Rendering Example with Cascaded Shadow Maps and SSAO
+// Demonstrates:
+// - G-Buffer with multiple render targets (MRT)
+// - Cascaded Shadow Mapping (CSM) with 2 cascades
+// - Screen Space Ambient Occlusion (SSAO) with blur
+// - Deferred lighting pass with shadow and AO sampling
+//
+// G-Buffer Layout:
+// - RT0 (rgba16float): Normal.xy (encoded), Metallic, Roughness
+// - RT1 (rgba8unorm):  Albedo.rgb, Reserved
+// - Depth (depth24plus-stencil8): Depth + Stencil
+//
+// SSAO uses hemisphere sampling with random kernel and noise texture
+
+class DeferredRenderingExample : public Example {
+public:
+    explicit DeferredRenderingExample(mgfx::Context& ctx) : ctx_(ctx), window_(ctx.windows()[0]) {
+        orbitControls_.setDistance(8.0f);
+        orbitControls_.setPitch(0.6f);
+        orbitControls_.setTarget(glm::vec3(0.0f, 0.0f, 0.0f));
+
+        generateSSAOKernel();
+        createGeometry();
+        createShadowResources();
+        createShadowPipeline();
+        createGBufferResources();
+        createGBufferPipeline();
+        createSSAOResources();
+        createSSAOPipeline();
+        createSSAOBlurPipeline();
+        createIBLResources();
+        createSSRResources();
+        createLightingPipeline();
+        createBlitPipeline();  // Must be before createTAAResources (TAA needs blitBindGroupLayout_)
+        createTAAResources();
+        createBloomResources();
+    }
+
+    ~DeferredRenderingExample() override {
+        releaseBlitResources();
+        releaseLightingResources();
+        releaseSSAOBlurResources();
+        releaseSSAOResources();
+        releaseGBufferPipeline();
+        releaseGBufferResources();
+        releaseShadowResources();
+
+        if (envCubemap_) wgpuTextureRelease(envCubemap_);
+        if (envCubemapView_) wgpuTextureViewRelease(envCubemapView_);
+        if (envSampler_) wgpuSamplerRelease(envSampler_);
+        releaseSSRResources();
+        releaseTAAResources();
+        releaseBloomResources();
+        if (ssaoKernelBuffer_) wgpuBufferRelease(ssaoKernelBuffer_);
+        if (ssaoNoiseTexture_) wgpuTextureRelease(ssaoNoiseTexture_);
+        if (ssaoNoiseView_) wgpuTextureViewRelease(ssaoNoiseView_);
+        if (uniformBuffer_) wgpuBufferRelease(uniformBuffer_);
+        if (lightBuffer_) wgpuBufferRelease(lightBuffer_);
+        if (shadowUniformBuffer_) wgpuBufferRelease(shadowUniformBuffer_);
+        if (vertexBuffer_) wgpuBufferRelease(vertexBuffer_);
+        if (indexBuffer_) wgpuBufferRelease(indexBuffer_);
+        releaseModelTextures();
+    }
+
+    const char* name() const override { return "Deferred Rendering"; }
+    const char* description() const override {
+        return "Deferred rendering with G-Buffer (MRT), Cascaded Shadow Maps (CSM), "
+               "and Screen Space Ambient Occlusion (SSAO).";
+    }
+
+    void onUpdate(float dt) override {
+        time_ += dt;
+
+        // Check for window resize
+        uint32_t w = static_cast<uint32_t>(window_->pixelWidth());
+        uint32_t h = static_cast<uint32_t>(window_->pixelHeight());
+        if (w != textureWidth_ || h != textureHeight_) {
+            recreateResources();
+        }
+    }
+
+    void onRender(WGPURenderPassEncoder encoder) override {
+        // Update camera matrices
+        glm::mat4 view = orbitControls_.getViewMatrix();
+        float aspect = static_cast<float>(textureWidth_) / static_cast<float>(textureHeight_);
+        glm::mat4 proj = glm::perspectiveZO(glm::radians(45.0f), aspect, nearPlane_, farPlane_);
+
+        // Apply TAA jitter to projection matrix
+        glm::mat4 jitteredProj = applyJitter(proj);
+        glm::mat4 mvp = jitteredProj * view;
+        glm::mat4 viewProj = jitteredProj * view;
+
+        glm::mat4 invProj = glm::inverse(jitteredProj);
+        glm::mat4 invView = glm::inverse(view);
+
+        // Animated directional light
+        float lightAngle = time_ * 0.3f;
+        glm::vec3 lightDir = glm::normalize(glm::vec3(
+            std::cos(lightAngle) * 0.5f,
+            -1.0f,
+            std::sin(lightAngle) * 0.5f
+        ));
+
+        // Compute cascade matrices
+        computeCascadeMatrices(view, proj, lightDir);
+
+        // Update uniforms
+        struct Uniforms {
+            float mvp[16];
+            float view[16];
+            float invProj[16];
+            float invView[16];
+            float camPos[4];
+            float lightDir[4];
+            float cascadeSplits[4];
+            float shadowMatrices[2][16];  // 2 cascade matrices
+        } uniforms;
+
+        std::memcpy(uniforms.mvp, glm::value_ptr(mvp), 64);
+        std::memcpy(uniforms.view, glm::value_ptr(view), 64);
+        std::memcpy(uniforms.invProj, glm::value_ptr(invProj), 64);
+        std::memcpy(uniforms.invView, glm::value_ptr(invView), 64);
+
+        glm::vec3 camPos = orbitControls_.getPosition();
+        uniforms.camPos[0] = camPos.x;
+        uniforms.camPos[1] = camPos.y;
+        uniforms.camPos[2] = camPos.z;
+        uniforms.camPos[3] = 1.0f;
+
+        uniforms.lightDir[0] = lightDir.x;
+        uniforms.lightDir[1] = lightDir.y;
+        uniforms.lightDir[2] = lightDir.z;
+        uniforms.lightDir[3] = 0.0f;
+
+        // Cascade splits in view space (negative Z)
+        uniforms.cascadeSplits[0] = cascadeSplits_[0];
+        uniforms.cascadeSplits[1] = cascadeSplits_[1];
+        uniforms.cascadeSplits[2] = 0.0f;
+        uniforms.cascadeSplits[3] = 0.0f;
+
+        for (int i = 0; i < kNumCascades; ++i) {
+            std::memcpy(uniforms.shadowMatrices[i], glm::value_ptr(cascadeMatrices_[i]), 64);
+        }
+
+        wgpuQueueWriteBuffer(ctx_.queue(), uniformBuffer_, 0, &uniforms, sizeof(uniforms));
+
+        // Update light data
+        updateLights();
+
+        // Shadow passes (one per cascade)
+        for (int cascade = 0; cascade < kNumCascades; ++cascade) {
+            renderShadowPass(cascade);
+        }
+
+        // G-Buffer pass
+        renderGBufferPass();
+
+        // SSAO passes
+        if (ssaoEnabled_) {
+            renderSSAOPass();
+            renderSSAOBlurPass();
+        }
+
+        // Lighting pass (with shadows and SSAO)
+        renderLightingPass();
+
+        // SSR pass (after lighting, reads lighting output)
+        renderSSRPass(view, jitteredProj);
+
+        // TAA pass (after SSR, composites lighting + SSR with temporal blending)
+        if (taaEnabled_) {
+            renderVelocityPass(viewProj, prevViewProj_);
+            renderTAAPass();
+        }
+
+        // Bloom pass (after TAA)
+        renderBloomPass();
+
+        // Store current matrices for next frame's TAA
+        prevViewProj_ = viewProj;
+        prevView_ = view;
+
+        // Update blit uniforms (bloom intensity)
+        // WGSL struct: { bloomIntensity: f32, padding: vec3f } = 32 bytes due to vec3f alignment
+        struct BlitUniforms {
+            float bloomIntensity;
+            float reserved[7];  // Padding to 32 bytes for WGSL alignment
+        } blitUniforms = {};
+        blitUniforms.bloomIntensity = bloomEnabled_ ? bloomIntensity_ : 0.0f;
+        wgpuQueueWriteBuffer(ctx_.queue(), blitUniformBuffer_, 0, &blitUniforms, sizeof(blitUniforms));
+
+        // Blit to screen
+        wgpuRenderPassEncoderSetPipeline(encoder, blitPipeline_);
+        // Use TAA output when enabled, otherwise use direct blit with SSR compositing
+        if (taaEnabled_ && taaBlitBindGroup_[taaHistoryIndex_]) {
+            // TAA already composited SSR, just blit from history buffer
+            wgpuRenderPassEncoderSetBindGroup(encoder, 0, taaBlitBindGroup_[taaHistoryIndex_], 0, nullptr);
+        } else {
+            wgpuRenderPassEncoderSetBindGroup(encoder, 0, blitBindGroup_, 0, nullptr);
+        }
+        wgpuRenderPassEncoderDraw(encoder, 6, 1, 0, 0);
+    }
+
+    void onImGui() override {
+#ifdef MGFX_HAS_IMGUI
+        // Model loading
+        if (ImGui::Button("Load glTF Model...")) {
+            openModelDialog();
+        }
+        if (hasLoadedModel_) {
+            ImGui::SameLine();
+            if (ImGui::Button("Reset Scene")) {
+                hasLoadedModel_ = false;
+                useIndexBuffer_ = false;
+                if (indexBuffer_) {
+                    wgpuBufferRelease(indexBuffer_);
+                    indexBuffer_ = nullptr;
+                }
+                releaseModelTextures();
+                // Create default textures for the scene
+                createSinglePixelTexture(180, 180, 180, 255, &modelAlbedoTexture_, &modelAlbedoView_);
+                createSinglePixelTexture(128, 128, 255, 255, &modelNormalTexture_, &modelNormalView_);
+                createSinglePixelTexture(0, 128, 0, 255, &modelMetallicRoughnessTexture_, &modelMetallicRoughnessView_);
+                WGPUSamplerDescriptor samplerDesc = {};
+                samplerDesc.addressModeU = WGPUAddressMode_Repeat;
+                samplerDesc.addressModeV = WGPUAddressMode_Repeat;
+                samplerDesc.magFilter = WGPUFilterMode_Linear;
+                samplerDesc.minFilter = WGPUFilterMode_Linear;
+                samplerDesc.mipmapFilter = WGPUMipmapFilterMode_Linear;
+                samplerDesc.maxAnisotropy = 1;
+                modelSampler_ = wgpuDeviceCreateSampler(ctx_.device(), &samplerDesc);
+                recreateGBufferBindGroup();
+                createGeometry();
+                orbitControls_.setTarget(glm::vec3(0.0f));
+                orbitControls_.setDistance(8.0f);
+            }
+        }
+        ImGui::Separator();
+        ImGui::Text("G-Buffer Visualization:");
+        const char* vizOptions[] = { "Final", "Albedo", "Normal", "Metallic", "Roughness", "Depth", "Shadow Cascade", "SSAO" };
+        ImGui::Combo("View", &visualization_, vizOptions, 8);
+        ImGui::Separator();
+        ImGui::Text("Shadows:");
+        ImGui::Checkbox("Enable Shadows", &shadowsEnabled_);
+        ImGui::SliderFloat("Shadow Bias", &shadowBias_, 0.0f, 0.02f, "%.4f");
+        ImGui::Separator();
+        ImGui::Text("SSAO:");
+        ImGui::Checkbox("Enable SSAO", &ssaoEnabled_);
+        ImGui::SliderFloat("SSAO Radius", &ssaoRadius_, 0.1f, 2.0f);
+        ImGui::SliderFloat("SSAO Intensity", &ssaoIntensity_, 0.5f, 3.0f);
+        ImGui::SliderFloat("SSAO Bias", &ssaoBias_, 0.0f, 0.1f, "%.3f");
+        ImGui::Separator();
+        ImGui::Text("IBL (Environment Lighting):");
+        ImGui::Checkbox("Enable IBL", &iblEnabled_);
+        ImGui::SliderFloat("IBL Diffuse", &iblDiffuseIntensity_, 0.0f, 1.0f);
+        ImGui::SliderFloat("IBL Specular", &iblSpecularIntensity_, 0.0f, 2.0f);
+        ImGui::Separator();
+        ImGui::Text("SSR (Screen Space Reflections):");
+        ImGui::Checkbox("Enable SSR", &ssrEnabled_);
+        ImGui::SliderFloat("SSR Max Distance", &ssrMaxDistance_, 1.0f, 30.0f);
+        ImGui::SliderFloat("SSR Thickness", &ssrThickness_, 0.01f, 0.5f);
+        ImGui::SliderInt("SSR Max Steps", &ssrMaxSteps_, 16, 128);
+        ImGui::Separator();
+        ImGui::Text("TAA (Temporal Anti-Aliasing):");
+        ImGui::Checkbox("Enable TAA", &taaEnabled_);
+        ImGui::SliderFloat("TAA Blend Factor", &taaBlendFactor_, 0.01f, 0.5f, "%.2f");
+        ImGui::Separator();
+        ImGui::Text("Bloom:");
+        ImGui::Checkbox("Enable Bloom", &bloomEnabled_);
+        ImGui::SliderFloat("Bloom Threshold", &bloomThreshold_, 0.0f, 2.0f);
+        ImGui::SliderFloat("Bloom Intensity", &bloomIntensity_, 0.0f, 2.0f);
+        ImGui::Separator();
+        ImGui::SliderInt("Point Lights", &numPointLights_, 0, kMaxPointLights);
+        ImGui::SliderFloat("Ambient", &ambientStrength_, 0.0f, 0.5f);
+        ImGui::SliderFloat("Sun Intensity", &sunIntensity_, 0.0f, 3.0f);
+#endif
+    }
+
+    bool onEvent(const mgfx::Event& event) override {
+        return orbitControls_.onEvent(event);
+    }
+
+    bool loadModel(const std::string& path) override {
+        return loadGltfModel(path);
+    }
+
+private:
+    OrbitControls orbitControls_;
+    mgfx::Context& ctx_;
+    mgfx::Window* window_;
+
+    float time_ = 0.0f;
+    uint32_t textureWidth_ = 0;
+    uint32_t textureHeight_ = 0;
+    int visualization_ = 0;
+    int numPointLights_ = 4;
+    float ambientStrength_ = 0.05f;
+    float sunIntensity_ = 1.5f;
+    bool shadowsEnabled_ = true;
+    float shadowBias_ = 0.005f;
+
+    // SSAO parameters
+    bool ssaoEnabled_ = true;
+    float ssaoRadius_ = 0.5f;
+    float ssaoIntensity_ = 1.5f;
+    float ssaoBias_ = 0.025f;
+
+    // IBL parameters
+    bool iblEnabled_ = true;
+    float iblDiffuseIntensity_ = 0.3f;
+    float iblSpecularIntensity_ = 1.0f;
+
+    // SSR parameters
+    bool ssrEnabled_ = true;
+    float ssrMaxDistance_ = 10.0f;
+    float ssrThickness_ = 0.1f;
+    int ssrMaxSteps_ = 64;
+    float ssrFadeStart_ = 0.8f;  // Start fading at 80% of max distance
+
+    // TAA parameters
+    bool taaEnabled_ = true;
+    float taaBlendFactor_ = 0.1f;  // How much of current frame to blend (lower = more temporal smoothing)
+    int taaJitterIndex_ = 0;
+    static constexpr int kTAAJitterSamples = 16;
+
+    // Bloom parameters
+    bool bloomEnabled_ = true;
+    float bloomThreshold_ = 5.0f;    // Brightness threshold for bloom extraction (HDR scenes need higher)
+    float bloomIntensity_ = 0.05f;   // Bloom contribution to final image
+    static constexpr int kBloomMipLevels = 5;  // Number of downsample levels
+
+    // Camera parameters
+    float nearPlane_ = 0.1f;
+    float farPlane_ = 50.0f;
+
+    static constexpr int kMaxPointLights = 16;
+    static constexpr int kNumCascades = 2;
+    static constexpr uint32_t kShadowMapSize = 2048;
+    static constexpr int kSSAOKernelSize = 32;
+    static constexpr int kSSAONoiseSize = 4;
+
+    // Cascade data
+    std::array<float, kNumCascades> cascadeSplits_;
+    std::array<glm::mat4, kNumCascades> cascadeMatrices_;
+
+    // Buffers
+    WGPUBuffer vertexBuffer_ = nullptr;
+    WGPUBuffer uniformBuffer_ = nullptr;
+    WGPUBuffer lightBuffer_ = nullptr;
+    WGPUBuffer shadowUniformBuffer_ = nullptr;
+
+    // Shadow map (texture array with 2 layers)
+    WGPUTexture shadowMapTexture_ = nullptr;
+    std::array<WGPUTextureView, kNumCascades> shadowMapViews_;  // Per-layer views for rendering
+    WGPUTextureView shadowMapArrayView_ = nullptr;              // Array view for sampling
+    WGPUSampler shadowSampler_ = nullptr;
+
+    // Shadow pass
+    WGPURenderPipeline shadowPipeline_ = nullptr;
+    WGPUBindGroup shadowBindGroup_ = nullptr;
+    WGPUBindGroupLayout shadowBindGroupLayout_ = nullptr;
+
+    // G-Buffer textures
+    WGPUTexture gBufferNormalMetallic_ = nullptr;
+    WGPUTextureView gBufferNormalMetallicView_ = nullptr;
+    WGPUTexture gBufferAlbedo_ = nullptr;
+    WGPUTextureView gBufferAlbedoView_ = nullptr;
+    WGPUTexture gBufferDepthStencil_ = nullptr;
+    WGPUTextureView gBufferDepthStencilView_ = nullptr;
+
+    // Final output
+    WGPUTexture outputTexture_ = nullptr;
+    WGPUTextureView outputTextureView_ = nullptr;
+
+    // Samplers
+    WGPUSampler sampler_ = nullptr;
+
+    // G-Buffer pass
+    WGPURenderPipeline gBufferPipeline_ = nullptr;
+    WGPUBindGroup gBufferBindGroup_ = nullptr;
+    WGPUBindGroupLayout gBufferBindGroupLayout_ = nullptr;
+
+    // Lighting pass
+    WGPURenderPipeline lightingPipeline_ = nullptr;
+    WGPUBindGroup lightingBindGroup_ = nullptr;
+    WGPUBindGroupLayout lightingBindGroupLayout_ = nullptr;
+
+    // Blit pass
+    WGPURenderPipeline blitPipeline_ = nullptr;
+    WGPUBindGroup blitBindGroup_ = nullptr;
+    WGPUBindGroupLayout blitBindGroupLayout_ = nullptr;
+    WGPUBuffer blitUniformBuffer_ = nullptr;
+    WGPUSampler blitSampler_ = nullptr;
+
+    // SSAO kernel and noise
+    std::vector<glm::vec4> ssaoKernel_;
+    WGPUBuffer ssaoKernelBuffer_ = nullptr;
+    WGPUTexture ssaoNoiseTexture_ = nullptr;
+    WGPUTextureView ssaoNoiseView_ = nullptr;
+
+    // SSAO pass
+    WGPUTexture ssaoTexture_ = nullptr;
+    WGPUTextureView ssaoTextureView_ = nullptr;
+    WGPURenderPipeline ssaoPipeline_ = nullptr;
+    WGPUBindGroup ssaoBindGroup_ = nullptr;
+    WGPUBindGroupLayout ssaoBindGroupLayout_ = nullptr;
+
+    // SSAO blur pass
+    WGPUTexture ssaoBlurTexture_ = nullptr;
+    WGPUTextureView ssaoBlurTextureView_ = nullptr;
+    WGPURenderPipeline ssaoBlurPipeline_ = nullptr;
+    WGPUBindGroup ssaoBlurBindGroup_ = nullptr;
+    WGPUBindGroupLayout ssaoBlurBindGroupLayout_ = nullptr;
+
+    // IBL environment cubemap
+    static constexpr uint32_t kEnvMapSize = 256;
+    WGPUTexture envCubemap_ = nullptr;
+    WGPUTextureView envCubemapView_ = nullptr;
+    WGPUSampler envSampler_ = nullptr;
+
+    // SSR (Screen Space Reflections)
+    WGPUTexture ssrTexture_ = nullptr;
+    WGPUTextureView ssrTextureView_ = nullptr;
+    WGPUComputePipeline ssrPipeline_ = nullptr;
+    WGPUBindGroup ssrBindGroup_ = nullptr;
+    WGPUBindGroupLayout ssrBindGroupLayout_ = nullptr;
+    WGPUBuffer ssrUniformBuffer_ = nullptr;
+
+    // TAA (Temporal Anti-Aliasing)
+    WGPUTexture taaHistoryTexture_[2] = {nullptr, nullptr};  // Ping-pong history
+    WGPUTextureView taaHistoryView_[2] = {nullptr, nullptr};
+    WGPUTexture velocityTexture_ = nullptr;
+    WGPUTextureView velocityTextureView_ = nullptr;
+    WGPUComputePipeline taaPipeline_ = nullptr;
+    WGPUBindGroup taaBindGroup_[2] = {nullptr, nullptr};  // One for each history direction
+    WGPUBindGroupLayout taaBindGroupLayout_ = nullptr;
+    WGPUBuffer taaUniformBuffer_ = nullptr;
+    WGPUBindGroup taaBlitBindGroup_[2] = {nullptr, nullptr};  // Blit bind groups for each history buffer
+    int taaHistoryIndex_ = 0;  // Which history buffer to read from
+    glm::mat4 prevViewProj_ = glm::mat4(1.0f);
+    glm::mat4 prevView_ = glm::mat4(1.0f);
+    bool taaFirstFrame_ = true;
+
+    // Bloom
+    WGPUTexture bloomTextures_[kBloomMipLevels] = {};      // Downsample chain
+    WGPUTextureView bloomViews_[kBloomMipLevels] = {};
+    WGPUTexture bloomBlurTextures_[kBloomMipLevels] = {};  // Blur intermediate
+    WGPUTextureView bloomBlurViews_[kBloomMipLevels] = {};
+    WGPUComputePipeline bloomDownsamplePipeline_ = nullptr;
+    WGPUComputePipeline bloomBlurPipeline_ = nullptr;
+    WGPUComputePipeline bloomUpsamplePipeline_ = nullptr;
+    WGPUBindGroupLayout bloomBindGroupLayout_ = nullptr;
+    WGPUBindGroup bloomDownsampleBindGroups_[kBloomMipLevels] = {};
+    WGPUBindGroup bloomBlurHBindGroups_[kBloomMipLevels] = {};
+    WGPUBindGroup bloomBlurVBindGroups_[kBloomMipLevels] = {};
+    WGPUBindGroup bloomUpsampleBindGroups_[kBloomMipLevels] = {};
+    WGPUBuffer bloomUniformBuffer_ = nullptr;
+    WGPUSampler bloomSampler_ = nullptr;
+
+    // Vertex data
+    static constexpr size_t kNumCubeVertices = 36;
+    static constexpr size_t kNumPlaneVertices = 6;
+    static constexpr size_t kVertexStride = 11 * sizeof(float);
+    size_t totalVertices_ = 0;
+
+    // glTF loading
+    mgfx::ResourceManager resources_;
+    sk_sp<SkData> gltfData_;  // Keep alive for cgltf
+    sk_sp<SkData> binData_;   // Keep alive for buffer data
+    std::string modelPath_;
+    std::string modelDir_;
+    bool hasLoadedModel_ = false;
+    WGPUBuffer indexBuffer_ = nullptr;
+    size_t indexCount_ = 0;
+    bool useIndexBuffer_ = false;
+    std::unique_ptr<mgfx::dialogs::DialogContext> dialogs_;
+
+    // Model bounds for auto-fitting camera
+    glm::vec3 modelMin_ = glm::vec3(0.0f);
+    glm::vec3 modelMax_ = glm::vec3(0.0f);
+
+    // Model textures (PBR)
+    WGPUTexture modelAlbedoTexture_ = nullptr;
+    WGPUTextureView modelAlbedoView_ = nullptr;
+    WGPUTexture modelNormalTexture_ = nullptr;
+    WGPUTextureView modelNormalView_ = nullptr;
+    WGPUTexture modelMetallicRoughnessTexture_ = nullptr;
+    WGPUTextureView modelMetallicRoughnessView_ = nullptr;
+    WGPUSampler modelSampler_ = nullptr;
+    bool hasModelTextures_ = false;
+    glm::vec3 modelCenter_ = glm::vec3(0.0f);
+    float modelScale_ = 1.0f;
+
+    void computeCascadeMatrices(const glm::mat4& view, const glm::mat4& proj, const glm::vec3& lightDir) {
+        (void)proj;  // Using custom cascade projection instead
+
+        // Cascade split distances (practical split scheme)
+        cascadeSplits_[0] = nearPlane_ + (farPlane_ - nearPlane_) * 0.1f;  // Near cascade
+        cascadeSplits_[1] = farPlane_;  // Far cascade
+
+        float lastSplit = nearPlane_;
+
+        for (int i = 0; i < kNumCascades; ++i) {
+            float splitNear = lastSplit;
+            float splitFar = cascadeSplits_[i];
+
+            // Create a sub-frustum projection for this cascade
+            float aspect = static_cast<float>(textureWidth_) / static_cast<float>(textureHeight_);
+            glm::mat4 cascadeProj = glm::perspectiveZO(glm::radians(45.0f), aspect, splitNear, splitFar);
+            glm::mat4 cascadeInvViewProj = glm::inverse(cascadeProj * view);
+
+            // Frustum corners in NDC
+            std::array<glm::vec4, 8> frustumCorners = {
+                glm::vec4(-1, -1, 0, 1), glm::vec4(1, -1, 0, 1),
+                glm::vec4(-1,  1, 0, 1), glm::vec4(1,  1, 0, 1),
+                glm::vec4(-1, -1, 1, 1), glm::vec4(1, -1, 1, 1),
+                glm::vec4(-1,  1, 1, 1), glm::vec4(1,  1, 1, 1)
+            };
+
+            // Transform to world space
+            glm::vec3 center(0.0f);
+            for (auto& corner : frustumCorners) {
+                corner = cascadeInvViewProj * corner;
+                corner /= corner.w;
+                center += glm::vec3(corner);
+            }
+            center /= 8.0f;
+
+            // Calculate bounding sphere radius
+            float radius = 0.0f;
+            for (const auto& corner : frustumCorners) {
+                float dist = glm::length(glm::vec3(corner) - center);
+                radius = std::max(radius, dist);
+            }
+
+            // Round up to reduce shadow edge swimming
+            radius = std::ceil(radius * 16.0f) / 16.0f;
+
+            // Light view matrix (looking along light direction)
+            glm::vec3 lightPos = center - lightDir * radius * 2.0f;
+            glm::mat4 lightView = glm::lookAt(lightPos, center, glm::vec3(0, 1, 0));
+
+            // Orthographic projection for the cascade
+            glm::mat4 lightProj = glm::orthoZO(-radius, radius, -radius, radius, 0.0f, radius * 4.0f);
+
+            cascadeMatrices_[i] = lightProj * lightView;
+            lastSplit = splitFar;
+        }
+    }
+
+    void releaseShadowResources() {
+        if (shadowBindGroup_) { wgpuBindGroupRelease(shadowBindGroup_); shadowBindGroup_ = nullptr; }
+        if (shadowBindGroupLayout_) { wgpuBindGroupLayoutRelease(shadowBindGroupLayout_); shadowBindGroupLayout_ = nullptr; }
+        if (shadowPipeline_) { wgpuRenderPipelineRelease(shadowPipeline_); shadowPipeline_ = nullptr; }
+        if (shadowMapArrayView_) { wgpuTextureViewRelease(shadowMapArrayView_); shadowMapArrayView_ = nullptr; }
+        for (auto& view : shadowMapViews_) {
+            if (view) { wgpuTextureViewRelease(view); view = nullptr; }
+        }
+        if (shadowMapTexture_) { wgpuTextureRelease(shadowMapTexture_); shadowMapTexture_ = nullptr; }
+        if (shadowSampler_) { wgpuSamplerRelease(shadowSampler_); shadowSampler_ = nullptr; }
+    }
+
+    void releaseGBufferResources() {
+        if (gBufferNormalMetallicView_) { wgpuTextureViewRelease(gBufferNormalMetallicView_); gBufferNormalMetallicView_ = nullptr; }
+        if (gBufferNormalMetallic_) { wgpuTextureRelease(gBufferNormalMetallic_); gBufferNormalMetallic_ = nullptr; }
+        if (gBufferAlbedoView_) { wgpuTextureViewRelease(gBufferAlbedoView_); gBufferAlbedoView_ = nullptr; }
+        if (gBufferAlbedo_) { wgpuTextureRelease(gBufferAlbedo_); gBufferAlbedo_ = nullptr; }
+        if (gBufferDepthStencilView_) { wgpuTextureViewRelease(gBufferDepthStencilView_); gBufferDepthStencilView_ = nullptr; }
+        if (gBufferDepthStencil_) { wgpuTextureRelease(gBufferDepthStencil_); gBufferDepthStencil_ = nullptr; }
+        if (outputTextureView_) { wgpuTextureViewRelease(outputTextureView_); outputTextureView_ = nullptr; }
+        if (outputTexture_) { wgpuTextureRelease(outputTexture_); outputTexture_ = nullptr; }
+        if (sampler_) { wgpuSamplerRelease(sampler_); sampler_ = nullptr; }
+    }
+
+    void releaseGBufferPipeline() {
+        if (gBufferBindGroup_) { wgpuBindGroupRelease(gBufferBindGroup_); gBufferBindGroup_ = nullptr; }
+        if (gBufferBindGroupLayout_) { wgpuBindGroupLayoutRelease(gBufferBindGroupLayout_); gBufferBindGroupLayout_ = nullptr; }
+        if (gBufferPipeline_) { wgpuRenderPipelineRelease(gBufferPipeline_); gBufferPipeline_ = nullptr; }
+    }
+
+    void releaseLightingResources() {
+        if (lightingBindGroup_) { wgpuBindGroupRelease(lightingBindGroup_); lightingBindGroup_ = nullptr; }
+        if (lightingBindGroupLayout_) { wgpuBindGroupLayoutRelease(lightingBindGroupLayout_); lightingBindGroupLayout_ = nullptr; }
+        if (lightingPipeline_) { wgpuRenderPipelineRelease(lightingPipeline_); lightingPipeline_ = nullptr; }
+    }
+
+    void releaseBlitResources() {
+        if (blitBindGroup_) { wgpuBindGroupRelease(blitBindGroup_); blitBindGroup_ = nullptr; }
+        if (blitBindGroupLayout_) { wgpuBindGroupLayoutRelease(blitBindGroupLayout_); blitBindGroupLayout_ = nullptr; }
+        if (blitPipeline_) { wgpuRenderPipelineRelease(blitPipeline_); blitPipeline_ = nullptr; }
+        if (blitUniformBuffer_) { wgpuBufferRelease(blitUniformBuffer_); blitUniformBuffer_ = nullptr; }
+        if (blitSampler_) { wgpuSamplerRelease(blitSampler_); blitSampler_ = nullptr; }
+    }
+
+    void recreateResources() {
+        releaseBloomResources();
+        releaseBlitResources();
+        releaseLightingResources();
+        releaseTAAResources();
+        releaseSSRResources();
+        releaseSSAOBlurResources();
+        releaseSSAOResources();
+        releaseGBufferResources();
+        createGBufferResources();
+        createSSAOResources();
+        createSSAOPipeline();
+        createSSAOBlurPipeline();
+        createSSRResources();
+        createLightingPipeline();
+        createBlitPipeline();  // Must be before createTAAResources (TAA needs blitBindGroupLayout_)
+        createTAAResources();
+        createBloomResources();
+        taaFirstFrame_ = true;  // Reset TAA history on resize
+    }
+
+    void updateLights() {
+        struct PointLight {
+            float position[4];
+            float color[4];
+        };
+
+        struct LightData {
+            PointLight lights[kMaxPointLights];
+            int numLights;
+            float ambient;
+            int visualization;
+            int shadowsEnabled;
+            float shadowBias;
+            float sunIntensity;
+            int ssaoEnabled;
+            float ssaoIntensity;
+            int iblEnabled;
+            float iblDiffuseIntensity;
+            float iblSpecularIntensity;
+            float padding;
+        } lightData;
+
+        lightData.numLights = numPointLights_;
+        lightData.ambient = ambientStrength_;
+        lightData.visualization = visualization_;
+        lightData.shadowsEnabled = shadowsEnabled_ ? 1 : 0;
+        lightData.shadowBias = shadowBias_;
+        lightData.sunIntensity = sunIntensity_;
+        lightData.ssaoEnabled = ssaoEnabled_ ? 1 : 0;
+        lightData.ssaoIntensity = ssaoIntensity_;
+        lightData.iblEnabled = iblEnabled_ ? 1 : 0;
+        lightData.iblDiffuseIntensity = iblDiffuseIntensity_;
+        lightData.iblSpecularIntensity = iblSpecularIntensity_;
+
+        for (int i = 0; i < kMaxPointLights; ++i) {
+            float angle = time_ * 0.5f + (2.0f * 3.14159f * i) / static_cast<float>(kMaxPointLights);
+            float radius = 3.0f;
+            lightData.lights[i].position[0] = std::cos(angle) * radius;
+            lightData.lights[i].position[1] = 1.5f + std::sin(time_ + i) * 0.5f;
+            lightData.lights[i].position[2] = std::sin(angle) * radius;
+            lightData.lights[i].position[3] = 1.0f;
+
+            float hue = static_cast<float>(i) / static_cast<float>(kMaxPointLights);
+            lightData.lights[i].color[0] = std::abs(std::sin(hue * 6.28f));
+            lightData.lights[i].color[1] = std::abs(std::sin((hue + 0.33f) * 6.28f));
+            lightData.lights[i].color[2] = std::abs(std::sin((hue + 0.66f) * 6.28f));
+            lightData.lights[i].color[3] = 5.0f;
+        }
+
+        wgpuQueueWriteBuffer(ctx_.queue(), lightBuffer_, 0, &lightData, sizeof(lightData));
+    }
+
+    void generateSSAOKernel() {
+        std::random_device rd;
+        std::mt19937 gen(rd());
+        std::uniform_real_distribution<float> dist(0.0f, 1.0f);
+
+        ssaoKernel_.resize(kSSAOKernelSize);
+        for (int i = 0; i < kSSAOKernelSize; ++i) {
+            // Generate random vector in hemisphere
+            glm::vec3 sample(
+                dist(gen) * 2.0f - 1.0f,
+                dist(gen) * 2.0f - 1.0f,
+                dist(gen)  // Only positive Z (hemisphere)
+            );
+            sample = glm::normalize(sample);
+            sample *= dist(gen);
+
+            // Scale samples to be more distributed near origin
+            float scale = static_cast<float>(i) / static_cast<float>(kSSAOKernelSize);
+            scale = 0.1f + scale * scale * 0.9f;  // lerp(0.1, 1.0, scale*scale)
+            sample *= scale;
+
+            ssaoKernel_[i] = glm::vec4(sample, 0.0f);
+        }
+    }
+
+    void createSSAOResources() {
+        WGPUDevice device = ctx_.device();
+
+        // Create SSAO output texture (single channel, but using RG8 for better filtering)
+        WGPUTextureDescriptor texDesc = {};
+        texDesc.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
+        texDesc.dimension = WGPUTextureDimension_2D;
+        texDesc.size = {textureWidth_, textureHeight_, 1};
+        texDesc.format = WGPUTextureFormat_R8Unorm;
+        texDesc.mipLevelCount = 1;
+        texDesc.sampleCount = 1;
+        ssaoTexture_ = wgpuDeviceCreateTexture(device, &texDesc);
+
+        WGPUTextureViewDescriptor viewDesc = {};
+        viewDesc.format = WGPUTextureFormat_R8Unorm;
+        viewDesc.dimension = WGPUTextureViewDimension_2D;
+        viewDesc.mipLevelCount = 1;
+        viewDesc.arrayLayerCount = 1;
+        ssaoTextureView_ = wgpuTextureCreateView(ssaoTexture_, &viewDesc);
+
+        // Create SSAO blur output texture
+        ssaoBlurTexture_ = wgpuDeviceCreateTexture(device, &texDesc);
+        ssaoBlurTextureView_ = wgpuTextureCreateView(ssaoBlurTexture_, &viewDesc);
+
+        // Create kernel buffer (only once if not already created)
+        if (!ssaoKernelBuffer_) {
+            WGPUBufferDescriptor bufDesc = {};
+            bufDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+            bufDesc.size = sizeof(glm::vec4) * kSSAOKernelSize;
+            ssaoKernelBuffer_ = wgpuDeviceCreateBuffer(device, &bufDesc);
+            wgpuQueueWriteBuffer(ctx_.queue(), ssaoKernelBuffer_, 0, ssaoKernel_.data(),
+                                 sizeof(glm::vec4) * kSSAOKernelSize);
+        }
+
+        // Create noise texture (only once if not already created)
+        if (!ssaoNoiseTexture_) {
+            std::random_device rd;
+            std::mt19937 gen(rd());
+            std::uniform_real_distribution<float> dist(0.0f, 1.0f);
+
+            std::vector<uint8_t> noiseData(kSSAONoiseSize * kSSAONoiseSize * 4);
+            for (int i = 0; i < kSSAONoiseSize * kSSAONoiseSize; ++i) {
+                // Random rotation vectors around Z axis
+                float angle = dist(gen) * 2.0f * 3.14159f;
+                noiseData[i * 4 + 0] = static_cast<uint8_t>((std::cos(angle) * 0.5f + 0.5f) * 255.0f);
+                noiseData[i * 4 + 1] = static_cast<uint8_t>((std::sin(angle) * 0.5f + 0.5f) * 255.0f);
+                noiseData[i * 4 + 2] = 0;
+                noiseData[i * 4 + 3] = 255;
+            }
+
+            WGPUTextureDescriptor noiseTexDesc = {};
+            noiseTexDesc.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+            noiseTexDesc.dimension = WGPUTextureDimension_2D;
+            noiseTexDesc.size = {kSSAONoiseSize, kSSAONoiseSize, 1};
+            noiseTexDesc.format = WGPUTextureFormat_RGBA8Unorm;
+            noiseTexDesc.mipLevelCount = 1;
+            noiseTexDesc.sampleCount = 1;
+            ssaoNoiseTexture_ = wgpuDeviceCreateTexture(device, &noiseTexDesc);
+
+            WGPUTextureViewDescriptor noiseViewDesc = {};
+            noiseViewDesc.format = WGPUTextureFormat_RGBA8Unorm;
+            noiseViewDesc.dimension = WGPUTextureViewDimension_2D;
+            noiseViewDesc.mipLevelCount = 1;
+            noiseViewDesc.arrayLayerCount = 1;
+            ssaoNoiseView_ = wgpuTextureCreateView(ssaoNoiseTexture_, &noiseViewDesc);
+
+            // Upload noise data
+            WGPUTexelCopyBufferLayout layout = {};
+            layout.bytesPerRow = kSSAONoiseSize * 4;
+            layout.rowsPerImage = kSSAONoiseSize;
+
+            WGPUTexelCopyTextureInfo dest = {};
+            dest.texture = ssaoNoiseTexture_;
+            dest.mipLevel = 0;
+
+            WGPUExtent3D extent = {kSSAONoiseSize, kSSAONoiseSize, 1};
+            wgpuQueueWriteTexture(ctx_.queue(), &dest, noiseData.data(), noiseData.size(), &layout, &extent);
+        }
+    }
+
+    void releaseSSAOResources() {
+        if (ssaoBindGroup_) { wgpuBindGroupRelease(ssaoBindGroup_); ssaoBindGroup_ = nullptr; }
+        if (ssaoBindGroupLayout_) { wgpuBindGroupLayoutRelease(ssaoBindGroupLayout_); ssaoBindGroupLayout_ = nullptr; }
+        if (ssaoPipeline_) { wgpuRenderPipelineRelease(ssaoPipeline_); ssaoPipeline_ = nullptr; }
+        if (ssaoTextureView_) { wgpuTextureViewRelease(ssaoTextureView_); ssaoTextureView_ = nullptr; }
+        if (ssaoTexture_) { wgpuTextureRelease(ssaoTexture_); ssaoTexture_ = nullptr; }
+    }
+
+    void releaseSSAOBlurResources() {
+        if (ssaoBlurBindGroup_) { wgpuBindGroupRelease(ssaoBlurBindGroup_); ssaoBlurBindGroup_ = nullptr; }
+        if (ssaoBlurBindGroupLayout_) { wgpuBindGroupLayoutRelease(ssaoBlurBindGroupLayout_); ssaoBlurBindGroupLayout_ = nullptr; }
+        if (ssaoBlurPipeline_) { wgpuRenderPipelineRelease(ssaoBlurPipeline_); ssaoBlurPipeline_ = nullptr; }
+        if (ssaoBlurTextureView_) { wgpuTextureViewRelease(ssaoBlurTextureView_); ssaoBlurTextureView_ = nullptr; }
+        if (ssaoBlurTexture_) { wgpuTextureRelease(ssaoBlurTexture_); ssaoBlurTexture_ = nullptr; }
+    }
+
+    void createIBLResources() {
+        if (envCubemap_) return;  // Already created
+
+        WGPUDevice device = ctx_.device();
+
+        // Create cubemap texture
+        WGPUTextureDescriptor texDesc = {};
+        texDesc.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+        texDesc.dimension = WGPUTextureDimension_2D;
+        texDesc.size = {kEnvMapSize, kEnvMapSize, 6};  // 6 faces
+        texDesc.format = WGPUTextureFormat_RGBA8Unorm;
+        texDesc.mipLevelCount = 1;
+        texDesc.sampleCount = 1;
+        envCubemap_ = wgpuDeviceCreateTexture(device, &texDesc);
+
+        // Create cube view
+        WGPUTextureViewDescriptor viewDesc = {};
+        viewDesc.format = WGPUTextureFormat_RGBA8Unorm;
+        viewDesc.dimension = WGPUTextureViewDimension_Cube;
+        viewDesc.baseMipLevel = 0;
+        viewDesc.mipLevelCount = 1;
+        viewDesc.baseArrayLayer = 0;
+        viewDesc.arrayLayerCount = 6;
+        envCubemapView_ = wgpuTextureCreateView(envCubemap_, &viewDesc);
+
+        // Create sampler
+        WGPUSamplerDescriptor samplerDesc = {};
+        samplerDesc.addressModeU = WGPUAddressMode_ClampToEdge;
+        samplerDesc.addressModeV = WGPUAddressMode_ClampToEdge;
+        samplerDesc.addressModeW = WGPUAddressMode_ClampToEdge;
+        samplerDesc.magFilter = WGPUFilterMode_Linear;
+        samplerDesc.minFilter = WGPUFilterMode_Linear;
+        samplerDesc.mipmapFilter = WGPUMipmapFilterMode_Linear;
+        samplerDesc.maxAnisotropy = 1;
+        envSampler_ = wgpuDeviceCreateSampler(device, &samplerDesc);
+
+        // Generate procedural sky gradient for each face
+        std::vector<uint8_t> faceData(kEnvMapSize * kEnvMapSize * 4);
+
+        // Face directions: +X, -X, +Y, -Y, +Z, -Z
+        for (int face = 0; face < 6; ++face) {
+            for (uint32_t y = 0; y < kEnvMapSize; ++y) {
+                for (uint32_t x = 0; x < kEnvMapSize; ++x) {
+                    // Calculate direction for this texel
+                    float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(kEnvMapSize) * 2.0f - 1.0f;
+                    float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(kEnvMapSize) * 2.0f - 1.0f;
+
+                    glm::vec3 dir;
+                    switch (face) {
+                        case 0: dir = glm::vec3( 1, -v, -u); break;  // +X
+                        case 1: dir = glm::vec3(-1, -v,  u); break;  // -X
+                        case 2: dir = glm::vec3( u,  1,  v); break;  // +Y
+                        case 3: dir = glm::vec3( u, -1, -v); break;  // -Y
+                        case 4: dir = glm::vec3( u, -v,  1); break;  // +Z
+                        case 5: dir = glm::vec3(-u, -v, -1); break;  // -Z
+                    }
+                    dir = glm::normalize(dir);
+
+                    // Sky gradient: blue at top, orange at horizon, dark blue below
+                    float elevation = dir.y;
+
+                    glm::vec3 skyColor;
+                    if (elevation > 0.0f) {
+                        // Above horizon: blend from horizon to zenith
+                        glm::vec3 zenith(0.2f, 0.4f, 0.8f);    // Deep blue
+                        glm::vec3 horizon(0.7f, 0.8f, 0.95f);  // Light blue
+                        float t = std::pow(elevation, 0.5f);
+                        skyColor = glm::mix(horizon, zenith, t);
+                    } else {
+                        // Below horizon: ground reflection
+                        glm::vec3 ground(0.3f, 0.25f, 0.2f);   // Brown/gray
+                        glm::vec3 horizon(0.7f, 0.8f, 0.95f);  // Light blue
+                        float t = std::min(1.0f, -elevation * 4.0f);
+                        skyColor = glm::mix(horizon, ground, t);
+                    }
+
+                    size_t idx = (y * kEnvMapSize + x) * 4;
+                    faceData[idx + 0] = static_cast<uint8_t>(std::clamp(skyColor.r * 255.0f, 0.0f, 255.0f));
+                    faceData[idx + 1] = static_cast<uint8_t>(std::clamp(skyColor.g * 255.0f, 0.0f, 255.0f));
+                    faceData[idx + 2] = static_cast<uint8_t>(std::clamp(skyColor.b * 255.0f, 0.0f, 255.0f));
+                    faceData[idx + 3] = 255;
+                }
+            }
+
+            // Upload this face
+            WGPUTexelCopyBufferLayout layout = {};
+            layout.bytesPerRow = kEnvMapSize * 4;
+            layout.rowsPerImage = kEnvMapSize;
+
+            WGPUTexelCopyTextureInfo dest = {};
+            dest.texture = envCubemap_;
+            dest.mipLevel = 0;
+            dest.origin = {0, 0, static_cast<uint32_t>(face)};
+
+            WGPUExtent3D extent = {kEnvMapSize, kEnvMapSize, 1};
+            wgpuQueueWriteTexture(ctx_.queue(), &dest, faceData.data(), faceData.size(), &layout, &extent);
+        }
+    }
+
+    void releaseSSRResources() {
+        if (ssrBindGroup_) { wgpuBindGroupRelease(ssrBindGroup_); ssrBindGroup_ = nullptr; }
+        if (ssrBindGroupLayout_) { wgpuBindGroupLayoutRelease(ssrBindGroupLayout_); ssrBindGroupLayout_ = nullptr; }
+        if (ssrPipeline_) { wgpuComputePipelineRelease(ssrPipeline_); ssrPipeline_ = nullptr; }
+        if (ssrTexture_) { wgpuTextureRelease(ssrTexture_); ssrTexture_ = nullptr; }
+        if (ssrTextureView_) { wgpuTextureViewRelease(ssrTextureView_); ssrTextureView_ = nullptr; }
+        if (ssrUniformBuffer_) { wgpuBufferRelease(ssrUniformBuffer_); ssrUniformBuffer_ = nullptr; }
+    }
+
+    void createSSRResources() {
+        WGPUDevice device = ctx_.device();
+
+        // SSR output texture (RGBA16F for HDR reflections)
+        WGPUTextureDescriptor ssrDesc = {};
+        ssrDesc.size = {textureWidth_, textureHeight_, 1};
+        ssrDesc.format = WGPUTextureFormat_RGBA16Float;
+        ssrDesc.usage = WGPUTextureUsage_StorageBinding | WGPUTextureUsage_TextureBinding;
+        ssrDesc.dimension = WGPUTextureDimension_2D;
+        ssrDesc.mipLevelCount = 1;
+        ssrDesc.sampleCount = 1;
+        ssrTexture_ = wgpuDeviceCreateTexture(device, &ssrDesc);
+        ssrTextureView_ = wgpuTextureCreateView(ssrTexture_, nullptr);
+
+        // SSR uniform buffer (4 mat4x4 + vec4 + misc = 304 bytes, round up to 320)
+        WGPUBufferDescriptor uniformDesc = {};
+        uniformDesc.size = 320;
+        uniformDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+        ssrUniformBuffer_ = wgpuDeviceCreateBuffer(device, &uniformDesc);
+
+        // SSR compute shader
+        const char* shaderSource = R"(
+struct SSRUniforms {
+    invProj: mat4x4f,
+    invView: mat4x4f,
+    proj: mat4x4f,
+    view: mat4x4f,
+    camPos: vec4f,
+    screenSize: vec2f,
+    maxDistance: f32,
+    thickness: f32,
+    maxSteps: i32,
+    fadeStart: f32,
+    padding: vec2f,
+}
+
+@group(0) @binding(0) var<uniform> uniforms: SSRUniforms;
+@group(0) @binding(1) var gBufferNormal: texture_2d<f32>;
+@group(0) @binding(2) var gBufferDepth: texture_depth_2d;
+@group(0) @binding(3) var colorBuffer: texture_2d<f32>;
+@group(0) @binding(4) var outputTex: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(5) var texSampler: sampler;
+
+fn decodeNormal(enc: vec2f) -> vec3f {
+    let n = enc * 2.0 - 1.0;
+    let z = sqrt(max(0.0, 1.0 - n.x * n.x - n.y * n.y));
+    return normalize(vec3f(n.x, n.y, z));
+}
+
+fn getViewPos(uv: vec2f, depth: f32) -> vec3f {
+    let ndc = vec4f(uv * 2.0 - 1.0, depth, 1.0);
+    let clipPos = vec4f(ndc.x, -ndc.y, ndc.z, 1.0);
+    let viewPos = uniforms.invProj * clipPos;
+    return viewPos.xyz / viewPos.w;
+}
+
+fn projectToScreen(viewPos: vec3f) -> vec3f {
+    let clipPos = uniforms.proj * vec4f(viewPos, 1.0);
+    let ndc = clipPos.xyz / clipPos.w;
+    return vec3f((ndc.x + 1.0) * 0.5, (1.0 - ndc.y) * 0.5, ndc.z);
+}
+
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) globalId: vec3u) {
+    let screenSize = vec2u(u32(uniforms.screenSize.x), u32(uniforms.screenSize.y));
+    if (globalId.x >= screenSize.x || globalId.y >= screenSize.y) {
+        return;
+    }
+
+    let texCoord = vec2i(globalId.xy);
+    let uv = (vec2f(globalId.xy) + 0.5) / uniforms.screenSize;
+
+    // Sample G-buffer
+    let normalData = textureLoad(gBufferNormal, texCoord, 0);
+    let depth = textureLoad(gBufferDepth, texCoord, 0);
+
+    // Skip sky pixels
+    if (depth >= 1.0) {
+        textureStore(outputTex, texCoord, vec4f(0.0));
+        return;
+    }
+
+    let normal = decodeNormal(normalData.xy);
+    let metallic = normalData.z;
+    let roughness = normalData.w;
+
+    // Skip non-reflective surfaces (high roughness or non-metallic)
+    let reflectivity = (1.0 - roughness) * max(metallic, 0.04);
+    if (reflectivity < 0.01) {
+        textureStore(outputTex, texCoord, vec4f(0.0));
+        return;
+    }
+
+    // Get view space position and compute reflection direction
+    let viewPos = getViewPos(uv, depth);
+    let viewNormal = (uniforms.view * vec4f(normal, 0.0)).xyz;
+    let viewDir = normalize(viewPos);
+    let reflectDir = reflect(viewDir, viewNormal);
+
+    // Ray march in view space
+    let stepSize = uniforms.maxDistance / f32(uniforms.maxSteps);
+    var rayPos = viewPos + reflectDir * 0.05;  // Start slightly off surface
+
+    var hitColor = vec4f(0.0);
+    var hitFound = false;
+    var marchDistance = 0.0;
+
+    for (var i = 0; i < uniforms.maxSteps; i++) {
+        rayPos += reflectDir * stepSize;
+        marchDistance += stepSize;
+
+        // Project to screen space
+        let screenPos = projectToScreen(rayPos);
+
+        // Check bounds
+        if (screenPos.x < 0.0 || screenPos.x > 1.0 || screenPos.y < 0.0 || screenPos.y > 1.0) {
+            break;
+        }
+
+        // Sample depth at this screen position
+        let sampleCoord = vec2i(screenPos.xy * uniforms.screenSize);
+        let sampleDepth = textureLoad(gBufferDepth, sampleCoord, 0);
+
+        // Get view space depth of the scene at this pixel
+        let sceneViewPos = getViewPos(screenPos.xy, sampleDepth);
+        let depthDiff = rayPos.z - sceneViewPos.z;
+
+        // Check for intersection (ray is behind scene geometry)
+        if (depthDiff > 0.0 && depthDiff < uniforms.thickness) {
+            // Hit found - sample color
+            let sampleUV = screenPos.xy;
+            hitColor = textureSampleLevel(colorBuffer, texSampler, sampleUV, 0.0);
+
+            // Fade based on distance
+            let fadeFactor = 1.0 - smoothstep(uniforms.fadeStart * uniforms.maxDistance, uniforms.maxDistance, marchDistance);
+
+            // Fade at screen edges
+            let edgeFade = 1.0 - pow(max(abs(screenPos.x - 0.5), abs(screenPos.y - 0.5)) * 2.0, 2.0);
+
+            hitColor = vec4f(hitColor.rgb, fadeFactor * edgeFade * reflectivity);
+            hitFound = true;
+            break;
+        }
+
+        // Early out if we've gone too far
+        if (marchDistance > uniforms.maxDistance) {
+            break;
+        }
+    }
+
+    textureStore(outputTex, texCoord, hitColor);
+}
+)";
+
+        WGPUShaderSourceWGSL wgslSource = {};
+        wgslSource.chain.sType = WGPUSType_ShaderSourceWGSL;
+        wgslSource.code = toStringView(shaderSource);
+
+        WGPUShaderModuleDescriptor shaderDesc = {};
+        shaderDesc.nextInChain = &wgslSource.chain;
+        WGPUShaderModule shaderModule = wgpuDeviceCreateShaderModule(device, &shaderDesc);
+
+        // Bind group layout
+        WGPUBindGroupLayoutEntry layoutEntries[6] = {};
+
+        // Uniforms
+        layoutEntries[0].binding = 0;
+        layoutEntries[0].visibility = WGPUShaderStage_Compute;
+        layoutEntries[0].buffer.type = WGPUBufferBindingType_Uniform;
+
+        // G-buffer normal
+        layoutEntries[1].binding = 1;
+        layoutEntries[1].visibility = WGPUShaderStage_Compute;
+        layoutEntries[1].texture.sampleType = WGPUTextureSampleType_Float;
+        layoutEntries[1].texture.viewDimension = WGPUTextureViewDimension_2D;
+
+        // G-buffer depth
+        layoutEntries[2].binding = 2;
+        layoutEntries[2].visibility = WGPUShaderStage_Compute;
+        layoutEntries[2].texture.sampleType = WGPUTextureSampleType_Depth;
+        layoutEntries[2].texture.viewDimension = WGPUTextureViewDimension_2D;
+
+        // Color buffer (lighting output)
+        layoutEntries[3].binding = 3;
+        layoutEntries[3].visibility = WGPUShaderStage_Compute;
+        layoutEntries[3].texture.sampleType = WGPUTextureSampleType_Float;
+        layoutEntries[3].texture.viewDimension = WGPUTextureViewDimension_2D;
+
+        // Output texture (storage)
+        layoutEntries[4].binding = 4;
+        layoutEntries[4].visibility = WGPUShaderStage_Compute;
+        layoutEntries[4].storageTexture.access = WGPUStorageTextureAccess_WriteOnly;
+        layoutEntries[4].storageTexture.format = WGPUTextureFormat_RGBA16Float;
+        layoutEntries[4].storageTexture.viewDimension = WGPUTextureViewDimension_2D;
+
+        // Sampler
+        layoutEntries[5].binding = 5;
+        layoutEntries[5].visibility = WGPUShaderStage_Compute;
+        layoutEntries[5].sampler.type = WGPUSamplerBindingType_Filtering;
+
+        WGPUBindGroupLayoutDescriptor layoutDesc = {};
+        layoutDesc.entryCount = 6;
+        layoutDesc.entries = layoutEntries;
+        ssrBindGroupLayout_ = wgpuDeviceCreateBindGroupLayout(device, &layoutDesc);
+
+        // Pipeline
+        WGPUPipelineLayoutDescriptor pipelineLayoutDesc = {};
+        pipelineLayoutDesc.bindGroupLayoutCount = 1;
+        pipelineLayoutDesc.bindGroupLayouts = &ssrBindGroupLayout_;
+        WGPUPipelineLayout pipelineLayout = wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc);
+
+        WGPUComputePipelineDescriptor pipelineDesc = {};
+        pipelineDesc.layout = pipelineLayout;
+        pipelineDesc.compute.module = shaderModule;
+        pipelineDesc.compute.entryPoint = toStringView("main");
+        ssrPipeline_ = wgpuDeviceCreateComputePipeline(device, &pipelineDesc);
+
+        // Depth-only view for sampling
+        WGPUTextureViewDescriptor depthOnlyViewDesc = {};
+        depthOnlyViewDesc.format = WGPUTextureFormat_Depth24Plus;
+        depthOnlyViewDesc.dimension = WGPUTextureViewDimension_2D;
+        depthOnlyViewDesc.mipLevelCount = 1;
+        depthOnlyViewDesc.arrayLayerCount = 1;
+        depthOnlyViewDesc.aspect = WGPUTextureAspect_DepthOnly;
+        WGPUTextureView depthOnlyView = wgpuTextureCreateView(gBufferDepthStencil_, &depthOnlyViewDesc);
+
+        // Bind group
+        WGPUBindGroupEntry bindEntries[6] = {};
+        bindEntries[0].binding = 0;
+        bindEntries[0].buffer = ssrUniformBuffer_;
+        bindEntries[0].size = 320;
+
+        bindEntries[1].binding = 1;
+        bindEntries[1].textureView = gBufferNormalMetallicView_;
+
+        bindEntries[2].binding = 2;
+        bindEntries[2].textureView = depthOnlyView;
+
+        bindEntries[3].binding = 3;
+        bindEntries[3].textureView = outputTextureView_;  // Lighting output
+
+        bindEntries[4].binding = 4;
+        bindEntries[4].textureView = ssrTextureView_;
+
+        bindEntries[5].binding = 5;
+        bindEntries[5].sampler = sampler_;
+
+        WGPUBindGroupDescriptor bindGroupDesc = {};
+        bindGroupDesc.layout = ssrBindGroupLayout_;
+        bindGroupDesc.entryCount = 6;
+        bindGroupDesc.entries = bindEntries;
+        ssrBindGroup_ = wgpuDeviceCreateBindGroup(device, &bindGroupDesc);
+
+        wgpuTextureViewRelease(depthOnlyView);
+        wgpuPipelineLayoutRelease(pipelineLayout);
+        wgpuShaderModuleRelease(shaderModule);
+    }
+
+    void renderSSRPass(const glm::mat4& view, const glm::mat4& proj) {
+        if (!ssrEnabled_) return;
+
+        WGPUDevice device = ctx_.device();
+
+        // Update SSR uniforms
+        struct SSRUniforms {
+            float invProj[16];
+            float invView[16];
+            float proj[16];
+            float view[16];
+            float camPos[4];
+            float screenSize[2];
+            float maxDistance;
+            float thickness;
+            int maxSteps;
+            float fadeStart;
+            float padding[2];
+        } uniforms;
+
+        glm::mat4 invProj = glm::inverse(proj);
+        glm::mat4 invView = glm::inverse(view);
+        memcpy(uniforms.invProj, glm::value_ptr(invProj), 64);
+        memcpy(uniforms.invView, glm::value_ptr(invView), 64);
+        memcpy(uniforms.proj, glm::value_ptr(proj), 64);
+        memcpy(uniforms.view, glm::value_ptr(view), 64);
+
+        glm::vec3 camPos = glm::vec3(invView[3]);
+        uniforms.camPos[0] = camPos.x;
+        uniforms.camPos[1] = camPos.y;
+        uniforms.camPos[2] = camPos.z;
+        uniforms.camPos[3] = 1.0f;
+
+        uniforms.screenSize[0] = static_cast<float>(textureWidth_);
+        uniforms.screenSize[1] = static_cast<float>(textureHeight_);
+        uniforms.maxDistance = ssrMaxDistance_;
+        uniforms.thickness = ssrThickness_;
+        uniforms.maxSteps = ssrMaxSteps_;
+        uniforms.fadeStart = ssrFadeStart_;
+
+        wgpuQueueWriteBuffer(ctx_.queue(), ssrUniformBuffer_, 0, &uniforms, sizeof(uniforms));
+
+        // Dispatch compute
+        WGPUCommandEncoder commandEncoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
+        WGPUComputePassEncoder computePass = wgpuCommandEncoderBeginComputePass(commandEncoder, nullptr);
+
+        wgpuComputePassEncoderSetPipeline(computePass, ssrPipeline_);
+        wgpuComputePassEncoderSetBindGroup(computePass, 0, ssrBindGroup_, 0, nullptr);
+
+        uint32_t workgroupsX = (textureWidth_ + 7) / 8;
+        uint32_t workgroupsY = (textureHeight_ + 7) / 8;
+        wgpuComputePassEncoderDispatchWorkgroups(computePass, workgroupsX, workgroupsY, 1);
+
+        wgpuComputePassEncoderEnd(computePass);
+        wgpuComputePassEncoderRelease(computePass);
+
+        WGPUCommandBuffer commands = wgpuCommandEncoderFinish(commandEncoder, nullptr);
+        wgpuQueueSubmit(ctx_.queue(), 1, &commands);
+        wgpuCommandBufferRelease(commands);
+        wgpuCommandEncoderRelease(commandEncoder);
+    }
+
+    // Halton sequence for TAA jitter
+    float halton(int index, int base) {
+        float result = 0.0f;
+        float f = 1.0f / static_cast<float>(base);
+        int i = index;
+        while (i > 0) {
+            result += f * static_cast<float>(i % base);
+            i = i / base;
+            f = f / static_cast<float>(base);
+        }
+        return result;
+    }
+
+    glm::vec2 getTAAJitter() {
+        // Halton(2,3) sequence for sub-pixel jitter
+        float jitterX = halton(taaJitterIndex_ + 1, 2) - 0.5f;
+        float jitterY = halton(taaJitterIndex_ + 1, 3) - 0.5f;
+        return glm::vec2(jitterX, jitterY);
+    }
+
+    glm::mat4 applyJitter(const glm::mat4& proj) {
+        if (!taaEnabled_) return proj;
+
+        glm::vec2 jitter = getTAAJitter();
+        // Convert to clip space (-1 to 1) and scale by pixel size
+        float jitterX = (2.0f * jitter.x) / static_cast<float>(textureWidth_);
+        float jitterY = (2.0f * jitter.y) / static_cast<float>(textureHeight_);
+
+        glm::mat4 jitteredProj = proj;
+        jitteredProj[2][0] += jitterX;
+        jitteredProj[2][1] += jitterY;
+        return jitteredProj;
+    }
+
+    void releaseTAAResources() {
+        for (int i = 0; i < 2; i++) {
+            if (taaBindGroup_[i]) { wgpuBindGroupRelease(taaBindGroup_[i]); taaBindGroup_[i] = nullptr; }
+            if (taaHistoryTexture_[i]) { wgpuTextureRelease(taaHistoryTexture_[i]); taaHistoryTexture_[i] = nullptr; }
+            if (taaHistoryView_[i]) { wgpuTextureViewRelease(taaHistoryView_[i]); taaHistoryView_[i] = nullptr; }
+        }
+        if (taaBindGroupLayout_) { wgpuBindGroupLayoutRelease(taaBindGroupLayout_); taaBindGroupLayout_ = nullptr; }
+        if (taaPipeline_) { wgpuComputePipelineRelease(taaPipeline_); taaPipeline_ = nullptr; }
+        if (velocityTexture_) { wgpuTextureRelease(velocityTexture_); velocityTexture_ = nullptr; }
+        if (velocityTextureView_) { wgpuTextureViewRelease(velocityTextureView_); velocityTextureView_ = nullptr; }
+        if (taaUniformBuffer_) { wgpuBufferRelease(taaUniformBuffer_); taaUniformBuffer_ = nullptr; }
+        for (int i = 0; i < 2; i++) {
+            if (taaBlitBindGroup_[i]) { wgpuBindGroupRelease(taaBlitBindGroup_[i]); taaBlitBindGroup_[i] = nullptr; }
+        }
+        taaFirstFrame_ = true;  // Reset for recreate
+    }
+
+    void createTAAResources() {
+        WGPUDevice device = ctx_.device();
+
+        // History textures (ping-pong)
+        for (int i = 0; i < 2; i++) {
+            WGPUTextureDescriptor histDesc = {};
+            histDesc.size = {textureWidth_, textureHeight_, 1};
+            histDesc.format = WGPUTextureFormat_RGBA16Float;
+            histDesc.usage = WGPUTextureUsage_StorageBinding | WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+            histDesc.dimension = WGPUTextureDimension_2D;
+            histDesc.mipLevelCount = 1;
+            histDesc.sampleCount = 1;
+            taaHistoryTexture_[i] = wgpuDeviceCreateTexture(device, &histDesc);
+            taaHistoryView_[i] = wgpuTextureCreateView(taaHistoryTexture_[i], nullptr);
+        }
+
+        // Velocity buffer (RG16F for motion vectors)
+        WGPUTextureDescriptor velDesc = {};
+        velDesc.size = {textureWidth_, textureHeight_, 1};
+        velDesc.format = WGPUTextureFormat_RG16Float;
+        velDesc.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
+        velDesc.dimension = WGPUTextureDimension_2D;
+        velDesc.mipLevelCount = 1;
+        velDesc.sampleCount = 1;
+        velocityTexture_ = wgpuDeviceCreateTexture(device, &velDesc);
+        velocityTextureView_ = wgpuTextureCreateView(velocityTexture_, nullptr);
+
+        // TAA uniform buffer
+        WGPUBufferDescriptor uniformDesc = {};
+        uniformDesc.size = 64;
+        uniformDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+        taaUniformBuffer_ = wgpuDeviceCreateBuffer(device, &uniformDesc);
+
+        // TAA compute shader (includes SSR compositing)
+        const char* shaderSource = R"(
+struct TAAUniforms {
+    screenSize: vec2f,
+    blendFactor: f32,
+    firstFrame: i32,
+}
+
+@group(0) @binding(0) var<uniform> uniforms: TAAUniforms;
+@group(0) @binding(1) var lightingTex: texture_2d<f32>;
+@group(0) @binding(2) var historyFrame: texture_2d<f32>;
+@group(0) @binding(3) var velocityTex: texture_2d<f32>;
+@group(0) @binding(4) var outputTex: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(5) var texSampler: sampler;
+@group(0) @binding(6) var ssrTex: texture_2d<f32>;
+
+// RGB to YCoCg conversion for better color clamping
+fn RGBToYCoCg(rgb: vec3f) -> vec3f {
+    return vec3f(
+        0.25 * rgb.r + 0.5 * rgb.g + 0.25 * rgb.b,
+        0.5 * rgb.r - 0.5 * rgb.b,
+        -0.25 * rgb.r + 0.5 * rgb.g - 0.25 * rgb.b
+    );
+}
+
+fn YCoCgToRGB(ycocg: vec3f) -> vec3f {
+    return vec3f(
+        ycocg.x + ycocg.y - ycocg.z,
+        ycocg.x + ycocg.z,
+        ycocg.x - ycocg.y - ycocg.z
+    );
+}
+
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) globalId: vec3u) {
+    let screenSize = vec2u(u32(uniforms.screenSize.x), u32(uniforms.screenSize.y));
+    if (globalId.x >= screenSize.x || globalId.y >= screenSize.y) {
+        return;
+    }
+
+    let texCoord = vec2i(globalId.xy);
+    let uv = (vec2f(globalId.xy) + 0.5) / uniforms.screenSize;
+
+    // Sample lighting and SSR, composite current frame
+    let lighting = textureLoad(lightingTex, texCoord, 0);
+    let ssr = textureLoad(ssrTex, texCoord, 0);
+    let currentColor = vec4f(mix(lighting.rgb, ssr.rgb, ssr.a), 1.0);
+
+    // First frame - just copy current
+    if (uniforms.firstFrame == 1) {
+        textureStore(outputTex, texCoord, currentColor);
+        return;
+    }
+
+    // Get velocity for reprojection
+    let velocity = textureLoad(velocityTex, texCoord, 0).xy;
+    let historyUV = uv - velocity;
+
+    // Check if history UV is valid
+    if (historyUV.x < 0.0 || historyUV.x > 1.0 || historyUV.y < 0.0 || historyUV.y > 1.0) {
+        textureStore(outputTex, texCoord, currentColor);
+        return;
+    }
+
+    // Sample history with bilinear filtering
+    let historyColor = textureSampleLevel(historyFrame, texSampler, historyUV, 0.0);
+
+    // Neighborhood clamping to reduce ghosting
+    // Sample 3x3 neighborhood of current frame
+    var minColor = currentColor.rgb;
+    var maxColor = currentColor.rgb;
+
+    for (var dy = -1; dy <= 1; dy++) {
+        for (var dx = -1; dx <= 1; dx++) {
+            let sampleCoord = texCoord + vec2i(dx, dy);
+            if (sampleCoord.x >= 0 && sampleCoord.x < i32(screenSize.x) &&
+                sampleCoord.y >= 0 && sampleCoord.y < i32(screenSize.y)) {
+                let neighborLighting = textureLoad(lightingTex, sampleCoord, 0);
+                let neighborSsr = textureLoad(ssrTex, sampleCoord, 0);
+                let neighborColor = mix(neighborLighting.rgb, neighborSsr.rgb, neighborSsr.a);
+                minColor = min(minColor, neighborColor);
+                maxColor = max(maxColor, neighborColor);
+            }
+        }
+    }
+
+    // Clamp history to neighborhood bounds (in YCoCg space for better results)
+    let historyYCoCg = RGBToYCoCg(historyColor.rgb);
+    let minYCoCg = RGBToYCoCg(minColor);
+    let maxYCoCg = RGBToYCoCg(maxColor);
+    let clampedYCoCg = clamp(historyYCoCg, minYCoCg, maxYCoCg);
+    let clampedHistory = YCoCgToRGB(clampedYCoCg);
+
+    // Blend current and history
+    let blendFactor = uniforms.blendFactor;
+    let finalColor = mix(clampedHistory, currentColor.rgb, blendFactor);
+
+    textureStore(outputTex, texCoord, vec4f(finalColor, 1.0));
+}
+)";
+
+        WGPUShaderSourceWGSL wgslSource = {};
+        wgslSource.chain.sType = WGPUSType_ShaderSourceWGSL;
+        wgslSource.code = toStringView(shaderSource);
+
+        WGPUShaderModuleDescriptor shaderDesc = {};
+        shaderDesc.nextInChain = &wgslSource.chain;
+        WGPUShaderModule shaderModule = wgpuDeviceCreateShaderModule(device, &shaderDesc);
+
+        // Bind group layout
+        WGPUBindGroupLayoutEntry layoutEntries[7] = {};
+
+        layoutEntries[0].binding = 0;
+        layoutEntries[0].visibility = WGPUShaderStage_Compute;
+        layoutEntries[0].buffer.type = WGPUBufferBindingType_Uniform;
+
+        layoutEntries[1].binding = 1;
+        layoutEntries[1].visibility = WGPUShaderStage_Compute;
+        layoutEntries[1].texture.sampleType = WGPUTextureSampleType_Float;
+        layoutEntries[1].texture.viewDimension = WGPUTextureViewDimension_2D;
+
+        layoutEntries[2].binding = 2;
+        layoutEntries[2].visibility = WGPUShaderStage_Compute;
+        layoutEntries[2].texture.sampleType = WGPUTextureSampleType_Float;
+        layoutEntries[2].texture.viewDimension = WGPUTextureViewDimension_2D;
+
+        layoutEntries[3].binding = 3;
+        layoutEntries[3].visibility = WGPUShaderStage_Compute;
+        layoutEntries[3].texture.sampleType = WGPUTextureSampleType_Float;
+        layoutEntries[3].texture.viewDimension = WGPUTextureViewDimension_2D;
+
+        layoutEntries[4].binding = 4;
+        layoutEntries[4].visibility = WGPUShaderStage_Compute;
+        layoutEntries[4].storageTexture.access = WGPUStorageTextureAccess_WriteOnly;
+        layoutEntries[4].storageTexture.format = WGPUTextureFormat_RGBA16Float;
+        layoutEntries[4].storageTexture.viewDimension = WGPUTextureViewDimension_2D;
+
+        layoutEntries[5].binding = 5;
+        layoutEntries[5].visibility = WGPUShaderStage_Compute;
+        layoutEntries[5].sampler.type = WGPUSamplerBindingType_Filtering;
+
+        layoutEntries[6].binding = 6;
+        layoutEntries[6].visibility = WGPUShaderStage_Compute;
+        layoutEntries[6].texture.sampleType = WGPUTextureSampleType_Float;
+        layoutEntries[6].texture.viewDimension = WGPUTextureViewDimension_2D;
+
+        WGPUBindGroupLayoutDescriptor layoutDesc = {};
+        layoutDesc.entryCount = 7;
+        layoutDesc.entries = layoutEntries;
+        taaBindGroupLayout_ = wgpuDeviceCreateBindGroupLayout(device, &layoutDesc);
+
+        // Pipeline
+        WGPUPipelineLayoutDescriptor pipelineLayoutDesc = {};
+        pipelineLayoutDesc.bindGroupLayoutCount = 1;
+        pipelineLayoutDesc.bindGroupLayouts = &taaBindGroupLayout_;
+        WGPUPipelineLayout pipelineLayout = wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc);
+
+        WGPUComputePipelineDescriptor pipelineDesc = {};
+        pipelineDesc.layout = pipelineLayout;
+        pipelineDesc.compute.module = shaderModule;
+        pipelineDesc.compute.entryPoint = toStringView("main");
+        taaPipeline_ = wgpuDeviceCreateComputePipeline(device, &pipelineDesc);
+
+        // Create bind groups for both history directions
+        for (int i = 0; i < 2; i++) {
+            WGPUBindGroupEntry bindEntries[7] = {};
+
+            bindEntries[0].binding = 0;
+            bindEntries[0].buffer = taaUniformBuffer_;
+            bindEntries[0].size = 64;
+
+            bindEntries[1].binding = 1;
+            bindEntries[1].textureView = outputTextureView_;  // Lighting output
+
+            bindEntries[2].binding = 2;
+            bindEntries[2].textureView = taaHistoryView_[i];  // Read from history[i]
+
+            bindEntries[3].binding = 3;
+            bindEntries[3].textureView = velocityTextureView_;
+
+            bindEntries[4].binding = 4;
+            bindEntries[4].textureView = taaHistoryView_[1-i];  // Write to history[1-i]
+
+            bindEntries[5].binding = 5;
+            bindEntries[5].sampler = sampler_;
+
+            bindEntries[6].binding = 6;
+            bindEntries[6].textureView = ssrTextureView_;  // SSR texture
+
+            WGPUBindGroupDescriptor bindGroupDesc = {};
+            bindGroupDesc.layout = taaBindGroupLayout_;
+            bindGroupDesc.entryCount = 7;
+            bindGroupDesc.entries = bindEntries;
+            taaBindGroup_[i] = wgpuDeviceCreateBindGroup(device, &bindGroupDesc);
+        }
+
+        wgpuPipelineLayoutRelease(pipelineLayout);
+        wgpuShaderModuleRelease(shaderModule);
+
+        // Create blit bind groups for TAA output (one for each history buffer)
+        // Since TAA already composites SSR, we need the blit to just pass through
+        // We reuse the blitBindGroupLayout_ which expects: texture, sampler, SSR texture
+        // For SSR binding, we use ssrTextureView_ but the blend won't matter since
+        // the TAA output already has SSR baked in. However, to avoid double-compositing,
+        // we should ideally use a texture with alpha=0. For simplicity, we create
+        // the bind groups assuming SSR alpha will be used correctly by the TAA composite.
+
+        // Create a small dummy texture with alpha=0 to avoid SSR double-compositing
+        WGPUTextureDescriptor dummyDesc = {};
+        dummyDesc.size = {1, 1, 1};
+        dummyDesc.format = WGPUTextureFormat_RGBA16Float;
+        dummyDesc.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+        dummyDesc.dimension = WGPUTextureDimension_2D;
+        dummyDesc.mipLevelCount = 1;
+        dummyDesc.sampleCount = 1;
+        WGPUTexture dummyTexture = wgpuDeviceCreateTexture(device, &dummyDesc);
+        WGPUTextureView dummyView = wgpuTextureCreateView(dummyTexture, nullptr);
+
+        // Initialize dummy texture to zero (alpha=0 means no SSR contribution)
+        float zeroData[4] = {0, 0, 0, 0};
+        WGPUTexelCopyTextureInfo destInfo = {};
+        destInfo.texture = dummyTexture;
+        destInfo.mipLevel = 0;
+        destInfo.origin = {0, 0, 0};
+        destInfo.aspect = WGPUTextureAspect_All;
+        WGPUTexelCopyBufferLayout dataLayout = {};
+        dataLayout.bytesPerRow = 8;  // 4 floats * 2 bytes each for RGBA16Float
+        dataLayout.rowsPerImage = 1;
+        WGPUExtent3D writeSize = {1, 1, 1};
+        wgpuQueueWriteTexture(ctx_.queue(), &destInfo, zeroData, sizeof(zeroData), &dataLayout, &writeSize);
+
+        // Create TAA blit bind groups using shared blitSampler_
+        for (int i = 0; i < 2; i++) {
+            WGPUBindGroupEntry blitEntries[5] = {};
+            blitEntries[0].binding = 0;
+            blitEntries[0].textureView = taaHistoryView_[i];  // TAA output (already has SSR)
+
+            blitEntries[1].binding = 1;
+            blitEntries[1].sampler = blitSampler_;
+
+            blitEntries[2].binding = 2;
+            blitEntries[2].textureView = dummyView;  // Alpha=0, won't affect final color
+
+            blitEntries[3].binding = 3;
+            blitEntries[3].textureView = dummyView;  // Bloom placeholder (will be updated when bloom ready)
+
+            blitEntries[4].binding = 4;
+            blitEntries[4].buffer = blitUniformBuffer_;
+            blitEntries[4].size = 32;
+
+            WGPUBindGroupDescriptor blitBindDesc = {};
+            blitBindDesc.layout = blitBindGroupLayout_;
+            blitBindDesc.entryCount = 5;
+            blitBindDesc.entries = blitEntries;
+            taaBlitBindGroup_[i] = wgpuDeviceCreateBindGroup(device, &blitBindDesc);
+        }
+
+        // Clean up temporary resources (bind groups hold references)
+        wgpuTextureViewRelease(dummyView);
+        wgpuTextureRelease(dummyTexture);
+    }
+
+    void renderVelocityPass([[maybe_unused]] const glm::mat4& viewProj,
+                            [[maybe_unused]] const glm::mat4& prevViewProj) {
+        // For a static scene with only camera movement, velocity is computed from
+        // the difference between current and previous viewProj matrices
+        // For now, we'll do a simple fullscreen pass that clears velocity to zero
+
+        WGPUDevice device = ctx_.device();
+        WGPUCommandEncoder commandEncoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
+
+        WGPURenderPassColorAttachment colorAttachment = {};
+        colorAttachment.view = velocityTextureView_;
+        colorAttachment.loadOp = WGPULoadOp_Clear;
+        colorAttachment.storeOp = WGPUStoreOp_Store;
+        colorAttachment.clearValue = {0, 0, 0, 0};
+        colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+
+        WGPURenderPassDescriptor passDesc = {};
+        passDesc.colorAttachmentCount = 1;
+        passDesc.colorAttachments = &colorAttachment;
+
+        // For simplicity, we'll output zero velocity (static scene)
+        // Full velocity buffer would require per-vertex previous position
+        // or computing it from depth + camera matrices
+        WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(commandEncoder, &passDesc);
+        // Just clear to zero - static scene approximation
+        wgpuRenderPassEncoderEnd(pass);
+        wgpuRenderPassEncoderRelease(pass);
+
+        WGPUCommandBuffer commands = wgpuCommandEncoderFinish(commandEncoder, nullptr);
+        wgpuQueueSubmit(ctx_.queue(), 1, &commands);
+        wgpuCommandBufferRelease(commands);
+        wgpuCommandEncoderRelease(commandEncoder);
+    }
+
+    void renderTAAPass() {
+        if (!taaEnabled_) return;
+
+        WGPUDevice device = ctx_.device();
+
+        // Update TAA uniforms
+        struct TAAUniforms {
+            float screenSize[2];
+            float blendFactor;
+            int firstFrame;
+        } uniforms;
+
+        uniforms.screenSize[0] = static_cast<float>(textureWidth_);
+        uniforms.screenSize[1] = static_cast<float>(textureHeight_);
+        uniforms.blendFactor = taaBlendFactor_;
+        uniforms.firstFrame = taaFirstFrame_ ? 1 : 0;
+
+        wgpuQueueWriteBuffer(ctx_.queue(), taaUniformBuffer_, 0, &uniforms, sizeof(uniforms));
+
+        // Dispatch compute
+        WGPUCommandEncoder commandEncoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
+        WGPUComputePassEncoder computePass = wgpuCommandEncoderBeginComputePass(commandEncoder, nullptr);
+
+        wgpuComputePassEncoderSetPipeline(computePass, taaPipeline_);
+        wgpuComputePassEncoderSetBindGroup(computePass, 0, taaBindGroup_[taaHistoryIndex_], 0, nullptr);
+
+        uint32_t workgroupsX = (textureWidth_ + 7) / 8;
+        uint32_t workgroupsY = (textureHeight_ + 7) / 8;
+        wgpuComputePassEncoderDispatchWorkgroups(computePass, workgroupsX, workgroupsY, 1);
+
+        wgpuComputePassEncoderEnd(computePass);
+        wgpuComputePassEncoderRelease(computePass);
+
+        WGPUCommandBuffer commands = wgpuCommandEncoderFinish(commandEncoder, nullptr);
+        wgpuQueueSubmit(ctx_.queue(), 1, &commands);
+        wgpuCommandBufferRelease(commands);
+        wgpuCommandEncoderRelease(commandEncoder);
+
+        // Swap history buffers and advance jitter
+        taaHistoryIndex_ = 1 - taaHistoryIndex_;
+        taaJitterIndex_ = (taaJitterIndex_ + 1) % kTAAJitterSamples;
+        taaFirstFrame_ = false;
+    }
+
+    void releaseBloomResources() {
+        for (int i = 0; i < kBloomMipLevels; i++) {
+            if (bloomDownsampleBindGroups_[i]) { wgpuBindGroupRelease(bloomDownsampleBindGroups_[i]); bloomDownsampleBindGroups_[i] = nullptr; }
+            if (bloomBlurHBindGroups_[i]) { wgpuBindGroupRelease(bloomBlurHBindGroups_[i]); bloomBlurHBindGroups_[i] = nullptr; }
+            if (bloomBlurVBindGroups_[i]) { wgpuBindGroupRelease(bloomBlurVBindGroups_[i]); bloomBlurVBindGroups_[i] = nullptr; }
+            if (bloomUpsampleBindGroups_[i]) { wgpuBindGroupRelease(bloomUpsampleBindGroups_[i]); bloomUpsampleBindGroups_[i] = nullptr; }
+            if (bloomTextures_[i]) { wgpuTextureRelease(bloomTextures_[i]); bloomTextures_[i] = nullptr; }
+            if (bloomViews_[i]) { wgpuTextureViewRelease(bloomViews_[i]); bloomViews_[i] = nullptr; }
+            if (bloomBlurTextures_[i]) { wgpuTextureRelease(bloomBlurTextures_[i]); bloomBlurTextures_[i] = nullptr; }
+            if (bloomBlurViews_[i]) { wgpuTextureViewRelease(bloomBlurViews_[i]); bloomBlurViews_[i] = nullptr; }
+        }
+        if (bloomBindGroupLayout_) { wgpuBindGroupLayoutRelease(bloomBindGroupLayout_); bloomBindGroupLayout_ = nullptr; }
+        if (bloomDownsamplePipeline_) { wgpuComputePipelineRelease(bloomDownsamplePipeline_); bloomDownsamplePipeline_ = nullptr; }
+        if (bloomBlurPipeline_) { wgpuComputePipelineRelease(bloomBlurPipeline_); bloomBlurPipeline_ = nullptr; }
+        if (bloomUpsamplePipeline_) { wgpuComputePipelineRelease(bloomUpsamplePipeline_); bloomUpsamplePipeline_ = nullptr; }
+        if (bloomUniformBuffer_) { wgpuBufferRelease(bloomUniformBuffer_); bloomUniformBuffer_ = nullptr; }
+        if (bloomSampler_) { wgpuSamplerRelease(bloomSampler_); bloomSampler_ = nullptr; }
+    }
+
+    void createBloomResources() {
+        WGPUDevice device = ctx_.device();
+
+        // Create bloom mip chain textures
+        uint32_t mipWidth = textureWidth_ / 2;
+        uint32_t mipHeight = textureHeight_ / 2;
+
+        for (int i = 0; i < kBloomMipLevels; i++) {
+            WGPUTextureDescriptor texDesc = {};
+            texDesc.size = {std::max(1u, mipWidth), std::max(1u, mipHeight), 1};
+            texDesc.format = WGPUTextureFormat_RGBA16Float;
+            texDesc.usage = WGPUTextureUsage_StorageBinding | WGPUTextureUsage_TextureBinding;
+            texDesc.dimension = WGPUTextureDimension_2D;
+            texDesc.mipLevelCount = 1;
+            texDesc.sampleCount = 1;
+
+            bloomTextures_[i] = wgpuDeviceCreateTexture(device, &texDesc);
+            bloomViews_[i] = wgpuTextureCreateView(bloomTextures_[i], nullptr);
+
+            bloomBlurTextures_[i] = wgpuDeviceCreateTexture(device, &texDesc);
+            bloomBlurViews_[i] = wgpuTextureCreateView(bloomBlurTextures_[i], nullptr);
+
+            mipWidth = std::max(1u, mipWidth / 2);
+            mipHeight = std::max(1u, mipHeight / 2);
+        }
+
+        // Uniform buffer for bloom parameters
+        WGPUBufferDescriptor uniformDesc = {};
+        uniformDesc.size = 32;
+        uniformDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+        bloomUniformBuffer_ = wgpuDeviceCreateBuffer(device, &uniformDesc);
+
+        // Linear sampler for bloom
+        WGPUSamplerDescriptor samplerDesc = {};
+        samplerDesc.addressModeU = WGPUAddressMode_ClampToEdge;
+        samplerDesc.addressModeV = WGPUAddressMode_ClampToEdge;
+        samplerDesc.magFilter = WGPUFilterMode_Linear;
+        samplerDesc.minFilter = WGPUFilterMode_Linear;
+        samplerDesc.maxAnisotropy = 1;
+        bloomSampler_ = wgpuDeviceCreateSampler(device, &samplerDesc);
+
+        // Downsample shader (with threshold for first pass)
+        const char* downsampleShader = R"(
+struct BloomUniforms {
+    texelSize: vec2f,
+    threshold: f32,
+    firstPass: i32,
+}
+
+@group(0) @binding(0) var<uniform> uniforms: BloomUniforms;
+@group(0) @binding(1) var inputTex: texture_2d<f32>;
+@group(0) @binding(2) var outputTex: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(3) var texSampler: sampler;
+
+fn luminance(c: vec3f) -> f32 {
+    return dot(c, vec3f(0.2126, 0.7152, 0.0722));
+}
+
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) globalId: vec3u) {
+    let outputSize = textureDimensions(outputTex);
+    if (globalId.x >= outputSize.x || globalId.y >= outputSize.y) {
+        return;
+    }
+
+    let uv = (vec2f(globalId.xy) + 0.5) / vec2f(outputSize);
+
+    // 13-tap downsampling filter for better quality
+    let a = textureSampleLevel(inputTex, texSampler, uv + uniforms.texelSize * vec2f(-1.0, -1.0), 0.0).rgb;
+    let b = textureSampleLevel(inputTex, texSampler, uv + uniforms.texelSize * vec2f( 0.0, -1.0), 0.0).rgb;
+    let c = textureSampleLevel(inputTex, texSampler, uv + uniforms.texelSize * vec2f( 1.0, -1.0), 0.0).rgb;
+    let d = textureSampleLevel(inputTex, texSampler, uv + uniforms.texelSize * vec2f(-0.5, -0.5), 0.0).rgb;
+    let e = textureSampleLevel(inputTex, texSampler, uv + uniforms.texelSize * vec2f( 0.5, -0.5), 0.0).rgb;
+    let f = textureSampleLevel(inputTex, texSampler, uv + uniforms.texelSize * vec2f(-1.0,  0.0), 0.0).rgb;
+    let g = textureSampleLevel(inputTex, texSampler, uv, 0.0).rgb;
+    let h = textureSampleLevel(inputTex, texSampler, uv + uniforms.texelSize * vec2f( 1.0,  0.0), 0.0).rgb;
+    let i = textureSampleLevel(inputTex, texSampler, uv + uniforms.texelSize * vec2f(-0.5,  0.5), 0.0).rgb;
+    let j = textureSampleLevel(inputTex, texSampler, uv + uniforms.texelSize * vec2f( 0.5,  0.5), 0.0).rgb;
+    let k = textureSampleLevel(inputTex, texSampler, uv + uniforms.texelSize * vec2f(-1.0,  1.0), 0.0).rgb;
+    let l = textureSampleLevel(inputTex, texSampler, uv + uniforms.texelSize * vec2f( 0.0,  1.0), 0.0).rgb;
+    let m = textureSampleLevel(inputTex, texSampler, uv + uniforms.texelSize * vec2f( 1.0,  1.0), 0.0).rgb;
+
+    var color = (d + e + i + j) * 0.5;
+    color += (a + b + g + f) * 0.125;
+    color += (b + c + h + g) * 0.125;
+    color += (f + g + l + k) * 0.125;
+    color += (g + h + m + l) * 0.125;
+    color *= 0.25;
+
+    // Apply threshold on first pass
+    if (uniforms.firstPass == 1) {
+        let brightness = luminance(color);
+        let contribution = max(0.0, brightness - uniforms.threshold) / max(brightness, 0.0001);
+        color *= contribution;
+    }
+
+    textureStore(outputTex, vec2i(globalId.xy), vec4f(color, 1.0));
+}
+)";
+
+        // Upsample shader (tent filter + additive blend)
+        const char* upsampleShader = R"(
+struct BloomUniforms {
+    texelSize: vec2f,
+    threshold: f32,
+    firstPass: i32,
+}
+
+@group(0) @binding(0) var<uniform> uniforms: BloomUniforms;
+@group(0) @binding(1) var inputTex: texture_2d<f32>;
+@group(0) @binding(2) var outputTex: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(3) var texSampler: sampler;
+@group(0) @binding(4) var accumTex: texture_2d<f32>;
+
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) globalId: vec3u) {
+    let outputSize = textureDimensions(outputTex);
+    if (globalId.x >= outputSize.x || globalId.y >= outputSize.y) {
+        return;
+    }
+
+    let uv = (vec2f(globalId.xy) + 0.5) / vec2f(outputSize);
+
+    // 9-tap tent filter for upsampling
+    let a = textureSampleLevel(inputTex, texSampler, uv + uniforms.texelSize * vec2f(-1.0, -1.0), 0.0).rgb;
+    let b = textureSampleLevel(inputTex, texSampler, uv + uniforms.texelSize * vec2f( 0.0, -1.0), 0.0).rgb;
+    let c = textureSampleLevel(inputTex, texSampler, uv + uniforms.texelSize * vec2f( 1.0, -1.0), 0.0).rgb;
+    let d = textureSampleLevel(inputTex, texSampler, uv + uniforms.texelSize * vec2f(-1.0,  0.0), 0.0).rgb;
+    let e = textureSampleLevel(inputTex, texSampler, uv, 0.0).rgb;
+    let f = textureSampleLevel(inputTex, texSampler, uv + uniforms.texelSize * vec2f( 1.0,  0.0), 0.0).rgb;
+    let g = textureSampleLevel(inputTex, texSampler, uv + uniforms.texelSize * vec2f(-1.0,  1.0), 0.0).rgb;
+    let h = textureSampleLevel(inputTex, texSampler, uv + uniforms.texelSize * vec2f( 0.0,  1.0), 0.0).rgb;
+    let i = textureSampleLevel(inputTex, texSampler, uv + uniforms.texelSize * vec2f( 1.0,  1.0), 0.0).rgb;
+
+    var color = e * 4.0;
+    color += (b + d + f + h) * 2.0;
+    color += (a + c + g + i);
+    color *= 1.0 / 16.0;
+
+    // Add to accumulator
+    let accum = textureSampleLevel(accumTex, texSampler, uv, 0.0).rgb;
+    color += accum;
+
+    textureStore(outputTex, vec2i(globalId.xy), vec4f(color, 1.0));
+}
+)";
+
+        // Create shader modules
+        WGPUShaderSourceWGSL downWgsl = {};
+        downWgsl.chain.sType = WGPUSType_ShaderSourceWGSL;
+        downWgsl.code = toStringView(downsampleShader);
+        WGPUShaderModuleDescriptor downShaderDesc = {};
+        downShaderDesc.nextInChain = &downWgsl.chain;
+        WGPUShaderModule downsampleModule = wgpuDeviceCreateShaderModule(device, &downShaderDesc);
+
+        WGPUShaderSourceWGSL upWgsl = {};
+        upWgsl.chain.sType = WGPUSType_ShaderSourceWGSL;
+        upWgsl.code = toStringView(upsampleShader);
+        WGPUShaderModuleDescriptor upShaderDesc = {};
+        upShaderDesc.nextInChain = &upWgsl.chain;
+        WGPUShaderModule upsampleModule = wgpuDeviceCreateShaderModule(device, &upShaderDesc);
+
+        // Bind group layout for downsample (4 bindings)
+        WGPUBindGroupLayoutEntry downLayoutEntries[4] = {};
+        downLayoutEntries[0].binding = 0;
+        downLayoutEntries[0].visibility = WGPUShaderStage_Compute;
+        downLayoutEntries[0].buffer.type = WGPUBufferBindingType_Uniform;
+
+        downLayoutEntries[1].binding = 1;
+        downLayoutEntries[1].visibility = WGPUShaderStage_Compute;
+        downLayoutEntries[1].texture.sampleType = WGPUTextureSampleType_Float;
+        downLayoutEntries[1].texture.viewDimension = WGPUTextureViewDimension_2D;
+
+        downLayoutEntries[2].binding = 2;
+        downLayoutEntries[2].visibility = WGPUShaderStage_Compute;
+        downLayoutEntries[2].storageTexture.access = WGPUStorageTextureAccess_WriteOnly;
+        downLayoutEntries[2].storageTexture.format = WGPUTextureFormat_RGBA16Float;
+        downLayoutEntries[2].storageTexture.viewDimension = WGPUTextureViewDimension_2D;
+
+        downLayoutEntries[3].binding = 3;
+        downLayoutEntries[3].visibility = WGPUShaderStage_Compute;
+        downLayoutEntries[3].sampler.type = WGPUSamplerBindingType_Filtering;
+
+        WGPUBindGroupLayoutDescriptor downLayoutDesc = {};
+        downLayoutDesc.entryCount = 4;
+        downLayoutDesc.entries = downLayoutEntries;
+        bloomBindGroupLayout_ = wgpuDeviceCreateBindGroupLayout(device, &downLayoutDesc);
+
+        // Bind group layout for upsample (5 bindings - includes accumulator)
+        WGPUBindGroupLayoutEntry upLayoutEntries[5] = {};
+        for (int i = 0; i < 4; i++) upLayoutEntries[i] = downLayoutEntries[i];
+        upLayoutEntries[4].binding = 4;
+        upLayoutEntries[4].visibility = WGPUShaderStage_Compute;
+        upLayoutEntries[4].texture.sampleType = WGPUTextureSampleType_Float;
+        upLayoutEntries[4].texture.viewDimension = WGPUTextureViewDimension_2D;
+
+        WGPUBindGroupLayoutDescriptor upLayoutDesc = {};
+        upLayoutDesc.entryCount = 5;
+        upLayoutDesc.entries = upLayoutEntries;
+        WGPUBindGroupLayout upsampleLayout = wgpuDeviceCreateBindGroupLayout(device, &upLayoutDesc);
+
+        // Create pipelines
+        WGPUPipelineLayoutDescriptor pipelineLayoutDesc = {};
+        pipelineLayoutDesc.bindGroupLayoutCount = 1;
+        pipelineLayoutDesc.bindGroupLayouts = &bloomBindGroupLayout_;
+        WGPUPipelineLayout downPipelineLayout = wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc);
+
+        pipelineLayoutDesc.bindGroupLayouts = &upsampleLayout;
+        WGPUPipelineLayout upPipelineLayout = wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc);
+
+        WGPUComputePipelineDescriptor pipelineDesc = {};
+        pipelineDesc.layout = downPipelineLayout;
+        pipelineDesc.compute.module = downsampleModule;
+        pipelineDesc.compute.entryPoint = toStringView("main");
+        bloomDownsamplePipeline_ = wgpuDeviceCreateComputePipeline(device, &pipelineDesc);
+
+        pipelineDesc.layout = upPipelineLayout;
+        pipelineDesc.compute.module = upsampleModule;
+        bloomUpsamplePipeline_ = wgpuDeviceCreateComputePipeline(device, &pipelineDesc);
+
+        // Create downsample bind groups
+        // First pass reads from TAA output (or lighting if TAA disabled)
+        WGPUTextureView sourceView = taaEnabled_ ? taaHistoryView_[0] : outputTextureView_;
+
+        mipWidth = textureWidth_ / 2;
+        mipHeight = textureHeight_ / 2;
+        for (int i = 0; i < kBloomMipLevels; i++) {
+            WGPUBindGroupEntry entries[4] = {};
+            entries[0].binding = 0;
+            entries[0].buffer = bloomUniformBuffer_;
+            entries[0].size = 32;
+            entries[1].binding = 1;
+            entries[1].textureView = (i == 0) ? sourceView : bloomTextures_[i-1] ? bloomViews_[i-1] : sourceView;
+            entries[2].binding = 2;
+            entries[2].textureView = bloomViews_[i];
+            entries[3].binding = 3;
+            entries[3].sampler = bloomSampler_;
+
+            WGPUBindGroupDescriptor bgDesc = {};
+            bgDesc.layout = bloomBindGroupLayout_;
+            bgDesc.entryCount = 4;
+            bgDesc.entries = entries;
+            bloomDownsampleBindGroups_[i] = wgpuDeviceCreateBindGroup(device, &bgDesc);
+
+            mipWidth = std::max(1u, mipWidth / 2);
+            mipHeight = std::max(1u, mipHeight / 2);
+        }
+
+        // Create upsample bind groups (upsamples from smaller to larger mip)
+        for (int i = kBloomMipLevels - 2; i >= 0; i--) {
+            WGPUBindGroupEntry entries[5] = {};
+            entries[0].binding = 0;
+            entries[0].buffer = bloomUniformBuffer_;
+            entries[0].size = 32;
+            entries[1].binding = 1;
+            // Read from smaller mip (or previous upsample result stored in blur texture)
+            entries[1].textureView = (i == kBloomMipLevels - 2) ? bloomViews_[i+1] : bloomBlurViews_[i+1];
+            entries[2].binding = 2;
+            entries[2].textureView = bloomBlurViews_[i];  // Write to blur texture as accumulator
+            entries[3].binding = 3;
+            entries[3].sampler = bloomSampler_;
+            entries[4].binding = 4;
+            entries[4].textureView = bloomViews_[i];  // Current mip as accumulator base
+
+            WGPUBindGroupDescriptor bgDesc = {};
+            bgDesc.layout = upsampleLayout;
+            bgDesc.entryCount = 5;
+            bgDesc.entries = entries;
+            bloomUpsampleBindGroups_[i] = wgpuDeviceCreateBindGroup(device, &bgDesc);
+        }
+
+        wgpuBindGroupLayoutRelease(upsampleLayout);
+        wgpuPipelineLayoutRelease(downPipelineLayout);
+        wgpuPipelineLayoutRelease(upPipelineLayout);
+        wgpuShaderModuleRelease(downsampleModule);
+        wgpuShaderModuleRelease(upsampleModule);
+
+        // Recreate blit bind groups with actual bloom texture (bloomBlurViews_[0])
+        // First, recreate the main blitBindGroup_
+        if (blitBindGroup_) {
+            wgpuBindGroupRelease(blitBindGroup_);
+        }
+        WGPUBindGroupEntry blitEntries[5] = {};
+        blitEntries[0].binding = 0;
+        blitEntries[0].textureView = outputTextureView_;
+        blitEntries[1].binding = 1;
+        blitEntries[1].sampler = blitSampler_;
+        blitEntries[2].binding = 2;
+        blitEntries[2].textureView = ssrTextureView_;
+        blitEntries[3].binding = 3;
+        blitEntries[3].textureView = bloomBlurViews_[0];  // Final bloom result
+        blitEntries[4].binding = 4;
+        blitEntries[4].buffer = blitUniformBuffer_;
+        blitEntries[4].size = 32;
+
+        WGPUBindGroupDescriptor blitBindDesc = {};
+        blitBindDesc.layout = blitBindGroupLayout_;
+        blitBindDesc.entryCount = 5;
+        blitBindDesc.entries = blitEntries;
+        blitBindGroup_ = wgpuDeviceCreateBindGroup(device, &blitBindDesc);
+
+        // Recreate TAA blit bind groups with actual bloom texture
+        for (int i = 0; i < 2; i++) {
+            if (taaBlitBindGroup_[i]) {
+                wgpuBindGroupRelease(taaBlitBindGroup_[i]);
+            }
+            WGPUBindGroupEntry taaBlitEntries[5] = {};
+            taaBlitEntries[0].binding = 0;
+            taaBlitEntries[0].textureView = taaHistoryView_[i];
+            taaBlitEntries[1].binding = 1;
+            taaBlitEntries[1].sampler = blitSampler_;
+            taaBlitEntries[2].binding = 2;
+            taaBlitEntries[2].textureView = ssrTextureView_;  // SSR is already in TAA output, use dummy
+            taaBlitEntries[3].binding = 3;
+            taaBlitEntries[3].textureView = bloomBlurViews_[0];  // Final bloom result
+            taaBlitEntries[4].binding = 4;
+            taaBlitEntries[4].buffer = blitUniformBuffer_;
+            taaBlitEntries[4].size = 32;
+
+            WGPUBindGroupDescriptor taaBindDesc = {};
+            taaBindDesc.layout = blitBindGroupLayout_;
+            taaBindDesc.entryCount = 5;
+            taaBindDesc.entries = taaBlitEntries;
+            taaBlitBindGroup_[i] = wgpuDeviceCreateBindGroup(device, &taaBindDesc);
+        }
+    }
+
+    void renderBloomPass() {
+        if (!bloomEnabled_) return;
+
+        WGPUDevice device = ctx_.device();
+        WGPUCommandEncoder commandEncoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
+
+        // Downsample passes
+        uint32_t mipWidth = textureWidth_ / 2;
+        uint32_t mipHeight = textureHeight_ / 2;
+
+        for (int i = 0; i < kBloomMipLevels; i++) {
+            // Update uniforms for this mip
+            struct BloomUniforms {
+                float texelSize[2];
+                float threshold;
+                int firstPass;
+            } uniforms;
+
+            uint32_t srcWidth = (i == 0) ? textureWidth_ : mipWidth * 2;
+            uint32_t srcHeight = (i == 0) ? textureHeight_ : mipHeight * 2;
+            uniforms.texelSize[0] = 1.0f / static_cast<float>(srcWidth);
+            uniforms.texelSize[1] = 1.0f / static_cast<float>(srcHeight);
+            uniforms.threshold = bloomThreshold_;
+            uniforms.firstPass = (i == 0) ? 1 : 0;
+
+            wgpuQueueWriteBuffer(ctx_.queue(), bloomUniformBuffer_, 0, &uniforms, sizeof(uniforms));
+
+            WGPUComputePassEncoder computePass = wgpuCommandEncoderBeginComputePass(commandEncoder, nullptr);
+            wgpuComputePassEncoderSetPipeline(computePass, bloomDownsamplePipeline_);
+            wgpuComputePassEncoderSetBindGroup(computePass, 0, bloomDownsampleBindGroups_[i], 0, nullptr);
+
+            uint32_t workgroupsX = (std::max(1u, mipWidth) + 7) / 8;
+            uint32_t workgroupsY = (std::max(1u, mipHeight) + 7) / 8;
+            wgpuComputePassEncoderDispatchWorkgroups(computePass, workgroupsX, workgroupsY, 1);
+            wgpuComputePassEncoderEnd(computePass);
+            wgpuComputePassEncoderRelease(computePass);
+
+            mipWidth = std::max(1u, mipWidth / 2);
+            mipHeight = std::max(1u, mipHeight / 2);
+        }
+
+        // Upsample passes (from smallest to largest)
+        for (int i = kBloomMipLevels - 2; i >= 0; i--) {
+            // Calculate output size for this level
+            uint32_t outWidth = textureWidth_ / (2 << i);
+            uint32_t outHeight = textureHeight_ / (2 << i);
+
+            // Calculate input texel size (from smaller mip)
+            uint32_t inWidth = outWidth / 2;
+            uint32_t inHeight = outHeight / 2;
+
+            struct BloomUniforms {
+                float texelSize[2];
+                float threshold;
+                int firstPass;
+            } uniforms;
+            uniforms.texelSize[0] = 1.0f / static_cast<float>(std::max(1u, inWidth));
+            uniforms.texelSize[1] = 1.0f / static_cast<float>(std::max(1u, inHeight));
+            uniforms.threshold = 0.0f;
+            uniforms.firstPass = 0;
+
+            wgpuQueueWriteBuffer(ctx_.queue(), bloomUniformBuffer_, 0, &uniforms, sizeof(uniforms));
+
+            WGPUComputePassEncoder computePass = wgpuCommandEncoderBeginComputePass(commandEncoder, nullptr);
+            wgpuComputePassEncoderSetPipeline(computePass, bloomUpsamplePipeline_);
+            wgpuComputePassEncoderSetBindGroup(computePass, 0, bloomUpsampleBindGroups_[i], 0, nullptr);
+
+            uint32_t workgroupsX = (std::max(1u, outWidth) + 7) / 8;
+            uint32_t workgroupsY = (std::max(1u, outHeight) + 7) / 8;
+            wgpuComputePassEncoderDispatchWorkgroups(computePass, workgroupsX, workgroupsY, 1);
+            wgpuComputePassEncoderEnd(computePass);
+            wgpuComputePassEncoderRelease(computePass);
+        }
+
+        WGPUCommandBuffer commands = wgpuCommandEncoderFinish(commandEncoder, nullptr);
+        wgpuQueueSubmit(ctx_.queue(), 1, &commands);
+        wgpuCommandBufferRelease(commands);
+        wgpuCommandEncoderRelease(commandEncoder);
+    }
+
+    void createSSAOPipeline() {
+        WGPUDevice device = ctx_.device();
+
+        const char* shaderSource = R"(
+struct SSAOUniforms {
+    invProj: mat4x4f,
+    proj: mat4x4f,
+    radius: f32,
+    bias: f32,
+    intensity: f32,
+    noiseScale: vec2f,
+    padding: vec3f,
+}
+
+struct SSAOKernel {
+    samples: array<vec4f, 32>,
+}
+
+@group(0) @binding(0) var<uniform> uniforms: SSAOUniforms;
+@group(0) @binding(1) var<uniform> kernel: SSAOKernel;
+@group(0) @binding(2) var gBufferNormal: texture_2d<f32>;
+@group(0) @binding(3) var gBufferDepth: texture_depth_2d;
+@group(0) @binding(4) var noiseTex: texture_2d<f32>;
+@group(0) @binding(5) var texSampler: sampler;
+
+struct VertexOutput {
+    @builtin(position) position: vec4f,
+    @location(0) uv: vec2f,
+}
+
+fn decodeNormal(encoded: vec2f) -> vec3f {
+    var n = vec3f(encoded.xy, 1.0 - abs(encoded.x) - abs(encoded.y));
+    if (n.z < 0.0) {
+        n = vec3f(
+            (1.0 - abs(n.y)) * select(-1.0, 1.0, n.x >= 0.0),
+            (1.0 - abs(n.x)) * select(-1.0, 1.0, n.y >= 0.0),
+            n.z
+        );
+    }
+    return normalize(n);
+}
+
+fn getViewPos(uv: vec2f, depth: f32) -> vec3f {
+    let ndc = vec4f(uv * 2.0 - 1.0, depth, 1.0);
+    let clipPos = vec4f(ndc.x, -ndc.y, ndc.z, 1.0);
+    let viewPos = uniforms.invProj * clipPos;
+    return viewPos.xyz / viewPos.w;
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
+    var pos = array<vec2f, 6>(
+        vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0),
+        vec2f(-1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, 1.0)
+    );
+    var uv = array<vec2f, 6>(
+        vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(1.0, 0.0),
+        vec2f(0.0, 1.0), vec2f(1.0, 0.0), vec2f(0.0, 0.0)
+    );
+    var out: VertexOutput;
+    out.position = vec4f(pos[vertexIndex], 0.0, 1.0);
+    out.uv = uv[vertexIndex];
+    return out;
+}
+
+@fragment
+fn fs_main(in: VertexOutput) -> @location(0) f32 {
+    let texCoord = vec2i(in.uv * vec2f(textureDimensions(gBufferNormal)));
+    let depth = textureLoad(gBufferDepth, texCoord, 0);
+
+    // Sample noise first (must be in uniform control flow)
+    let noiseUV = in.uv * uniforms.noiseScale;
+    let noise = textureSample(noiseTex, texSampler, noiseUV).xy * 2.0 - 1.0;
+
+    if (depth >= 1.0) {
+        return 1.0;
+    }
+
+    let normalData = textureLoad(gBufferNormal, texCoord, 0);
+    let normal = decodeNormal(normalData.xy);
+    let fragPos = getViewPos(in.uv, depth);
+
+    // Create TBN matrix from noise
+    let tangent = normalize(vec3f(noise.x, noise.y, 0.0) - normal * dot(vec3f(noise.x, noise.y, 0.0), normal));
+    let bitangent = cross(normal, tangent);
+    let TBN = mat3x3f(tangent, bitangent, normal);
+
+    var occlusion = 0.0;
+    for (var i = 0; i < 32; i++) {
+        // Get sample position in view space
+        var sampleDir = TBN * kernel.samples[i].xyz;
+        var samplePos = fragPos + sampleDir * uniforms.radius;
+
+        // Project sample to screen space
+        var offset = uniforms.proj * vec4f(samplePos, 1.0);
+        offset = offset / offset.w;
+        let sampleUV = offset.xy * vec2f(0.5, -0.5) + 0.5;
+
+        // Get depth at sample position
+        let sampleTexCoord = vec2i(sampleUV * vec2f(textureDimensions(gBufferDepth)));
+        let sampleDepth = textureLoad(gBufferDepth, sampleTexCoord, 0);
+        let sampleViewPos = getViewPos(sampleUV, sampleDepth);
+
+        // Range check and accumulate
+        let rangeCheck = smoothstep(0.0, 1.0, uniforms.radius / abs(fragPos.z - sampleViewPos.z));
+        occlusion += select(0.0, 1.0, sampleViewPos.z >= samplePos.z + uniforms.bias) * rangeCheck;
+    }
+
+    occlusion = 1.0 - (occlusion / 32.0);
+    return pow(occlusion, uniforms.intensity);
+}
+)";
+
+        WGPUShaderSourceWGSL wgslSource = {};
+        wgslSource.chain.sType = WGPUSType_ShaderSourceWGSL;
+        wgslSource.code = toStringView(shaderSource);
+
+        WGPUShaderModuleDescriptor shaderDesc = {};
+        shaderDesc.nextInChain = &wgslSource.chain;
+        WGPUShaderModule shaderModule = wgpuDeviceCreateShaderModule(device, &shaderDesc);
+
+        // Bind group layout
+        WGPUBindGroupLayoutEntry layoutEntries[6] = {};
+        layoutEntries[0].binding = 0;
+        layoutEntries[0].visibility = WGPUShaderStage_Fragment;
+        layoutEntries[0].buffer.type = WGPUBufferBindingType_Uniform;
+
+        layoutEntries[1].binding = 1;
+        layoutEntries[1].visibility = WGPUShaderStage_Fragment;
+        layoutEntries[1].buffer.type = WGPUBufferBindingType_Uniform;
+
+        layoutEntries[2].binding = 2;
+        layoutEntries[2].visibility = WGPUShaderStage_Fragment;
+        layoutEntries[2].texture.sampleType = WGPUTextureSampleType_Float;
+        layoutEntries[2].texture.viewDimension = WGPUTextureViewDimension_2D;
+
+        layoutEntries[3].binding = 3;
+        layoutEntries[3].visibility = WGPUShaderStage_Fragment;
+        layoutEntries[3].texture.sampleType = WGPUTextureSampleType_Depth;
+        layoutEntries[3].texture.viewDimension = WGPUTextureViewDimension_2D;
+
+        layoutEntries[4].binding = 4;
+        layoutEntries[4].visibility = WGPUShaderStage_Fragment;
+        layoutEntries[4].texture.sampleType = WGPUTextureSampleType_Float;
+        layoutEntries[4].texture.viewDimension = WGPUTextureViewDimension_2D;
+
+        layoutEntries[5].binding = 5;
+        layoutEntries[5].visibility = WGPUShaderStage_Fragment;
+        layoutEntries[5].sampler.type = WGPUSamplerBindingType_Filtering;
+
+        WGPUBindGroupLayoutDescriptor layoutDesc = {};
+        layoutDesc.entryCount = 6;
+        layoutDesc.entries = layoutEntries;
+        ssaoBindGroupLayout_ = wgpuDeviceCreateBindGroupLayout(device, &layoutDesc);
+
+        // Pipeline layout
+        WGPUPipelineLayoutDescriptor pipelineLayoutDesc = {};
+        pipelineLayoutDesc.bindGroupLayoutCount = 1;
+        pipelineLayoutDesc.bindGroupLayouts = &ssaoBindGroupLayout_;
+        WGPUPipelineLayout pipelineLayout = wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc);
+
+        // Color target
+        WGPUColorTargetState colorTarget = {};
+        colorTarget.format = WGPUTextureFormat_R8Unorm;
+        colorTarget.writeMask = WGPUColorWriteMask_All;
+
+        WGPUFragmentState fragment = {};
+        fragment.module = shaderModule;
+        fragment.entryPoint = toStringView("fs_main");
+        fragment.targetCount = 1;
+        fragment.targets = &colorTarget;
+
+        WGPURenderPipelineDescriptor pipelineDesc = {};
+        pipelineDesc.layout = pipelineLayout;
+        pipelineDesc.vertex.module = shaderModule;
+        pipelineDesc.vertex.entryPoint = toStringView("vs_main");
+        pipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+        pipelineDesc.fragment = &fragment;
+        pipelineDesc.multisample.count = 1;
+        pipelineDesc.multisample.mask = ~0u;
+
+        ssaoPipeline_ = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
+
+        // Create SSAO uniform buffer
+        WGPUBufferDescriptor ssaoUniformDesc = {};
+        ssaoUniformDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+        ssaoUniformDesc.size = 256;  // Padded for alignment
+        WGPUBuffer ssaoUniformBuffer = wgpuDeviceCreateBuffer(device, &ssaoUniformDesc);
+
+        // Depth-only view
+        WGPUTextureViewDescriptor depthOnlyViewDesc = {};
+        depthOnlyViewDesc.format = WGPUTextureFormat_Depth24Plus;
+        depthOnlyViewDesc.dimension = WGPUTextureViewDimension_2D;
+        depthOnlyViewDesc.mipLevelCount = 1;
+        depthOnlyViewDesc.arrayLayerCount = 1;
+        depthOnlyViewDesc.aspect = WGPUTextureAspect_DepthOnly;
+        WGPUTextureView depthOnlyView = wgpuTextureCreateView(gBufferDepthStencil_, &depthOnlyViewDesc);
+
+        // Create sampler for noise texture
+        WGPUSamplerDescriptor samplerDesc = {};
+        samplerDesc.addressModeU = WGPUAddressMode_Repeat;
+        samplerDesc.addressModeV = WGPUAddressMode_Repeat;
+        samplerDesc.magFilter = WGPUFilterMode_Nearest;
+        samplerDesc.minFilter = WGPUFilterMode_Nearest;
+        samplerDesc.maxAnisotropy = 1;
+        WGPUSampler noiseSampler = wgpuDeviceCreateSampler(device, &samplerDesc);
+
+        // Bind group
+        WGPUBindGroupEntry bindEntries[6] = {};
+        bindEntries[0].binding = 0;
+        bindEntries[0].buffer = ssaoUniformBuffer;
+        bindEntries[0].size = 256;
+
+        bindEntries[1].binding = 1;
+        bindEntries[1].buffer = ssaoKernelBuffer_;
+        bindEntries[1].size = sizeof(glm::vec4) * kSSAOKernelSize;
+
+        bindEntries[2].binding = 2;
+        bindEntries[2].textureView = gBufferNormalMetallicView_;
+
+        bindEntries[3].binding = 3;
+        bindEntries[3].textureView = depthOnlyView;
+
+        bindEntries[4].binding = 4;
+        bindEntries[4].textureView = ssaoNoiseView_;
+
+        bindEntries[5].binding = 5;
+        bindEntries[5].sampler = noiseSampler;
+
+        WGPUBindGroupDescriptor bindGroupDesc = {};
+        bindGroupDesc.layout = ssaoBindGroupLayout_;
+        bindGroupDesc.entryCount = 6;
+        bindGroupDesc.entries = bindEntries;
+        ssaoBindGroup_ = wgpuDeviceCreateBindGroup(device, &bindGroupDesc);
+
+        wgpuShaderModuleRelease(shaderModule);
+        wgpuPipelineLayoutRelease(pipelineLayout);
+    }
+
+    void createSSAOBlurPipeline() {
+        WGPUDevice device = ctx_.device();
+
+        const char* shaderSource = R"(
+@group(0) @binding(0) var ssaoTex: texture_2d<f32>;
+@group(0) @binding(1) var texSampler: sampler;
+
+struct VertexOutput {
+    @builtin(position) position: vec4f,
+    @location(0) uv: vec2f,
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
+    var pos = array<vec2f, 6>(
+        vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0),
+        vec2f(-1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, 1.0)
+    );
+    var uv = array<vec2f, 6>(
+        vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(1.0, 0.0),
+        vec2f(0.0, 1.0), vec2f(1.0, 0.0), vec2f(0.0, 0.0)
+    );
+    var out: VertexOutput;
+    out.position = vec4f(pos[vertexIndex], 0.0, 1.0);
+    out.uv = uv[vertexIndex];
+    return out;
+}
+
+@fragment
+fn fs_main(in: VertexOutput) -> @location(0) f32 {
+    let texelSize = 1.0 / vec2f(textureDimensions(ssaoTex));
+
+    var result = 0.0;
+    for (var x = -2; x <= 2; x++) {
+        for (var y = -2; y <= 2; y++) {
+            let offset = vec2f(f32(x), f32(y)) * texelSize;
+            result += textureSample(ssaoTex, texSampler, in.uv + offset).r;
+        }
+    }
+    return result / 25.0;
+}
+)";
+
+        WGPUShaderSourceWGSL wgslSource = {};
+        wgslSource.chain.sType = WGPUSType_ShaderSourceWGSL;
+        wgslSource.code = toStringView(shaderSource);
+
+        WGPUShaderModuleDescriptor shaderDesc = {};
+        shaderDesc.nextInChain = &wgslSource.chain;
+        WGPUShaderModule shaderModule = wgpuDeviceCreateShaderModule(device, &shaderDesc);
+
+        // Bind group layout
+        WGPUBindGroupLayoutEntry layoutEntries[2] = {};
+        layoutEntries[0].binding = 0;
+        layoutEntries[0].visibility = WGPUShaderStage_Fragment;
+        layoutEntries[0].texture.sampleType = WGPUTextureSampleType_Float;
+        layoutEntries[0].texture.viewDimension = WGPUTextureViewDimension_2D;
+
+        layoutEntries[1].binding = 1;
+        layoutEntries[1].visibility = WGPUShaderStage_Fragment;
+        layoutEntries[1].sampler.type = WGPUSamplerBindingType_Filtering;
+
+        WGPUBindGroupLayoutDescriptor layoutDesc = {};
+        layoutDesc.entryCount = 2;
+        layoutDesc.entries = layoutEntries;
+        ssaoBlurBindGroupLayout_ = wgpuDeviceCreateBindGroupLayout(device, &layoutDesc);
+
+        // Pipeline layout
+        WGPUPipelineLayoutDescriptor pipelineLayoutDesc = {};
+        pipelineLayoutDesc.bindGroupLayoutCount = 1;
+        pipelineLayoutDesc.bindGroupLayouts = &ssaoBlurBindGroupLayout_;
+        WGPUPipelineLayout pipelineLayout = wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc);
+
+        // Color target
+        WGPUColorTargetState colorTarget = {};
+        colorTarget.format = WGPUTextureFormat_R8Unorm;
+        colorTarget.writeMask = WGPUColorWriteMask_All;
+
+        WGPUFragmentState fragment = {};
+        fragment.module = shaderModule;
+        fragment.entryPoint = toStringView("fs_main");
+        fragment.targetCount = 1;
+        fragment.targets = &colorTarget;
+
+        WGPURenderPipelineDescriptor pipelineDesc = {};
+        pipelineDesc.layout = pipelineLayout;
+        pipelineDesc.vertex.module = shaderModule;
+        pipelineDesc.vertex.entryPoint = toStringView("vs_main");
+        pipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+        pipelineDesc.fragment = &fragment;
+        pipelineDesc.multisample.count = 1;
+        pipelineDesc.multisample.mask = ~0u;
+
+        ssaoBlurPipeline_ = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
+
+        // Sampler
+        WGPUSamplerDescriptor blurSamplerDesc = {};
+        blurSamplerDesc.addressModeU = WGPUAddressMode_ClampToEdge;
+        blurSamplerDesc.addressModeV = WGPUAddressMode_ClampToEdge;
+        blurSamplerDesc.magFilter = WGPUFilterMode_Linear;
+        blurSamplerDesc.minFilter = WGPUFilterMode_Linear;
+        blurSamplerDesc.maxAnisotropy = 1;
+        WGPUSampler blurSampler = wgpuDeviceCreateSampler(device, &blurSamplerDesc);
+
+        // Bind group
+        WGPUBindGroupEntry bindEntries[2] = {};
+        bindEntries[0].binding = 0;
+        bindEntries[0].textureView = ssaoTextureView_;
+
+        bindEntries[1].binding = 1;
+        bindEntries[1].sampler = blurSampler;
+
+        WGPUBindGroupDescriptor bindGroupDesc = {};
+        bindGroupDesc.layout = ssaoBlurBindGroupLayout_;
+        bindGroupDesc.entryCount = 2;
+        bindGroupDesc.entries = bindEntries;
+        ssaoBlurBindGroup_ = wgpuDeviceCreateBindGroup(device, &bindGroupDesc);
+
+        wgpuShaderModuleRelease(shaderModule);
+        wgpuPipelineLayoutRelease(pipelineLayout);
+    }
+
+    void renderSSAOPass() {
+        WGPUDevice device = ctx_.device();
+
+        // Update SSAO uniforms
+        struct SSAOUniforms {
+            float invProj[16];
+            float proj[16];
+            float radius;
+            float bias;
+            float intensity;
+            float padding1;
+            float noiseScale[2];
+            float padding2[2];
+        } ssaoUniforms;
+
+        glm::mat4 proj = glm::perspectiveZO(glm::radians(45.0f),
+            static_cast<float>(textureWidth_) / static_cast<float>(textureHeight_),
+            nearPlane_, farPlane_);
+        glm::mat4 invProj = glm::inverse(proj);
+
+        std::memcpy(ssaoUniforms.invProj, glm::value_ptr(invProj), 64);
+        std::memcpy(ssaoUniforms.proj, glm::value_ptr(proj), 64);
+        ssaoUniforms.radius = ssaoRadius_;
+        ssaoUniforms.bias = ssaoBias_;
+        ssaoUniforms.intensity = ssaoIntensity_;
+        ssaoUniforms.noiseScale[0] = static_cast<float>(textureWidth_) / static_cast<float>(kSSAONoiseSize);
+        ssaoUniforms.noiseScale[1] = static_cast<float>(textureHeight_) / static_cast<float>(kSSAONoiseSize);
+
+        // Get the uniform buffer from bind group (we need to recreate or store it)
+        // For simplicity, we'll write to a staging area
+        WGPUBufferDescriptor bufDesc = {};
+        bufDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+        bufDesc.size = 256;
+        WGPUBuffer ssaoUniformBuffer = wgpuDeviceCreateBuffer(device, &bufDesc);
+        wgpuQueueWriteBuffer(ctx_.queue(), ssaoUniformBuffer, 0, &ssaoUniforms, sizeof(ssaoUniforms));
+
+        WGPUCommandEncoder commandEncoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
+
+        WGPURenderPassColorAttachment colorAttachment = {};
+        colorAttachment.view = ssaoTextureView_;
+        colorAttachment.loadOp = WGPULoadOp_Clear;
+        colorAttachment.storeOp = WGPUStoreOp_Store;
+        colorAttachment.clearValue = {1.0f, 1.0f, 1.0f, 1.0f};
+        colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+
+        WGPURenderPassDescriptor passDesc = {};
+        passDesc.colorAttachmentCount = 1;
+        passDesc.colorAttachments = &colorAttachment;
+
+        WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(commandEncoder, &passDesc);
+        wgpuRenderPassEncoderSetPipeline(pass, ssaoPipeline_);
+        wgpuRenderPassEncoderSetBindGroup(pass, 0, ssaoBindGroup_, 0, nullptr);
+        wgpuRenderPassEncoderDraw(pass, 6, 1, 0, 0);
+        wgpuRenderPassEncoderEnd(pass);
+        wgpuRenderPassEncoderRelease(pass);
+
+        WGPUCommandBuffer commands = wgpuCommandEncoderFinish(commandEncoder, nullptr);
+        wgpuQueueSubmit(ctx_.queue(), 1, &commands);
+        wgpuCommandBufferRelease(commands);
+        wgpuCommandEncoderRelease(commandEncoder);
+        wgpuBufferRelease(ssaoUniformBuffer);
+    }
+
+    void renderSSAOBlurPass() {
+        WGPUDevice device = ctx_.device();
+        WGPUCommandEncoder commandEncoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
+
+        WGPURenderPassColorAttachment colorAttachment = {};
+        colorAttachment.view = ssaoBlurTextureView_;
+        colorAttachment.loadOp = WGPULoadOp_Clear;
+        colorAttachment.storeOp = WGPUStoreOp_Store;
+        colorAttachment.clearValue = {1.0f, 1.0f, 1.0f, 1.0f};
+        colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+
+        WGPURenderPassDescriptor passDesc = {};
+        passDesc.colorAttachmentCount = 1;
+        passDesc.colorAttachments = &colorAttachment;
+
+        WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(commandEncoder, &passDesc);
+        wgpuRenderPassEncoderSetPipeline(pass, ssaoBlurPipeline_);
+        wgpuRenderPassEncoderSetBindGroup(pass, 0, ssaoBlurBindGroup_, 0, nullptr);
+        wgpuRenderPassEncoderDraw(pass, 6, 1, 0, 0);
+        wgpuRenderPassEncoderEnd(pass);
+        wgpuRenderPassEncoderRelease(pass);
+
+        WGPUCommandBuffer commands = wgpuCommandEncoderFinish(commandEncoder, nullptr);
+        wgpuQueueSubmit(ctx_.queue(), 1, &commands);
+        wgpuCommandBufferRelease(commands);
+        wgpuCommandEncoderRelease(commandEncoder);
+    }
+
+    void createGeometry() {
+        WGPUDevice device = ctx_.device();
+        std::vector<float> vertices;
+
+        // Cube vertices
+        float cubeVerts[] = {
+            // Front face - pos, normal, uv, tangent
+            -0.5f, -0.5f,  0.5f,   0, 0, 1,   0, 0,   1, 0, 0,
+             0.5f, -0.5f,  0.5f,   0, 0, 1,   1, 0,   1, 0, 0,
+             0.5f,  0.5f,  0.5f,   0, 0, 1,   1, 1,   1, 0, 0,
+            -0.5f, -0.5f,  0.5f,   0, 0, 1,   0, 0,   1, 0, 0,
+             0.5f,  0.5f,  0.5f,   0, 0, 1,   1, 1,   1, 0, 0,
+            -0.5f,  0.5f,  0.5f,   0, 0, 1,   0, 1,   1, 0, 0,
+            // Back face
+             0.5f, -0.5f, -0.5f,   0, 0, -1,  0, 0,   -1, 0, 0,
+            -0.5f, -0.5f, -0.5f,   0, 0, -1,  1, 0,   -1, 0, 0,
+            -0.5f,  0.5f, -0.5f,   0, 0, -1,  1, 1,   -1, 0, 0,
+             0.5f, -0.5f, -0.5f,   0, 0, -1,  0, 0,   -1, 0, 0,
+            -0.5f,  0.5f, -0.5f,   0, 0, -1,  1, 1,   -1, 0, 0,
+             0.5f,  0.5f, -0.5f,   0, 0, -1,  0, 1,   -1, 0, 0,
+            // Top face
+            -0.5f,  0.5f,  0.5f,   0, 1, 0,   0, 0,   1, 0, 0,
+             0.5f,  0.5f,  0.5f,   0, 1, 0,   1, 0,   1, 0, 0,
+             0.5f,  0.5f, -0.5f,   0, 1, 0,   1, 1,   1, 0, 0,
+            -0.5f,  0.5f,  0.5f,   0, 1, 0,   0, 0,   1, 0, 0,
+             0.5f,  0.5f, -0.5f,   0, 1, 0,   1, 1,   1, 0, 0,
+            -0.5f,  0.5f, -0.5f,   0, 1, 0,   0, 1,   1, 0, 0,
+            // Bottom face
+            -0.5f, -0.5f, -0.5f,   0, -1, 0,  0, 0,   1, 0, 0,
+             0.5f, -0.5f, -0.5f,   0, -1, 0,  1, 0,   1, 0, 0,
+             0.5f, -0.5f,  0.5f,   0, -1, 0,  1, 1,   1, 0, 0,
+            -0.5f, -0.5f, -0.5f,   0, -1, 0,  0, 0,   1, 0, 0,
+             0.5f, -0.5f,  0.5f,   0, -1, 0,  1, 1,   1, 0, 0,
+            -0.5f, -0.5f,  0.5f,   0, -1, 0,  0, 1,   1, 0, 0,
+            // Right face
+             0.5f, -0.5f,  0.5f,   1, 0, 0,   0, 0,   0, 0, 1,
+             0.5f, -0.5f, -0.5f,   1, 0, 0,   1, 0,   0, 0, 1,
+             0.5f,  0.5f, -0.5f,   1, 0, 0,   1, 1,   0, 0, 1,
+             0.5f, -0.5f,  0.5f,   1, 0, 0,   0, 0,   0, 0, 1,
+             0.5f,  0.5f, -0.5f,   1, 0, 0,   1, 1,   0, 0, 1,
+             0.5f,  0.5f,  0.5f,   1, 0, 0,   0, 1,   0, 0, 1,
+            // Left face
+            -0.5f, -0.5f, -0.5f,  -1, 0, 0,   0, 0,   0, 0, -1,
+            -0.5f, -0.5f,  0.5f,  -1, 0, 0,   1, 0,   0, 0, -1,
+            -0.5f,  0.5f,  0.5f,  -1, 0, 0,   1, 1,   0, 0, -1,
+            -0.5f, -0.5f, -0.5f,  -1, 0, 0,   0, 0,   0, 0, -1,
+            -0.5f,  0.5f,  0.5f,  -1, 0, 0,   1, 1,   0, 0, -1,
+            -0.5f,  0.5f, -0.5f,  -1, 0, 0,   0, 1,   0, 0, -1,
+        };
+
+        for (size_t i = 0; i < sizeof(cubeVerts) / sizeof(float); ++i) {
+            vertices.push_back(cubeVerts[i]);
+        }
+
+        // Ground plane
+        float planeVerts[] = {
+            -5.0f, -0.5f, -5.0f,   0, 1, 0,   0, 0,    1, 0, 0,
+             5.0f, -0.5f,  5.0f,   0, 1, 0,   5, 5,    1, 0, 0,
+             5.0f, -0.5f, -5.0f,   0, 1, 0,   5, 0,    1, 0, 0,
+            -5.0f, -0.5f, -5.0f,   0, 1, 0,   0, 0,    1, 0, 0,
+            -5.0f, -0.5f,  5.0f,   0, 1, 0,   0, 5,    1, 0, 0,
+             5.0f, -0.5f,  5.0f,   0, 1, 0,   5, 5,    1, 0, 0,
+        };
+
+        for (size_t i = 0; i < sizeof(planeVerts) / sizeof(float); ++i) {
+            vertices.push_back(planeVerts[i]);
+        }
+
+        totalVertices_ = kNumCubeVertices + kNumPlaneVertices;
+
+        WGPUBufferDescriptor bufferDesc = {};
+        bufferDesc.size = vertices.size() * sizeof(float);
+        bufferDesc.usage = WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst;
+        vertexBuffer_ = wgpuDeviceCreateBuffer(device, &bufferDesc);
+        wgpuQueueWriteBuffer(ctx_.queue(), vertexBuffer_, 0, vertices.data(), bufferDesc.size);
+
+        // Uniform buffer (larger for shadow matrices)
+        WGPUBufferDescriptor uniformDesc = {};
+        uniformDesc.size = 512;  // MVP + View + InvProj + InvView + CamPos + LightDir + CascadeSplits + 2 shadow matrices
+        uniformDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+        uniformBuffer_ = wgpuDeviceCreateBuffer(device, &uniformDesc);
+
+        // Light buffer
+        WGPUBufferDescriptor lightDesc = {};
+        // 16 point lights * 8 floats + 12 control floats (numLights, ambient, visualization,
+        // shadowsEnabled, shadowBias, sunIntensity, ssaoEnabled, ssaoIntensity,
+        // iblEnabled, iblDiffuseIntensity, iblSpecularIntensity, padding)
+        lightDesc.size = sizeof(float) * (kMaxPointLights * 8 + 12);
+        lightDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+        lightBuffer_ = wgpuDeviceCreateBuffer(device, &lightDesc);
+
+        // Shadow uniform buffer (for shadow pass)
+        WGPUBufferDescriptor shadowUniformDesc = {};
+        shadowUniformDesc.size = 64;  // Single MVP matrix
+        shadowUniformDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+        shadowUniformBuffer_ = wgpuDeviceCreateBuffer(device, &shadowUniformDesc);
+    }
+
+    // Calculate tangent vector from triangle vertices and UVs
+    glm::vec3 calculateTangent(const glm::vec3& p0, const glm::vec3& p1, const glm::vec3& p2,
+                                const glm::vec2& uv0, const glm::vec2& uv1, const glm::vec2& uv2) {
+        glm::vec3 edge1 = p1 - p0;
+        glm::vec3 edge2 = p2 - p0;
+        glm::vec2 deltaUV1 = uv1 - uv0;
+        glm::vec2 deltaUV2 = uv2 - uv0;
+
+        float f = 1.0f / (deltaUV1.x * deltaUV2.y - deltaUV2.x * deltaUV1.y + 0.0001f);
+        glm::vec3 tangent;
+        tangent.x = f * (deltaUV2.y * edge1.x - deltaUV1.y * edge2.x);
+        tangent.y = f * (deltaUV2.y * edge1.y - deltaUV1.y * edge2.y);
+        tangent.z = f * (deltaUV2.y * edge1.z - deltaUV1.y * edge2.z);
+        return glm::normalize(tangent);
+    }
+
+    void releaseModelTextures() {
+        if (modelAlbedoView_) { wgpuTextureViewRelease(modelAlbedoView_); modelAlbedoView_ = nullptr; }
+        if (modelAlbedoTexture_) { wgpuTextureRelease(modelAlbedoTexture_); modelAlbedoTexture_ = nullptr; }
+        if (modelNormalView_) { wgpuTextureViewRelease(modelNormalView_); modelNormalView_ = nullptr; }
+        if (modelNormalTexture_) { wgpuTextureRelease(modelNormalTexture_); modelNormalTexture_ = nullptr; }
+        if (modelMetallicRoughnessView_) { wgpuTextureViewRelease(modelMetallicRoughnessView_); modelMetallicRoughnessView_ = nullptr; }
+        if (modelMetallicRoughnessTexture_) { wgpuTextureRelease(modelMetallicRoughnessTexture_); modelMetallicRoughnessTexture_ = nullptr; }
+        if (modelSampler_) { wgpuSamplerRelease(modelSampler_); modelSampler_ = nullptr; }
+        hasModelTextures_ = false;
+    }
+
+    bool loadTextureFromFile(const std::string& path, WGPUTexture* outTexture, WGPUTextureView* outView) {
+        int width, height, channels;
+        unsigned char* data = stbi_load(path.c_str(), &width, &height, &channels, 4);
+        if (!data) return false;
+
+        WGPUTextureDescriptor texDesc = {};
+        texDesc.size = {static_cast<uint32_t>(width), static_cast<uint32_t>(height), 1};
+        texDesc.mipLevelCount = 1;
+        texDesc.sampleCount = 1;
+        texDesc.dimension = WGPUTextureDimension_2D;
+        texDesc.format = WGPUTextureFormat_RGBA8Unorm;
+        texDesc.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+        *outTexture = wgpuDeviceCreateTexture(ctx_.device(), &texDesc);
+
+        WGPUTexelCopyTextureInfo destTexture = {};
+        destTexture.texture = *outTexture;
+
+        WGPUTexelCopyBufferLayout dataLayout = {};
+        dataLayout.bytesPerRow = static_cast<uint32_t>(width * 4);
+        dataLayout.rowsPerImage = static_cast<uint32_t>(height);
+
+        WGPUExtent3D writeSize = {static_cast<uint32_t>(width), static_cast<uint32_t>(height), 1};
+        wgpuQueueWriteTexture(ctx_.queue(), &destTexture, data, static_cast<size_t>(width * height * 4), &dataLayout, &writeSize);
+
+        stbi_image_free(data);
+
+        WGPUTextureViewDescriptor viewDesc = {};
+        viewDesc.format = WGPUTextureFormat_RGBA8Unorm;
+        viewDesc.dimension = WGPUTextureViewDimension_2D;
+        viewDesc.mipLevelCount = 1;
+        viewDesc.arrayLayerCount = 1;
+        *outView = wgpuTextureCreateView(*outTexture, &viewDesc);
+
+        return true;
+    }
+
+    void createSinglePixelTexture(uint8_t r, uint8_t g, uint8_t b, uint8_t a, WGPUTexture* outTexture, WGPUTextureView* outView) {
+        WGPUTextureDescriptor texDesc = {};
+        texDesc.size = {1, 1, 1};
+        texDesc.mipLevelCount = 1;
+        texDesc.sampleCount = 1;
+        texDesc.dimension = WGPUTextureDimension_2D;
+        texDesc.format = WGPUTextureFormat_RGBA8Unorm;
+        texDesc.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+        *outTexture = wgpuDeviceCreateTexture(ctx_.device(), &texDesc);
+
+        uint8_t pixel[4] = {r, g, b, a};
+        WGPUTexelCopyTextureInfo destTexture = {};
+        destTexture.texture = *outTexture;
+
+        WGPUTexelCopyBufferLayout dataLayout = {};
+        dataLayout.bytesPerRow = 4;
+        dataLayout.rowsPerImage = 1;
+
+        WGPUExtent3D writeSize = {1, 1, 1};
+        wgpuQueueWriteTexture(ctx_.queue(), &destTexture, pixel, 4, &dataLayout, &writeSize);
+
+        WGPUTextureViewDescriptor viewDesc = {};
+        viewDesc.format = WGPUTextureFormat_RGBA8Unorm;
+        viewDesc.dimension = WGPUTextureViewDimension_2D;
+        viewDesc.mipLevelCount = 1;
+        viewDesc.arrayLayerCount = 1;
+        *outView = wgpuTextureCreateView(*outTexture, &viewDesc);
+    }
+
+    // Try to load a texture, attempting alternative extensions if needed
+    bool loadTextureWithFallback(const std::string& basePath, WGPUTexture* outTexture, WGPUTextureView* outView) {
+        // Try the original path first
+        if (loadTextureFromFile(basePath, outTexture, outView)) {
+            return true;
+        }
+
+        // Try alternative extensions
+        std::filesystem::path p(basePath);
+        std::string stem = p.stem().string();
+        std::string dir = p.parent_path().string();
+        if (!dir.empty()) dir += "/";
+
+        const char* extensions[] = {".jpg", ".jpeg", ".png", ".tga", ".bmp"};
+        for (const char* ext : extensions) {
+            std::string altPath = dir + stem + ext;
+            if (loadTextureFromFile(altPath, outTexture, outView)) {
+                printf("  (loaded fallback: %s)\n", altPath.c_str());
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void loadModelTextures(cgltf_data* data, const std::string& modelDir) {
+        releaseModelTextures();
+
+        // Create sampler for model textures
+        WGPUSamplerDescriptor samplerDesc = {};
+        samplerDesc.addressModeU = WGPUAddressMode_Repeat;
+        samplerDesc.addressModeV = WGPUAddressMode_Repeat;
+        samplerDesc.magFilter = WGPUFilterMode_Linear;
+        samplerDesc.minFilter = WGPUFilterMode_Linear;
+        samplerDesc.mipmapFilter = WGPUMipmapFilterMode_Linear;
+        samplerDesc.maxAnisotropy = 1;
+        modelSampler_ = wgpuDeviceCreateSampler(ctx_.device(), &samplerDesc);
+
+        // Try to find textures from materials
+        bool foundAlbedo = false, foundNormal = false, foundMR = false;
+
+        for (size_t mi = 0; mi < data->materials_count && !foundAlbedo; mi++) {
+            const cgltf_material& mat = data->materials[mi];
+            if (mat.has_pbr_metallic_roughness) {
+                // Base color texture
+                if (mat.pbr_metallic_roughness.base_color_texture.texture) {
+                    cgltf_texture* tex = mat.pbr_metallic_roughness.base_color_texture.texture;
+                    if (tex->image && tex->image->uri) {
+                        std::string texPath = modelDir + tex->image->uri;
+                        if (loadTextureWithFallback(texPath, &modelAlbedoTexture_, &modelAlbedoView_)) {
+                            foundAlbedo = true;
+                            printf("Loaded albedo: %s\n", tex->image->uri);
+                        }
+                    }
+                }
+                // Metallic-roughness texture
+                if (mat.pbr_metallic_roughness.metallic_roughness_texture.texture) {
+                    cgltf_texture* tex = mat.pbr_metallic_roughness.metallic_roughness_texture.texture;
+                    if (tex->image && tex->image->uri) {
+                        std::string texPath = modelDir + tex->image->uri;
+                        if (loadTextureWithFallback(texPath, &modelMetallicRoughnessTexture_, &modelMetallicRoughnessView_)) {
+                            foundMR = true;
+                            printf("Loaded metallic-roughness: %s\n", tex->image->uri);
+                        }
+                    }
+                }
+            }
+            // Normal map
+            if (mat.normal_texture.texture) {
+                cgltf_texture* tex = mat.normal_texture.texture;
+                if (tex->image && tex->image->uri) {
+                    std::string texPath = modelDir + tex->image->uri;
+                    if (loadTextureWithFallback(texPath, &modelNormalTexture_, &modelNormalView_)) {
+                        foundNormal = true;
+                        printf("Loaded normal: %s\n", tex->image->uri);
+                    }
+                }
+            }
+        }
+
+        // Create placeholder textures for any missing ones
+        if (!foundAlbedo) {
+            createSinglePixelTexture(180, 180, 180, 255, &modelAlbedoTexture_, &modelAlbedoView_);
+        }
+        if (!foundNormal) {
+            createSinglePixelTexture(128, 128, 255, 255, &modelNormalTexture_, &modelNormalView_);
+        }
+        if (!foundMR) {
+            // Default: non-metallic (B=0), medium roughness (G=128)
+            createSinglePixelTexture(0, 128, 0, 255, &modelMetallicRoughnessTexture_, &modelMetallicRoughnessView_);
+        }
+
+        hasModelTextures_ = true;
+        printf("Model textures loaded (albedo=%d, normal=%d, MR=%d)\n", foundAlbedo, foundNormal, foundMR);
+    }
+
+    void recreateGBufferBindGroup() {
+        WGPUDevice device = ctx_.device();
+
+        // Release old bind group
+        if (gBufferBindGroup_) {
+            wgpuBindGroupRelease(gBufferBindGroup_);
+            gBufferBindGroup_ = nullptr;
+        }
+
+        // Ensure we have all required resources
+        if (!modelSampler_ || !modelAlbedoView_ || !modelNormalView_ || !modelMetallicRoughnessView_) {
+            printf("Warning: Missing textures for G-Buffer bind group\n");
+            return;
+        }
+
+        WGPUBindGroupEntry bindEntries[5] = {};
+        // Binding 0: Uniforms
+        bindEntries[0].binding = 0;
+        bindEntries[0].buffer = uniformBuffer_;
+        bindEntries[0].size = 512;
+        // Binding 1: Sampler
+        bindEntries[1].binding = 1;
+        bindEntries[1].sampler = modelSampler_;
+        // Binding 2: Albedo texture
+        bindEntries[2].binding = 2;
+        bindEntries[2].textureView = modelAlbedoView_;
+        // Binding 3: Normal texture
+        bindEntries[3].binding = 3;
+        bindEntries[3].textureView = modelNormalView_;
+        // Binding 4: Metallic-roughness texture
+        bindEntries[4].binding = 4;
+        bindEntries[4].textureView = modelMetallicRoughnessView_;
+
+        WGPUBindGroupDescriptor bindGroupDesc = {};
+        bindGroupDesc.layout = gBufferBindGroupLayout_;
+        bindGroupDesc.entryCount = 5;
+        bindGroupDesc.entries = bindEntries;
+        gBufferBindGroup_ = wgpuDeviceCreateBindGroup(device, &bindGroupDesc);
+    }
+
+    bool loadGltfModel(const std::string& path) {
+        WGPUDevice device = ctx_.device();
+
+        cgltf_options options = {};
+        cgltf_data* data = nullptr;
+        cgltf_result result;
+
+        // Try to parse the file
+        result = cgltf_parse_file(&options, path.c_str(), &data);
+        if (result != cgltf_result_success) {
+            printf("Failed to parse glTF: %s\n", path.c_str());
+            return false;
+        }
+
+        // Load buffers
+        result = cgltf_load_buffers(&options, data, path.c_str());
+        if (result != cgltf_result_success) {
+            printf("Failed to load glTF buffers\n");
+            cgltf_free(data);
+            return false;
+        }
+
+        // Extract vertices and indices
+        std::vector<float> vertices;
+        std::vector<uint32_t> indices;
+
+        // Track bounds
+        modelMin_ = glm::vec3(FLT_MAX);
+        modelMax_ = glm::vec3(-FLT_MAX);
+
+        for (size_t mi = 0; mi < data->meshes_count; mi++) {
+            const cgltf_mesh& mesh = data->meshes[mi];
+
+            for (size_t pi = 0; pi < mesh.primitives_count; pi++) {
+                const cgltf_primitive& prim = mesh.primitives[pi];
+
+                // Only handle triangles
+                if (prim.type != cgltf_primitive_type_triangles) continue;
+
+                // Find accessors
+                const cgltf_accessor* posAccessor = nullptr;
+                const cgltf_accessor* normAccessor = nullptr;
+                const cgltf_accessor* uvAccessor = nullptr;
+                const cgltf_accessor* tangentAccessor = nullptr;
+
+                for (size_t ai = 0; ai < prim.attributes_count; ai++) {
+                    const cgltf_attribute& attr = prim.attributes[ai];
+                    if (attr.type == cgltf_attribute_type_position) {
+                        posAccessor = attr.data;
+                    } else if (attr.type == cgltf_attribute_type_normal) {
+                        normAccessor = attr.data;
+                    } else if (attr.type == cgltf_attribute_type_texcoord && uvAccessor == nullptr) {
+                        uvAccessor = attr.data;
+                    } else if (attr.type == cgltf_attribute_type_tangent) {
+                        tangentAccessor = attr.data;
+                    }
+                }
+
+                if (!posAccessor) continue;
+
+                size_t baseVertex = vertices.size() / 11;  // 11 floats per vertex
+
+                // Read vertex data
+                for (size_t vi = 0; vi < posAccessor->count; vi++) {
+                    float pos[3] = {0, 0, 0};
+                    float norm[3] = {0, 1, 0};
+                    float uv[2] = {0, 0};
+                    float tangent[4] = {1, 0, 0, 1};
+
+                    cgltf_accessor_read_float(posAccessor, vi, pos, 3);
+                    if (normAccessor) cgltf_accessor_read_float(normAccessor, vi, norm, 3);
+                    if (uvAccessor) cgltf_accessor_read_float(uvAccessor, vi, uv, 2);
+                    if (tangentAccessor) cgltf_accessor_read_float(tangentAccessor, vi, tangent, 4);
+
+                    // Update bounds
+                    modelMin_ = glm::min(modelMin_, glm::vec3(pos[0], pos[1], pos[2]));
+                    modelMax_ = glm::max(modelMax_, glm::vec3(pos[0], pos[1], pos[2]));
+
+                    // Store vertex (pos, normal, uv, tangent xyz)
+                    vertices.push_back(pos[0]);
+                    vertices.push_back(pos[1]);
+                    vertices.push_back(pos[2]);
+                    vertices.push_back(norm[0]);
+                    vertices.push_back(norm[1]);
+                    vertices.push_back(norm[2]);
+                    vertices.push_back(uv[0]);
+                    vertices.push_back(uv[1]);
+                    vertices.push_back(tangent[0]);
+                    vertices.push_back(tangent[1]);
+                    vertices.push_back(tangent[2]);
+                }
+
+                // Read indices
+                if (prim.indices) {
+                    for (size_t ii = 0; ii < prim.indices->count; ii++) {
+                        size_t idx = cgltf_accessor_read_index(prim.indices, ii);
+                        indices.push_back(static_cast<uint32_t>(baseVertex + idx));
+                    }
+                } else {
+                    // No index buffer, generate sequential indices
+                    for (size_t vi = 0; vi < posAccessor->count; vi++) {
+                        indices.push_back(static_cast<uint32_t>(baseVertex + vi));
+                    }
+                }
+            }
+        }
+
+        // Load textures before freeing cgltf data
+        std::filesystem::path modelPath(path);
+        std::string modelDir = modelPath.parent_path().string();
+        if (!modelDir.empty()) modelDir += "/";
+        loadModelTextures(data, modelDir);
+        recreateGBufferBindGroup();
+
+        cgltf_free(data);
+
+        if (vertices.empty() || indices.empty()) {
+            printf("No geometry found in model\n");
+            return false;
+        }
+
+        // Calculate tangents if not provided (for models without tangent data)
+        // Skip if we already have good tangent data
+        bool needsTangents = false;
+        for (size_t i = 8; i < vertices.size(); i += 11) {
+            float tx = vertices[i], ty = vertices[i+1], tz = vertices[i+2];
+            if (tx == 1.0f && ty == 0.0f && tz == 0.0f) {
+                needsTangents = true;
+                break;
+            }
+        }
+
+        if (needsTangents) {
+            // Calculate tangents per triangle and average
+            std::vector<glm::vec3> tangents(vertices.size() / 11, glm::vec3(0));
+            std::vector<int> tangentCounts(vertices.size() / 11, 0);
+
+            for (size_t i = 0; i < indices.size(); i += 3) {
+                uint32_t i0 = indices[i], i1 = indices[i+1], i2 = indices[i+2];
+
+                glm::vec3 p0(vertices[i0*11+0], vertices[i0*11+1], vertices[i0*11+2]);
+                glm::vec3 p1(vertices[i1*11+0], vertices[i1*11+1], vertices[i1*11+2]);
+                glm::vec3 p2(vertices[i2*11+0], vertices[i2*11+1], vertices[i2*11+2]);
+
+                glm::vec2 uv0(vertices[i0*11+6], vertices[i0*11+7]);
+                glm::vec2 uv1(vertices[i1*11+6], vertices[i1*11+7]);
+                glm::vec2 uv2(vertices[i2*11+6], vertices[i2*11+7]);
+
+                glm::vec3 t = calculateTangent(p0, p1, p2, uv0, uv1, uv2);
+                tangents[i0] += t; tangentCounts[i0]++;
+                tangents[i1] += t; tangentCounts[i1]++;
+                tangents[i2] += t; tangentCounts[i2]++;
+            }
+
+            // Write averaged tangents back
+            for (size_t i = 0; i < tangents.size(); i++) {
+                if (tangentCounts[i] > 0) {
+                    glm::vec3 t = glm::normalize(tangents[i]);
+                    vertices[i*11+8] = t.x;
+                    vertices[i*11+9] = t.y;
+                    vertices[i*11+10] = t.z;
+                }
+            }
+        }
+
+        // Calculate model center and scale
+        modelCenter_ = (modelMin_ + modelMax_) * 0.5f;
+        float extent = glm::length(modelMax_ - modelMin_);
+        modelScale_ = 5.0f / extent;  // Scale to fit in view
+
+        printf("Loaded model: %zu vertices, %zu indices\n", vertices.size() / 11, indices.size());
+        printf("Bounds: (%.2f, %.2f, %.2f) to (%.2f, %.2f, %.2f)\n",
+               modelMin_.x, modelMin_.y, modelMin_.z, modelMax_.x, modelMax_.y, modelMax_.z);
+
+        // Release old buffers
+        if (vertexBuffer_) wgpuBufferRelease(vertexBuffer_);
+        if (indexBuffer_) wgpuBufferRelease(indexBuffer_);
+
+        // Create vertex buffer
+        WGPUBufferDescriptor vbDesc = {};
+        vbDesc.size = vertices.size() * sizeof(float);
+        vbDesc.usage = WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst;
+        vertexBuffer_ = wgpuDeviceCreateBuffer(device, &vbDesc);
+        wgpuQueueWriteBuffer(ctx_.queue(), vertexBuffer_, 0, vertices.data(), vbDesc.size);
+
+        // Create index buffer
+        WGPUBufferDescriptor ibDesc = {};
+        ibDesc.size = indices.size() * sizeof(uint32_t);
+        ibDesc.usage = WGPUBufferUsage_Index | WGPUBufferUsage_CopyDst;
+        indexBuffer_ = wgpuDeviceCreateBuffer(device, &ibDesc);
+        wgpuQueueWriteBuffer(ctx_.queue(), indexBuffer_, 0, indices.data(), ibDesc.size);
+
+        totalVertices_ = vertices.size() / 11;
+        indexCount_ = indices.size();
+        useIndexBuffer_ = true;
+        hasLoadedModel_ = true;
+
+        // Adjust camera to fit model
+        orbitControls_.setTarget(modelCenter_);
+        orbitControls_.setDistance(extent * 1.5f);
+
+        return true;
+    }
+
+    void openModelDialog() {
+        if (!dialogs_) {
+            dialogs_ = std::make_unique<mgfx::dialogs::DialogContext>(nullptr);
+        }
+        auto path = dialogs_->promptForFile(
+            mgfx::dialogs::FileDialogMode::Open,
+            "gltf;glb",
+            std::filesystem::path{}
+        );
+        if (path.has_value()) {
+            loadGltfModel(path->string());
+        }
+    }
+
+    void createShadowResources() {
+        WGPUDevice device = ctx_.device();
+
+        // Shadow map texture array (2 layers for 2 cascades)
+        WGPUTextureDescriptor shadowDesc = {};
+        shadowDesc.size = {kShadowMapSize, kShadowMapSize, kNumCascades};
+        shadowDesc.format = WGPUTextureFormat_Depth32Float;
+        shadowDesc.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
+        shadowDesc.dimension = WGPUTextureDimension_2D;
+        shadowDesc.mipLevelCount = 1;
+        shadowDesc.sampleCount = 1;
+        shadowMapTexture_ = wgpuDeviceCreateTexture(device, &shadowDesc);
+
+        // Create per-layer views for rendering to each cascade
+        for (int i = 0; i < kNumCascades; ++i) {
+            WGPUTextureViewDescriptor viewDesc = {};
+            viewDesc.format = WGPUTextureFormat_Depth32Float;
+            viewDesc.dimension = WGPUTextureViewDimension_2D;
+            viewDesc.baseMipLevel = 0;
+            viewDesc.mipLevelCount = 1;
+            viewDesc.baseArrayLayer = static_cast<uint32_t>(i);
+            viewDesc.arrayLayerCount = 1;
+            shadowMapViews_[i] = wgpuTextureCreateView(shadowMapTexture_, &viewDesc);
+        }
+
+        // Create array view for sampling all cascades
+        WGPUTextureViewDescriptor arrayViewDesc = {};
+        arrayViewDesc.format = WGPUTextureFormat_Depth32Float;
+        arrayViewDesc.dimension = WGPUTextureViewDimension_2DArray;
+        arrayViewDesc.baseMipLevel = 0;
+        arrayViewDesc.mipLevelCount = 1;
+        arrayViewDesc.baseArrayLayer = 0;
+        arrayViewDesc.arrayLayerCount = kNumCascades;
+        shadowMapArrayView_ = wgpuTextureCreateView(shadowMapTexture_, &arrayViewDesc);
+
+        // Comparison sampler for shadow mapping
+        WGPUSamplerDescriptor samplerDesc = {};
+        samplerDesc.addressModeU = WGPUAddressMode_ClampToEdge;
+        samplerDesc.addressModeV = WGPUAddressMode_ClampToEdge;
+        samplerDesc.magFilter = WGPUFilterMode_Linear;
+        samplerDesc.minFilter = WGPUFilterMode_Linear;
+        samplerDesc.compare = WGPUCompareFunction_Less;
+        samplerDesc.maxAnisotropy = 1;
+        shadowSampler_ = wgpuDeviceCreateSampler(device, &samplerDesc);
+    }
+
+    void createShadowPipeline() {
+        WGPUDevice device = ctx_.device();
+
+        const char* shaderSource = R"(
+struct Uniforms {
+    mvp: mat4x4f,
+}
+
+@group(0) @binding(0) var<uniform> uniforms: Uniforms;
+
+struct VertexInput {
+    @location(0) position: vec3f,
+    @location(1) normal: vec3f,
+    @location(2) uv: vec2f,
+    @location(3) tangent: vec3f,
+}
+
+@vertex
+fn vs_main(in: VertexInput) -> @builtin(position) vec4f {
+    return uniforms.mvp * vec4f(in.position, 1.0);
+}
+
+@fragment
+fn fs_main() {
+    // Depth-only pass
+}
+)";
+
+        WGPUShaderSourceWGSL wgslSource = {};
+        wgslSource.chain.sType = WGPUSType_ShaderSourceWGSL;
+        wgslSource.code = toStringView(shaderSource);
+
+        WGPUShaderModuleDescriptor shaderDesc = {};
+        shaderDesc.nextInChain = &wgslSource.chain;
+        WGPUShaderModule shaderModule = wgpuDeviceCreateShaderModule(device, &shaderDesc);
+
+        WGPUVertexAttribute attributes[4] = {};
+        attributes[0].format = WGPUVertexFormat_Float32x3;
+        attributes[0].offset = 0;
+        attributes[0].shaderLocation = 0;
+        attributes[1].format = WGPUVertexFormat_Float32x3;
+        attributes[1].offset = 12;
+        attributes[1].shaderLocation = 1;
+        attributes[2].format = WGPUVertexFormat_Float32x2;
+        attributes[2].offset = 24;
+        attributes[2].shaderLocation = 2;
+        attributes[3].format = WGPUVertexFormat_Float32x3;
+        attributes[3].offset = 32;
+        attributes[3].shaderLocation = 3;
+
+        WGPUVertexBufferLayout vertexLayout = {};
+        vertexLayout.arrayStride = kVertexStride;
+        vertexLayout.stepMode = WGPUVertexStepMode_Vertex;
+        vertexLayout.attributeCount = 4;
+        vertexLayout.attributes = attributes;
+
+        WGPUBindGroupLayoutEntry layoutEntry = {};
+        layoutEntry.binding = 0;
+        layoutEntry.visibility = WGPUShaderStage_Vertex;
+        layoutEntry.buffer.type = WGPUBufferBindingType_Uniform;
+
+        WGPUBindGroupLayoutDescriptor layoutDesc = {};
+        layoutDesc.entryCount = 1;
+        layoutDesc.entries = &layoutEntry;
+        shadowBindGroupLayout_ = wgpuDeviceCreateBindGroupLayout(device, &layoutDesc);
+
+        WGPUPipelineLayoutDescriptor pipelineLayoutDesc = {};
+        pipelineLayoutDesc.bindGroupLayoutCount = 1;
+        pipelineLayoutDesc.bindGroupLayouts = &shadowBindGroupLayout_;
+        WGPUPipelineLayout pipelineLayout = wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc);
+
+        WGPUDepthStencilState depthStencil = {};
+        depthStencil.format = WGPUTextureFormat_Depth32Float;
+        depthStencil.depthWriteEnabled = WGPUOptionalBool_True;
+        depthStencil.depthCompare = WGPUCompareFunction_Less;
+
+        WGPURenderPipelineDescriptor pipelineDesc = {};
+        pipelineDesc.layout = pipelineLayout;
+        pipelineDesc.vertex.module = shaderModule;
+        pipelineDesc.vertex.entryPoint = toStringView("vs_main");
+        pipelineDesc.vertex.bufferCount = 1;
+        pipelineDesc.vertex.buffers = &vertexLayout;
+        pipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+        pipelineDesc.primitive.cullMode = WGPUCullMode_Back;
+        pipelineDesc.depthStencil = &depthStencil;
+        pipelineDesc.multisample.count = 1;
+        pipelineDesc.multisample.mask = ~0u;
+
+        shadowPipeline_ = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
+
+        WGPUBindGroupEntry bindEntry = {};
+        bindEntry.binding = 0;
+        bindEntry.buffer = shadowUniformBuffer_;
+        bindEntry.size = 64;
+
+        WGPUBindGroupDescriptor bindGroupDesc = {};
+        bindGroupDesc.layout = shadowBindGroupLayout_;
+        bindGroupDesc.entryCount = 1;
+        bindGroupDesc.entries = &bindEntry;
+        shadowBindGroup_ = wgpuDeviceCreateBindGroup(device, &bindGroupDesc);
+
+        wgpuPipelineLayoutRelease(pipelineLayout);
+        wgpuShaderModuleRelease(shaderModule);
+    }
+
+    void renderShadowPass(int cascade) {
+        // Upload shadow matrix for this cascade
+        wgpuQueueWriteBuffer(ctx_.queue(), shadowUniformBuffer_, 0,
+                             glm::value_ptr(cascadeMatrices_[cascade]), 64);
+
+        WGPUDevice device = ctx_.device();
+        WGPUCommandEncoder commandEncoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
+
+        WGPURenderPassDepthStencilAttachment depthAttachment = {};
+        depthAttachment.view = shadowMapViews_[cascade];
+        depthAttachment.depthLoadOp = WGPULoadOp_Clear;
+        depthAttachment.depthStoreOp = WGPUStoreOp_Store;
+        depthAttachment.depthClearValue = 1.0f;
+
+        WGPURenderPassDescriptor passDesc = {};
+        passDesc.colorAttachmentCount = 0;
+        passDesc.colorAttachments = nullptr;
+        passDesc.depthStencilAttachment = &depthAttachment;
+
+        WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(commandEncoder, &passDesc);
+        wgpuRenderPassEncoderSetPipeline(pass, shadowPipeline_);
+        wgpuRenderPassEncoderSetBindGroup(pass, 0, shadowBindGroup_, 0, nullptr);
+        wgpuRenderPassEncoderSetVertexBuffer(pass, 0, vertexBuffer_, 0, totalVertices_ * kVertexStride);
+
+        if (useIndexBuffer_ && indexBuffer_) {
+            wgpuRenderPassEncoderSetIndexBuffer(pass, indexBuffer_, WGPUIndexFormat_Uint32, 0, indexCount_ * sizeof(uint32_t));
+            wgpuRenderPassEncoderDrawIndexed(pass, static_cast<uint32_t>(indexCount_), 1, 0, 0, 0);
+        } else {
+            // Only render shadow casters (cube, not plane for clearer shadows)
+            wgpuRenderPassEncoderDraw(pass, kNumCubeVertices, 1, 0, 0);
+        }
+        wgpuRenderPassEncoderEnd(pass);
+        wgpuRenderPassEncoderRelease(pass);
+
+        WGPUCommandBuffer commands = wgpuCommandEncoderFinish(commandEncoder, nullptr);
+        wgpuQueueSubmit(ctx_.queue(), 1, &commands);
+        wgpuCommandBufferRelease(commands);
+        wgpuCommandEncoderRelease(commandEncoder);
+    }
+
+    void createGBufferResources() {
+        WGPUDevice device = ctx_.device();
+
+        textureWidth_ = static_cast<uint32_t>(window_->pixelWidth());
+        textureHeight_ = static_cast<uint32_t>(window_->pixelHeight());
+        if (textureWidth_ == 0) textureWidth_ = 1;
+        if (textureHeight_ == 0) textureHeight_ = 1;
+
+        // G-Buffer: Normal + Metallic + Roughness
+        WGPUTextureDescriptor normalDesc = {};
+        normalDesc.size = {textureWidth_, textureHeight_, 1};
+        normalDesc.format = WGPUTextureFormat_RGBA16Float;
+        normalDesc.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
+        normalDesc.dimension = WGPUTextureDimension_2D;
+        normalDesc.mipLevelCount = 1;
+        normalDesc.sampleCount = 1;
+        gBufferNormalMetallic_ = wgpuDeviceCreateTexture(device, &normalDesc);
+
+        WGPUTextureViewDescriptor normalViewDesc = {};
+        normalViewDesc.format = WGPUTextureFormat_RGBA16Float;
+        normalViewDesc.dimension = WGPUTextureViewDimension_2D;
+        normalViewDesc.mipLevelCount = 1;
+        normalViewDesc.arrayLayerCount = 1;
+        gBufferNormalMetallicView_ = wgpuTextureCreateView(gBufferNormalMetallic_, &normalViewDesc);
+
+        // G-Buffer: Albedo
+        WGPUTextureDescriptor albedoDesc = {};
+        albedoDesc.size = {textureWidth_, textureHeight_, 1};
+        albedoDesc.format = WGPUTextureFormat_RGBA8Unorm;
+        albedoDesc.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
+        albedoDesc.dimension = WGPUTextureDimension_2D;
+        albedoDesc.mipLevelCount = 1;
+        albedoDesc.sampleCount = 1;
+        gBufferAlbedo_ = wgpuDeviceCreateTexture(device, &albedoDesc);
+
+        WGPUTextureViewDescriptor albedoViewDesc = {};
+        albedoViewDesc.format = WGPUTextureFormat_RGBA8Unorm;
+        albedoViewDesc.dimension = WGPUTextureViewDimension_2D;
+        albedoViewDesc.mipLevelCount = 1;
+        albedoViewDesc.arrayLayerCount = 1;
+        gBufferAlbedoView_ = wgpuTextureCreateView(gBufferAlbedo_, &albedoViewDesc);
+
+        // G-Buffer: Depth + Stencil
+        WGPUTextureDescriptor depthDesc = {};
+        depthDesc.size = {textureWidth_, textureHeight_, 1};
+        depthDesc.format = WGPUTextureFormat_Depth24PlusStencil8;
+        depthDesc.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
+        depthDesc.dimension = WGPUTextureDimension_2D;
+        depthDesc.mipLevelCount = 1;
+        depthDesc.sampleCount = 1;
+        gBufferDepthStencil_ = wgpuDeviceCreateTexture(device, &depthDesc);
+
+        WGPUTextureViewDescriptor depthViewDesc = {};
+        depthViewDesc.format = WGPUTextureFormat_Depth24PlusStencil8;
+        depthViewDesc.dimension = WGPUTextureViewDimension_2D;
+        depthViewDesc.mipLevelCount = 1;
+        depthViewDesc.arrayLayerCount = 1;
+        depthViewDesc.aspect = WGPUTextureAspect_All;
+        gBufferDepthStencilView_ = wgpuTextureCreateView(gBufferDepthStencil_, &depthViewDesc);
+
+        // Output texture
+        WGPUTextureDescriptor outputDesc = {};
+        outputDesc.size = {textureWidth_, textureHeight_, 1};
+        outputDesc.format = WGPUTextureFormat_RGBA8Unorm;
+        outputDesc.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
+        outputDesc.dimension = WGPUTextureDimension_2D;
+        outputDesc.mipLevelCount = 1;
+        outputDesc.sampleCount = 1;
+        outputTexture_ = wgpuDeviceCreateTexture(device, &outputDesc);
+
+        WGPUTextureViewDescriptor outputViewDesc = {};
+        outputViewDesc.format = WGPUTextureFormat_RGBA8Unorm;
+        outputViewDesc.dimension = WGPUTextureViewDimension_2D;
+        outputViewDesc.mipLevelCount = 1;
+        outputViewDesc.arrayLayerCount = 1;
+        outputTextureView_ = wgpuTextureCreateView(outputTexture_, &outputViewDesc);
+
+        // Sampler
+        WGPUSamplerDescriptor samplerDesc = {};
+        samplerDesc.addressModeU = WGPUAddressMode_ClampToEdge;
+        samplerDesc.addressModeV = WGPUAddressMode_ClampToEdge;
+        samplerDesc.magFilter = WGPUFilterMode_Nearest;
+        samplerDesc.minFilter = WGPUFilterMode_Nearest;
+        samplerDesc.maxAnisotropy = 1;
+        sampler_ = wgpuDeviceCreateSampler(device, &samplerDesc);
+    }
+
+    void createGBufferPipeline() {
+        WGPUDevice device = ctx_.device();
+
+        const char* shaderSource = R"(
+struct Uniforms {
+    mvp: mat4x4f,
+    view: mat4x4f,
+    invProj: mat4x4f,
+    invView: mat4x4f,
+    camPos: vec4f,
+    lightDir: vec4f,
+    cascadeSplits: vec4f,
+    shadowMatrix0: mat4x4f,
+    shadowMatrix1: mat4x4f,
+}
+
+@group(0) @binding(0) var<uniform> uniforms: Uniforms;
+@group(0) @binding(1) var texSampler: sampler;
+@group(0) @binding(2) var albedoTex: texture_2d<f32>;
+@group(0) @binding(3) var normalTex: texture_2d<f32>;
+@group(0) @binding(4) var metallicRoughnessTex: texture_2d<f32>;
+
+struct VertexInput {
+    @location(0) position: vec3f,
+    @location(1) normal: vec3f,
+    @location(2) uv: vec2f,
+    @location(3) tangent: vec3f,
+}
+
+struct VertexOutput {
+    @builtin(position) position: vec4f,
+    @location(0) worldPos: vec3f,
+    @location(1) normal: vec3f,
+    @location(2) uv: vec2f,
+    @location(3) tangent: vec3f,
+}
+
+struct GBufferOutput {
+    @location(0) normalMetallicRoughness: vec4f,
+    @location(1) albedo: vec4f,
+}
+
+fn encodeNormal(n: vec3f) -> vec2f {
+    let norm = n / (abs(n.x) + abs(n.y) + abs(n.z));
+    if (norm.z < 0.0) {
+        return (1.0 - abs(norm.yx)) * vec2f(
+            select(-1.0, 1.0, norm.x >= 0.0),
+            select(-1.0, 1.0, norm.y >= 0.0)
+        );
+    }
+    return norm.xy;
+}
+
+@vertex
+fn vs_main(in: VertexInput) -> VertexOutput {
+    var out: VertexOutput;
+    out.position = uniforms.mvp * vec4f(in.position, 1.0);
+    out.worldPos = in.position;
+    out.normal = normalize(in.normal);
+    out.uv = in.uv;
+    out.tangent = normalize(in.tangent);
+    return out;
+}
+
+@fragment
+fn fs_main(in: VertexOutput) -> GBufferOutput {
+    var out: GBufferOutput;
+
+    // Sample textures
+    let albedoSample = textureSample(albedoTex, texSampler, in.uv);
+    let normalSample = textureSample(normalTex, texSampler, in.uv);
+    let mrSample = textureSample(metallicRoughnessTex, texSampler, in.uv);
+
+    // Use albedo from texture (gamma correct from sRGB)
+    let albedo = pow(albedoSample.rgb, vec3f(2.2));
+
+    // Normal mapping with TBN
+    let N = normalize(in.normal);
+    let T = normalize(in.tangent);
+    let B = cross(N, T);
+    let TBN = mat3x3f(T, B, N);
+
+    // Decode normal from texture (stored as 0-1, convert to -1 to 1)
+    var normalTS = normalSample.rgb * 2.0 - 1.0;
+    // If texture is default (128,128,255), normalTS will be (0,0,1) pointing straight out
+    let worldNormal = normalize(TBN * normalTS);
+
+    let encodedNormal = encodeNormal(worldNormal);
+
+    // glTF metallic-roughness: B=metallic, G=roughness
+    let metallic = mrSample.b;
+    let roughness = mrSample.g;
+
+    out.normalMetallicRoughness = vec4f(encodedNormal, metallic, roughness);
+    out.albedo = vec4f(albedo, 1.0);
+    return out;
+}
+)";
+
+        WGPUShaderSourceWGSL wgslSource = {};
+        wgslSource.chain.sType = WGPUSType_ShaderSourceWGSL;
+        wgslSource.code = toStringView(shaderSource);
+
+        WGPUShaderModuleDescriptor shaderDesc = {};
+        shaderDesc.nextInChain = &wgslSource.chain;
+        WGPUShaderModule shaderModule = wgpuDeviceCreateShaderModule(device, &shaderDesc);
+
+        WGPUVertexAttribute attributes[4] = {};
+        attributes[0].format = WGPUVertexFormat_Float32x3;
+        attributes[0].offset = 0;
+        attributes[0].shaderLocation = 0;
+        attributes[1].format = WGPUVertexFormat_Float32x3;
+        attributes[1].offset = 12;
+        attributes[1].shaderLocation = 1;
+        attributes[2].format = WGPUVertexFormat_Float32x2;
+        attributes[2].offset = 24;
+        attributes[2].shaderLocation = 2;
+        attributes[3].format = WGPUVertexFormat_Float32x3;
+        attributes[3].offset = 32;
+        attributes[3].shaderLocation = 3;
+
+        WGPUVertexBufferLayout vertexLayout = {};
+        vertexLayout.arrayStride = kVertexStride;
+        vertexLayout.stepMode = WGPUVertexStepMode_Vertex;
+        vertexLayout.attributeCount = 4;
+        vertexLayout.attributes = attributes;
+
+        WGPUBindGroupLayoutEntry layoutEntries[5] = {};
+        // Binding 0: Uniforms
+        layoutEntries[0].binding = 0;
+        layoutEntries[0].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
+        layoutEntries[0].buffer.type = WGPUBufferBindingType_Uniform;
+        // Binding 1: Sampler
+        layoutEntries[1].binding = 1;
+        layoutEntries[1].visibility = WGPUShaderStage_Fragment;
+        layoutEntries[1].sampler.type = WGPUSamplerBindingType_Filtering;
+        // Binding 2: Albedo texture
+        layoutEntries[2].binding = 2;
+        layoutEntries[2].visibility = WGPUShaderStage_Fragment;
+        layoutEntries[2].texture.sampleType = WGPUTextureSampleType_Float;
+        layoutEntries[2].texture.viewDimension = WGPUTextureViewDimension_2D;
+        // Binding 3: Normal texture
+        layoutEntries[3].binding = 3;
+        layoutEntries[3].visibility = WGPUShaderStage_Fragment;
+        layoutEntries[3].texture.sampleType = WGPUTextureSampleType_Float;
+        layoutEntries[3].texture.viewDimension = WGPUTextureViewDimension_2D;
+        // Binding 4: Metallic-roughness texture
+        layoutEntries[4].binding = 4;
+        layoutEntries[4].visibility = WGPUShaderStage_Fragment;
+        layoutEntries[4].texture.sampleType = WGPUTextureSampleType_Float;
+        layoutEntries[4].texture.viewDimension = WGPUTextureViewDimension_2D;
+
+        WGPUBindGroupLayoutDescriptor layoutDesc = {};
+        layoutDesc.entryCount = 5;
+        layoutDesc.entries = layoutEntries;
+        gBufferBindGroupLayout_ = wgpuDeviceCreateBindGroupLayout(device, &layoutDesc);
+
+        WGPUPipelineLayoutDescriptor pipelineLayoutDesc = {};
+        pipelineLayoutDesc.bindGroupLayoutCount = 1;
+        pipelineLayoutDesc.bindGroupLayouts = &gBufferBindGroupLayout_;
+        WGPUPipelineLayout pipelineLayout = wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc);
+
+        WGPUColorTargetState colorTargets[2] = {};
+        colorTargets[0].format = WGPUTextureFormat_RGBA16Float;
+        colorTargets[0].writeMask = WGPUColorWriteMask_All;
+        colorTargets[1].format = WGPUTextureFormat_RGBA8Unorm;
+        colorTargets[1].writeMask = WGPUColorWriteMask_All;
+
+        WGPUFragmentState fragment = {};
+        fragment.module = shaderModule;
+        fragment.entryPoint = toStringView("fs_main");
+        fragment.targetCount = 2;
+        fragment.targets = colorTargets;
+
+        WGPUDepthStencilState depthStencil = {};
+        depthStencil.format = WGPUTextureFormat_Depth24PlusStencil8;
+        depthStencil.depthWriteEnabled = WGPUOptionalBool_True;
+        depthStencil.depthCompare = WGPUCompareFunction_Less;
+
+        WGPURenderPipelineDescriptor pipelineDesc = {};
+        pipelineDesc.layout = pipelineLayout;
+        pipelineDesc.vertex.module = shaderModule;
+        pipelineDesc.vertex.entryPoint = toStringView("vs_main");
+        pipelineDesc.vertex.bufferCount = 1;
+        pipelineDesc.vertex.buffers = &vertexLayout;
+        pipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+        pipelineDesc.primitive.cullMode = WGPUCullMode_Back;
+        pipelineDesc.fragment = &fragment;
+        pipelineDesc.depthStencil = &depthStencil;
+        pipelineDesc.multisample.count = 1;
+        pipelineDesc.multisample.mask = ~0u;
+
+        gBufferPipeline_ = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
+
+        // Create default textures if we don't have model textures
+        if (!hasModelTextures_) {
+            createSinglePixelTexture(180, 180, 180, 255, &modelAlbedoTexture_, &modelAlbedoView_);
+            createSinglePixelTexture(128, 128, 255, 255, &modelNormalTexture_, &modelNormalView_);
+            createSinglePixelTexture(0, 128, 0, 255, &modelMetallicRoughnessTexture_, &modelMetallicRoughnessView_);
+
+            // Create sampler
+            WGPUSamplerDescriptor samplerDesc = {};
+            samplerDesc.addressModeU = WGPUAddressMode_Repeat;
+            samplerDesc.addressModeV = WGPUAddressMode_Repeat;
+            samplerDesc.magFilter = WGPUFilterMode_Linear;
+            samplerDesc.minFilter = WGPUFilterMode_Linear;
+            samplerDesc.mipmapFilter = WGPUMipmapFilterMode_Linear;
+            samplerDesc.maxAnisotropy = 1;
+            modelSampler_ = wgpuDeviceCreateSampler(device, &samplerDesc);
+        }
+
+        recreateGBufferBindGroup();
+
+        wgpuPipelineLayoutRelease(pipelineLayout);
+        wgpuShaderModuleRelease(shaderModule);
+    }
+
+    void createLightingPipeline() {
+        WGPUDevice device = ctx_.device();
+
+        const char* shaderSource = R"(
+struct Uniforms {
+    mvp: mat4x4f,
+    view: mat4x4f,
+    invProj: mat4x4f,
+    invView: mat4x4f,
+    camPos: vec4f,
+    lightDir: vec4f,
+    cascadeSplits: vec4f,
+    shadowMatrix0: mat4x4f,
+    shadowMatrix1: mat4x4f,
+}
+
+struct PointLight {
+    position: vec4f,
+    color: vec4f,
+}
+
+struct LightData {
+    lights: array<PointLight, 16>,
+    numLights: i32,
+    ambient: f32,
+    visualization: i32,
+    shadowsEnabled: i32,
+    shadowBias: f32,
+    sunIntensity: f32,
+    ssaoEnabled: i32,
+    ssaoIntensity: f32,
+    iblEnabled: i32,
+    iblDiffuseIntensity: f32,
+    iblSpecularIntensity: f32,
+    padding: f32,
+}
+
+@group(0) @binding(0) var<uniform> uniforms: Uniforms;
+@group(0) @binding(1) var<uniform> lightData: LightData;
+@group(0) @binding(2) var gBufferNormal: texture_2d<f32>;
+@group(0) @binding(3) var gBufferAlbedo: texture_2d<f32>;
+@group(0) @binding(4) var gBufferDepth: texture_depth_2d;
+@group(0) @binding(5) var shadowMap: texture_depth_2d_array;
+@group(0) @binding(6) var shadowSampler: sampler_comparison;
+@group(0) @binding(7) var texSampler: sampler;
+@group(0) @binding(8) var ssaoTex: texture_2d<f32>;
+@group(0) @binding(9) var envMap: texture_cube<f32>;
+@group(0) @binding(10) var envSampler: sampler;
+
+struct VertexOutput {
+    @builtin(position) position: vec4f,
+    @location(0) uv: vec2f,
+}
+
+fn decodeNormal(encoded: vec2f) -> vec3f {
+    var n = vec3f(encoded.xy, 1.0 - abs(encoded.x) - abs(encoded.y));
+    if (n.z < 0.0) {
+        n = vec3f(
+            (1.0 - abs(n.y)) * select(-1.0, 1.0, n.x >= 0.0),
+            (1.0 - abs(n.x)) * select(-1.0, 1.0, n.y >= 0.0),
+            n.z
+        );
+    }
+    return normalize(n);
+}
+
+fn reconstructWorldPos(uv: vec2f, depth: f32) -> vec3f {
+    let ndc = vec4f(uv * 2.0 - 1.0, depth, 1.0);
+    let clipPos = vec4f(ndc.x, -ndc.y, ndc.z, 1.0);
+    let viewPos = uniforms.invProj * clipPos;
+    let viewPos3 = viewPos.xyz / viewPos.w;
+    let worldPos = uniforms.invView * vec4f(viewPos3, 1.0);
+    return worldPos.xyz;
+}
+
+// Compute view ray direction from screen UV (for skybox sampling)
+fn getViewRay(uv: vec2f) -> vec3f {
+    let ndc = vec4f(uv * 2.0 - 1.0, 1.0, 1.0);
+    let clipPos = vec4f(ndc.x, -ndc.y, ndc.z, 1.0);
+    let viewPos = uniforms.invProj * clipPos;
+    let viewDir = uniforms.invView * vec4f(normalize(viewPos.xyz), 0.0);
+    return normalize(viewDir.xyz);
+}
+
+fn getShadowCascade(viewZ: f32) -> i32 {
+    if (viewZ < uniforms.cascadeSplits.x) {
+        return 0;
+    }
+    return 1;
+}
+
+fn sampleShadowPCF(worldPos: vec3f, cascade: i32) -> f32 {
+    var shadowMatrix: mat4x4f;
+    if (cascade == 0) {
+        shadowMatrix = uniforms.shadowMatrix0;
+    } else {
+        shadowMatrix = uniforms.shadowMatrix1;
+    }
+
+    let shadowPos = shadowMatrix * vec4f(worldPos, 1.0);
+    let shadowCoord = shadowPos.xyz / shadowPos.w;
+
+    // Convert to texture coordinates
+    let uv = shadowCoord.xy * vec2f(0.5, -0.5) + 0.5;
+
+    // Check bounds
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+        return 1.0;
+    }
+
+    let compareDepth = shadowCoord.z - lightData.shadowBias;
+
+    // PCF 3x3
+    let texelSize = 1.0 / 2048.0;
+    var shadow = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let offset = vec2f(f32(x), f32(y)) * texelSize;
+            shadow += textureSampleCompareLevel(shadowMap, shadowSampler, uv + offset, cascade, compareDepth);
+        }
+    }
+    return shadow / 9.0;
+}
+
+// Fresnel-Schlick approximation
+fn fresnelSchlick(cosTheta: f32, F0: vec3f) -> vec3f {
+    return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+}
+
+// Sample environment map for IBL
+fn sampleEnvDiffuse(normal: vec3f) -> vec3f {
+    return textureSample(envMap, envSampler, normal).rgb;
+}
+
+fn sampleEnvSpecular(R: vec3f, roughness: f32) -> vec3f {
+    // Simple LOD approximation (no mipmaps in this simple version)
+    return textureSample(envMap, envSampler, R).rgb;
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
+    var pos = array<vec2f, 6>(
+        vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0),
+        vec2f(-1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, 1.0)
+    );
+    var uv = array<vec2f, 6>(
+        vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(1.0, 0.0),
+        vec2f(0.0, 1.0), vec2f(1.0, 0.0), vec2f(0.0, 0.0)
+    );
+    var out: VertexOutput;
+    out.position = vec4f(pos[vertexIndex], 0.0, 1.0);
+    out.uv = uv[vertexIndex];
+    return out;
+}
+
+@fragment
+fn fs_main(in: VertexOutput) -> @location(0) vec4f {
+    let texCoord = vec2i(in.uv * vec2f(textureDimensions(gBufferNormal)));
+
+    let normalMetallicRoughness = textureLoad(gBufferNormal, texCoord, 0);
+    let albedoData = textureLoad(gBufferAlbedo, texCoord, 0);
+    let depth = textureLoad(gBufferDepth, texCoord, 0);
+
+    let normal = decodeNormal(normalMetallicRoughness.xy);
+    let metallic = normalMetallicRoughness.z;
+    let roughness = normalMetallicRoughness.w;
+    let albedo = albedoData.rgb;
+
+    // Sample SSAO
+    let ao = textureLoad(ssaoTex, texCoord, 0).r;
+
+    // Compute view ray for skybox (needed before early returns for uniform control flow)
+    let skyRay = getViewRay(in.uv);
+    let skyColor = textureSample(envMap, envSampler, skyRay).rgb;
+
+    // Compute world position and view direction early (needed for IBL pre-sampling)
+    let worldPos = reconstructWorldPos(in.uv, depth);
+    let viewDir = normalize(uniforms.camPos.xyz - worldPos);
+
+    // Pre-sample IBL textures before any early returns (uniform control flow requirement)
+    // We sample using the normal for diffuse and reflection direction for specular
+    let iblDiffuseSample = textureSample(envMap, envSampler, normal).rgb;
+    let R = reflect(-viewDir, normal);
+    let iblSpecularSample = textureSample(envMap, envSampler, R).rgb;
+
+    // Visualization modes
+    if (lightData.visualization == 1) { return vec4f(albedo, 1.0); }
+    if (lightData.visualization == 2) { return vec4f(normal * 0.5 + 0.5, 1.0); }
+    if (lightData.visualization == 3) { return vec4f(vec3f(metallic), 1.0); }
+    if (lightData.visualization == 4) { return vec4f(vec3f(roughness), 1.0); }
+    if (lightData.visualization == 5) { return vec4f(vec3f(depth), 1.0); }
+    if (lightData.visualization == 7) { return vec4f(vec3f(ao), 1.0); }
+
+    // Render skybox for background pixels
+    if (depth >= 1.0) {
+        return vec4f(skyColor, 1.0);
+    }
+
+    // Get view space Z for cascade selection
+    let viewPos = uniforms.view * vec4f(worldPos, 1.0);
+    let viewZ = -viewPos.z;
+    let cascade = getShadowCascade(viewZ);
+
+    // Cascade visualization
+    if (lightData.visualization == 6) {
+        if (cascade == 0) { return vec4f(1.0, 0.0, 0.0, 1.0); }
+        return vec4f(0.0, 1.0, 0.0, 1.0);
+    }
+
+    // Shadow
+    var shadow = 1.0;
+    if (lightData.shadowsEnabled == 1) {
+        shadow = sampleShadowPCF(worldPos, cascade);
+    }
+
+    // Apply SSAO to ambient
+    var aoFactor = 1.0;
+    if (lightData.ssaoEnabled == 1) {
+        aoFactor = ao;
+    }
+
+    // Lighting
+    var totalLight = albedo * lightData.ambient * aoFactor;
+
+    // IBL (Image-Based Lighting) - uses pre-sampled textures from before early returns
+    if (lightData.iblEnabled == 1) {
+        // F0 for Fresnel (dielectric = 0.04, metallic = albedo)
+        let F0 = mix(vec3f(0.04), albedo, metallic);
+
+        // Diffuse IBL (using pre-sampled irradiance)
+        let kD = (1.0 - metallic);  // Metals have no diffuse
+        let diffuseIBL = kD * albedo * iblDiffuseSample * lightData.iblDiffuseIntensity;
+
+        // Specular IBL (using pre-sampled environment, R already computed)
+        let NdotV = max(dot(normal, viewDir), 0.0);
+        let F = fresnelSchlick(NdotV, F0);
+        // Simple BRDF approximation
+        let specularIBL = F * iblSpecularSample * (1.0 - roughness * 0.5) * lightData.iblSpecularIntensity;
+
+        totalLight += (diffuseIBL + specularIBL) * aoFactor;
+    }
+
+    // Directional light (sun)
+    let L = -normalize(uniforms.lightDir.xyz);
+    let NdotL = max(dot(normal, L), 0.0);
+    let sunDiffuse = albedo * NdotL * lightData.sunIntensity * shadow;
+
+    // Sun specular
+    let H = normalize(L + viewDir);
+    let NdotH = max(dot(normal, H), 0.0);
+    let specPower = max(2.0 / (roughness * roughness) - 2.0, 1.0);
+    let sunSpecular = pow(NdotH, specPower) * (1.0 - roughness) * lightData.sunIntensity * shadow;
+
+    totalLight += sunDiffuse + vec3f(sunSpecular);
+
+    // Point lights
+    for (var i = 0; i < lightData.numLights; i++) {
+        let light = lightData.lights[i];
+        let lightDir = light.position.xyz - worldPos;
+        let distance = length(lightDir);
+        let Lp = normalize(lightDir);
+
+        let attenuation = 1.0 / (1.0 + 0.09 * distance + 0.032 * distance * distance);
+        let NdotLp = max(dot(normal, Lp), 0.0);
+        let diffuse = albedo * NdotLp;
+
+        let Hp = normalize(Lp + viewDir);
+        let NdotHp = max(dot(normal, Hp), 0.0);
+        let specular = pow(NdotHp, specPower) * (1.0 - roughness);
+
+        totalLight += (diffuse + vec3f(specular)) * light.color.rgb * light.color.a * attenuation;
+    }
+
+    // Tone mapping
+    let mapped = totalLight / (totalLight + vec3f(1.0));
+    return vec4f(mapped, 1.0);
+}
+)";
+
+        WGPUShaderSourceWGSL wgslSource = {};
+        wgslSource.chain.sType = WGPUSType_ShaderSourceWGSL;
+        wgslSource.code = toStringView(shaderSource);
+
+        WGPUShaderModuleDescriptor shaderDesc = {};
+        shaderDesc.nextInChain = &wgslSource.chain;
+        WGPUShaderModule shaderModule = wgpuDeviceCreateShaderModule(device, &shaderDesc);
+
+        WGPUBindGroupLayoutEntry layoutEntries[11] = {};
+        layoutEntries[0].binding = 0;
+        layoutEntries[0].visibility = WGPUShaderStage_Fragment;
+        layoutEntries[0].buffer.type = WGPUBufferBindingType_Uniform;
+
+        layoutEntries[1].binding = 1;
+        layoutEntries[1].visibility = WGPUShaderStage_Fragment;
+        layoutEntries[1].buffer.type = WGPUBufferBindingType_Uniform;
+
+        layoutEntries[2].binding = 2;
+        layoutEntries[2].visibility = WGPUShaderStage_Fragment;
+        layoutEntries[2].texture.sampleType = WGPUTextureSampleType_Float;
+        layoutEntries[2].texture.viewDimension = WGPUTextureViewDimension_2D;
+
+        layoutEntries[3].binding = 3;
+        layoutEntries[3].visibility = WGPUShaderStage_Fragment;
+        layoutEntries[3].texture.sampleType = WGPUTextureSampleType_Float;
+        layoutEntries[3].texture.viewDimension = WGPUTextureViewDimension_2D;
+
+        layoutEntries[4].binding = 4;
+        layoutEntries[4].visibility = WGPUShaderStage_Fragment;
+        layoutEntries[4].texture.sampleType = WGPUTextureSampleType_Depth;
+        layoutEntries[4].texture.viewDimension = WGPUTextureViewDimension_2D;
+
+        layoutEntries[5].binding = 5;
+        layoutEntries[5].visibility = WGPUShaderStage_Fragment;
+        layoutEntries[5].texture.sampleType = WGPUTextureSampleType_Depth;
+        layoutEntries[5].texture.viewDimension = WGPUTextureViewDimension_2DArray;
+
+        layoutEntries[6].binding = 6;
+        layoutEntries[6].visibility = WGPUShaderStage_Fragment;
+        layoutEntries[6].sampler.type = WGPUSamplerBindingType_Comparison;
+
+        layoutEntries[7].binding = 7;
+        layoutEntries[7].visibility = WGPUShaderStage_Fragment;
+        layoutEntries[7].sampler.type = WGPUSamplerBindingType_NonFiltering;
+
+        layoutEntries[8].binding = 8;
+        layoutEntries[8].visibility = WGPUShaderStage_Fragment;
+        layoutEntries[8].texture.sampleType = WGPUTextureSampleType_UnfilterableFloat;
+        layoutEntries[8].texture.viewDimension = WGPUTextureViewDimension_2D;
+
+        // IBL environment cubemap
+        layoutEntries[9].binding = 9;
+        layoutEntries[9].visibility = WGPUShaderStage_Fragment;
+        layoutEntries[9].texture.sampleType = WGPUTextureSampleType_Float;
+        layoutEntries[9].texture.viewDimension = WGPUTextureViewDimension_Cube;
+
+        // IBL sampler
+        layoutEntries[10].binding = 10;
+        layoutEntries[10].visibility = WGPUShaderStage_Fragment;
+        layoutEntries[10].sampler.type = WGPUSamplerBindingType_Filtering;
+
+        WGPUBindGroupLayoutDescriptor layoutDesc = {};
+        layoutDesc.entryCount = 11;
+        layoutDesc.entries = layoutEntries;
+        lightingBindGroupLayout_ = wgpuDeviceCreateBindGroupLayout(device, &layoutDesc);
+
+        WGPUPipelineLayoutDescriptor pipelineLayoutDesc = {};
+        pipelineLayoutDesc.bindGroupLayoutCount = 1;
+        pipelineLayoutDesc.bindGroupLayouts = &lightingBindGroupLayout_;
+        WGPUPipelineLayout pipelineLayout = wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc);
+
+        WGPUColorTargetState colorTarget = {};
+        colorTarget.format = WGPUTextureFormat_RGBA8Unorm;
+        colorTarget.writeMask = WGPUColorWriteMask_All;
+
+        WGPUFragmentState fragment = {};
+        fragment.module = shaderModule;
+        fragment.entryPoint = toStringView("fs_main");
+        fragment.targetCount = 1;
+        fragment.targets = &colorTarget;
+
+        WGPURenderPipelineDescriptor pipelineDesc = {};
+        pipelineDesc.layout = pipelineLayout;
+        pipelineDesc.vertex.module = shaderModule;
+        pipelineDesc.vertex.entryPoint = toStringView("vs_main");
+        pipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+        pipelineDesc.fragment = &fragment;
+        pipelineDesc.multisample.count = 1;
+        pipelineDesc.multisample.mask = ~0u;
+
+        lightingPipeline_ = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
+
+        // Depth-only view for G-buffer depth sampling
+        WGPUTextureViewDescriptor depthOnlyViewDesc = {};
+        depthOnlyViewDesc.format = WGPUTextureFormat_Depth24Plus;
+        depthOnlyViewDesc.dimension = WGPUTextureViewDimension_2D;
+        depthOnlyViewDesc.mipLevelCount = 1;
+        depthOnlyViewDesc.arrayLayerCount = 1;
+        depthOnlyViewDesc.aspect = WGPUTextureAspect_DepthOnly;
+        WGPUTextureView depthOnlyView = wgpuTextureCreateView(gBufferDepthStencil_, &depthOnlyViewDesc);
+
+        WGPUBindGroupEntry bindEntries[11] = {};
+        bindEntries[0].binding = 0;
+        bindEntries[0].buffer = uniformBuffer_;
+        bindEntries[0].size = 512;
+
+        bindEntries[1].binding = 1;
+        bindEntries[1].buffer = lightBuffer_;
+        bindEntries[1].size = sizeof(float) * (kMaxPointLights * 8 + 12);
+
+        bindEntries[2].binding = 2;
+        bindEntries[2].textureView = gBufferNormalMetallicView_;
+
+        bindEntries[3].binding = 3;
+        bindEntries[3].textureView = gBufferAlbedoView_;
+
+        bindEntries[4].binding = 4;
+        bindEntries[4].textureView = depthOnlyView;
+
+        bindEntries[5].binding = 5;
+        bindEntries[5].textureView = shadowMapArrayView_;
+
+        bindEntries[6].binding = 6;
+        bindEntries[6].sampler = shadowSampler_;
+
+        bindEntries[7].binding = 7;
+        bindEntries[7].sampler = sampler_;
+
+        bindEntries[8].binding = 8;
+        bindEntries[8].textureView = ssaoBlurTextureView_;
+
+        // IBL environment cubemap
+        bindEntries[9].binding = 9;
+        bindEntries[9].textureView = envCubemapView_;
+
+        // IBL sampler
+        bindEntries[10].binding = 10;
+        bindEntries[10].sampler = envSampler_;
+
+        WGPUBindGroupDescriptor bindGroupDesc = {};
+        bindGroupDesc.layout = lightingBindGroupLayout_;
+        bindGroupDesc.entryCount = 11;
+        bindGroupDesc.entries = bindEntries;
+        lightingBindGroup_ = wgpuDeviceCreateBindGroup(device, &bindGroupDesc);
+
+        wgpuTextureViewRelease(depthOnlyView);
+        wgpuPipelineLayoutRelease(pipelineLayout);
+        wgpuShaderModuleRelease(shaderModule);
+    }
+
+    void createBlitPipeline() {
+        WGPUDevice device = ctx_.device();
+
+        const char* shaderSource = R"(
+struct BlitUniforms {
+    bloomIntensity: f32,
+    padding: vec3f,
+}
+
+struct VertexOutput {
+    @builtin(position) position: vec4f,
+    @location(0) uv: vec2f,
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
+    var pos = array<vec2f, 6>(
+        vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0),
+        vec2f(-1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, 1.0)
+    );
+    var uv = array<vec2f, 6>(
+        vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(1.0, 0.0),
+        vec2f(0.0, 1.0), vec2f(1.0, 0.0), vec2f(0.0, 0.0)
+    );
+    var out: VertexOutput;
+    out.position = vec4f(pos[vertexIndex], 0.0, 1.0);
+    out.uv = uv[vertexIndex];
+    return out;
+}
+
+@group(0) @binding(0) var blitTexture: texture_2d<f32>;
+@group(0) @binding(1) var blitSampler: sampler;
+@group(0) @binding(2) var ssrTexture: texture_2d<f32>;
+@group(0) @binding(3) var bloomTexture: texture_2d<f32>;
+@group(0) @binding(4) var<uniform> uniforms: BlitUniforms;
+
+@fragment
+fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
+    let baseColor = textureSample(blitTexture, blitSampler, uv);
+    let ssr = textureSample(ssrTexture, blitSampler, uv);
+    let bloom = textureSample(bloomTexture, blitSampler, uv);
+
+    // Blend SSR based on alpha (reflectivity)
+    var finalColor = mix(baseColor.rgb, ssr.rgb, ssr.a);
+
+    // Add bloom
+    finalColor += bloom.rgb * uniforms.bloomIntensity;
+
+    return vec4f(finalColor, 1.0);
+}
+)";
+
+        WGPUShaderSourceWGSL wgslSource = {};
+        wgslSource.chain.sType = WGPUSType_ShaderSourceWGSL;
+        wgslSource.code = toStringView(shaderSource);
+
+        WGPUShaderModuleDescriptor shaderDesc = {};
+        shaderDesc.nextInChain = &wgslSource.chain;
+        WGPUShaderModule shaderModule = wgpuDeviceCreateShaderModule(device, &shaderDesc);
+
+        WGPUBindGroupLayoutEntry layoutEntries[5] = {};
+        layoutEntries[0].binding = 0;
+        layoutEntries[0].visibility = WGPUShaderStage_Fragment;
+        layoutEntries[0].texture.sampleType = WGPUTextureSampleType_Float;
+        layoutEntries[0].texture.viewDimension = WGPUTextureViewDimension_2D;
+
+        layoutEntries[1].binding = 1;
+        layoutEntries[1].visibility = WGPUShaderStage_Fragment;
+        layoutEntries[1].sampler.type = WGPUSamplerBindingType_Filtering;
+
+        layoutEntries[2].binding = 2;
+        layoutEntries[2].visibility = WGPUShaderStage_Fragment;
+        layoutEntries[2].texture.sampleType = WGPUTextureSampleType_Float;
+        layoutEntries[2].texture.viewDimension = WGPUTextureViewDimension_2D;
+
+        layoutEntries[3].binding = 3;
+        layoutEntries[3].visibility = WGPUShaderStage_Fragment;
+        layoutEntries[3].texture.sampleType = WGPUTextureSampleType_Float;
+        layoutEntries[3].texture.viewDimension = WGPUTextureViewDimension_2D;
+
+        layoutEntries[4].binding = 4;
+        layoutEntries[4].visibility = WGPUShaderStage_Fragment;
+        layoutEntries[4].buffer.type = WGPUBufferBindingType_Uniform;
+
+        WGPUBindGroupLayoutDescriptor layoutDesc = {};
+        layoutDesc.entryCount = 5;
+        layoutDesc.entries = layoutEntries;
+        blitBindGroupLayout_ = wgpuDeviceCreateBindGroupLayout(device, &layoutDesc);
+
+        WGPUPipelineLayoutDescriptor pipelineLayoutDesc = {};
+        pipelineLayoutDesc.bindGroupLayoutCount = 1;
+        pipelineLayoutDesc.bindGroupLayouts = &blitBindGroupLayout_;
+        WGPUPipelineLayout pipelineLayout = wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc);
+
+        WGPUColorTargetState colorTarget = {};
+        colorTarget.format = window_->surfaceFormat();
+        colorTarget.writeMask = WGPUColorWriteMask_All;
+
+        WGPUFragmentState fragment = {};
+        fragment.module = shaderModule;
+        fragment.entryPoint = toStringView("fs_main");
+        fragment.targetCount = 1;
+        fragment.targets = &colorTarget;
+
+        WGPURenderPipelineDescriptor pipelineDesc = {};
+        pipelineDesc.layout = pipelineLayout;
+        pipelineDesc.vertex.module = shaderModule;
+        pipelineDesc.vertex.entryPoint = toStringView("vs_main");
+        pipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+        pipelineDesc.fragment = &fragment;
+        pipelineDesc.multisample.count = 1;
+        pipelineDesc.multisample.mask = ~0u;
+
+        blitPipeline_ = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
+
+        WGPUSamplerDescriptor blitSamplerDesc = {};
+        blitSamplerDesc.addressModeU = WGPUAddressMode_ClampToEdge;
+        blitSamplerDesc.addressModeV = WGPUAddressMode_ClampToEdge;
+        blitSamplerDesc.magFilter = WGPUFilterMode_Linear;
+        blitSamplerDesc.minFilter = WGPUFilterMode_Linear;
+        blitSamplerDesc.maxAnisotropy = 1;
+        blitSampler_ = wgpuDeviceCreateSampler(device, &blitSamplerDesc);
+
+        // Create blit uniform buffer (32 bytes for WGSL alignment: f32 + vec3f with 16-byte alignment)
+        WGPUBufferDescriptor bufDesc = {};
+        bufDesc.size = 32;
+        bufDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+        blitUniformBuffer_ = wgpuDeviceCreateBuffer(device, &bufDesc);
+
+        // Create dummy black texture for bloom placeholder
+        WGPUTextureDescriptor dummyDesc = {};
+        dummyDesc.size = {1, 1, 1};
+        dummyDesc.format = WGPUTextureFormat_RGBA16Float;
+        dummyDesc.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+        dummyDesc.dimension = WGPUTextureDimension_2D;
+        dummyDesc.mipLevelCount = 1;
+        dummyDesc.sampleCount = 1;
+        WGPUTexture dummyBloomTex = wgpuDeviceCreateTexture(device, &dummyDesc);
+        WGPUTextureView dummyBloomView = wgpuTextureCreateView(dummyBloomTex, nullptr);
+
+        WGPUBindGroupEntry bindEntries[5] = {};
+        bindEntries[0].binding = 0;
+        bindEntries[0].textureView = outputTextureView_;
+
+        bindEntries[1].binding = 1;
+        bindEntries[1].sampler = blitSampler_;
+
+        bindEntries[2].binding = 2;
+        bindEntries[2].textureView = ssrTextureView_;
+
+        bindEntries[3].binding = 3;
+        bindEntries[3].textureView = dummyBloomView;  // Placeholder until bloom resources created
+
+        bindEntries[4].binding = 4;
+        bindEntries[4].buffer = blitUniformBuffer_;
+        bindEntries[4].size = 32;
+
+        WGPUBindGroupDescriptor bindGroupDesc = {};
+        bindGroupDesc.layout = blitBindGroupLayout_;
+        bindGroupDesc.entryCount = 5;
+        bindGroupDesc.entries = bindEntries;
+        blitBindGroup_ = wgpuDeviceCreateBindGroup(device, &bindGroupDesc);
+
+        wgpuTextureViewRelease(dummyBloomView);
+        wgpuTextureRelease(dummyBloomTex);
+        wgpuPipelineLayoutRelease(pipelineLayout);
+        wgpuShaderModuleRelease(shaderModule);
+    }
+
+    void renderGBufferPass() {
+        WGPUDevice device = ctx_.device();
+        WGPUCommandEncoder commandEncoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
+
+        WGPURenderPassColorAttachment colorAttachments[2] = {};
+        colorAttachments[0].view = gBufferNormalMetallicView_;
+        colorAttachments[0].loadOp = WGPULoadOp_Clear;
+        colorAttachments[0].storeOp = WGPUStoreOp_Store;
+        colorAttachments[0].clearValue = {0, 0, 0, 1};
+        colorAttachments[0].depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+
+        colorAttachments[1].view = gBufferAlbedoView_;
+        colorAttachments[1].loadOp = WGPULoadOp_Clear;
+        colorAttachments[1].storeOp = WGPUStoreOp_Store;
+        colorAttachments[1].clearValue = {0, 0, 0, 1};
+        colorAttachments[1].depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+
+        WGPURenderPassDepthStencilAttachment depthAttachment = {};
+        depthAttachment.view = gBufferDepthStencilView_;
+        depthAttachment.depthLoadOp = WGPULoadOp_Clear;
+        depthAttachment.depthStoreOp = WGPUStoreOp_Store;
+        depthAttachment.depthClearValue = 1.0f;
+        depthAttachment.stencilLoadOp = WGPULoadOp_Clear;
+        depthAttachment.stencilStoreOp = WGPUStoreOp_Store;
+        depthAttachment.stencilClearValue = 0;
+
+        WGPURenderPassDescriptor passDesc = {};
+        passDesc.colorAttachmentCount = 2;
+        passDesc.colorAttachments = colorAttachments;
+        passDesc.depthStencilAttachment = &depthAttachment;
+
+        WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(commandEncoder, &passDesc);
+        wgpuRenderPassEncoderSetPipeline(pass, gBufferPipeline_);
+        wgpuRenderPassEncoderSetBindGroup(pass, 0, gBufferBindGroup_, 0, nullptr);
+        wgpuRenderPassEncoderSetVertexBuffer(pass, 0, vertexBuffer_, 0, totalVertices_ * kVertexStride);
+
+        if (useIndexBuffer_ && indexBuffer_) {
+            wgpuRenderPassEncoderSetIndexBuffer(pass, indexBuffer_, WGPUIndexFormat_Uint32, 0, indexCount_ * sizeof(uint32_t));
+            wgpuRenderPassEncoderDrawIndexed(pass, static_cast<uint32_t>(indexCount_), 1, 0, 0, 0);
+        } else {
+            wgpuRenderPassEncoderDraw(pass, static_cast<uint32_t>(totalVertices_), 1, 0, 0);
+        }
+        wgpuRenderPassEncoderEnd(pass);
+        wgpuRenderPassEncoderRelease(pass);
+
+        WGPUCommandBuffer commands = wgpuCommandEncoderFinish(commandEncoder, nullptr);
+        wgpuQueueSubmit(ctx_.queue(), 1, &commands);
+        wgpuCommandBufferRelease(commands);
+        wgpuCommandEncoderRelease(commandEncoder);
+    }
+
+    void renderLightingPass() {
+        WGPUDevice device = ctx_.device();
+        WGPUCommandEncoder commandEncoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
+
+        WGPURenderPassColorAttachment colorAttachment = {};
+        colorAttachment.view = outputTextureView_;
+        colorAttachment.loadOp = WGPULoadOp_Clear;
+        colorAttachment.storeOp = WGPUStoreOp_Store;
+        colorAttachment.clearValue = {0.1f, 0.1f, 0.15f, 1.0f};
+        colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+
+        WGPURenderPassDescriptor passDesc = {};
+        passDesc.colorAttachmentCount = 1;
+        passDesc.colorAttachments = &colorAttachment;
+
+        WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(commandEncoder, &passDesc);
+        wgpuRenderPassEncoderSetPipeline(pass, lightingPipeline_);
+        wgpuRenderPassEncoderSetBindGroup(pass, 0, lightingBindGroup_, 0, nullptr);
+        wgpuRenderPassEncoderDraw(pass, 6, 1, 0, 0);
+        wgpuRenderPassEncoderEnd(pass);
+        wgpuRenderPassEncoderRelease(pass);
+
+        WGPUCommandBuffer commands = wgpuCommandEncoderFinish(commandEncoder, nullptr);
+        wgpuQueueSubmit(ctx_.queue(), 1, &commands);
+        wgpuCommandBufferRelease(commands);
+        wgpuCommandEncoderRelease(commandEncoder);
+    }
+};
+
+REGISTER_EXAMPLE("Advanced", "Deferred Rendering", DeferredRenderingExample)

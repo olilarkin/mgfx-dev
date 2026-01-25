@@ -53,6 +53,12 @@ public:
         return false;
     }
 
+    // Load a model (e.g., glTF) - only supported by some examples
+    virtual bool loadModel(const std::string& path) {
+        (void)path;
+        return false;
+    }
+
 protected:
     Example() = default;
 };

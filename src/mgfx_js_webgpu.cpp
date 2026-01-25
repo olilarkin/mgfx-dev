@@ -1641,7 +1641,15 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
     // Phase 3: Depth Textures
     // ==========================================================================
 
-    // _device_createTexture(width, height, format, usage, sampleCount) -> texture ID
+    // _device_createTexture(width, height, format, usage, sampleCount, depthOrArrayLayers, mipLevelCount, dimension) -> texture ID
+    // Parameters:
+    //   width, height: texture dimensions
+    //   format: texture format string (e.g., "rgba8unorm", "depth32float")
+    //   usage: GPUTextureUsage flags
+    //   sampleCount: MSAA sample count (default 1)
+    //   depthOrArrayLayers: depth for 3D textures, array layers for 2d-array/cube (default 1)
+    //   mipLevelCount: number of mip levels (default 1)
+    //   dimension: "2d" (default), "3d", or "1d"
     jsContext.registerFunction("_device_createTexture",
         [window, &registry](choc::javascript::ArgumentList args) {
             if (!window) return choc::value::createInt32(-1);
@@ -1650,9 +1658,12 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
             int height = args.get<int>(1, 0);
             auto formatStr = args.get<std::string>(2, "depth24plus");
             int usage = args.get<int>(3, 0);
-            int sampleCount = args.get<int>(4, 1);  // Default to 1 (no MSAA)
+            int sampleCount = args.get<int>(4, 1);
+            int depthOrArrayLayers = args.get<int>(5, 1);  // For cube maps: 6, for 2d-array: N layers
+            int mipLevelCount = args.get<int>(6, 1);       // For mipmaps
+            auto dimensionStr = args.get<std::string>(7, "2d");  // "1d", "2d", or "3d"
 
-            if (width <= 0 || height <= 0) {
+            if (width <= 0 || height <= 0 || depthOrArrayLayers <= 0) {
                 log::error("createTexture: invalid dimensions");
                 return choc::value::createInt32(-1);
             }
@@ -1662,17 +1673,26 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
 
             WGPUTextureFormat format = stringToTextureFormat(formatStr);
 
+            // Parse dimension
+            WGPUTextureDimension dimension = WGPUTextureDimension_2D;
+            if (dimensionStr == "1d") dimension = WGPUTextureDimension_1D;
+            else if (dimensionStr == "3d") dimension = WGPUTextureDimension_3D;
+
             WGPUTextureDescriptor desc{};
-            desc.size = {static_cast<uint32_t>(width), static_cast<uint32_t>(height), 1};
-            desc.mipLevelCount = 1;
+            desc.size = {
+                static_cast<uint32_t>(width),
+                static_cast<uint32_t>(height),
+                static_cast<uint32_t>(depthOrArrayLayers)
+            };
+            desc.mipLevelCount = static_cast<uint32_t>(mipLevelCount);
             desc.sampleCount = static_cast<uint32_t>(sampleCount);
-            desc.dimension = WGPUTextureDimension_2D;
+            desc.dimension = dimension;
             desc.format = format;
             desc.usage = static_cast<WGPUTextureUsage>(usage);
 
             WGPUTexture texture = wgpuDeviceCreateTexture(device, &desc);
             if (!texture) {
-                log::error("Failed to create texture");
+                log::error("Failed to create texture {}x{}x{} format={}", width, height, depthOrArrayLayers, formatStr);
                 return choc::value::createInt32(-1);
             }
 
@@ -1699,11 +1719,26 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
             return choc::value::Value();
         });
 
-    // _texture_createViewForTexture(textureId, format) -> view ID
+    // _texture_createViewForTexture(textureId, format, dimension, baseMipLevel, mipLevelCount, baseArrayLayer, arrayLayerCount, aspect) -> view ID
+    // Parameters:
+    //   textureId: ID of texture to create view from
+    //   format: format string (e.g., "rgba8unorm", "depth32float")
+    //   dimension: "2d" (default), "cube", "2d-array", "3d", "cube-array"
+    //   baseMipLevel: first mip level to include (default 0)
+    //   mipLevelCount: number of mip levels (default 1, use 0 for all remaining)
+    //   baseArrayLayer: first array layer (default 0)
+    //   arrayLayerCount: number of array layers (default 1, use 0 for all remaining)
+    //   aspect: "all" (default), "depth-only", "stencil-only"
     jsContext.registerFunction("_texture_createViewForTexture",
         [&registry](choc::javascript::ArgumentList args) {
             int textureId = args.get<int>(0, -1);
-            auto formatStr = args.get<std::string>(1, "depth24plus");
+            auto formatStr = args.get<std::string>(1, "");
+            auto dimensionStr = args.get<std::string>(2, "2d");
+            int baseMipLevel = args.get<int>(3, 0);
+            int mipLevelCount = args.get<int>(4, 1);
+            int baseArrayLayer = args.get<int>(5, 0);
+            int arrayLayerCount = args.get<int>(6, 1);
+            auto aspectStr = args.get<std::string>(7, "all");
 
             auto texIt = registry.textures.find(textureId);
             if (texIt == registry.textures.end() || !texIt->second) {
@@ -1711,20 +1746,30 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
                 return choc::value::createInt32(-1);
             }
 
-            WGPUTextureFormat format = stringToTextureFormat(formatStr);
+            // Parse view dimension
+            WGPUTextureViewDimension dimension = stringToTextureViewDimension(dimensionStr);
+
+            // Parse aspect
+            WGPUTextureAspect aspect = WGPUTextureAspect_All;
+            if (aspectStr == "depth-only") aspect = WGPUTextureAspect_DepthOnly;
+            else if (aspectStr == "stencil-only") aspect = WGPUTextureAspect_StencilOnly;
 
             WGPUTextureViewDescriptor viewDesc{};
-            viewDesc.format = format;
-            viewDesc.dimension = WGPUTextureViewDimension_2D;
-            viewDesc.baseMipLevel = 0;
-            viewDesc.mipLevelCount = 1;
-            viewDesc.baseArrayLayer = 0;
-            viewDesc.arrayLayerCount = 1;
-            viewDesc.aspect = WGPUTextureAspect_All;
+            // Format is optional - if empty, inherit from texture
+            if (!formatStr.empty()) {
+                viewDesc.format = stringToTextureFormat(formatStr);
+            }
+            viewDesc.dimension = dimension;
+            viewDesc.baseMipLevel = static_cast<uint32_t>(baseMipLevel);
+            viewDesc.mipLevelCount = static_cast<uint32_t>(mipLevelCount);
+            viewDesc.baseArrayLayer = static_cast<uint32_t>(baseArrayLayer);
+            viewDesc.arrayLayerCount = static_cast<uint32_t>(arrayLayerCount);
+            viewDesc.aspect = aspect;
 
             WGPUTextureView view = wgpuTextureCreateView(texIt->second, &viewDesc);
             if (!view) {
-                log::error("Failed to create texture view");
+                log::error("Failed to create texture view (dim={}, layers={}+{})",
+                           dimensionStr, baseArrayLayer, arrayLayerCount);
                 return choc::value::createInt32(-1);
             }
 
@@ -1867,7 +1912,16 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
             return choc::value::Value();
         });
 
-    // _queue_writeTexture(textureId, data, bytesPerRow, width, height, mipLevel)
+    // _queue_writeTexture(textureId, data, bytesPerRow, width, height, mipLevel, originX, originY, arrayLayer, depthOrArrayLayers)
+    // Parameters:
+    //   textureId: ID of destination texture
+    //   data: array of bytes to write
+    //   bytesPerRow: bytes per row in the source data
+    //   width, height: size of the region to write
+    //   mipLevel: destination mip level (default 0)
+    //   originX, originY: destination offset in texture (default 0, 0)
+    //   arrayLayer: destination array layer / cube face / depth slice (default 0)
+    //   depthOrArrayLayers: number of array layers to write (default 1)
     jsContext.registerFunction("_queue_writeTexture",
         [window, &registry](choc::javascript::ArgumentList args) {
             if (!window) return choc::value::Value();
@@ -1900,6 +1954,10 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
             int width = args.get<int>(3, 0);
             int height = args.get<int>(4, 0);
             int mipLevel = args.get<int>(5, 0);
+            int originX = args.get<int>(6, 0);
+            int originY = args.get<int>(7, 0);
+            int arrayLayer = args.get<int>(8, 0);  // z coordinate = array layer / cube face
+            int depthOrArrayLayers = args.get<int>(9, 1);
 
             WGPUQueue queue = window->queue();
             if (!queue || data.empty()) {
@@ -1909,7 +1967,11 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
             WGPUTexelCopyTextureInfo destination{};
             destination.texture = texIt->second;
             destination.mipLevel = static_cast<uint32_t>(mipLevel);
-            destination.origin = {0, 0, 0};
+            destination.origin = {
+                static_cast<uint32_t>(originX),
+                static_cast<uint32_t>(originY),
+                static_cast<uint32_t>(arrayLayer)
+            };
             destination.aspect = WGPUTextureAspect_All;
 
             WGPUTexelCopyBufferLayout dataLayout{};
@@ -1920,7 +1982,7 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
             WGPUExtent3D writeSize{};
             writeSize.width = static_cast<uint32_t>(width);
             writeSize.height = static_cast<uint32_t>(height);
-            writeSize.depthOrArrayLayers = 1;
+            writeSize.depthOrArrayLayers = static_cast<uint32_t>(depthOrArrayLayers);
 
             wgpuQueueWriteTexture(queue, &destination, data.data(), data.size(), &dataLayout, &writeSize);
 
@@ -2347,15 +2409,31 @@ class GPUTexture {
         this.height = height;
         this.format = format;
         this._isSurface = isSurface;
+        // Extended properties for texture arrays/cubes
+        this.depthOrArrayLayers = 1;
+        this.mipLevelCount = 1;
+        this.dimension = '2d';
     }
-    createView(descriptor) {
+    createView(descriptor = {}) {
         if (this._isSurface) {
             // Surface texture uses special view creation
             const viewId = _texture_createView(this._id);
             return new GPUTextureView(viewId);
         } else {
-            // User-created texture
-            const viewId = _texture_createViewForTexture(this._id, this.format);
+            // User-created texture with full descriptor support
+            // Parameters: format, dimension, baseMipLevel, mipLevelCount, baseArrayLayer, arrayLayerCount, aspect
+            const format = descriptor.format || this.format;
+            const dimension = descriptor.dimension || '2d';
+            const baseMipLevel = descriptor.baseMipLevel || 0;
+            const mipLevelCount = descriptor.mipLevelCount !== undefined ? descriptor.mipLevelCount : 1;
+            const baseArrayLayer = descriptor.baseArrayLayer || 0;
+            const arrayLayerCount = descriptor.arrayLayerCount !== undefined ? descriptor.arrayLayerCount : 1;
+            const aspect = descriptor.aspect || 'all';
+
+            const viewId = _texture_createViewForTexture(
+                this._id, format, dimension, baseMipLevel, mipLevelCount,
+                baseArrayLayer, arrayLayerCount, aspect
+            );
             return new GPUTextureView(viewId);
         }
     }
@@ -2655,10 +2733,19 @@ class GPUQueue {
 
         const width = size.width || size[0];
         const height = size.height || size[1];
+        const depthOrArrayLayers = size.depthOrArrayLayers || size[2] || 1;
         const bytesPerRow = dataLayout.bytesPerRow;
         const mipLevel = destination.mipLevel || 0;
+        // Support origin for array layer / cube face / depth slice selection
+        const origin = destination.origin || {};
+        const originX = origin.x || origin[0] || 0;
+        const originY = origin.y || origin[1] || 0;
+        const arrayLayer = origin.z || origin[2] || 0;  // z = array layer for 2d-array/cube textures
 
-        _queue_writeTexture(destination.texture._id, bytes, bytesPerRow, width, height, mipLevel);
+        _queue_writeTexture(
+            destination.texture._id, bytes, bytesPerRow, width, height, mipLevel,
+            originX, originY, arrayLayer, depthOrArrayLayers
+        );
     }
 }
 
@@ -2755,17 +2842,28 @@ class GPUDevice {
     }
     createTexture(descriptor) {
         const sampleCount = descriptor.sampleCount || 1;
-        const id = _device_createTexture(
-            descriptor.size.width || descriptor.size[0],
-            descriptor.size.height || descriptor.size[1],
-            descriptor.format,
-            descriptor.usage,
-            sampleCount
-        );
         const width = descriptor.size.width || descriptor.size[0];
         const height = descriptor.size.height || descriptor.size[1];
+        // Support depthOrArrayLayers from size (WebGPU spec: size can be [w,h,d] or {width,height,depthOrArrayLayers})
+        const depthOrArrayLayers = descriptor.size.depthOrArrayLayers || descriptor.size[2] || 1;
+        const mipLevelCount = descriptor.mipLevelCount || 1;
+        const dimension = descriptor.dimension || '2d';
+
+        const id = _device_createTexture(
+            width,
+            height,
+            descriptor.format,
+            descriptor.usage,
+            sampleCount,
+            depthOrArrayLayers,
+            mipLevelCount,
+            dimension
+        );
         const tex = new GPUTexture(id, width, height, descriptor.format, false);
         tex.sampleCount = sampleCount;
+        tex.depthOrArrayLayers = depthOrArrayLayers;
+        tex.mipLevelCount = mipLevelCount;
+        tex.dimension = dimension;
         return tex;
     }
     createCommandEncoder(descriptor) {

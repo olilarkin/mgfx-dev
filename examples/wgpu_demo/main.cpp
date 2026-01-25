@@ -4,9 +4,11 @@
 
 int main(int argc, char* argv[]) {
     std::string exampleName;
+    std::string modelPath;
 
     mgfx::ArgParser args("wgpu_demo", "WebGPU example browser");
     args.addString("example", 'e', "Select example by name", &exampleName);
+    args.addString("model", 'm', "Load glTF model (for Deferred Rendering)", &modelPath);
 
     if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
 
@@ -29,6 +31,15 @@ int main(int argc, char* argv[]) {
     if (!exampleName.empty()) {
         if (!demo.selectExampleByName(exampleName)) {
             mgfx::log::warn("Example '{}' not found", exampleName);
+        }
+    }
+
+    // Load glTF model if specified
+    if (!modelPath.empty()) {
+        if (auto* example = demo.currentExample()) {
+            if (!example->loadModel(modelPath)) {
+                mgfx::log::warn("Failed to load model (example may not support model loading): {}", modelPath);
+            }
         }
     }
 

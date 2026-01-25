@@ -75,6 +75,7 @@ public:
     ~DeferredRenderingExample() override {
         releaseBlitResources();
         releaseLightingResources();
+        releaseTiledLightingResources();
         releaseSSAOBlurResources();
         releaseSSAOResources();
         releaseGBufferPipeline();
@@ -295,7 +296,13 @@ public:
         ImGui::SliderFloat("Bloom Threshold", &bloomThreshold_, 0.0f, 2.0f);
         ImGui::SliderFloat("Bloom Intensity", &bloomIntensity_, 0.0f, 2.0f);
         ImGui::Separator();
-        ImGui::SliderInt("Point Lights", &numPointLights_, 0, kMaxPointLights);
+        ImGui::Checkbox("Tiled Lighting", &tiledLightingEnabled_);
+        if (tiledLightingEnabled_) {
+            ImGui::SliderInt("Point Lights", &numPointLights_, 0, kMaxTotalLights);
+            ImGui::Text("Tiles: %ux%u", numTilesX_, numTilesY_);
+        } else {
+            ImGui::SliderInt("Point Lights", &numPointLights_, 0, kMaxPointLights);
+        }
         ImGui::SliderFloat("Ambient", &ambientStrength_, 0.0f, 0.5f);
         ImGui::SliderFloat("Sun Intensity", &sunIntensity_, 0.0f, 3.0f);
 #endif
@@ -358,11 +365,21 @@ private:
     float nearPlane_ = 0.1f;
     float farPlane_ = 50.0f;
 
-    static constexpr int kMaxPointLights = 16;
+    // Tiled deferred lighting constants
+    static constexpr int kMaxPointLights = 16;        // Legacy uniform buffer limit
+    static constexpr int kMaxTotalLights = 1024;      // Total lights for tiled rendering
+    static constexpr int kMaxLightsPerTile = 128;     // Max lights per 16x16 tile
+    static constexpr uint32_t kTileSize = 16;         // Tile size in pixels
+
     static constexpr int kNumCascades = 2;
     static constexpr uint32_t kShadowMapSize = 2048;
     static constexpr int kSSAOKernelSize = 32;
     static constexpr int kSSAONoiseSize = 4;
+
+    // Tiled lighting state
+    bool tiledLightingEnabled_ = false;
+    uint32_t numTilesX_ = 0;
+    uint32_t numTilesY_ = 0;
 
     // Cascade data
     std::array<float, kNumCascades> cascadeSplits_;
@@ -373,6 +390,16 @@ private:
     WGPUBuffer uniformBuffer_ = nullptr;
     WGPUBuffer lightBuffer_ = nullptr;
     WGPUBuffer shadowUniformBuffer_ = nullptr;
+
+    // Tiled lighting buffers
+    WGPUBuffer allLightsBuffer_ = nullptr;        // All lights (storage buffer)
+    WGPUBuffer tileLightIndicesBuffer_ = nullptr; // Per-tile light indices
+    WGPUBuffer lightCullingUniformBuffer_ = nullptr; // Uniforms for light culling
+
+    // Tiled lighting compute pipeline
+    WGPUComputePipeline lightCullingPipeline_ = nullptr;
+    WGPUBindGroup lightCullingBindGroup_ = nullptr;
+    WGPUBindGroupLayout lightCullingBindGroupLayout_ = nullptr;
 
     // Shadow map (texture array with 2 layers)
     WGPUTexture shadowMapTexture_ = nullptr;
@@ -623,6 +650,15 @@ private:
         if (lightingBindGroup_) { wgpuBindGroupRelease(lightingBindGroup_); lightingBindGroup_ = nullptr; }
         if (lightingBindGroupLayout_) { wgpuBindGroupLayoutRelease(lightingBindGroupLayout_); lightingBindGroupLayout_ = nullptr; }
         if (lightingPipeline_) { wgpuRenderPipelineRelease(lightingPipeline_); lightingPipeline_ = nullptr; }
+    }
+
+    void releaseTiledLightingResources() {
+        if (lightCullingBindGroup_) { wgpuBindGroupRelease(lightCullingBindGroup_); lightCullingBindGroup_ = nullptr; }
+        if (lightCullingBindGroupLayout_) { wgpuBindGroupLayoutRelease(lightCullingBindGroupLayout_); lightCullingBindGroupLayout_ = nullptr; }
+        if (lightCullingPipeline_) { wgpuComputePipelineRelease(lightCullingPipeline_); lightCullingPipeline_ = nullptr; }
+        if (allLightsBuffer_) { wgpuBufferRelease(allLightsBuffer_); allLightsBuffer_ = nullptr; }
+        if (tileLightIndicesBuffer_) { wgpuBufferRelease(tileLightIndicesBuffer_); tileLightIndicesBuffer_ = nullptr; }
+        if (lightCullingUniformBuffer_) { wgpuBufferRelease(lightCullingUniformBuffer_); lightCullingUniformBuffer_ = nullptr; }
     }
 
     void releaseBlitResources() {
@@ -2653,6 +2689,19 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
         shadowUniformDesc.size = 64;  // Single MVP matrix
         shadowUniformDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
         shadowUniformBuffer_ = wgpuDeviceCreateBuffer(device, &shadowUniformDesc);
+
+        // Tiled lighting buffers
+        // All lights storage buffer: 1024 lights * 8 floats (position + color)
+        WGPUBufferDescriptor allLightsDesc = {};
+        allLightsDesc.size = sizeof(float) * kMaxTotalLights * 8;
+        allLightsDesc.usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst;
+        allLightsBuffer_ = wgpuDeviceCreateBuffer(device, &allLightsDesc);
+
+        // Light culling uniform buffer (screen size, tile counts, matrices)
+        WGPUBufferDescriptor cullingUniformDesc = {};
+        cullingUniformDesc.size = 256;  // invProj, screenSize, tileCount, etc.
+        cullingUniformDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+        lightCullingUniformBuffer_ = wgpuDeviceCreateBuffer(device, &cullingUniformDesc);
     }
 
     // Calculate tangent vector from triangle vertices and UVs
@@ -3460,6 +3509,24 @@ fn fs_main() {
         samplerDesc.minFilter = WGPUFilterMode_Nearest;
         samplerDesc.maxAnisotropy = 1;
         sampler_ = wgpuDeviceCreateSampler(device, &samplerDesc);
+
+        // Tiled lighting: calculate tile counts and create tile buffer
+        numTilesX_ = (textureWidth_ + kTileSize - 1) / kTileSize;
+        numTilesY_ = (textureHeight_ + kTileSize - 1) / kTileSize;
+        uint32_t totalTiles = numTilesX_ * numTilesY_;
+
+        // Release old tile buffer if it exists
+        if (tileLightIndicesBuffer_) {
+            wgpuBufferRelease(tileLightIndicesBuffer_);
+        }
+
+        // Tile light indices buffer: each tile has (count + kMaxLightsPerTile indices)
+        // Format: [tile0_count, tile0_indices[128], tile1_count, tile1_indices[128], ...]
+        uint32_t bytesPerTile = sizeof(uint32_t) * (1 + kMaxLightsPerTile);
+        WGPUBufferDescriptor tileDesc = {};
+        tileDesc.size = bytesPerTile * totalTiles;
+        tileDesc.usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst;
+        tileLightIndicesBuffer_ = wgpuDeviceCreateBuffer(device, &tileDesc);
     }
 
     void createGBufferPipeline() {
@@ -3701,6 +3768,163 @@ fn fs_main(in: VertexOutput) -> GBufferOutput {
 
         // Create a default material bind group for built-in geometry
         createDefaultPrimitive();
+
+        wgpuPipelineLayoutRelease(pipelineLayout);
+        wgpuShaderModuleRelease(shaderModule);
+    }
+
+    void createLightCullingPipeline() {
+        WGPUDevice device = ctx_.device();
+
+        const char* shaderSource = R"(
+struct CullingUniforms {
+    invProj: mat4x4f,
+    screenSize: vec2f,
+    tileCount: vec2u,
+    nearPlane: f32,
+    farPlane: f32,
+    numLights: u32,
+    padding: u32,
+}
+
+struct Light {
+    position: vec4f,
+    color: vec4f,
+}
+
+@group(0) @binding(0) var<uniform> uniforms: CullingUniforms;
+@group(0) @binding(1) var<storage, read> lights: array<Light>;
+@group(0) @binding(2) var<storage, read_write> tileLightIndices: array<u32>;
+@group(0) @binding(3) var depthTexture: texture_depth_2d;
+
+const TILE_SIZE: u32 = 16u;
+const MAX_LIGHTS_PER_TILE: u32 = 128u;
+
+// Convert screen-space position to view-space
+fn screenToView(screenPos: vec2f, depth: f32) -> vec3f {
+    let ndc = vec4f(
+        screenPos.x / uniforms.screenSize.x * 2.0 - 1.0,
+        (1.0 - screenPos.y / uniforms.screenSize.y) * 2.0 - 1.0,
+        depth,
+        1.0
+    );
+    let viewPos = uniforms.invProj * ndc;
+    return viewPos.xyz / viewPos.w;
+}
+
+// Compute frustum planes for a tile (in view space)
+fn computeTileFrustum(tileX: u32, tileY: u32) -> array<vec4f, 4> {
+    let minX = f32(tileX * TILE_SIZE);
+    let maxX = f32((tileX + 1u) * TILE_SIZE);
+    let minY = f32(tileY * TILE_SIZE);
+    let maxY = f32((tileY + 1u) * TILE_SIZE);
+
+    // Get corners in view space (at far plane)
+    let tl = screenToView(vec2f(minX, minY), 1.0);
+    let tr = screenToView(vec2f(maxX, minY), 1.0);
+    let bl = screenToView(vec2f(minX, maxY), 1.0);
+    let br = screenToView(vec2f(maxX, maxY), 1.0);
+
+    // Compute plane normals (pointing inward)
+    var planes: array<vec4f, 4>;
+    planes[0] = vec4f(normalize(cross(tl, bl)), 0.0);  // Left
+    planes[1] = vec4f(normalize(cross(br, tr)), 0.0);  // Right
+    planes[2] = vec4f(normalize(cross(tr, tl)), 0.0);  // Top
+    planes[3] = vec4f(normalize(cross(bl, br)), 0.0);  // Bottom
+    return planes;
+}
+
+// Test if a sphere intersects the tile frustum
+fn sphereInFrustum(center: vec3f, radius: f32, planes: array<vec4f, 4>) -> bool {
+    for (var i = 0u; i < 4u; i++) {
+        let dist = dot(planes[i].xyz, center);
+        if (dist < -radius) {
+            return false;
+        }
+    }
+    return true;
+}
+
+@compute @workgroup_size(1, 1, 1)
+fn main(@builtin(global_invocation_id) globalId: vec3u) {
+    let tileX = globalId.x;
+    let tileY = globalId.y;
+
+    if (tileX >= uniforms.tileCount.x || tileY >= uniforms.tileCount.y) {
+        return;
+    }
+
+    let tileIndex = tileY * uniforms.tileCount.x + tileX;
+    let tileOffset = tileIndex * (1u + MAX_LIGHTS_PER_TILE);
+
+    // Compute tile frustum
+    let frustum = computeTileFrustum(tileX, tileY);
+
+    // Cull lights against this tile
+    var lightCount: u32 = 0u;
+    for (var i = 0u; i < uniforms.numLights && lightCount < MAX_LIGHTS_PER_TILE; i++) {
+        let light = lights[i];
+        let lightRadius = light.color.w * 2.0;  // color.w is intensity, estimate radius
+
+        // Transform light to view space (assuming light.position is in world space)
+        // For simplicity, we're using world-space culling here
+        let lightViewPos = light.position.xyz;
+
+        if (sphereInFrustum(lightViewPos, lightRadius, frustum)) {
+            tileLightIndices[tileOffset + 1u + lightCount] = i;
+            lightCount++;
+        }
+    }
+
+    // Store light count for this tile
+    tileLightIndices[tileOffset] = lightCount;
+}
+)";
+
+        WGPUShaderSourceWGSL wgslSource = {};
+        wgslSource.chain.sType = WGPUSType_ShaderSourceWGSL;
+        wgslSource.code = toStringView(shaderSource);
+
+        WGPUShaderModuleDescriptor shaderDesc = {};
+        shaderDesc.nextInChain = &wgslSource.chain;
+        WGPUShaderModule shaderModule = wgpuDeviceCreateShaderModule(device, &shaderDesc);
+
+        // Bind group layout
+        WGPUBindGroupLayoutEntry layoutEntries[4] = {};
+        // Binding 0: Culling uniforms
+        layoutEntries[0].binding = 0;
+        layoutEntries[0].visibility = WGPUShaderStage_Compute;
+        layoutEntries[0].buffer.type = WGPUBufferBindingType_Uniform;
+        // Binding 1: All lights (storage, read-only)
+        layoutEntries[1].binding = 1;
+        layoutEntries[1].visibility = WGPUShaderStage_Compute;
+        layoutEntries[1].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
+        // Binding 2: Tile light indices (storage, read-write)
+        layoutEntries[2].binding = 2;
+        layoutEntries[2].visibility = WGPUShaderStage_Compute;
+        layoutEntries[2].buffer.type = WGPUBufferBindingType_Storage;
+        // Binding 3: Depth texture
+        layoutEntries[3].binding = 3;
+        layoutEntries[3].visibility = WGPUShaderStage_Compute;
+        layoutEntries[3].texture.sampleType = WGPUTextureSampleType_Depth;
+        layoutEntries[3].texture.viewDimension = WGPUTextureViewDimension_2D;
+
+        WGPUBindGroupLayoutDescriptor layoutDesc = {};
+        layoutDesc.entryCount = 4;
+        layoutDesc.entries = layoutEntries;
+        lightCullingBindGroupLayout_ = wgpuDeviceCreateBindGroupLayout(device, &layoutDesc);
+
+        WGPUPipelineLayoutDescriptor pipelineLayoutDesc = {};
+        pipelineLayoutDesc.bindGroupLayoutCount = 1;
+        pipelineLayoutDesc.bindGroupLayouts = &lightCullingBindGroupLayout_;
+        WGPUPipelineLayout pipelineLayout = wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc);
+
+        WGPUComputePipelineDescriptor pipelineDesc = {};
+        pipelineDesc.layout = pipelineLayout;
+        pipelineDesc.compute.module = shaderModule;
+        pipelineDesc.compute.entryPoint = toStringView("main");
+
+        lightCullingPipeline_ = wgpuDeviceCreateComputePipeline(device, &pipelineDesc);
 
         wgpuPipelineLayoutRelease(pipelineLayout);
         wgpuShaderModuleRelease(shaderModule);

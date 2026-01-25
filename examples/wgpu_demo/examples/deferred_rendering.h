@@ -61,6 +61,8 @@ public:
         createShadowPipeline();
         createGBufferResources();
         createGBufferPipeline();
+        createLightCullingPipeline();  // Must be after G-buffer resources (needs tile buffer)
+        createLightCullingBindGroup(); // Must be after G-buffer resources (needs depth texture)
         createSSAOResources();
         createSSAOPipeline();
         createSSAOBlurPipeline();
@@ -192,6 +194,11 @@ public:
         // G-Buffer pass
         renderGBufferPass();
 
+        // Light culling pass (tiled deferred lighting)
+        if (tiledLightingEnabled_) {
+            runLightCulling(invProj);
+        }
+
         // SSAO passes
         if (ssaoEnabled_) {
             renderSSAOPass();
@@ -298,7 +305,7 @@ public:
         ImGui::Separator();
         ImGui::Checkbox("Tiled Lighting", &tiledLightingEnabled_);
         if (tiledLightingEnabled_) {
-            ImGui::SliderInt("Point Lights", &numPointLights_, 0, kMaxTotalLights);
+            ImGui::SliderInt("Tiled Lights", &numTiledLights_, 0, kMaxTotalLights);
             ImGui::Text("Tiles: %ux%u", numTilesX_, numTilesY_);
         } else {
             ImGui::SliderInt("Point Lights", &numPointLights_, 0, kMaxPointLights);
@@ -380,6 +387,7 @@ private:
     bool tiledLightingEnabled_ = false;
     uint32_t numTilesX_ = 0;
     uint32_t numTilesY_ = 0;
+    int numTiledLights_ = 100;  // Number of lights when tiled lighting is enabled
 
     // Cascade data
     std::array<float, kNumCascades> cascadeSplits_;
@@ -394,7 +402,8 @@ private:
     // Tiled lighting buffers
     WGPUBuffer allLightsBuffer_ = nullptr;        // All lights (storage buffer)
     WGPUBuffer tileLightIndicesBuffer_ = nullptr; // Per-tile light indices
-    WGPUBuffer lightCullingUniformBuffer_ = nullptr; // Uniforms for light culling
+    WGPUBuffer lightCullingUniformBuffer_ = nullptr; // Uniforms for light culling compute
+    WGPUBuffer tiledLightingUniformBuffer_ = nullptr; // Uniforms for lighting fragment shader
 
     // Tiled lighting compute pipeline
     WGPUComputePipeline lightCullingPipeline_ = nullptr;
@@ -659,6 +668,7 @@ private:
         if (allLightsBuffer_) { wgpuBufferRelease(allLightsBuffer_); allLightsBuffer_ = nullptr; }
         if (tileLightIndicesBuffer_) { wgpuBufferRelease(tileLightIndicesBuffer_); tileLightIndicesBuffer_ = nullptr; }
         if (lightCullingUniformBuffer_) { wgpuBufferRelease(lightCullingUniformBuffer_); lightCullingUniformBuffer_ = nullptr; }
+        if (tiledLightingUniformBuffer_) { wgpuBufferRelease(tiledLightingUniformBuffer_); tiledLightingUniformBuffer_ = nullptr; }
     }
 
     void releaseBlitResources() {
@@ -679,6 +689,7 @@ private:
         releaseSSAOResources();
         releaseGBufferResources();
         createGBufferResources();
+        createLightCullingBindGroup(); // Recreate bind group with new depth texture
         createSSAOResources();
         createSSAOPipeline();
         createSSAOBlurPipeline();
@@ -709,7 +720,7 @@ private:
             int iblEnabled;
             float iblDiffuseIntensity;
             float iblSpecularIntensity;
-            float padding;
+            int tiledLightingEnabled;
         } lightData;
 
         lightData.numLights = numPointLights_;
@@ -723,6 +734,7 @@ private:
         lightData.iblEnabled = iblEnabled_ ? 1 : 0;
         lightData.iblDiffuseIntensity = iblDiffuseIntensity_;
         lightData.iblSpecularIntensity = iblSpecularIntensity_;
+        lightData.tiledLightingEnabled = tiledLightingEnabled_ ? 1 : 0;
 
         for (int i = 0; i < kMaxPointLights; ++i) {
             float angle = time_ * 0.5f + (2.0f * 3.14159f * i) / static_cast<float>(kMaxPointLights);
@@ -740,6 +752,65 @@ private:
         }
 
         wgpuQueueWriteBuffer(ctx_.queue(), lightBuffer_, 0, &lightData, sizeof(lightData));
+
+        // Update tiled lighting buffer if enabled
+        if (tiledLightingEnabled_ && allLightsBuffer_) {
+            updateTiledLights();
+        }
+    }
+
+    void updateTiledLights() {
+        // Generate lights scattered around the scene for tiled lighting
+        // Using model bounds to distribute lights appropriately
+        std::vector<float> tiledLightsData(numTiledLights_ * 8);  // position(4) + color(4) per light
+
+        float modelExtent = glm::length(modelMax_ - modelMin_);
+        float sceneRadius = modelExtent > 0 ? modelExtent * 0.5f : 10.0f;
+        float sceneHeight = modelExtent > 0 ? modelExtent * 0.3f : 5.0f;
+
+        for (int i = 0; i < numTiledLights_; ++i) {
+            // Distribute lights in a grid pattern with some animation
+            float goldenAngle = 2.399963f;  // Golden angle in radians
+            float t = static_cast<float>(i) / static_cast<float>(numTiledLights_);
+
+            // Fibonacci spiral distribution
+            float phi = static_cast<float>(i) * goldenAngle + time_ * 0.2f;
+            float r = sceneRadius * std::sqrt(t) * 0.8f;
+
+            // Position with some vertical variation
+            float x = modelCenter_.x + std::cos(phi) * r;
+            float y = modelCenter_.y + (std::sin(static_cast<float>(i) * 0.5f + time_ * 0.3f) + 1.0f) * sceneHeight * 0.5f;
+            float z = modelCenter_.z + std::sin(phi) * r;
+
+            tiledLightsData[i * 8 + 0] = x;
+            tiledLightsData[i * 8 + 1] = y;
+            tiledLightsData[i * 8 + 2] = z;
+            tiledLightsData[i * 8 + 3] = 1.0f;
+
+            // Color with rainbow variation
+            float hue = t + time_ * 0.05f;
+            tiledLightsData[i * 8 + 4] = std::abs(std::sin(hue * 6.28f));
+            tiledLightsData[i * 8 + 5] = std::abs(std::sin((hue + 0.33f) * 6.28f));
+            tiledLightsData[i * 8 + 6] = std::abs(std::sin((hue + 0.66f) * 6.28f));
+            tiledLightsData[i * 8 + 7] = 3.0f;  // Intensity
+        }
+
+        wgpuQueueWriteBuffer(ctx_.queue(), allLightsBuffer_, 0, tiledLightsData.data(),
+                            tiledLightsData.size() * sizeof(float));
+
+        // Update tiled lighting uniforms for fragment shader
+        struct TiledLightingUniforms {
+            uint32_t tileCountX;
+            uint32_t tileCountY;
+            uint32_t numLights;
+            uint32_t padding;
+        } tiledUniforms;
+        tiledUniforms.tileCountX = numTilesX_;
+        tiledUniforms.tileCountY = numTilesY_;
+        tiledUniforms.numLights = static_cast<uint32_t>(numTiledLights_);
+        tiledUniforms.padding = 0;
+
+        wgpuQueueWriteBuffer(ctx_.queue(), tiledLightingUniformBuffer_, 0, &tiledUniforms, sizeof(tiledUniforms));
     }
 
     void generateSSAOKernel() {
@@ -2702,6 +2773,12 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
         cullingUniformDesc.size = 256;  // invProj, screenSize, tileCount, etc.
         cullingUniformDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
         lightCullingUniformBuffer_ = wgpuDeviceCreateBuffer(device, &cullingUniformDesc);
+
+        // Tiled lighting uniform buffer for fragment shader (separate from compute)
+        WGPUBufferDescriptor tiledLightingUniformDesc = {};
+        tiledLightingUniformDesc.size = 16;  // TiledLightingUniforms: 4 u32s
+        tiledLightingUniformDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+        tiledLightingUniformBuffer_ = wgpuDeviceCreateBuffer(device, &tiledLightingUniformDesc);
     }
 
     // Calculate tangent vector from triangle vertices and UVs
@@ -3930,6 +4007,106 @@ fn main(@builtin(global_invocation_id) globalId: vec3u) {
         wgpuShaderModuleRelease(shaderModule);
     }
 
+    void createLightCullingBindGroup() {
+        WGPUDevice device = ctx_.device();
+
+        // Release old bind group if it exists
+        if (lightCullingBindGroup_) {
+            wgpuBindGroupRelease(lightCullingBindGroup_);
+            lightCullingBindGroup_ = nullptr;
+        }
+
+        // Create depth-only view for compute shader
+        WGPUTextureViewDescriptor depthOnlyViewDesc = {};
+        depthOnlyViewDesc.format = WGPUTextureFormat_Depth24Plus;
+        depthOnlyViewDesc.dimension = WGPUTextureViewDimension_2D;
+        depthOnlyViewDesc.aspect = WGPUTextureAspect_DepthOnly;
+        depthOnlyViewDesc.mipLevelCount = 1;
+        depthOnlyViewDesc.arrayLayerCount = 1;
+        WGPUTextureView depthOnlyView = wgpuTextureCreateView(gBufferDepthStencil_, &depthOnlyViewDesc);
+
+        WGPUBindGroupEntry entries[4] = {};
+        // Binding 0: Culling uniforms
+        entries[0].binding = 0;
+        entries[0].buffer = lightCullingUniformBuffer_;
+        entries[0].size = 256;
+
+        // Binding 1: All lights (storage buffer)
+        entries[1].binding = 1;
+        entries[1].buffer = allLightsBuffer_;
+        entries[1].size = sizeof(float) * kMaxTotalLights * 8;
+
+        // Binding 2: Tile light indices (storage buffer)
+        entries[2].binding = 2;
+        entries[2].buffer = tileLightIndicesBuffer_;
+        entries[2].size = sizeof(uint32_t) * (1 + kMaxLightsPerTile) * numTilesX_ * numTilesY_;
+
+        // Binding 3: Depth texture
+        entries[3].binding = 3;
+        entries[3].textureView = depthOnlyView;
+
+        WGPUBindGroupDescriptor bindGroupDesc = {};
+        bindGroupDesc.layout = lightCullingBindGroupLayout_;
+        bindGroupDesc.entryCount = 4;
+        bindGroupDesc.entries = entries;
+        lightCullingBindGroup_ = wgpuDeviceCreateBindGroup(device, &bindGroupDesc);
+
+        wgpuTextureViewRelease(depthOnlyView);
+    }
+
+    void runLightCulling(const glm::mat4& invProj) {
+        if (!tiledLightingEnabled_ || !lightCullingPipeline_ || !lightCullingBindGroup_) {
+            return;
+        }
+
+        WGPUDevice device = ctx_.device();
+        WGPUQueue queue = ctx_.queue();
+
+        // Update culling uniforms
+        struct CullingUniforms {
+            float invProj[16];
+            float screenSize[2];
+            uint32_t tileCount[2];
+            float nearPlane;
+            float farPlane;
+            uint32_t numLights;
+            uint32_t padding;
+        } cullingUniforms;
+
+        std::memcpy(cullingUniforms.invProj, glm::value_ptr(invProj), 64);
+        cullingUniforms.screenSize[0] = static_cast<float>(textureWidth_);
+        cullingUniforms.screenSize[1] = static_cast<float>(textureHeight_);
+        cullingUniforms.tileCount[0] = numTilesX_;
+        cullingUniforms.tileCount[1] = numTilesY_;
+        cullingUniforms.nearPlane = nearPlane_;
+        cullingUniforms.farPlane = farPlane_;
+        cullingUniforms.numLights = static_cast<uint32_t>(numTiledLights_);
+        cullingUniforms.padding = 0;
+
+        wgpuQueueWriteBuffer(queue, lightCullingUniformBuffer_, 0, &cullingUniforms, sizeof(cullingUniforms));
+
+        // Create compute pass
+        WGPUCommandEncoderDescriptor encoderDesc = {};
+        WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device, &encoderDesc);
+
+        WGPUComputePassDescriptor passDesc = {};
+        WGPUComputePassEncoder pass = wgpuCommandEncoderBeginComputePass(encoder, &passDesc);
+
+        wgpuComputePassEncoderSetPipeline(pass, lightCullingPipeline_);
+        wgpuComputePassEncoderSetBindGroup(pass, 0, lightCullingBindGroup_, 0, nullptr);
+        wgpuComputePassEncoderDispatchWorkgroups(pass, numTilesX_, numTilesY_, 1);
+
+        wgpuComputePassEncoderEnd(pass);
+        wgpuComputePassEncoderRelease(pass);
+
+        WGPUCommandBufferDescriptor cmdDesc = {};
+        WGPUCommandBuffer cmdBuffer = wgpuCommandEncoderFinish(encoder, &cmdDesc);
+        wgpuQueueSubmit(queue, 1, &cmdBuffer);
+
+        wgpuCommandBufferRelease(cmdBuffer);
+        wgpuCommandEncoderRelease(encoder);
+    }
+
     void createLightingPipeline() {
         WGPUDevice device = ctx_.device();
 
@@ -3964,8 +4141,18 @@ struct LightData {
     iblEnabled: i32,
     iblDiffuseIntensity: f32,
     iblSpecularIntensity: f32,
-    padding: f32,
+    tiledLightingEnabled: i32,
 }
+
+struct TiledLightingUniforms {
+    tileCountX: u32,
+    tileCountY: u32,
+    numLights: u32,
+    padding: u32,
+}
+
+const TILE_SIZE: u32 = 16u;
+const MAX_LIGHTS_PER_TILE: u32 = 128u;
 
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
 @group(0) @binding(1) var<uniform> lightData: LightData;
@@ -3978,6 +4165,9 @@ struct LightData {
 @group(0) @binding(8) var ssaoTex: texture_2d<f32>;
 @group(0) @binding(9) var envMap: texture_cube<f32>;
 @group(0) @binding(10) var envSampler: sampler;
+@group(0) @binding(11) var<storage, read> tiledLights: array<PointLight>;
+@group(0) @binding(12) var<storage, read> tileLightIndices: array<u32>;
+@group(0) @binding(13) var<uniform> tiledUniforms: TiledLightingUniforms;
 
 struct VertexOutput {
     @builtin(position) position: vec4f,
@@ -4185,22 +4375,50 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
 
     totalLight += sunDiffuse + vec3f(sunSpecular);
 
-    // Point lights
-    for (var i = 0; i < lightData.numLights; i++) {
-        let light = lightData.lights[i];
-        let lightDir = light.position.xyz - worldPos;
-        let distance = length(lightDir);
-        let Lp = normalize(lightDir);
+    // Point lights - either use standard uniform array or tiled lighting
+    if (lightData.tiledLightingEnabled != 0) {
+        // Tiled deferred lighting: use tile-culled light indices
+        let tileX = u32(in.position.x) / TILE_SIZE;
+        let tileY = u32(in.position.y) / TILE_SIZE;
+        let tileIndex = tileY * tiledUniforms.tileCountX + tileX;
+        let tileOffset = tileIndex * (1u + MAX_LIGHTS_PER_TILE);
 
-        let attenuation = 1.0 / (1.0 + 0.09 * distance + 0.032 * distance * distance);
-        let NdotLp = max(dot(normal, Lp), 0.0);
-        let diffuse = albedo * NdotLp;
+        let tileLightCount = tileLightIndices[tileOffset];
+        for (var i = 0u; i < tileLightCount && i < MAX_LIGHTS_PER_TILE; i++) {
+            let lightIndex = tileLightIndices[tileOffset + 1u + i];
+            let light = tiledLights[lightIndex];
+            let lightDir = light.position.xyz - worldPos;
+            let distance = length(lightDir);
+            let Lp = normalize(lightDir);
 
-        let Hp = normalize(Lp + viewDir);
-        let NdotHp = max(dot(normal, Hp), 0.0);
-        let specular = pow(NdotHp, specPower) * (1.0 - roughness);
+            let attenuation = 1.0 / (1.0 + 0.09 * distance + 0.032 * distance * distance);
+            let NdotLp = max(dot(normal, Lp), 0.0);
+            let diffuse = albedo * NdotLp;
 
-        totalLight += (diffuse + vec3f(specular)) * light.color.rgb * light.color.a * attenuation;
+            let Hp = normalize(Lp + viewDir);
+            let NdotHp = max(dot(normal, Hp), 0.0);
+            let specular = pow(NdotHp, specPower) * (1.0 - roughness);
+
+            totalLight += (diffuse + vec3f(specular)) * light.color.rgb * light.color.a * attenuation;
+        }
+    } else {
+        // Standard point lights from uniform array
+        for (var i = 0; i < lightData.numLights; i++) {
+            let light = lightData.lights[i];
+            let lightDir = light.position.xyz - worldPos;
+            let distance = length(lightDir);
+            let Lp = normalize(lightDir);
+
+            let attenuation = 1.0 / (1.0 + 0.09 * distance + 0.032 * distance * distance);
+            let NdotLp = max(dot(normal, Lp), 0.0);
+            let diffuse = albedo * NdotLp;
+
+            let Hp = normalize(Lp + viewDir);
+            let NdotHp = max(dot(normal, Hp), 0.0);
+            let specular = pow(NdotHp, specPower) * (1.0 - roughness);
+
+            totalLight += (diffuse + vec3f(specular)) * light.color.rgb * light.color.a * attenuation;
+        }
     }
 
     // Tone mapping
@@ -4217,7 +4435,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
         shaderDesc.nextInChain = &wgslSource.chain;
         WGPUShaderModule shaderModule = wgpuDeviceCreateShaderModule(device, &shaderDesc);
 
-        WGPUBindGroupLayoutEntry layoutEntries[11] = {};
+        WGPUBindGroupLayoutEntry layoutEntries[14] = {};
         layoutEntries[0].binding = 0;
         layoutEntries[0].visibility = WGPUShaderStage_Fragment;
         layoutEntries[0].buffer.type = WGPUBufferBindingType_Uniform;
@@ -4270,8 +4488,23 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
         layoutEntries[10].visibility = WGPUShaderStage_Fragment;
         layoutEntries[10].sampler.type = WGPUSamplerBindingType_Filtering;
 
+        // Tiled lighting: all lights storage buffer
+        layoutEntries[11].binding = 11;
+        layoutEntries[11].visibility = WGPUShaderStage_Fragment;
+        layoutEntries[11].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
+
+        // Tiled lighting: tile light indices storage buffer
+        layoutEntries[12].binding = 12;
+        layoutEntries[12].visibility = WGPUShaderStage_Fragment;
+        layoutEntries[12].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
+
+        // Tiled lighting: uniforms
+        layoutEntries[13].binding = 13;
+        layoutEntries[13].visibility = WGPUShaderStage_Fragment;
+        layoutEntries[13].buffer.type = WGPUBufferBindingType_Uniform;
+
         WGPUBindGroupLayoutDescriptor layoutDesc = {};
-        layoutDesc.entryCount = 11;
+        layoutDesc.entryCount = 14;
         layoutDesc.entries = layoutEntries;
         lightingBindGroupLayout_ = wgpuDeviceCreateBindGroupLayout(device, &layoutDesc);
 
@@ -4310,7 +4543,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
         depthOnlyViewDesc.aspect = WGPUTextureAspect_DepthOnly;
         WGPUTextureView depthOnlyView = wgpuTextureCreateView(gBufferDepthStencil_, &depthOnlyViewDesc);
 
-        WGPUBindGroupEntry bindEntries[11] = {};
+        WGPUBindGroupEntry bindEntries[14] = {};
         bindEntries[0].binding = 0;
         bindEntries[0].buffer = uniformBuffer_;
         bindEntries[0].size = 512;
@@ -4348,9 +4581,24 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
         bindEntries[10].binding = 10;
         bindEntries[10].sampler = envSampler_;
 
+        // Tiled lighting: all lights storage buffer
+        bindEntries[11].binding = 11;
+        bindEntries[11].buffer = allLightsBuffer_;
+        bindEntries[11].size = sizeof(float) * kMaxTotalLights * 8;
+
+        // Tiled lighting: tile light indices storage buffer
+        bindEntries[12].binding = 12;
+        bindEntries[12].buffer = tileLightIndicesBuffer_;
+        bindEntries[12].size = sizeof(uint32_t) * (1 + kMaxLightsPerTile) * numTilesX_ * numTilesY_;
+
+        // Tiled lighting: uniforms
+        bindEntries[13].binding = 13;
+        bindEntries[13].buffer = tiledLightingUniformBuffer_;
+        bindEntries[13].size = 16;  // TiledLightingUniforms: 4 u32s
+
         WGPUBindGroupDescriptor bindGroupDesc = {};
         bindGroupDesc.layout = lightingBindGroupLayout_;
-        bindGroupDesc.entryCount = 11;
+        bindGroupDesc.entryCount = 14;
         bindGroupDesc.entries = bindEntries;
         lightingBindGroup_ = wgpuDeviceCreateBindGroup(device, &bindGroupDesc);
 

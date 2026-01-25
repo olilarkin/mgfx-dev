@@ -218,6 +218,14 @@ set(MGFX_SOURCES
   src/mgfx_controls_svg.cpp
   src/mgfx_anim.h
   src/mgfx_sender.h
+  # Node editor
+  src/mgfx_node_graph.h
+  src/mgfx_node_graph.cpp
+  src/mgfx_node_canvas.h
+  src/mgfx_node_canvas.cpp
+  src/mgfx_node_registry.h
+  src/mgfx_node_registry.cpp
+  src/mgfx_node_editor.h
 )
 
 # Unified Skia backend abstraction (always included when using GPU rendering)
@@ -1418,4 +1426,18 @@ if(SKIA_USE_GRAPHITE)
   target_copy_sdl3_binaries(waveform_demo)
   target_copy_mgfx_binaries(waveform_demo)
   configure_emscripten_target(waveform_demo)
+endif()
+
+# Node editor demo example
+if(SKIA_USE_GRAPHITE)
+  add_executable(node_editor_demo
+      examples/node_editor_demo/node_editor_demo.cpp
+  )
+  target_link_libraries(node_editor_demo PRIVATE mgfx example_common)
+  set_target_properties(node_editor_demo PROPERTIES CXX_STANDARD 20)
+  target_treat_all_warnings_as_errors(node_editor_demo)
+  target_copy_webgpu_binaries(node_editor_demo)
+  target_copy_sdl3_binaries(node_editor_demo)
+  target_copy_mgfx_binaries(node_editor_demo)
+  configure_emscripten_target(node_editor_demo)
 endif()

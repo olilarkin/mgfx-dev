@@ -121,8 +121,31 @@ public:
     }
 
     void onRender(WGPURenderPassEncoder encoder) override {
-        // Update camera matrices
-        glm::mat4 view = orbitControls_.getViewMatrix();
+        // Update FPS camera movement
+        glm::mat4 view;
+        if (fpsCameraEnabled_) {
+            // Calculate forward and right vectors
+            glm::vec3 forward(
+                std::cos(fpsPitch_) * std::sin(fpsYaw_),
+                std::sin(fpsPitch_),
+                std::cos(fpsPitch_) * std::cos(fpsYaw_)
+            );
+            glm::vec3 right = glm::normalize(glm::cross(forward, glm::vec3(0, 1, 0)));
+
+            // Move based on input
+            float speed = fpsMoveSpeed_ * 0.016f;  // Approximate 60fps
+            if (fpsForward_) fpsPosition_ += forward * speed;
+            if (fpsBackward_) fpsPosition_ -= forward * speed;
+            if (fpsLeft_) fpsPosition_ -= right * speed;
+            if (fpsRight_) fpsPosition_ += right * speed;
+            if (fpsUp_) fpsPosition_.y += speed;
+            if (fpsDown_) fpsPosition_.y -= speed;
+
+            view = glm::lookAt(fpsPosition_, fpsPosition_ + forward, glm::vec3(0, 1, 0));
+        } else {
+            view = orbitControls_.getViewMatrix();
+        }
+
         float aspect = static_cast<float>(textureWidth_) / static_cast<float>(textureHeight_);
         glm::mat4 proj = glm::perspectiveZO(glm::radians(45.0f), aspect, nearPlane_, farPlane_);
 
@@ -163,7 +186,7 @@ public:
         std::memcpy(uniforms.invProj, glm::value_ptr(invProj), 64);
         std::memcpy(uniforms.invView, glm::value_ptr(invView), 64);
 
-        glm::vec3 camPos = orbitControls_.getPosition();
+        glm::vec3 camPos = fpsCameraEnabled_ ? fpsPosition_ : orbitControls_.getPosition();
         uniforms.camPos[0] = camPos.x;
         uniforms.camPos[1] = camPos.y;
         uniforms.camPos[2] = camPos.z;
@@ -281,6 +304,21 @@ public:
             }
         }
         ImGui::Separator();
+        ImGui::Text("Camera:");
+        if (ImGui::Checkbox("WASD Mode", &fpsCameraEnabled_)) {
+            if (fpsCameraEnabled_) {
+                // Initialize FPS position from orbit camera
+                fpsPosition_ = orbitControls_.getPosition();
+                fpsYaw_ = orbitControls_.yaw();
+                fpsPitch_ = orbitControls_.pitch();
+            }
+        }
+        if (fpsCameraEnabled_) {
+            ImGui::SliderFloat("Move Speed", &fpsMoveSpeed_, 1.0f, 1000.0f);
+            ImGui::Text("WASD: move, Space/Shift: up/down");
+            ImGui::Text("Right-click + drag: look");
+        }
+        ImGui::Separator();
         ImGui::Text("G-Buffer Visualization:");
         const char* vizOptions[] = { "Final", "Albedo", "Normal", "Metallic", "Roughness", "Depth", "Shadow Cascade", "SSAO" };
         ImGui::Combo("View", &visualization_, vizOptions, 8);
@@ -329,6 +367,52 @@ public:
     }
 
     bool onEvent(const mgfx::Event& event) override {
+        if (fpsCameraEnabled_) {
+            // Handle keyboard for WASD even if ImGui has focus (but not if typing in a text field)
+            bool imguiWantsText = ImGui::GetIO().WantTextInput;
+
+            switch (event.type) {
+                case mgfx::Event::Type::KeyDown: {
+                    if (imguiWantsText) break;
+                    auto key = static_cast<uint32_t>(event.key.keycode);
+                    if (key == SDLK_W) { fpsForward_ = true; return true; }
+                    if (key == SDLK_S) { fpsBackward_ = true; return true; }
+                    if (key == SDLK_A) { fpsLeft_ = true; return true; }
+                    if (key == SDLK_D) { fpsRight_ = true; return true; }
+                    if (key == SDLK_SPACE) { fpsUp_ = true; return true; }
+                    if (key == SDLK_LSHIFT || key == SDLK_RSHIFT) { fpsDown_ = true; return true; }
+                    break;
+                }
+                case mgfx::Event::Type::KeyUp: {
+                    auto key = static_cast<uint32_t>(event.key.keycode);
+                    if (key == SDLK_W) { fpsForward_ = false; return true; }
+                    if (key == SDLK_S) { fpsBackward_ = false; return true; }
+                    if (key == SDLK_A) { fpsLeft_ = false; return true; }
+                    if (key == SDLK_D) { fpsRight_ = false; return true; }
+                    if (key == SDLK_SPACE) { fpsUp_ = false; return true; }
+                    if (key == SDLK_LSHIFT || key == SDLK_RSHIFT) { fpsDown_ = false; return true; }
+                    break;
+                }
+                case mgfx::Event::Type::MouseButtonDown:
+                    if (event.button.button == 3) { fpsMouseLook_ = true; return true; }
+                    break;
+                case mgfx::Event::Type::MouseButtonUp:
+                    if (event.button.button == 3) { fpsMouseLook_ = false; return true; }
+                    break;
+                case mgfx::Event::Type::MouseMotion:
+                    // Always look with mouse in WASD mode (or hold right-click)
+                    if (fpsMouseLook_ || !ImGui::GetIO().WantCaptureMouse) {
+                        fpsYaw_ -= event.motion.xrel * fpsLookSensitivity_;
+                        fpsPitch_ -= event.motion.yrel * fpsLookSensitivity_;
+                        fpsPitch_ = std::clamp(fpsPitch_, -1.5f, 1.5f);
+                        return true;
+                    }
+                    break;
+                default:
+                    break;
+            }
+            return false;
+        }
         return orbitControls_.onEvent(event);
     }
 
@@ -340,6 +424,17 @@ private:
     OrbitControls orbitControls_;
     mgfx::Context& ctx_;
     mgfx::Window* window_;
+
+    // First-person camera
+    bool fpsCameraEnabled_ = false;
+    glm::vec3 fpsPosition_ = glm::vec3(0.0f, 2.0f, 5.0f);
+    float fpsYaw_ = 0.0f;    // Horizontal angle (radians)
+    float fpsPitch_ = 0.0f;  // Vertical angle (radians)
+    float fpsMoveSpeed_ = 500.0f;  // Large for Sponza scale
+    float fpsLookSensitivity_ = 0.003f;
+    bool fpsForward_ = false, fpsBackward_ = false, fpsLeft_ = false, fpsRight_ = false;
+    bool fpsUp_ = false, fpsDown_ = false;
+    bool fpsMouseLook_ = false;
 
     float time_ = 0.0f;
     uint32_t textureWidth_ = 0;
@@ -5242,5 +5337,3 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
         wgpuCommandEncoderRelease(commandEncoder);
     }
 };
-
-REGISTER_EXAMPLE("Advanced", "Deferred Rendering", DeferredRenderingExample)

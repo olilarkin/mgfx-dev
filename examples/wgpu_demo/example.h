@@ -78,6 +78,10 @@ public:
     }
 
     void addCategory(const std::string& name) {
+        // Check if category already exists (e.g., from REGISTER_EXAMPLE static init)
+        for (const auto& cat : categories_) {
+            if (cat.name == name) return;
+        }
         categories_.push_back({name, {}});
     }
 

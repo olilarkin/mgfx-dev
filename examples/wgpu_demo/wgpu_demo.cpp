@@ -221,6 +221,7 @@ void WgpuDemo::onImGui() {
         // Category tree
         for (size_t catIdx = 0; catIdx < categories.size(); catIdx++) {
             const auto& cat = categories[catIdx];
+            ImGui::PushID(static_cast<int>(catIdx));
 
             ImGuiTreeNodeFlags nodeFlags = ImGuiTreeNodeFlags_DefaultOpen;
             if (selectedCategory_ == static_cast<int>(catIdx)) {
@@ -238,13 +239,16 @@ void WgpuDemo::onImGui() {
                         leafFlags |= ImGuiTreeNodeFlags_Selected;
                     }
 
+                    ImGui::PushID(static_cast<int>(exIdx));
                     ImGui::TreeNodeEx(cat.examples[exIdx].first.c_str(), leafFlags);
                     if (ImGui::IsItemClicked()) {
                         selectExample(static_cast<int>(catIdx), static_cast<int>(exIdx));
                     }
+                    ImGui::PopID();
                 }
                 ImGui::TreePop();
             }
+            ImGui::PopID();
         }
     }
     ImGui::End();
@@ -280,8 +284,13 @@ void WgpuDemo::onEvent(const mgfx::Event& event) {
             break;
 
         case mgfx::Event::Type::KeyDown:
-            // Navigate examples with arrow keys
-            if (!ImGui::GetIO().WantCaptureKeyboard) {
+        case mgfx::Event::Type::KeyUp:
+            // Forward keyboard events to current example first
+            if (currentExample_ && currentExample_->onEvent(event)) {
+                break;  // Example handled it
+            }
+            // Navigate examples with arrow keys (only on KeyDown)
+            if (event.type == mgfx::Event::Type::KeyDown && !ImGui::GetIO().WantCaptureKeyboard) {
                 const auto& categories = ExampleRegistry::instance().categories();
                 auto keycode = static_cast<uint32_t>(event.key.keycode);
 
@@ -315,14 +324,15 @@ void WgpuDemo::onEvent(const mgfx::Event& event) {
             }
             break;
 
-        // Forward mouse events to current example if ImGui doesn't want them
+        // Forward mouse events to current example first, then check ImGui
         case mgfx::Event::Type::MouseMotion:
         case mgfx::Event::Type::MouseButtonDown:
         case mgfx::Event::Type::MouseButtonUp:
         case mgfx::Event::Type::MouseWheel:
-            if (currentExample_ && !ImGui::GetIO().WantCaptureMouse) {
-                currentExample_->onEvent(event);
+            if (currentExample_ && currentExample_->onEvent(event)) {
+                break;  // Example handled it
             }
+            // Fall through to default ImGui handling
             break;
 
         default:

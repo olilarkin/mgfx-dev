@@ -14,6 +14,7 @@
 #include <vector>
 #include <string>
 #include <filesystem>
+#include <unordered_map>
 
 // Suppress MSVC warnings for cgltf
 #ifdef _MSC_VER
@@ -28,6 +29,10 @@
 #include "mgfx_resources.h"
 #include "mgfx_dialogs.h"
 // stb_image.h is already included by gltf_model.h
+
+// Skia includes for WebP texture loading
+#include "include/core/SkImage.h"
+#include "include/core/SkImageInfo.h"
 
 // Deferred Rendering Example with Cascaded Shadow Maps and SSAO
 // Demonstrates:
@@ -248,19 +253,8 @@ public:
                     indexBuffer_ = nullptr;
                 }
                 releaseModelTextures();
-                // Create default textures for the scene
-                createSinglePixelTexture(180, 180, 180, 255, &modelAlbedoTexture_, &modelAlbedoView_);
-                createSinglePixelTexture(128, 128, 255, 255, &modelNormalTexture_, &modelNormalView_);
-                createSinglePixelTexture(0, 128, 0, 255, &modelMetallicRoughnessTexture_, &modelMetallicRoughnessView_);
-                WGPUSamplerDescriptor samplerDesc = {};
-                samplerDesc.addressModeU = WGPUAddressMode_Repeat;
-                samplerDesc.addressModeV = WGPUAddressMode_Repeat;
-                samplerDesc.magFilter = WGPUFilterMode_Linear;
-                samplerDesc.minFilter = WGPUFilterMode_Linear;
-                samplerDesc.mipmapFilter = WGPUMipmapFilterMode_Linear;
-                samplerDesc.maxAnisotropy = 1;
-                modelSampler_ = wgpuDeviceCreateSampler(ctx_.device(), &samplerDesc);
-                recreateGBufferBindGroup();
+                // Create a default primitive for the built-in geometry
+                createDefaultPrimitive();
                 createGeometry();
                 orbitControls_.setTarget(glm::vec3(0.0f));
                 orbitControls_.setDistance(8.0f);
@@ -510,15 +504,30 @@ private:
     glm::vec3 modelMin_ = glm::vec3(0.0f);
     glm::vec3 modelMax_ = glm::vec3(0.0f);
 
-    // Model textures (PBR)
-    WGPUTexture modelAlbedoTexture_ = nullptr;
-    WGPUTextureView modelAlbedoView_ = nullptr;
-    WGPUTexture modelNormalTexture_ = nullptr;
-    WGPUTextureView modelNormalView_ = nullptr;
-    WGPUTexture modelMetallicRoughnessTexture_ = nullptr;
-    WGPUTextureView modelMetallicRoughnessView_ = nullptr;
+    // Multi-material support
+    struct CachedTexture {
+        WGPUTexture texture = nullptr;
+        WGPUTextureView view = nullptr;
+    };
+
+    struct Primitive {
+        uint32_t firstIndex;
+        uint32_t indexCount;
+        int32_t baseVertex;
+        WGPUBindGroup materialBindGroup;  // Per-primitive material bind group
+    };
+
+    std::vector<Primitive> primitives_;
+    std::unordered_map<std::string, CachedTexture> textureCache_;
+    WGPUBindGroupLayout materialBindGroupLayout_ = nullptr;  // Layout for per-material bind group
     WGPUSampler modelSampler_ = nullptr;
     bool hasModelTextures_ = false;
+
+    // Default textures for missing materials
+    CachedTexture defaultAlbedo_;
+    CachedTexture defaultNormal_;
+    CachedTexture defaultMetallicRoughness_;
+
     glm::vec3 modelCenter_ = glm::vec3(0.0f);
     float modelScale_ = 1.0f;
 
@@ -606,6 +615,7 @@ private:
     void releaseGBufferPipeline() {
         if (gBufferBindGroup_) { wgpuBindGroupRelease(gBufferBindGroup_); gBufferBindGroup_ = nullptr; }
         if (gBufferBindGroupLayout_) { wgpuBindGroupLayoutRelease(gBufferBindGroupLayout_); gBufferBindGroupLayout_ = nullptr; }
+        if (materialBindGroupLayout_) { wgpuBindGroupLayoutRelease(materialBindGroupLayout_); materialBindGroupLayout_ = nullptr; }
         if (gBufferPipeline_) { wgpuRenderPipelineRelease(gBufferPipeline_); gBufferPipeline_ = nullptr; }
     }
 
@@ -2662,20 +2672,50 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
     }
 
     void releaseModelTextures() {
-        if (modelAlbedoView_) { wgpuTextureViewRelease(modelAlbedoView_); modelAlbedoView_ = nullptr; }
-        if (modelAlbedoTexture_) { wgpuTextureRelease(modelAlbedoTexture_); modelAlbedoTexture_ = nullptr; }
-        if (modelNormalView_) { wgpuTextureViewRelease(modelNormalView_); modelNormalView_ = nullptr; }
-        if (modelNormalTexture_) { wgpuTextureRelease(modelNormalTexture_); modelNormalTexture_ = nullptr; }
-        if (modelMetallicRoughnessView_) { wgpuTextureViewRelease(modelMetallicRoughnessView_); modelMetallicRoughnessView_ = nullptr; }
-        if (modelMetallicRoughnessTexture_) { wgpuTextureRelease(modelMetallicRoughnessTexture_); modelMetallicRoughnessTexture_ = nullptr; }
+        // Release per-primitive material bind groups
+        for (auto& prim : primitives_) {
+            if (prim.materialBindGroup) {
+                wgpuBindGroupRelease(prim.materialBindGroup);
+                prim.materialBindGroup = nullptr;
+            }
+        }
+        primitives_.clear();
+
+        // Release texture cache
+        for (auto& [path, tex] : textureCache_) {
+            if (tex.view) wgpuTextureViewRelease(tex.view);
+            if (tex.texture) wgpuTextureRelease(tex.texture);
+        }
+        textureCache_.clear();
+
+        // Release default textures
+        if (defaultAlbedo_.view) { wgpuTextureViewRelease(defaultAlbedo_.view); defaultAlbedo_.view = nullptr; }
+        if (defaultAlbedo_.texture) { wgpuTextureRelease(defaultAlbedo_.texture); defaultAlbedo_.texture = nullptr; }
+        if (defaultNormal_.view) { wgpuTextureViewRelease(defaultNormal_.view); defaultNormal_.view = nullptr; }
+        if (defaultNormal_.texture) { wgpuTextureRelease(defaultNormal_.texture); defaultNormal_.texture = nullptr; }
+        if (defaultMetallicRoughness_.view) { wgpuTextureViewRelease(defaultMetallicRoughness_.view); defaultMetallicRoughness_.view = nullptr; }
+        if (defaultMetallicRoughness_.texture) { wgpuTextureRelease(defaultMetallicRoughness_.texture); defaultMetallicRoughness_.texture = nullptr; }
+
         if (modelSampler_) { wgpuSamplerRelease(modelSampler_); modelSampler_ = nullptr; }
         hasModelTextures_ = false;
     }
 
     bool loadTextureFromFile(const std::string& path, WGPUTexture* outTexture, WGPUTextureView* outView) {
-        int width, height, channels;
-        unsigned char* data = stbi_load(path.c_str(), &width, &height, &channels, 4);
-        if (!data) return false;
+        // Use ResourceManager which supports WebP, PNG, JPEG, etc.
+        sk_sp<SkImage> image = resources_.loadImage(path);
+        if (!image) {
+            return false;
+        }
+
+        int width = image->width();
+        int height = image->height();
+
+        // Read pixel data from SkImage
+        SkImageInfo info = SkImageInfo::Make(width, height, kRGBA_8888_SkColorType, kUnpremul_SkAlphaType);
+        std::vector<uint8_t> pixels(width * height * 4);
+        if (!image->readPixels(info, pixels.data(), width * 4, 0, 0)) {
+            return false;
+        }
 
         WGPUTextureDescriptor texDesc = {};
         texDesc.size = {static_cast<uint32_t>(width), static_cast<uint32_t>(height), 1};
@@ -2694,9 +2734,7 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
         dataLayout.rowsPerImage = static_cast<uint32_t>(height);
 
         WGPUExtent3D writeSize = {static_cast<uint32_t>(width), static_cast<uint32_t>(height), 1};
-        wgpuQueueWriteTexture(ctx_.queue(), &destTexture, data, static_cast<size_t>(width * height * 4), &dataLayout, &writeSize);
-
-        stbi_image_free(data);
+        wgpuQueueWriteTexture(ctx_.queue(), &destTexture, pixels.data(), pixels.size(), &dataLayout, &writeSize);
 
         WGPUTextureViewDescriptor viewDesc = {};
         viewDesc.format = WGPUTextureFormat_RGBA8Unorm;
@@ -2761,115 +2799,129 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
         return false;
     }
 
-    void loadModelTextures(cgltf_data* data, const std::string& modelDir) {
-        releaseModelTextures();
-
-        // Create sampler for model textures
-        WGPUSamplerDescriptor samplerDesc = {};
-        samplerDesc.addressModeU = WGPUAddressMode_Repeat;
-        samplerDesc.addressModeV = WGPUAddressMode_Repeat;
-        samplerDesc.magFilter = WGPUFilterMode_Linear;
-        samplerDesc.minFilter = WGPUFilterMode_Linear;
-        samplerDesc.mipmapFilter = WGPUMipmapFilterMode_Linear;
-        samplerDesc.maxAnisotropy = 1;
-        modelSampler_ = wgpuDeviceCreateSampler(ctx_.device(), &samplerDesc);
-
-        // Try to find textures from materials
-        bool foundAlbedo = false, foundNormal = false, foundMR = false;
-
-        for (size_t mi = 0; mi < data->materials_count && !foundAlbedo; mi++) {
-            const cgltf_material& mat = data->materials[mi];
-            if (mat.has_pbr_metallic_roughness) {
-                // Base color texture
-                if (mat.pbr_metallic_roughness.base_color_texture.texture) {
-                    cgltf_texture* tex = mat.pbr_metallic_roughness.base_color_texture.texture;
-                    if (tex->image && tex->image->uri) {
-                        std::string texPath = modelDir + tex->image->uri;
-                        if (loadTextureWithFallback(texPath, &modelAlbedoTexture_, &modelAlbedoView_)) {
-                            foundAlbedo = true;
-                            printf("Loaded albedo: %s\n", tex->image->uri);
-                        }
-                    }
-                }
-                // Metallic-roughness texture
-                if (mat.pbr_metallic_roughness.metallic_roughness_texture.texture) {
-                    cgltf_texture* tex = mat.pbr_metallic_roughness.metallic_roughness_texture.texture;
-                    if (tex->image && tex->image->uri) {
-                        std::string texPath = modelDir + tex->image->uri;
-                        if (loadTextureWithFallback(texPath, &modelMetallicRoughnessTexture_, &modelMetallicRoughnessView_)) {
-                            foundMR = true;
-                            printf("Loaded metallic-roughness: %s\n", tex->image->uri);
-                        }
-                    }
-                }
-            }
-            // Normal map
-            if (mat.normal_texture.texture) {
-                cgltf_texture* tex = mat.normal_texture.texture;
-                if (tex->image && tex->image->uri) {
-                    std::string texPath = modelDir + tex->image->uri;
-                    if (loadTextureWithFallback(texPath, &modelNormalTexture_, &modelNormalView_)) {
-                        foundNormal = true;
-                        printf("Loaded normal: %s\n", tex->image->uri);
-                    }
-                }
-            }
+    // Ensure the shared sampler exists
+    void ensureSamplerExists() {
+        if (!modelSampler_) {
+            WGPUSamplerDescriptor samplerDesc = {};
+            samplerDesc.addressModeU = WGPUAddressMode_Repeat;
+            samplerDesc.addressModeV = WGPUAddressMode_Repeat;
+            samplerDesc.magFilter = WGPUFilterMode_Linear;
+            samplerDesc.minFilter = WGPUFilterMode_Linear;
+            samplerDesc.mipmapFilter = WGPUMipmapFilterMode_Linear;
+            samplerDesc.maxAnisotropy = 1;
+            modelSampler_ = wgpuDeviceCreateSampler(ctx_.device(), &samplerDesc);
         }
-
-        // Create placeholder textures for any missing ones
-        if (!foundAlbedo) {
-            createSinglePixelTexture(180, 180, 180, 255, &modelAlbedoTexture_, &modelAlbedoView_);
-        }
-        if (!foundNormal) {
-            createSinglePixelTexture(128, 128, 255, 255, &modelNormalTexture_, &modelNormalView_);
-        }
-        if (!foundMR) {
-            // Default: non-metallic (B=0), medium roughness (G=128)
-            createSinglePixelTexture(0, 128, 0, 255, &modelMetallicRoughnessTexture_, &modelMetallicRoughnessView_);
-        }
-
-        hasModelTextures_ = true;
-        printf("Model textures loaded (albedo=%d, normal=%d, MR=%d)\n", foundAlbedo, foundNormal, foundMR);
     }
 
-    void recreateGBufferBindGroup() {
+    // Create material bind group for a glTF material (uses ResourceManager with base path already set)
+    WGPUBindGroup createMaterialBindGroupForMaterial(const cgltf_material* mat) {
+        ensureSamplerExists();
+
+        WGPUTextureView albedoView = nullptr;
+        WGPUTextureView normalView = nullptr;
+        WGPUTextureView mrView = nullptr;
+
+        if (mat && mat->has_pbr_metallic_roughness) {
+            // Base color texture
+            if (mat->pbr_metallic_roughness.base_color_texture.texture) {
+                cgltf_texture* tex = mat->pbr_metallic_roughness.base_color_texture.texture;
+                if (tex->image && tex->image->uri) {
+                    // Use relative path - ResourceManager base path is already set to model dir
+                    CachedTexture* cached = getOrLoadTexture(tex->image->uri);
+                    if (cached) albedoView = cached->view;
+                }
+            }
+            // Metallic-roughness texture
+            if (mat->pbr_metallic_roughness.metallic_roughness_texture.texture) {
+                cgltf_texture* tex = mat->pbr_metallic_roughness.metallic_roughness_texture.texture;
+                if (tex->image && tex->image->uri) {
+                    CachedTexture* cached = getOrLoadTexture(tex->image->uri);
+                    if (cached) mrView = cached->view;
+                }
+            }
+        }
+        // Normal map
+        if (mat && mat->normal_texture.texture) {
+            cgltf_texture* tex = mat->normal_texture.texture;
+            if (tex->image && tex->image->uri) {
+                CachedTexture* cached = getOrLoadTexture(tex->image->uri);
+                if (cached) normalView = cached->view;
+            }
+        }
+
+        return createMaterialBindGroup(albedoView, normalView, mrView);
+    }
+
+    // Create a material bind group (Group 1) for the given textures
+    WGPUBindGroup createMaterialBindGroup(WGPUTextureView albedo, WGPUTextureView normal, WGPUTextureView metallicRoughness) {
         WGPUDevice device = ctx_.device();
 
-        // Release old bind group
-        if (gBufferBindGroup_) {
-            wgpuBindGroupRelease(gBufferBindGroup_);
-            gBufferBindGroup_ = nullptr;
-        }
+        // Ensure we have fallback resources
+        ensureSamplerExists();
+        ensureDefaultTexturesExist();
 
-        // Ensure we have all required resources
-        if (!modelSampler_ || !modelAlbedoView_ || !modelNormalView_ || !modelMetallicRoughnessView_) {
-            printf("Warning: Missing textures for G-Buffer bind group\n");
-            return;
-        }
-
-        WGPUBindGroupEntry bindEntries[5] = {};
-        // Binding 0: Uniforms
+        WGPUBindGroupEntry bindEntries[4] = {};
+        // Binding 0: Sampler
         bindEntries[0].binding = 0;
-        bindEntries[0].buffer = uniformBuffer_;
-        bindEntries[0].size = 512;
-        // Binding 1: Sampler
+        bindEntries[0].sampler = modelSampler_;
+        // Binding 1: Albedo texture
         bindEntries[1].binding = 1;
-        bindEntries[1].sampler = modelSampler_;
-        // Binding 2: Albedo texture
+        bindEntries[1].textureView = albedo ? albedo : defaultAlbedo_.view;
+        // Binding 2: Normal texture
         bindEntries[2].binding = 2;
-        bindEntries[2].textureView = modelAlbedoView_;
-        // Binding 3: Normal texture
+        bindEntries[2].textureView = normal ? normal : defaultNormal_.view;
+        // Binding 3: Metallic-roughness texture
         bindEntries[3].binding = 3;
-        bindEntries[3].textureView = modelNormalView_;
-        // Binding 4: Metallic-roughness texture
-        bindEntries[4].binding = 4;
-        bindEntries[4].textureView = modelMetallicRoughnessView_;
+        bindEntries[3].textureView = metallicRoughness ? metallicRoughness : defaultMetallicRoughness_.view;
 
         WGPUBindGroupDescriptor bindGroupDesc = {};
-        bindGroupDesc.layout = gBufferBindGroupLayout_;
-        bindGroupDesc.entryCount = 5;
+        bindGroupDesc.layout = materialBindGroupLayout_;
+        bindGroupDesc.entryCount = 4;
         bindGroupDesc.entries = bindEntries;
-        gBufferBindGroup_ = wgpuDeviceCreateBindGroup(device, &bindGroupDesc);
+        return wgpuDeviceCreateBindGroup(device, &bindGroupDesc);
+    }
+
+    // Ensure default textures exist
+    void ensureDefaultTexturesExist() {
+        if (!defaultAlbedo_.texture) {
+            createSinglePixelTexture(180, 180, 180, 255, &defaultAlbedo_.texture, &defaultAlbedo_.view);
+        }
+        if (!defaultNormal_.texture) {
+            createSinglePixelTexture(128, 128, 255, 255, &defaultNormal_.texture, &defaultNormal_.view);
+        }
+        if (!defaultMetallicRoughness_.texture) {
+            createSinglePixelTexture(0, 128, 0, 255, &defaultMetallicRoughness_.texture, &defaultMetallicRoughness_.view);
+        }
+    }
+
+    // Create a default primitive for built-in geometry (cube + plane)
+    void createDefaultPrimitive() {
+        ensureDefaultTexturesExist();
+        ensureSamplerExists();
+
+        // For built-in geometry, create a single primitive covering all vertices
+        Primitive defaultPrim = {};
+        defaultPrim.firstIndex = 0;
+        defaultPrim.indexCount = 0;  // Will use vertex count instead
+        defaultPrim.baseVertex = 0;
+        defaultPrim.materialBindGroup = createMaterialBindGroup(
+            defaultAlbedo_.view, defaultNormal_.view, defaultMetallicRoughness_.view);
+        primitives_.push_back(defaultPrim);
+    }
+
+    // Load or get a cached texture
+    CachedTexture* getOrLoadTexture(const std::string& path) {
+        auto it = textureCache_.find(path);
+        if (it != textureCache_.end()) {
+            return &it->second;
+        }
+
+        CachedTexture tex;
+        if (loadTextureWithFallback(path, &tex.texture, &tex.view)) {
+            textureCache_[path] = tex;
+            return &textureCache_[path];
+        }
+        return nullptr;
     }
 
     bool loadGltfModel(const std::string& path) {
@@ -2894,9 +2946,28 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
             return false;
         }
 
+        // Get model directory for texture loading
+        std::filesystem::path modelPath(path);
+        std::string modelDir = modelPath.parent_path().string();
+
+        // Set ResourceManager base path to model directory for texture loading
+        resources_.setBasePath(modelDir);
+
+        // Clear existing primitives and textures
+        releaseModelTextures();
+
         // Extract vertices and indices
         std::vector<float> vertices;
         std::vector<uint32_t> indices;
+
+        // Temporary storage for per-primitive material info
+        struct PrimitiveInfo {
+            uint32_t firstIndex;
+            uint32_t indexCount;
+            int32_t baseVertex;
+            const cgltf_material* material;
+        };
+        std::vector<PrimitiveInfo> primitiveInfos;
 
         // Track bounds
         modelMin_ = glm::vec3(FLT_MAX);
@@ -2964,6 +3035,9 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
                     vertices.push_back(tangent[2]);
                 }
 
+                // Track primitive info before reading indices
+                uint32_t firstIndex = static_cast<uint32_t>(indices.size());
+
                 // Read indices
                 if (prim.indices) {
                     for (size_t ii = 0; ii < prim.indices->count; ii++) {
@@ -2976,15 +3050,25 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
                         indices.push_back(static_cast<uint32_t>(baseVertex + vi));
                     }
                 }
+
+                // Store primitive info
+                uint32_t indexCount = static_cast<uint32_t>(indices.size()) - firstIndex;
+                primitiveInfos.push_back({firstIndex, indexCount, static_cast<int32_t>(baseVertex), prim.material});
             }
         }
 
-        // Load textures before freeing cgltf data
-        std::filesystem::path modelPath(path);
-        std::string modelDir = modelPath.parent_path().string();
-        if (!modelDir.empty()) modelDir += "/";
-        loadModelTextures(data, modelDir);
-        recreateGBufferBindGroup();
+        // Create material bind groups for all primitives (before freeing cgltf data)
+        printf("Loading %zu primitives with materials...\n", primitiveInfos.size());
+        for (const auto& info : primitiveInfos) {
+            Primitive p;
+            p.firstIndex = info.firstIndex;
+            p.indexCount = info.indexCount;
+            p.baseVertex = info.baseVertex;
+            p.materialBindGroup = createMaterialBindGroupForMaterial(info.material);
+            primitives_.push_back(p);
+        }
+        printf("Loaded %zu textures into cache\n", textureCache_.size());
+        hasModelTextures_ = true;
 
         cgltf_free(data);
 
@@ -3071,7 +3155,13 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
 
         // Adjust camera to fit model
         orbitControls_.setTarget(modelCenter_);
-        orbitControls_.setDistance(extent * 1.5f);
+        orbitControls_.setDistance(extent * 0.5f);
+        orbitControls_.setPitch(0.3f);  // Slight downward angle
+        orbitControls_.setYaw(0.5f);    // Angled view
+
+        // Adjust near/far planes for large models
+        nearPlane_ = extent * 0.001f;
+        farPlane_ = extent * 10.0f;
 
         return true;
     }
@@ -3267,7 +3357,11 @@ fn fs_main() {
 
         if (useIndexBuffer_ && indexBuffer_) {
             wgpuRenderPassEncoderSetIndexBuffer(pass, indexBuffer_, WGPUIndexFormat_Uint32, 0, indexCount_ * sizeof(uint32_t));
-            wgpuRenderPassEncoderDrawIndexed(pass, static_cast<uint32_t>(indexCount_), 1, 0, 0, 0);
+            // Draw each primitive (shadows don't need material bind groups)
+            // Note: baseVertex is already baked into indices, so pass 0
+            for (const auto& prim : primitives_) {
+                wgpuRenderPassEncoderDrawIndexed(pass, prim.indexCount, 1, prim.firstIndex, 0, 0);
+            }
         } else {
             // Only render shadow casters (cube, not plane for clearer shadows)
             wgpuRenderPassEncoderDraw(pass, kNumCubeVertices, 1, 0, 0);
@@ -3371,6 +3465,9 @@ fn fs_main() {
     void createGBufferPipeline() {
         WGPUDevice device = ctx_.device();
 
+        // G-Buffer shader with two bind groups:
+        // Group 0: Per-frame uniforms (shared across all primitives)
+        // Group 1: Per-material textures (one bind group per primitive)
         const char* shaderSource = R"(
 struct Uniforms {
     mvp: mat4x4f,
@@ -3384,11 +3481,14 @@ struct Uniforms {
     shadowMatrix1: mat4x4f,
 }
 
+// Group 0: Per-frame data (shared)
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
-@group(0) @binding(1) var texSampler: sampler;
-@group(0) @binding(2) var albedoTex: texture_2d<f32>;
-@group(0) @binding(3) var normalTex: texture_2d<f32>;
-@group(0) @binding(4) var metallicRoughnessTex: texture_2d<f32>;
+
+// Group 1: Per-material data (changes per primitive)
+@group(1) @binding(0) var texSampler: sampler;
+@group(1) @binding(1) var albedoTex: texture_2d<f32>;
+@group(1) @binding(2) var normalTex: texture_2d<f32>;
+@group(1) @binding(3) var metallicRoughnessTex: texture_2d<f32>;
 
 struct VertexInput {
     @location(0) position: vec3f,
@@ -3495,39 +3595,49 @@ fn fs_main(in: VertexOutput) -> GBufferOutput {
         vertexLayout.attributeCount = 4;
         vertexLayout.attributes = attributes;
 
-        WGPUBindGroupLayoutEntry layoutEntries[5] = {};
-        // Binding 0: Uniforms
-        layoutEntries[0].binding = 0;
-        layoutEntries[0].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
-        layoutEntries[0].buffer.type = WGPUBufferBindingType_Uniform;
-        // Binding 1: Sampler
-        layoutEntries[1].binding = 1;
-        layoutEntries[1].visibility = WGPUShaderStage_Fragment;
-        layoutEntries[1].sampler.type = WGPUSamplerBindingType_Filtering;
-        // Binding 2: Albedo texture
-        layoutEntries[2].binding = 2;
-        layoutEntries[2].visibility = WGPUShaderStage_Fragment;
-        layoutEntries[2].texture.sampleType = WGPUTextureSampleType_Float;
-        layoutEntries[2].texture.viewDimension = WGPUTextureViewDimension_2D;
-        // Binding 3: Normal texture
-        layoutEntries[3].binding = 3;
-        layoutEntries[3].visibility = WGPUShaderStage_Fragment;
-        layoutEntries[3].texture.sampleType = WGPUTextureSampleType_Float;
-        layoutEntries[3].texture.viewDimension = WGPUTextureViewDimension_2D;
-        // Binding 4: Metallic-roughness texture
-        layoutEntries[4].binding = 4;
-        layoutEntries[4].visibility = WGPUShaderStage_Fragment;
-        layoutEntries[4].texture.sampleType = WGPUTextureSampleType_Float;
-        layoutEntries[4].texture.viewDimension = WGPUTextureViewDimension_2D;
+        // Group 0 layout: Per-frame uniforms
+        WGPUBindGroupLayoutEntry uniformLayoutEntry = {};
+        uniformLayoutEntry.binding = 0;
+        uniformLayoutEntry.visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
+        uniformLayoutEntry.buffer.type = WGPUBufferBindingType_Uniform;
 
-        WGPUBindGroupLayoutDescriptor layoutDesc = {};
-        layoutDesc.entryCount = 5;
-        layoutDesc.entries = layoutEntries;
-        gBufferBindGroupLayout_ = wgpuDeviceCreateBindGroupLayout(device, &layoutDesc);
+        WGPUBindGroupLayoutDescriptor uniformLayoutDesc = {};
+        uniformLayoutDesc.entryCount = 1;
+        uniformLayoutDesc.entries = &uniformLayoutEntry;
+        gBufferBindGroupLayout_ = wgpuDeviceCreateBindGroupLayout(device, &uniformLayoutDesc);
 
+        // Group 1 layout: Per-material textures
+        WGPUBindGroupLayoutEntry materialLayoutEntries[4] = {};
+        // Binding 0: Sampler
+        materialLayoutEntries[0].binding = 0;
+        materialLayoutEntries[0].visibility = WGPUShaderStage_Fragment;
+        materialLayoutEntries[0].sampler.type = WGPUSamplerBindingType_Filtering;
+        // Binding 1: Albedo texture
+        materialLayoutEntries[1].binding = 1;
+        materialLayoutEntries[1].visibility = WGPUShaderStage_Fragment;
+        materialLayoutEntries[1].texture.sampleType = WGPUTextureSampleType_Float;
+        materialLayoutEntries[1].texture.viewDimension = WGPUTextureViewDimension_2D;
+        // Binding 2: Normal texture
+        materialLayoutEntries[2].binding = 2;
+        materialLayoutEntries[2].visibility = WGPUShaderStage_Fragment;
+        materialLayoutEntries[2].texture.sampleType = WGPUTextureSampleType_Float;
+        materialLayoutEntries[2].texture.viewDimension = WGPUTextureViewDimension_2D;
+        // Binding 3: Metallic-roughness texture
+        materialLayoutEntries[3].binding = 3;
+        materialLayoutEntries[3].visibility = WGPUShaderStage_Fragment;
+        materialLayoutEntries[3].texture.sampleType = WGPUTextureSampleType_Float;
+        materialLayoutEntries[3].texture.viewDimension = WGPUTextureViewDimension_2D;
+
+        WGPUBindGroupLayoutDescriptor materialLayoutDesc = {};
+        materialLayoutDesc.entryCount = 4;
+        materialLayoutDesc.entries = materialLayoutEntries;
+        materialBindGroupLayout_ = wgpuDeviceCreateBindGroupLayout(device, &materialLayoutDesc);
+
+        // Pipeline layout with both bind groups
+        WGPUBindGroupLayout layouts[2] = {gBufferBindGroupLayout_, materialBindGroupLayout_};
         WGPUPipelineLayoutDescriptor pipelineLayoutDesc = {};
-        pipelineLayoutDesc.bindGroupLayoutCount = 1;
-        pipelineLayoutDesc.bindGroupLayouts = &gBufferBindGroupLayout_;
+        pipelineLayoutDesc.bindGroupLayoutCount = 2;
+        pipelineLayoutDesc.bindGroupLayouts = layouts;
         WGPUPipelineLayout pipelineLayout = wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc);
 
         WGPUColorTargetState colorTargets[2] = {};
@@ -3562,24 +3672,35 @@ fn fs_main(in: VertexOutput) -> GBufferOutput {
 
         gBufferPipeline_ = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
 
-        // Create default textures if we don't have model textures
-        if (!hasModelTextures_) {
-            createSinglePixelTexture(180, 180, 180, 255, &modelAlbedoTexture_, &modelAlbedoView_);
-            createSinglePixelTexture(128, 128, 255, 255, &modelNormalTexture_, &modelNormalView_);
-            createSinglePixelTexture(0, 128, 0, 255, &modelMetallicRoughnessTexture_, &modelMetallicRoughnessView_);
+        // Create default textures (used for primitives without certain texture maps)
+        createSinglePixelTexture(180, 180, 180, 255, &defaultAlbedo_.texture, &defaultAlbedo_.view);
+        createSinglePixelTexture(128, 128, 255, 255, &defaultNormal_.texture, &defaultNormal_.view);
+        createSinglePixelTexture(0, 128, 0, 255, &defaultMetallicRoughness_.texture, &defaultMetallicRoughness_.view);
 
-            // Create sampler
-            WGPUSamplerDescriptor samplerDesc = {};
-            samplerDesc.addressModeU = WGPUAddressMode_Repeat;
-            samplerDesc.addressModeV = WGPUAddressMode_Repeat;
-            samplerDesc.magFilter = WGPUFilterMode_Linear;
-            samplerDesc.minFilter = WGPUFilterMode_Linear;
-            samplerDesc.mipmapFilter = WGPUMipmapFilterMode_Linear;
-            samplerDesc.maxAnisotropy = 1;
-            modelSampler_ = wgpuDeviceCreateSampler(device, &samplerDesc);
-        }
+        // Create sampler (shared by all materials)
+        WGPUSamplerDescriptor samplerDesc = {};
+        samplerDesc.addressModeU = WGPUAddressMode_Repeat;
+        samplerDesc.addressModeV = WGPUAddressMode_Repeat;
+        samplerDesc.magFilter = WGPUFilterMode_Linear;
+        samplerDesc.minFilter = WGPUFilterMode_Linear;
+        samplerDesc.mipmapFilter = WGPUMipmapFilterMode_Linear;
+        samplerDesc.maxAnisotropy = 1;
+        modelSampler_ = wgpuDeviceCreateSampler(device, &samplerDesc);
 
-        recreateGBufferBindGroup();
+        // Create the per-frame uniform bind group (Group 0)
+        WGPUBindGroupEntry uniformEntry = {};
+        uniformEntry.binding = 0;
+        uniformEntry.buffer = uniformBuffer_;
+        uniformEntry.size = 512;
+
+        WGPUBindGroupDescriptor uniformBindGroupDesc = {};
+        uniformBindGroupDesc.layout = gBufferBindGroupLayout_;
+        uniformBindGroupDesc.entryCount = 1;
+        uniformBindGroupDesc.entries = &uniformEntry;
+        gBufferBindGroup_ = wgpuDeviceCreateBindGroup(device, &uniformBindGroupDesc);
+
+        // Create a default material bind group for built-in geometry
+        createDefaultPrimitive();
 
         wgpuPipelineLayoutRelease(pipelineLayout);
         wgpuShaderModuleRelease(shaderModule);
@@ -4216,13 +4337,23 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
 
         WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(commandEncoder, &passDesc);
         wgpuRenderPassEncoderSetPipeline(pass, gBufferPipeline_);
-        wgpuRenderPassEncoderSetBindGroup(pass, 0, gBufferBindGroup_, 0, nullptr);
+        wgpuRenderPassEncoderSetBindGroup(pass, 0, gBufferBindGroup_, 0, nullptr);  // Per-frame uniforms
         wgpuRenderPassEncoderSetVertexBuffer(pass, 0, vertexBuffer_, 0, totalVertices_ * kVertexStride);
 
         if (useIndexBuffer_ && indexBuffer_) {
             wgpuRenderPassEncoderSetIndexBuffer(pass, indexBuffer_, WGPUIndexFormat_Uint32, 0, indexCount_ * sizeof(uint32_t));
-            wgpuRenderPassEncoderDrawIndexed(pass, static_cast<uint32_t>(indexCount_), 1, 0, 0, 0);
+
+            // Draw each primitive with its material bind group
+            // Note: baseVertex is already baked into indices, so pass 0
+            for (const auto& prim : primitives_) {
+                wgpuRenderPassEncoderSetBindGroup(pass, 1, prim.materialBindGroup, 0, nullptr);
+                wgpuRenderPassEncoderDrawIndexed(pass, prim.indexCount, 1, prim.firstIndex, 0, 0);
+            }
         } else {
+            // Non-indexed draw (built-in geometry uses first primitive's material)
+            if (!primitives_.empty()) {
+                wgpuRenderPassEncoderSetBindGroup(pass, 1, primitives_[0].materialBindGroup, 0, nullptr);
+            }
             wgpuRenderPassEncoderDraw(pass, static_cast<uint32_t>(totalVertices_), 1, 0, 0);
         }
         wgpuRenderPassEncoderEnd(pass);

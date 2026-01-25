@@ -1451,7 +1451,7 @@ if(EMSCRIPTEN AND MGFX_ENABLE_JS)
 endif()
 
 # Waveform demo example
-if(SKIA_USE_GRAPHITE)
+if(SKIA_USE_GRAPHITE AND MGFX_BUILD_EXAMPLES)
   add_executable(waveform_demo
       examples/waveform/main.cpp
       examples/waveform/waveform_demo.cpp
@@ -1468,7 +1468,7 @@ if(SKIA_USE_GRAPHITE)
 endif()
 
 # Node editor demo example
-if(SKIA_USE_GRAPHITE)
+if(SKIA_USE_GRAPHITE AND MGFX_BUILD_EXAMPLES)
   add_executable(node_editor_demo
       examples/node_editor_demo/node_editor_demo.cpp
   )

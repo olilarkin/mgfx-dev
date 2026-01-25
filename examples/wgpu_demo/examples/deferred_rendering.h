@@ -153,6 +153,7 @@ public:
             float lightDir[4];
             float cascadeSplits[4];
             float shadowMatrices[2][16];  // 2 cascade matrices
+            float prevMvp[16];            // Previous frame MVP for velocity
         } uniforms;
 
         std::memcpy(uniforms.mvp, glm::value_ptr(mvp), 64);
@@ -180,6 +181,9 @@ public:
         for (int i = 0; i < kNumCascades; ++i) {
             std::memcpy(uniforms.shadowMatrices[i], glm::value_ptr(cascadeMatrices_[i]), 64);
         }
+
+        // Previous frame MVP for velocity buffer
+        std::memcpy(uniforms.prevMvp, glm::value_ptr(prevMvp_), 64);
 
         wgpuQueueWriteBuffer(ctx_.queue(), uniformBuffer_, 0, &uniforms, sizeof(uniforms));
 
@@ -220,9 +224,10 @@ public:
         // Bloom pass (after TAA)
         renderBloomPass();
 
-        // Store current matrices for next frame's TAA
+        // Store current matrices for next frame's TAA and velocity
         prevViewProj_ = viewProj;
         prevView_ = view;
+        prevMvp_ = mvp;
 
         // Update blit uniforms (bloom intensity)
         // WGSL struct: { bloomIntensity: f32, padding: vec3f } = 32 bytes due to vec3f alignment
@@ -500,6 +505,7 @@ private:
     int taaHistoryIndex_ = 0;  // Which history buffer to read from
     glm::mat4 prevViewProj_ = glm::mat4(1.0f);
     glm::mat4 prevView_ = glm::mat4(1.0f);
+    glm::mat4 prevMvp_ = glm::mat4(1.0f);  // Previous frame MVP for velocity buffer
     bool taaFirstFrame_ = true;
 
     // Bloom
@@ -3623,6 +3629,7 @@ struct Uniforms {
     cascadeSplits: vec4f,
     shadowMatrix0: mat4x4f,
     shadowMatrix1: mat4x4f,
+    prevMvp: mat4x4f,  // Previous frame MVP for velocity
 }
 
 // Group 0: Per-frame data (shared)
@@ -3647,11 +3654,14 @@ struct VertexOutput {
     @location(1) normal: vec3f,
     @location(2) uv: vec2f,
     @location(3) tangent: vec3f,
+    @location(4) currClipPos: vec4f,  // Current frame clip position
+    @location(5) prevClipPos: vec4f,  // Previous frame clip position
 }
 
 struct GBufferOutput {
     @location(0) normalMetallicRoughness: vec4f,
     @location(1) albedo: vec4f,
+    @location(2) velocity: vec2f,  // Motion vector
 }
 
 fn encodeNormal(n: vec3f) -> vec2f {
@@ -3668,11 +3678,15 @@ fn encodeNormal(n: vec3f) -> vec2f {
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
-    out.position = uniforms.mvp * vec4f(in.position, 1.0);
+    let currClip = uniforms.mvp * vec4f(in.position, 1.0);
+    let prevClip = uniforms.prevMvp * vec4f(in.position, 1.0);
+    out.position = currClip;
     out.worldPos = in.position;
     out.normal = normalize(in.normal);
     out.uv = in.uv;
     out.tangent = normalize(in.tangent);
+    out.currClipPos = currClip;
+    out.prevClipPos = prevClip;
     return out;
 }
 
@@ -3707,6 +3721,15 @@ fn fs_main(in: VertexOutput) -> GBufferOutput {
 
     out.normalMetallicRoughness = vec4f(encodedNormal, metallic, roughness);
     out.albedo = vec4f(albedo, 1.0);
+
+    // Compute velocity (motion vector) from current and previous clip positions
+    // Convert clip space to NDC (divide by w)
+    let currNDC = in.currClipPos.xy / in.currClipPos.w;
+    let prevNDC = in.prevClipPos.xy / in.prevClipPos.w;
+    // Velocity is the difference in screen space (NDC is -1 to 1)
+    // Scale to texture coordinates (0 to 1 range, divided by 2)
+    out.velocity = (currNDC - prevNDC) * 0.5;
+
     return out;
 }
 )";
@@ -3784,16 +3807,18 @@ fn fs_main(in: VertexOutput) -> GBufferOutput {
         pipelineLayoutDesc.bindGroupLayouts = layouts;
         WGPUPipelineLayout pipelineLayout = wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc);
 
-        WGPUColorTargetState colorTargets[2] = {};
-        colorTargets[0].format = WGPUTextureFormat_RGBA16Float;
+        WGPUColorTargetState colorTargets[3] = {};
+        colorTargets[0].format = WGPUTextureFormat_RGBA16Float;  // normalMetallicRoughness
         colorTargets[0].writeMask = WGPUColorWriteMask_All;
-        colorTargets[1].format = WGPUTextureFormat_RGBA8Unorm;
+        colorTargets[1].format = WGPUTextureFormat_RGBA8Unorm;   // albedo
         colorTargets[1].writeMask = WGPUColorWriteMask_All;
+        colorTargets[2].format = WGPUTextureFormat_RG16Float;    // velocity
+        colorTargets[2].writeMask = WGPUColorWriteMask_All;
 
         WGPUFragmentState fragment = {};
         fragment.module = shaderModule;
         fragment.entryPoint = toStringView("fs_main");
-        fragment.targetCount = 2;
+        fragment.targetCount = 3;
         fragment.targets = colorTargets;
 
         WGPUDepthStencilState depthStencil = {};
@@ -4780,7 +4805,7 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
         WGPUDevice device = ctx_.device();
         WGPUCommandEncoder commandEncoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
 
-        WGPURenderPassColorAttachment colorAttachments[2] = {};
+        WGPURenderPassColorAttachment colorAttachments[3] = {};
         colorAttachments[0].view = gBufferNormalMetallicView_;
         colorAttachments[0].loadOp = WGPULoadOp_Clear;
         colorAttachments[0].storeOp = WGPUStoreOp_Store;
@@ -4793,6 +4818,12 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
         colorAttachments[1].clearValue = {0, 0, 0, 1};
         colorAttachments[1].depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
 
+        colorAttachments[2].view = velocityTextureView_;
+        colorAttachments[2].loadOp = WGPULoadOp_Clear;
+        colorAttachments[2].storeOp = WGPUStoreOp_Store;
+        colorAttachments[2].clearValue = {0, 0, 0, 0};  // Zero velocity for background
+        colorAttachments[2].depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+
         WGPURenderPassDepthStencilAttachment depthAttachment = {};
         depthAttachment.view = gBufferDepthStencilView_;
         depthAttachment.depthLoadOp = WGPULoadOp_Clear;
@@ -4803,7 +4834,7 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
         depthAttachment.stencilClearValue = 0;
 
         WGPURenderPassDescriptor passDesc = {};
-        passDesc.colorAttachmentCount = 2;
+        passDesc.colorAttachmentCount = 3;
         passDesc.colorAttachments = colorAttachments;
         passDesc.depthStencilAttachment = &depthAttachment;
 

@@ -1,0 +1,42 @@
+{
+  "title": "MGFX Showcase",
+  "defaultTransitionDuration": 0.5,
+  "loop": true,
+  "slides": [
+    {
+      "id": "intro",
+      "type": "markdown",
+      "content": "res://slides/intro.md",
+      "duration": 6.0,
+      "background": "#1a1a2e"
+    },
+    {
+      "id": "plasma",
+      "type": "shader",
+      "shader": "res://neon_plasma.sksl",
+      "duration": 8.0,
+      "uniforms": {
+        "speed": 1.5
+      }
+    },
+    {
+      "id": "metaballs",
+      "type": "shader",
+      "shader": "res://metaballs.sksl",
+      "duration": 8.0
+    },
+    {
+      "id": "features",
+      "type": "markdown",
+      "content": "res://slides/features.md",
+      "duration": 8.0,
+      "background": "#1a1a2e"
+    },
+    {
+      "id": "star_nest",
+      "type": "shader",
+      "shader": "res://star_nest.sksl",
+      "duration": 10.0
+    }
+  ]
+}

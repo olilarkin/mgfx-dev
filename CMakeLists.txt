@@ -1102,6 +1102,45 @@ if(SKIA_USE_GRAPHITE)
   )
 endif()
 
+# JSON-driven Showcase demo (requires Graphite + JS + Markdown)
+if(SKIA_USE_GRAPHITE)
+  add_executable(showcase_json_demo
+      examples/showcase_json/main.cpp
+      examples/showcase_json/showcase_config.cpp
+      examples/showcase_json/showcase_config.h
+      examples/showcase_json/showcase_slide.h
+      examples/showcase_json/showcase_slides.cpp
+      examples/showcase_json/showcase_slides.h
+      examples/showcase_json/showcase_player.cpp
+      examples/showcase_json/showcase_player.h
+  )
+  target_link_libraries(showcase_json_demo PRIVATE mgfx example_common)
+  target_include_directories(showcase_json_demo PRIVATE ${CHOC_INCLUDE_DIR})
+  set_target_properties(showcase_json_demo PROPERTIES CXX_STANDARD 20)
+  target_treat_all_warnings_as_errors(showcase_json_demo)
+  target_copy_webgpu_binaries(showcase_json_demo)
+  target_copy_sdl3_binaries(showcase_json_demo)
+  target_copy_mgfx_binaries(showcase_json_demo)
+
+  # Embed default showcase config and content
+  mgfx_embed_resources(TARGET showcase_json_demo
+      BASE_DIR examples/showcase_json/resources
+      RESOURCES
+          showcase.json
+          slides/intro.md
+          slides/features.md
+  )
+
+  # Embed sample shaders (reuse from shader_demo)
+  mgfx_embed_resources(TARGET showcase_json_demo
+      BASE_DIR examples/shader/shaders
+      RESOURCES
+          neon_plasma.sksl
+          star_nest.sksl
+          metaballs.sksl
+  )
+endif()
+
 # Offscreen 3D to Skia example (requires Graphite)
 if(SKIA_USE_GRAPHITE)
   add_executable(offscreen3d_demo

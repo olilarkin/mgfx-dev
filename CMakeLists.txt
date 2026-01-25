@@ -1324,26 +1324,26 @@ if(MGFX_ENABLE_PLAYER AND MGFX_ENABLE_IMGUI)
   target_copy_mgfx_binaries(oscilloscope_demo)
 endif()
 
-# GPU Audio Synthesis demo (requires ImGui for controls, SFX for SDL audio)
+# WebGPU Audio Synthesis demo (requires ImGui for controls, SFX for SDL audio)
 if(MGFX_ENABLE_SFX AND MGFX_ENABLE_IMGUI)
-  add_executable(gpu_audio_synth
-      examples/gpu_audio_synth/main.cpp
-      examples/gpu_audio_synth/gpu_audio_synth.cpp
-      examples/gpu_audio_synth/gpu_audio_synth.h
-      examples/gpu_audio_synth/gpu_synthesizer.cpp
-      examples/gpu_audio_synth/gpu_synthesizer.h
-      examples/gpu_audio_synth/audio_generator.cpp
-      examples/gpu_audio_synth/audio_generator.h
+  add_executable(wgpu_synth
+      examples/wgpu_synth/main.cpp
+      examples/wgpu_synth/wgpu_synth.cpp
+      examples/wgpu_synth/wgpu_synth.h
+      examples/wgpu_synth/gpu_synthesizer.cpp
+      examples/wgpu_synth/gpu_synthesizer.h
+      examples/wgpu_synth/audio_generator.cpp
+      examples/wgpu_synth/audio_generator.h
   )
-  target_link_libraries(gpu_audio_synth PRIVATE mgfx example_common)
-  target_include_directories(gpu_audio_synth PRIVATE
-      ${CMAKE_CURRENT_SOURCE_DIR}/examples/gpu_audio_synth
+  target_link_libraries(wgpu_synth PRIVATE mgfx example_common)
+  target_include_directories(wgpu_synth PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/examples/wgpu_synth
   )
-  set_target_properties(gpu_audio_synth PROPERTIES CXX_STANDARD 20)
-  target_treat_all_warnings_as_errors(gpu_audio_synth)
-  target_copy_webgpu_binaries(gpu_audio_synth)
-  target_copy_sdl3_binaries(gpu_audio_synth)
-  target_copy_mgfx_binaries(gpu_audio_synth)
+  set_target_properties(wgpu_synth PROPERTIES CXX_STANDARD 20)
+  target_treat_all_warnings_as_errors(wgpu_synth)
+  target_copy_webgpu_binaries(wgpu_synth)
+  target_copy_sdl3_binaries(wgpu_synth)
+  target_copy_mgfx_binaries(wgpu_synth)
 endif()
 
 # NanoVG WebGPU demo example

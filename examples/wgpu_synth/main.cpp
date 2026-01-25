@@ -1,10 +1,10 @@
 #include "example_app.h"
-#include "gpu_audio_synth.h"
+#include "wgpu_synth.h"
 #include <chrono>
 #include <memory>
 
 int main(int argc, char* argv[]) {
-    mgfx::ArgParser args("gpu_audio_synth", "GPU Autoharp - Chord-based string instrument with WebGPU compute");
+    mgfx::ArgParser args("wgpu_synth", "GPU Autoharp - Chord-based string instrument with WebGPU compute");
 
     if (!args.parse(argc, argv)) {
         return args.help() ? 0 : 1;

@@ -1,4 +1,4 @@
-#include "gpu_audio_synth.h"
+#include "wgpu_synth.h"
 #include <imgui.h>
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"

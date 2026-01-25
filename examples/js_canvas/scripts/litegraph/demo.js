@@ -5,8 +5,8 @@
 import './litegraph_mgfx.js';
 
 // Get canvas dimensions
-const width = ctx.canvas.width;
-const height = ctx.canvas.height;
+let width = ctx.canvas.width;
+let height = ctx.canvas.height;
 
 // Track last mouse position for wheel events (which don't include coordinates in MGFX)
 let lastMouseX = width / 2;
@@ -15,8 +15,12 @@ let lastMouseY = height / 2;
 // Create a canvas wrapper that litegraph can work with
 // This wraps MGFX's canvas to provide the API litegraph expects
 const lgCanvas = {
-    width: width,
-    height: height,
+    _width: width,
+    _height: height,
+    get width() { return this._width; },
+    set width(v) { this._width = v; },
+    get height() { return this._height; },
+    set height(v) { this._height = v; },
     style: {},
     className: '',
     tabindex: '1',
@@ -32,8 +36,8 @@ const lgCanvas = {
 
     getBoundingClientRect: function() {
         return {
-            left: 0, top: 0, right: width, bottom: height,
-            width: width, height: height, x: 0, y: 0
+            left: 0, top: 0, right: this._width, bottom: this._height,
+            width: this._width, height: this._height, x: 0, y: 0
         };
     },
 
@@ -229,6 +233,17 @@ graph.start();
 
 // Render loop
 function draw(timestamp) {
+    // Check for resize
+    const newWidth = ctx.canvas.width;
+    const newHeight = ctx.canvas.height;
+    if (newWidth !== width || newHeight !== height) {
+        width = newWidth;
+        height = newHeight;
+        lgCanvas._width = newWidth;
+        lgCanvas._height = newHeight;
+        graphCanvas.resize(newWidth, newHeight);
+    }
+
     // Run graph step
     graph.runStep();
 

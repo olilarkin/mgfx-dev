@@ -7156,7 +7156,7 @@ LGraphNode.prototype.executeAction = function(action)
         var block_default = false;
         //console.log(e); //debug
 
-        if (e.target.localName == "input") {
+        if (e.target && e.target.localName == "input") {
             return;
         }
 
@@ -7191,6 +7191,27 @@ LGraphNode.prototype.executeAction = function(action)
             if ((e.keyCode === 86) && (e.metaKey || e.ctrlKey)) {
                 //paste
                 this.pasteFromClipboard(e.shiftKey);
+            }
+
+            // Zoom in: + or =
+            if (e.keyCode == 187 || e.keyCode == 107) {
+                this.ds.changeScale(this.ds.scale * 1.1, [this.canvas.width / 2, this.canvas.height / 2]);
+                this.graph.change();
+                block_default = true;
+            }
+
+            // Zoom out: -
+            if (e.keyCode == 189 || e.keyCode == 109) {
+                this.ds.changeScale(this.ds.scale / 1.1, [this.canvas.width / 2, this.canvas.height / 2]);
+                this.graph.change();
+                block_default = true;
+            }
+
+            // Reset zoom: 0
+            if (e.keyCode == 48 || e.keyCode == 96) {
+                this.ds.reset();
+                this.graph.change();
+                block_default = true;
             }
 
             //delete or backspace
@@ -8416,7 +8437,7 @@ LGraphNode.prototype.executeAction = function(action)
         //reset in case of error
         if ( !this.viewport )
 		{
-	        ctx.restore();
+	        // MGFX: Don't call unbalanced restore() - just reset transform
 		    ctx.setTransform(1, 0, 0, 1, 0, 0);
 		}
         this.visible_links.length = 0;
@@ -8426,8 +8447,8 @@ LGraphNode.prototype.executeAction = function(action)
             ctx.save();
             this.ds.toCanvasContext(ctx);
 
-            //render BG
-            if ( this.ds.scale < 1.5 && !bg_already_painted && this.clear_background_color )
+            //render BG (MGFX: always render background, not just when scale < 1.5)
+            if ( !bg_already_painted && this.clear_background_color )
             {
                 ctx.fillStyle = this.clear_background_color;
                 ctx.fillRect(

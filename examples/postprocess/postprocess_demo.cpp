@@ -4,6 +4,7 @@
 #include "include/core/SkPaint.h"
 #include "include/core/SkFont.h"
 #include <SDL3/SDL_keycode.h>
+#include <algorithm>
 #include <cmath>
 
 #ifdef MGFX_HAS_IMGUI
@@ -11,7 +12,7 @@
 #endif
 
 PostProcessDemo::PostProcessDemo(mgfx::Context& ctx)
-    : window_(ctx.windows()[0])
+    : ctx_(ctx), window_(ctx.windows()[0])
 {
     // Create post-process pipeline
     pipeline_ = mgfx::PostProcessPipeline::Create(
@@ -40,8 +41,10 @@ PostProcessDemo::PostProcessDemo(mgfx::Context& ctx)
 }
 
 PostProcessDemo::~PostProcessDemo() {
-    // Detach pipeline before destruction
-    if (window_) {
+    // Detach pipeline before destruction (only if window is still valid)
+    // Window may have been destroyed when user closed the window during ctx.run()
+    auto& windows = ctx_.windows();
+    if (std::find(windows.begin(), windows.end(), window_) != windows.end()) {
         window_->setPostProcessPipeline(nullptr);
     }
 }

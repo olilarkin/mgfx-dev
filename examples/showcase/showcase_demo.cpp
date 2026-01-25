@@ -568,7 +568,10 @@ ShowcaseDemo::ShowcaseDemo(mgfx::Context& ctx, mgfx::ResourceManager& resources)
 }
 
 ShowcaseDemo::~ShowcaseDemo() {
-    if (window_) {
+    // Detach pipeline before destruction (only if window is still valid)
+    // Window may have been destroyed when user closed the window during ctx.run()
+    auto& windows = ctx_.windows();
+    if (std::find(windows.begin(), windows.end(), window_) != windows.end()) {
         window_->setPostProcessPipeline(nullptr);
     }
 }

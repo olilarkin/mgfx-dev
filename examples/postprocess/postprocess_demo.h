@@ -24,6 +24,7 @@ public:
 #endif
 
 private:
+    mgfx::Context& ctx_;
     mgfx::Window* window_;
     std::unique_ptr<mgfx::PostProcessPipeline> pipeline_;
     bool shouldClose_ = false;

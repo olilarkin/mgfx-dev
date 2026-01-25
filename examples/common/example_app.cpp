@@ -506,8 +506,10 @@ Screenshot::Screenshot(Context& ctx, Window* window)
 }
 
 Screenshot::~Screenshot() {
-    // Clear the post-render callback
-    if (window_) {
+    // Clear the post-render callback (only if window is still valid)
+    // Window may have been destroyed when user closed the window during ctx.run()
+    auto& windows = ctx_.windows();
+    if (std::find(windows.begin(), windows.end(), window_) != windows.end()) {
         window_->setPostRenderCallback(nullptr);
     }
     if (stagingBuffer_) {

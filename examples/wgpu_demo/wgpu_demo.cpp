@@ -80,6 +80,8 @@ void WgpuDemo::initializeExamples() {
         [](mgfx::Context& ctx) { return std::make_unique<StencilMaskExample>(ctx); });
     registry.addExample("Advanced", "Deferred Rendering",
         [](mgfx::Context& ctx) { return std::make_unique<DeferredRenderingExample>(ctx); });
+    registry.addExample("Advanced", "GLTF Model",
+        [](mgfx::Context& ctx) { return std::make_unique<GltfModelExample>(ctx); });
 
     registry.addCategory("Effects");
     registry.addExample("Effects", "Animated Gradient",
@@ -107,9 +109,6 @@ void WgpuDemo::initializeExamples() {
     registry.addExample("Primitives", "Lines",
         [](mgfx::Context& ctx) { return std::make_unique<LinesExample>(ctx); });
 
-    registry.addCategory("Models");
-    registry.addExample("Models", "GLTF Model",
-        [](mgfx::Context& ctx) { return std::make_unique<GltfModelExample>(ctx); });
 }
 
 void WgpuDemo::selectExample(int category, int example) {

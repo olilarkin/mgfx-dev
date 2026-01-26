@@ -142,7 +142,7 @@ int main(int argc, char* argv[]) {
 
     // Add --engine flag for JavaScript engine selection
     std::string engineName;
-    args.addString("engine", 'e', "JavaScript engine: quickjs (default), v8", &engineName);
+    args.addString("engine", 'e', "JavaScript engine: quickjs (default), v8, jsc", &engineName);
 
     if (!args.parse(argc, argv)) {
         if (args.help()) {
@@ -155,6 +155,9 @@ int main(int argc, char* argv[]) {
     if (engineName == "v8" || engineName == "V8") {
         mgfx::JsContext::setDefaultEngineType(mgfx::JsEngineType::V8);
         std::cout << "Using V8 JavaScript engine\n";
+    } else if (engineName == "jsc" || engineName == "JSC" || engineName == "javascriptcore") {
+        mgfx::JsContext::setDefaultEngineType(mgfx::JsEngineType::JavaScriptCore);
+        std::cout << "Using JavaScriptCore engine\n";
     } else if (!engineName.empty() && engineName != "quickjs" && engineName != "QuickJS") {
         std::cerr << "Unknown engine: " << engineName << ". Using QuickJS.\n";
     }

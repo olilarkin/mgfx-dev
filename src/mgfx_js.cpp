@@ -393,6 +393,12 @@ struct JsContext::Impl {
 #else
             log::warn("V8 engine requested but not available (JSENGINE_V8 not defined). Using default.");
 #endif
+        } else if (g_defaultEngineType == JsEngineType::JavaScriptCore) {
+#ifdef JSENGINE_JSC
+            engineType = jsengine::EngineType::JavaScriptCore;
+#else
+            log::warn("JavaScriptCore engine requested but not available (JSENGINE_JSC not defined). Using default.");
+#endif
         } else if (g_defaultEngineType == JsEngineType::QuickJS) {
 #ifdef JSENGINE_QUICKJS
             engineType = jsengine::EngineType::QuickJS;

@@ -68,8 +68,9 @@ using JsErrorCallback = std::function<void(const std::string& message, const std
 
 /// JavaScript engine type for JsContext
 enum class JsEngineType {
-    QuickJS,  ///< Default: lightweight interpreter
-    V8        ///< High-performance JIT engine (requires JSENGINE_V8)
+    QuickJS,          ///< Default: lightweight interpreter
+    V8,               ///< High-performance JIT engine (requires JSENGINE_V8)
+    JavaScriptCore    ///< Apple's JSC engine (requires JSENGINE_JSC, Apple platforms only)
 };
 
 // JsContext - Per-window JavaScript execution context

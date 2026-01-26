@@ -288,23 +288,12 @@ struct JsContext::Impl {
         std::unordered_map<std::string, sk_sp<SkShader>> childShaders;
         std::string lastError;
     };
-    std::map<int, ShaderInfo> shaders;
-    int nextShaderId = 1;
     std::string lastShaderError;
 
     // Raw SkShader storage (for image/camera shaders used as children)
     std::map<int, sk_sp<SkShader>> rawShaders;
     int nextRawShaderId = 10000;  // Start high to avoid collision with RuntimeShader IDs
 
-    // Popup menu storage (id -> menu)
-    std::map<int, std::unique_ptr<dialogs::PopupMenu>> popupMenus;
-    int nextPopupMenuId = 1;
-
-#ifdef MGFX_HAS_SVG
-    // SVG storage (id -> SVGDocument)
-    std::map<int, SVGDocument> svgDocuments;
-    int nextSvgId = 1;
-#endif
 
     // Image storage (id -> image info)
     struct ImageInfo {
@@ -333,10 +322,6 @@ struct JsContext::Impl {
     std::map<int, std::unique_ptr<Paragraph>> paragraphs;
     int nextParagraphId = 1;
 #endif
-
-    // TextInput storage (id -> textinput)
-    std::map<int, std::unique_ptr<TextInput>> textInputs;
-    int nextTextInputId = 1;
 
 #ifdef MGFX_HAS_CLAY
     // Clay UI state
@@ -985,41 +970,35 @@ struct JsContext::Impl {
 
         // Fill/stroke current path with a shader
         registerFunc(ctx, "_canvas_fillWithShader", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int shaderId = getArg<int>(args, 0, -1);
+            auto* info = args.empty() ? nullptr : args[0].getPrivateData<ShaderInfo>();
             auto* path = args.size() > 1 ? args[1].getPrivateData<Path2D>() : nullptr;
 
-            if (currentCanvas && shaders.count(shaderId)) {
-                auto& info = shaders[shaderId];
-                if (info.shader.isValid()) {
-                    auto skShader = info.shader.makeShader(info.uniforms);
-                    if (skShader && path) {
-                        SkPaint paint;
-                        paint.setShader(skShader);
-                        paint.setAntiAlias(true);
-                        currentCanvas->skCanvas()->drawPath(*path->skPath(), paint);
-                    }
+            if (currentCanvas && info && info->shader.isValid() && path) {
+                auto skShader = info->shader.makeShader(info->uniforms);
+                if (skShader) {
+                    SkPaint paint;
+                    paint.setShader(skShader);
+                    paint.setAntiAlias(true);
+                    currentCanvas->skCanvas()->drawPath(*path->skPath(), paint);
                 }
             }
             return c.undefined();
         });
 
         registerFunc(ctx, "_canvas_strokeWithShader", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int shaderId = getArg<int>(args, 0, -1);
+            auto* info = args.empty() ? nullptr : args[0].getPrivateData<ShaderInfo>();
             auto* path = args.size() > 1 ? args[1].getPrivateData<Path2D>() : nullptr;
             float lineWidth = getArg<float>(args, 2, 1.0f);
 
-            if (currentCanvas && shaders.count(shaderId)) {
-                auto& info = shaders[shaderId];
-                if (info.shader.isValid()) {
-                    auto skShader = info.shader.makeShader(info.uniforms);
-                    if (skShader && path) {
-                        SkPaint paint;
-                        paint.setShader(skShader);
-                        paint.setStyle(SkPaint::kStroke_Style);
-                        paint.setStrokeWidth(lineWidth);
-                        paint.setAntiAlias(true);
-                        currentCanvas->skCanvas()->drawPath(*path->skPath(), paint);
-                    }
+            if (currentCanvas && info && info->shader.isValid() && path) {
+                auto skShader = info->shader.makeShader(info->uniforms);
+                if (skShader) {
+                    SkPaint paint;
+                    paint.setShader(skShader);
+                    paint.setStyle(SkPaint::kStroke_Style);
+                    paint.setStrokeWidth(lineWidth);
+                    paint.setAntiAlias(true);
+                    currentCanvas->skCanvas()->drawPath(*path->skPath(), paint);
                 }
             }
             return c.undefined();
@@ -1027,22 +1006,19 @@ struct JsContext::Impl {
 
         // Fill rect with shader (convenience method)
         registerFunc(ctx, "_canvas_fillRectWithShader", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int shaderId = getArg<int>(args, 0, -1);
+            auto* info = args.empty() ? nullptr : args[0].getPrivateData<ShaderInfo>();
             float x = getArg<float>(args, 1, 0.0f);
             float y = getArg<float>(args, 2, 0.0f);
             float width = getArg<float>(args, 3, 0.0f);
             float height = getArg<float>(args, 4, 0.0f);
 
-            if (currentCanvas && shaders.count(shaderId)) {
-                auto& info = shaders[shaderId];
-                if (info.shader.isValid()) {
-                    auto skShader = info.shader.makeShader(info.uniforms);
-                    if (skShader) {
-                        SkPaint paint;
-                        paint.setShader(skShader);
-                        currentCanvas->skCanvas()->drawRect(
-                            SkRect::MakeXYWH(x, y, width, height), paint);
-                    }
+            if (currentCanvas && info && info->shader.isValid()) {
+                auto skShader = info->shader.makeShader(info->uniforms);
+                if (skShader) {
+                    SkPaint paint;
+                    paint.setShader(skShader);
+                    currentCanvas->skCanvas()->drawRect(
+                        SkRect::MakeXYWH(x, y, width, height), paint);
                 }
             }
             return c.undefined();
@@ -1919,6 +1895,22 @@ struct JsContext::Impl {
         return obj;
     }
 
+#ifdef MGFX_HAS_SVG
+    // Helper to create a new SVG JS object with private data
+    jsengine::Value createSVGObject(jsengine::Context& c, SVGDocument* doc) {
+        auto obj = c.newInstance(svgClass);
+        obj.setPrivateData(doc);
+        return obj;
+    }
+#endif
+
+    // Helper to create a new TextInput JS object with private data
+    jsengine::Value createTextInputObject(jsengine::Context& c, TextInput* input) {
+        auto obj = c.newInstance(textInputClass);
+        obj.setPrivateData(input);
+        return obj;
+    }
+
     // Helper to get Path2D* from first argument
     Path2D* getPath2D(std::span<const jsengine::Value> args) {
         if (args.empty()) return nullptr;
@@ -2433,8 +2425,7 @@ struct JsContext::Impl {
     void registerShaderBindings()
     {
         auto& ctx = *jsContext;
-        // Compile shader from SkSL source
-        // Returns shader ID on success, -1 on failure
+        // Compile shader from SkSL source - returns shader object
         registerFunc(ctx, "_shader_compile", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             auto skslSource = getArgStr(args, 0, "");
             auto shaderType = getArgStr(args, 1, "shader");
@@ -2449,14 +2440,12 @@ struct JsContext::Impl {
             }
 
             if (result.ok()) {
-                int id = nextShaderId++;
-                ShaderInfo info;
-                info.shader = std::move(*result);
-                shaders[id] = std::move(info);
-                return c.number(id);
+                auto* info = new ShaderInfo();
+                info->shader = std::move(*result);
+                return createShaderObject(c, info);
             } else {
                 lastShaderError = result.error;
-                return c.number(-1);
+                return c.undefined();
             }
         });
 
@@ -2484,14 +2473,12 @@ struct JsContext::Impl {
             }
 
             if (result.ok()) {
-                int id = nextShaderId++;
-                ShaderInfo info;
-                info.shader = std::move(*result);
-                shaders[id] = std::move(info);
-                return c.number(id);
+                auto* info = new ShaderInfo();
+                info->shader = std::move(*result);
+                return createShaderObject(c, info);
             } else {
                 lastShaderError = result.error;
-                return c.number(-1);
+                return c.undefined();
             }
         });
 
@@ -2502,7 +2489,7 @@ struct JsContext::Impl {
 
             if (!resourceManager) {
                 lastShaderError = "No ResourceManager available";
-                return c.number(-1);
+                return c.undefined();
             }
 
             // Convert shader type string to enum
@@ -2515,14 +2502,12 @@ struct JsContext::Impl {
 
             auto result = resourceManager->loadShader(path, type);
             if (result.ok()) {
-                int id = nextShaderId++;
-                ShaderInfo info;
-                info.shader = std::move(*result);
-                shaders[id] = std::move(info);
-                return c.number(id);
+                auto* info = new ShaderInfo();
+                info->shader = std::move(*result);
+                return createShaderObject(c, info);
             } else {
                 lastShaderError = result.error;
-                return c.number(-1);
+                return c.undefined();
             }
         });
 
@@ -2532,11 +2517,9 @@ struct JsContext::Impl {
         });
 
         // Get shader uniforms metadata
-        registerFunc(ctx, "_shader_getUniforms", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int shaderId = getArg<int>(args, 0, -1);
-            if (shaders.count(shaderId)) {
-                auto& shader = shaders[shaderId].shader;
-                auto uniforms = shader.uniforms();
+        registerFunc(ctx, "_shader_getUniforms", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* info = args.empty() ? nullptr : args[0].getPrivateData<ShaderInfo>()) {
+                auto uniforms = info->shader.uniforms();
 
                 auto result = c.array();
                 for (uint32_t i = 0; i < static_cast<uint32_t>(uniforms.size()); ++i) {
@@ -2554,11 +2537,11 @@ struct JsContext::Impl {
         });
 
         // Set float uniform (1-4 components)
-        registerFunc(ctx, "_shader_setUniformFloat", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int shaderId = getArg<int>(args, 0, -1);
+        registerFunc(ctx, "_shader_setUniformFloat", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* info = args.empty() ? nullptr : args[0].getPrivateData<ShaderInfo>();
             auto name = getArgStr(args, 1, "");
-            if (shaders.count(shaderId) && !name.empty()) {
-                auto& uniforms = shaders[shaderId].uniforms;
+            if (info && !name.empty()) {
+                auto& uniforms = info->uniforms;
                 size_t numValues = args.size() - 2;
                 if (numValues == 1) {
                     uniforms.set(name, getArg<float>(args, 2, 0.0f));
@@ -2576,11 +2559,11 @@ struct JsContext::Impl {
         });
 
         // Set int uniform (1-4 components)
-        registerFunc(ctx, "_shader_setUniformInt", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int shaderId = getArg<int>(args, 0, -1);
+        registerFunc(ctx, "_shader_setUniformInt", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* info = args.empty() ? nullptr : args[0].getPrivateData<ShaderInfo>();
             auto name = getArgStr(args, 1, "");
-            if (shaders.count(shaderId) && !name.empty()) {
-                auto& uniforms = shaders[shaderId].uniforms;
+            if (info && !name.empty()) {
+                auto& uniforms = info->uniforms;
                 size_t numValues = args.size() - 2;
                 if (numValues == 1) {
                     uniforms.set(name, getArg<int>(args, 2, 0));
@@ -2598,12 +2581,11 @@ struct JsContext::Impl {
         });
 
         // Set color uniform (RGBA 0-1 range)
-        registerFunc(ctx, "_shader_setUniformColor", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int shaderId = getArg<int>(args, 0, -1);
+        registerFunc(ctx, "_shader_setUniformColor", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* info = args.empty() ? nullptr : args[0].getPrivateData<ShaderInfo>();
             auto name = getArgStr(args, 1, "");
-            if (shaders.count(shaderId) && !name.empty()) {
-                auto& uniforms = shaders[shaderId].uniforms;
-                uniforms.setColor(name,
+            if (info && !name.empty()) {
+                info->uniforms.setColor(name,
                     getArg<float>(args, 2, 0.0f),
                     getArg<float>(args, 3, 0.0f),
                     getArg<float>(args, 4, 0.0f),
@@ -2613,27 +2595,27 @@ struct JsContext::Impl {
         });
 
         // Clear all uniforms for a shader
-        registerFunc(ctx, "_shader_clearUniforms", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int shaderId = getArg<int>(args, 0, -1);
-            if (shaders.count(shaderId)) {
-                shaders[shaderId].uniforms.clear();
+        registerFunc(ctx, "_shader_clearUniforms", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* info = args.empty() ? nullptr : args[0].getPrivateData<ShaderInfo>()) {
+                info->uniforms.clear();
             }
             return c.undefined();
         });
 
         // Set child shader (for shaders with 'uniform shader' declarations)
+        // Child shaders come from rawShaders map (camera/image shaders)
         registerFunc(ctx, "_shader_setChildShader", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int shaderId = getArg<int>(args, 0, -1);
+            auto* info = args.empty() ? nullptr : args[0].getPrivateData<ShaderInfo>();
             auto childName = getArgStr(args, 1, "");
             int childShaderId = getArg<int>(args, 2, -1);
 
-            if (!shaders.count(shaderId) || childName.empty()) {
+            if (!info || childName.empty()) {
                 return c.boolean(false);
             }
 
             // Look up the child shader in rawShaders (from camera/image)
             if (rawShaders.count(childShaderId)) {
-                shaders[shaderId].childShaders[childName] = rawShaders[childShaderId];
+                info->childShaders[childName] = rawShaders[childShaderId];
                 return c.boolean(true);
             }
 
@@ -2641,68 +2623,60 @@ struct JsContext::Impl {
         });
 
         // Clear child shaders
-        registerFunc(ctx, "_shader_clearChildShaders", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int shaderId = getArg<int>(args, 0, -1);
-            if (shaders.count(shaderId)) {
-                shaders[shaderId].childShaders.clear();
+        registerFunc(ctx, "_shader_clearChildShaders", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* info = args.empty() ? nullptr : args[0].getPrivateData<ShaderInfo>()) {
+                info->childShaders.clear();
             }
             return c.undefined();
         });
 
-        // Destroy shader
-        registerFunc(ctx, "_shader_destroy", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            shaders.erase(id);
+        // Destroy shader - no-op, GC handles cleanup via finalizer
+        registerFunc(ctx, "_shader_destroy", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             return c.undefined();
         });
 
         // Check if shader is valid
-        registerFunc(ctx, "_shader_isValid", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int shaderId = getArg<int>(args, 0, -1);
-            if (shaders.count(shaderId)) {
-                return c.boolean(shaders[shaderId].shader.isValid());
+        registerFunc(ctx, "_shader_isValid", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* info = args.empty() ? nullptr : args[0].getPrivateData<ShaderInfo>()) {
+                return c.boolean(info->shader.isValid());
             }
             return c.boolean(false);
         });
 
         // Get shader source
-        registerFunc(ctx, "_shader_getSource", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int shaderId = getArg<int>(args, 0, -1);
-            if (shaders.count(shaderId)) {
-                return c.string(shaders[shaderId].shader.source());
+        registerFunc(ctx, "_shader_getSource", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* info = args.empty() ? nullptr : args[0].getPrivateData<ShaderInfo>()) {
+                return c.string(info->shader.source());
             }
             return c.string("");
         });
 
         // Draw shader to full canvas rect
         registerFunc(ctx, "_shader_draw", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int shaderId = getArg<int>(args, 0, -1);
+            auto* info = args.empty() ? nullptr : args[0].getPrivateData<ShaderInfo>();
             float x = getArg<float>(args, 1, 0.0f);
             float y = getArg<float>(args, 2, 0.0f);
             float width = getArg<float>(args, 3, -1.0f);
             float height = getArg<float>(args, 4, -1.0f);
 
-            if (currentCanvas && shaders.count(shaderId)) {
-                auto& info = shaders[shaderId];
-                if (info.shader.isValid()) {
-                    // Use child shaders if any are set
-                    sk_sp<SkShader> skShader;
-                    if (!info.childShaders.empty()) {
-                        skShader = info.shader.makeShader(info.uniforms, info.childShaders);
-                    } else {
-                        skShader = info.shader.makeShader(info.uniforms);
-                    }
+            if (currentCanvas && info && info->shader.isValid()) {
+                // Use child shaders if any are set
+                sk_sp<SkShader> skShader;
+                if (!info->childShaders.empty()) {
+                    skShader = info->shader.makeShader(info->uniforms, info->childShaders);
+                } else {
+                    skShader = info->shader.makeShader(info->uniforms);
+                }
 
-                    if (skShader) {
-                        // Use actual canvas dimensions if not specified
-                        if (width < 0) width = static_cast<float>(currentCanvas->width());
-                        if (height < 0) height = static_cast<float>(currentCanvas->height());
+                if (skShader) {
+                    // Use actual canvas dimensions if not specified
+                    if (width < 0) width = static_cast<float>(currentCanvas->width());
+                    if (height < 0) height = static_cast<float>(currentCanvas->height());
 
-                        SkPaint paint;
-                        paint.setShader(skShader);
-                        currentCanvas->skCanvas()->drawRect(
-                            SkRect::MakeXYWH(x, y, width, height), paint);
-                    }
+                    SkPaint paint;
+                    paint.setShader(skShader);
+                    currentCanvas->skCanvas()->drawRect(
+                        SkRect::MakeXYWH(x, y, width, height), paint);
                 }
             }
             return c.undefined();
@@ -2712,74 +2686,74 @@ struct JsContext::Impl {
     void registerPopupMenuBindings()
     {
         auto& ctx = *jsContext;
-        // Create a new popup menu
+        // Create a new popup menu - returns JS object with private data
         registerFunc(ctx, "_popupmenu_create", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int id = nextPopupMenuId++;
             auto title = getArgStr(args, 0, "");
-            popupMenus[id] = std::make_unique<dialogs::PopupMenu>(title);
-            return c.number(id);
+            auto* menu = new dialogs::PopupMenu(title);
+            return createPopupMenuObject(c, menu);
         });
 
-        // Destroy a popup menu
-        registerFunc(ctx, "_popupmenu_destroy", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            popupMenus.erase(id);
+        // Destroy is now a no-op - GC handles cleanup via finalizer
+        registerFunc(ctx, "_popupmenu_destroy", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             return c.undefined();
         });
 
         // Add a regular item
-        registerFunc(ctx, "_popupmenu_addItem", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (popupMenus.count(id)) {
+        registerFunc(ctx, "_popupmenu_addItem", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* menu = args.empty() ? nullptr : args[0].getPrivateData<dialogs::PopupMenu>();
+            if (menu) {
                 auto text = getArgStr(args, 1, "");
                 auto tag = getArg<int>(args, 2, -1);
                 auto flagsInt = getArg<int>(args, 3, 0);
                 auto flags = static_cast<dialogs::MenuItemFlags>(flagsInt);
-                popupMenus[id]->addItem(text, flags, tag);
+                menu->addItem(text, flags, tag);
             }
             return c.undefined();
         });
 
         // Add a separator
-        registerFunc(ctx, "_popupmenu_addSeparator", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (popupMenus.count(id)) {
-                popupMenus[id]->addSeparator();
+        registerFunc(ctx, "_popupmenu_addSeparator", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* menu = args.empty() ? nullptr : args[0].getPrivateData<dialogs::PopupMenu>();
+            if (menu) {
+                menu->addSeparator();
             }
             return c.undefined();
         });
 
         // Add a title (section header)
-        registerFunc(ctx, "_popupmenu_addTitle", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (popupMenus.count(id)) {
+        registerFunc(ctx, "_popupmenu_addTitle", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* menu = args.empty() ? nullptr : args[0].getPrivateData<dialogs::PopupMenu>();
+            if (menu) {
                 auto text = getArgStr(args, 1, "");
-                popupMenus[id]->addTitle(text);
+                menu->addTitle(text);
             }
             return c.undefined();
         });
 
-        // Add a submenu
-        registerFunc(ctx, "_popupmenu_addSubmenu", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto menuId = getArg<int>(args, 0, -1);
-            auto submenuId = getArg<int>(args, 1, -1);
-            auto text = getArgStr(args, 2, "");
-            auto tag = getArg<int>(args, 3, -1);
-            if (popupMenus.count(menuId) && popupMenus.count(submenuId)) {
-                // Move the submenu into the parent menu
-                popupMenus[menuId]->addSubmenu(text, std::move(popupMenus[submenuId]), tag);
-                popupMenus.erase(submenuId);
+        // Add a submenu - transfers ownership of submenu to parent
+        registerFunc(ctx, "_popupmenu_addSubmenu", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (args.size() < 2) return c.undefined();
+            auto* menu = args[0].getPrivateData<dialogs::PopupMenu>();
+            auto* submenu = args[1].getPrivateData<dialogs::PopupMenu>();
+            if (menu && submenu) {
+                auto text = getArgStr(args, 2, "");
+                auto tag = getArg<int>(args, 3, -1);
+                // Create a unique_ptr to transfer ownership
+                auto submenuPtr = std::unique_ptr<dialogs::PopupMenu>(submenu);
+                menu->addSubmenu(text, std::move(submenuPtr), tag);
+                // Clear the JS object's private data since ownership transferred
+                const_cast<jsengine::Value&>(args[1]).setPrivateData(nullptr);
             }
             return c.undefined();
         });
 
         // Show popup menu at position
         registerFunc(ctx, "_popupmenu_show", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
+            auto* menu = args.empty() ? nullptr : args[0].getPrivateData<dialogs::PopupMenu>();
             auto x = getArg<float>(args, 1, 0.0f);
             auto y = getArg<float>(args, 2, 0.0f);
 
-            if (!popupMenus.count(id) || !window) {
+            if (!menu || !window) {
                 auto result = c.object();
                 result.setProperty("index", c.number(-1));
                 result.setProperty("tag", c.number(-1));
@@ -2789,7 +2763,7 @@ struct JsContext::Impl {
             // Get native window handle from SDL window
             void* nativeHandle = getNativeWindowHandle(window->sdlWindow());
             dialogs::DialogContext dlg(nativeHandle);
-            auto selection = dlg.showPopupMenu(*popupMenus[id], x, y);
+            auto selection = dlg.showPopupMenu(*menu, x, y);
 
             auto result = c.object();
             result.setProperty("index", c.number(selection.index));
@@ -2799,14 +2773,14 @@ struct JsContext::Impl {
 
         // Show popup menu anchored to a rectangle
         registerFunc(ctx, "_popupmenu_showAnchored", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
+            auto* menu = args.empty() ? nullptr : args[0].getPrivateData<dialogs::PopupMenu>();
             auto anchorX = getArg<float>(args, 1, 0.0f);
             auto anchorY = getArg<float>(args, 2, 0.0f);
             auto anchorW = getArg<float>(args, 3, 0.0f);
             auto anchorH = getArg<float>(args, 4, 0.0f);
             auto preferBelow = getArg<bool>(args, 5, true);
 
-            if (!popupMenus.count(id) || !window) {
+            if (!menu || !window) {
                 auto result = c.object();
                 result.setProperty("index", c.number(-1));
                 result.setProperty("tag", c.number(-1));
@@ -2817,7 +2791,7 @@ struct JsContext::Impl {
             void* nativeHandle = getNativeWindowHandle(window->sdlWindow());
             dialogs::DialogContext dlg(nativeHandle);
             dialogs::Rect anchor(anchorX, anchorY, anchorW, anchorH);
-            auto selection = dlg.showPopupMenuAnchored(*popupMenus[id], anchor, preferBelow);
+            auto selection = dlg.showPopupMenuAnchored(*menu, anchor, preferBelow);
 
             auto result = c.object();
             result.setProperty("index", c.number(selection.index));
@@ -2826,51 +2800,51 @@ struct JsContext::Impl {
         });
 
         // Set checked state for an item by index
-        registerFunc(ctx, "_popupmenu_setChecked", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
+        registerFunc(ctx, "_popupmenu_setChecked", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* menu = args.empty() ? nullptr : args[0].getPrivateData<dialogs::PopupMenu>();
             auto index = getArg<int>(args, 1, -1);
             auto checked = getArg<bool>(args, 2, false);
-            if (popupMenus.count(id)) {
-                popupMenus[id]->setChecked(index, checked);
+            if (menu) {
+                menu->setChecked(index, checked);
             }
             return c.undefined();
         });
 
         // Set disabled state for an item by index
-        registerFunc(ctx, "_popupmenu_setDisabled", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
+        registerFunc(ctx, "_popupmenu_setDisabled", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* menu = args.empty() ? nullptr : args[0].getPrivateData<dialogs::PopupMenu>();
             auto index = getArg<int>(args, 1, -1);
             auto disabled = getArg<bool>(args, 2, false);
-            if (popupMenus.count(id)) {
-                popupMenus[id]->setDisabled(index, disabled);
+            if (menu) {
+                menu->setDisabled(index, disabled);
             }
             return c.undefined();
         });
 
         // Set radio checked (check one, uncheck others)
-        registerFunc(ctx, "_popupmenu_setRadioChecked", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
+        registerFunc(ctx, "_popupmenu_setRadioChecked", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* menu = args.empty() ? nullptr : args[0].getPrivateData<dialogs::PopupMenu>();
             auto index = getArg<int>(args, 1, -1);
-            if (popupMenus.count(id)) {
-                popupMenus[id]->setRadioChecked(index);
+            if (menu) {
+                menu->setRadioChecked(index);
             }
             return c.undefined();
         });
 
         // Get item count
-        registerFunc(ctx, "_popupmenu_itemCount", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (popupMenus.count(id)) {
-                return c.number(static_cast<int>(popupMenus[id]->itemCount()));
+        registerFunc(ctx, "_popupmenu_itemCount", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* menu = args.empty() ? nullptr : args[0].getPrivateData<dialogs::PopupMenu>();
+            if (menu) {
+                return c.number(static_cast<int>(menu->itemCount()));
             }
             return c.number(0);
         });
 
         // Clear all items
-        registerFunc(ctx, "_popupmenu_clear", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (popupMenus.count(id)) {
-                popupMenus[id]->clear();
+        registerFunc(ctx, "_popupmenu_clear", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* menu = args.empty() ? nullptr : args[0].getPrivateData<dialogs::PopupMenu>();
+            if (menu) {
+                menu->clear();
             }
             return c.undefined();
         });
@@ -2880,28 +2854,26 @@ struct JsContext::Impl {
     void registerSVGBindings()
     {
         auto& ctx = *jsContext;
-        // Load SVG from string content
+        // Load SVG from string content - returns JS object with private data
         registerFunc(ctx, "_svg_loadFromString", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             auto svgContent = getArgStr(args, 0, "");
             if (svgContent.empty()) {
-                return c.number(-1);
+                return c.undefined();
             }
 
             SVGDocument doc = SVGDocument::MakeFromString(svgContent);
             if (!doc) {
-                return c.number(-1);
+                return c.undefined();
             }
 
-            int id = nextSvgId++;
-            svgDocuments.emplace(id, std::move(doc));
-            return c.number(id);
+            return createSVGObject(c, new SVGDocument(std::move(doc)));
         });
 
-        // Load SVG from file path (relative to basePath)
+        // Load SVG from file path (relative to basePath) - returns JS object with private data
         registerFunc(ctx, "_svg_loadFromFile", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             auto path = getArgStr(args, 0, "");
             if (path.empty()) {
-                return c.number(-1);
+                return c.undefined();
             }
 
             // Resolve path relative to basePath
@@ -2915,59 +2887,55 @@ struct JsContext::Impl {
             // Read file content
             auto content = readFile(fullPath);
             if (!content) {
-                return c.number(-1);
+                return c.undefined();
             }
 
             SVGDocument doc = SVGDocument::MakeFromString(*content);
             if (!doc) {
-                return c.number(-1);
+                return c.undefined();
             }
 
-            int id = nextSvgId++;
-            svgDocuments.emplace(id, std::move(doc));
-            return c.number(id);
+            return createSVGObject(c, new SVGDocument(std::move(doc)));
         });
 
         // Get SVG intrinsic width
-        registerFunc(ctx, "_svg_getWidth", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (svgDocuments.count(id)) {
-                return c.number(svgDocuments.at(id).intrinsicWidth());
+        registerFunc(ctx, "_svg_getWidth", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* doc = args.empty() ? nullptr : args[0].getPrivateData<SVGDocument>();
+            if (doc) {
+                return c.number(doc->intrinsicWidth());
             }
             return c.number(0);
         });
 
         // Get SVG intrinsic height
-        registerFunc(ctx, "_svg_getHeight", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (svgDocuments.count(id)) {
-                return c.number(svgDocuments.at(id).intrinsicHeight());
+        registerFunc(ctx, "_svg_getHeight", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* doc = args.empty() ? nullptr : args[0].getPrivateData<SVGDocument>();
+            if (doc) {
+                return c.number(doc->intrinsicHeight());
             }
             return c.number(0);
         });
 
         // Set container size for responsive SVGs
-        registerFunc(ctx, "_svg_setContainerSize", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (svgDocuments.count(id)) {
-                svgDocuments.at(id).setContainerSize(
+        registerFunc(ctx, "_svg_setContainerSize", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* doc = args.empty() ? nullptr : args[0].getPrivateData<SVGDocument>();
+            if (doc) {
+                doc->setContainerSize(
                     getArg<float>(args, 1, 0.0f),
                     getArg<float>(args, 2, 0.0f));
             }
             return c.undefined();
         });
 
-        // Destroy SVG document
-        registerFunc(ctx, "_svg_destroy", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            svgDocuments.erase(id);
+        // Destroy is now a no-op - GC handles cleanup via finalizer
+        registerFunc(ctx, "_svg_destroy", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             return c.undefined();
         });
 
         // Draw SVG on canvas (with optional size)
         registerFunc(ctx, "_canvas_drawSVG", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto svgId = getArg<int>(args, 0, -1);
-            if (!currentCanvas || !svgDocuments.count(svgId)) {
+            auto* doc = args.empty() ? nullptr : args[0].getPrivateData<SVGDocument>();
+            if (!currentCanvas || !doc) {
                 return c.undefined();
             }
 
@@ -2978,9 +2946,9 @@ struct JsContext::Impl {
             if (args.size() >= 5) {
                 float dWidth = getArg<float>(args, 3, 0.0f);
                 float dHeight = getArg<float>(args, 4, 0.0f);
-                currentCanvas->drawSVG(svgDocuments.at(svgId), dx, dy, dWidth, dHeight);
+                currentCanvas->drawSVG(*doc, dx, dy, dWidth, dHeight);
             } else {
-                currentCanvas->drawSVG(svgDocuments.at(svgId), dx, dy);
+                currentCanvas->drawSVG(*doc, dx, dy);
             }
             return c.undefined();
         });
@@ -5625,7 +5593,7 @@ struct JsContext::Impl {
     {
         auto& ctx = *jsContext;
 
-        // Create a TextInput
+        // Create a TextInput - returns JS object with private data
         registerFunc(ctx, "_textInput_create", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             TextInput::Options opts;
             if (!args.empty() && args[0].isObject()) {
@@ -5642,40 +5610,36 @@ struct JsContext::Impl {
                     opts.placeholder = options.getProperty("placeholder").toString();
             }
 
-            int id = nextTextInputId++;
-            textInputs[id] = std::make_unique<TextInput>(opts);
-            return c.number(id);
+            return createTextInputObject(c, new TextInput(opts));
         });
 
-        // Destroy a TextInput
-        registerFunc(ctx, "_textInput_destroy", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            textInputs.erase(id);
+        // Destroy is now a no-op - GC handles cleanup via finalizer
+        registerFunc(ctx, "_textInput_destroy", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             return c.undefined();
         });
 
         // Get/set text
-        registerFunc(ctx, "_textInput_getText", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (textInputs.count(id))
-                return c.string(textInputs[id]->text());
+        registerFunc(ctx, "_textInput_getText", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* input = args.empty() ? nullptr : args[0].getPrivateData<TextInput>();
+            if (input)
+                return c.string(input->text());
             return c.string("");
         });
 
-        registerFunc(ctx, "_textInput_setText", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
+        registerFunc(ctx, "_textInput_setText", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* input = args.empty() ? nullptr : args[0].getPrivateData<TextInput>();
             auto text = getArgStr(args, 1, "");
-            if (textInputs.count(id))
-                textInputs[id]->setText(text);
+            if (input)
+                input->setText(text);
             return c.undefined();
         });
 
         // Focus - also controls SDL text input mode
         registerFunc(ctx, "_textInput_setFocused", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
+            auto* input = args.empty() ? nullptr : args[0].getPrivateData<TextInput>();
             auto focused = getArg<bool>(args, 1, false);
-            if (textInputs.count(id)) {
-                textInputs[id]->setFocused(focused);
+            if (input) {
+                input->setFocused(focused);
                 // Enable/disable SDL text input for proper character handling
                 if (focused) {
                     SDL_StartTextInput(window->sdlWindow());
@@ -5686,81 +5650,81 @@ struct JsContext::Impl {
             return c.undefined();
         });
 
-        registerFunc(ctx, "_textInput_isFocused", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (textInputs.count(id))
-                return c.boolean(textInputs[id]->isFocused());
+        registerFunc(ctx, "_textInput_isFocused", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* input = args.empty() ? nullptr : args[0].getPrivateData<TextInput>();
+            if (input)
+                return c.boolean(input->isFocused());
             return c.boolean(false);
         });
 
         // Dimensions
-        registerFunc(ctx, "_textInput_getWidth", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (textInputs.count(id))
-                return c.number(textInputs[id]->width());
+        registerFunc(ctx, "_textInput_getWidth", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* input = args.empty() ? nullptr : args[0].getPrivateData<TextInput>();
+            if (input)
+                return c.number(input->width());
             return c.number(0);
         });
 
-        registerFunc(ctx, "_textInput_getHeight", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (textInputs.count(id))
-                return c.number(textInputs[id]->height());
+        registerFunc(ctx, "_textInput_getHeight", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* input = args.empty() ? nullptr : args[0].getPrivateData<TextInput>();
+            if (input)
+                return c.number(input->height());
             return c.number(0);
         });
 
         // Selection
-        registerFunc(ctx, "_textInput_hasSelection", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (textInputs.count(id))
-                return c.boolean(textInputs[id]->hasSelection());
+        registerFunc(ctx, "_textInput_hasSelection", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* input = args.empty() ? nullptr : args[0].getPrivateData<TextInput>();
+            if (input)
+                return c.boolean(input->hasSelection());
             return c.boolean(false);
         });
 
-        registerFunc(ctx, "_textInput_selectAll", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (textInputs.count(id))
-                textInputs[id]->selectAll();
+        registerFunc(ctx, "_textInput_selectAll", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* input = args.empty() ? nullptr : args[0].getPrivateData<TextInput>();
+            if (input)
+                input->selectAll();
             return c.undefined();
         });
 
         // Mouse events
-        registerFunc(ctx, "_textInput_onMouseDown", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
+        registerFunc(ctx, "_textInput_onMouseDown", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* input = args.empty() ? nullptr : args[0].getPrivateData<TextInput>();
             auto x = static_cast<float>(getArg<double>(args, 1, 0.0));
             auto y = static_cast<float>(getArg<double>(args, 2, 0.0));
-            if (textInputs.count(id))
-                return c.boolean(textInputs[id]->onMouseDown(x, y));
+            if (input)
+                return c.boolean(input->onMouseDown(x, y));
             return c.boolean(false);
         });
 
-        registerFunc(ctx, "_textInput_onMouseDrag", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
+        registerFunc(ctx, "_textInput_onMouseDrag", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* input = args.empty() ? nullptr : args[0].getPrivateData<TextInput>();
             auto x = static_cast<float>(getArg<double>(args, 1, 0.0));
             auto y = static_cast<float>(getArg<double>(args, 2, 0.0));
-            if (textInputs.count(id))
-                return c.boolean(textInputs[id]->onMouseDrag(x, y));
+            if (input)
+                return c.boolean(input->onMouseDrag(x, y));
             return c.boolean(false);
         });
 
-        registerFunc(ctx, "_textInput_onMouseUp", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
+        registerFunc(ctx, "_textInput_onMouseUp", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* input = args.empty() ? nullptr : args[0].getPrivateData<TextInput>();
             auto x = static_cast<float>(getArg<double>(args, 1, 0.0));
             auto y = static_cast<float>(getArg<double>(args, 2, 0.0));
-            if (textInputs.count(id))
-                return c.boolean(textInputs[id]->onMouseUp(x, y));
+            if (input)
+                return c.boolean(input->onMouseUp(x, y));
             return c.boolean(false);
         });
 
         // Key events - map JS key names to KeyCode
-        registerFunc(ctx, "_textInput_onKeyDown", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
+        registerFunc(ctx, "_textInput_onKeyDown", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* input = args.empty() ? nullptr : args[0].getPrivateData<TextInput>();
             auto key = getArgStr(args, 1, "");
             auto shift = getArg<bool>(args, 2, false);
             auto ctrl = getArg<bool>(args, 3, false);
             auto alt = getArg<bool>(args, 4, false);
             auto meta = getArg<bool>(args, 5, false);
 
-            if (!textInputs.count(id))
+            if (!input)
                 return c.boolean(false);
 
             KeyCode keyCode = KeyCode::Unknown;
@@ -5789,32 +5753,32 @@ struct JsContext::Impl {
             if (alt) mods = mods | KeyModifiers::Alt;
             if (meta) mods = mods | KeyModifiers::Meta;
 
-            return c.boolean(textInputs[id]->onKeyDown(keyCode, mods));
+            return c.boolean(input->onKeyDown(keyCode, mods));
         });
 
         // Text input event
-        registerFunc(ctx, "_textInput_onTextInput", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
+        registerFunc(ctx, "_textInput_onTextInput", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* input = args.empty() ? nullptr : args[0].getPrivateData<TextInput>();
             auto text = getArgStr(args, 1, "");
-            if (textInputs.count(id))
-                return c.boolean(textInputs[id]->onTextInput(text));
+            if (input)
+                return c.boolean(input->onTextInput(text));
             return c.boolean(false);
         });
 
         // Paint - uses current canvas context
         registerFunc(ctx, "_textInput_paint", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
+            auto* input = args.empty() ? nullptr : args[0].getPrivateData<TextInput>();
             auto x = static_cast<float>(getArg<double>(args, 1, 0.0));
             auto y = static_cast<float>(getArg<double>(args, 2, 0.0));
 
-            if (!currentCanvas || !textInputs.count(id))
+            if (!currentCanvas || !input)
                 return c.undefined();
 
             SkCanvas* sk = currentCanvas->skCanvas();
             if (sk) {
                 sk->save();
                 sk->translate(x, y);
-                textInputs[id]->paint(sk);
+                input->paint(sk);
                 sk->restore();
             }
             return c.undefined();
@@ -6138,18 +6102,18 @@ function showCursor() { _window_setCursor('default'); }
 
 // CanvasGradient class
 class CanvasGradient {
-    constructor(id) {
-        this._id = id;
+    constructor(native) {
+        this._native = native;
     }
     addColorStop(offset, color) {
-        _gradient_addColorStop(this._id, offset, color);
+        _gradient_addColorStop(this._native, offset, color);
     }
 }
 
 // CanvasPattern class
 class CanvasPattern {
-    constructor(id) {
-        this._id = id;
+    constructor(native) {
+        this._native = native;
     }
     setTransform(transform) {
         // TODO: implement pattern transform
@@ -6159,7 +6123,7 @@ class CanvasPattern {
 // Image class (HTMLImageElement-like)
 class Image {
     constructor(width, height) {
-        this._id = _image_create();
+        this._native = _image_create();
         this._onload = null;
         this._onerror = null;
         this._src = '';
@@ -6170,9 +6134,9 @@ class Image {
     get src() { return this._src; }
     set src(value) {
         this._src = value;
-        _image_setSrc(this._id, value);
+        _image_setSrc(this._native, value);
         // Check if load was successful and call onload
-        if (_image_isComplete(this._id)) {
+        if (_image_isComplete(this._native)) {
             if (this._onload) {
                 // Use setTimeout to make it async like in browser
                 const cb = this._onload;
@@ -6186,16 +6150,16 @@ class Image {
         }
     }
 
-    get width() { return _image_getWidth(this._id); }
+    get width() { return _image_getWidth(this._native); }
     set width(v) { this._width = v; }
 
-    get height() { return _image_getHeight(this._id); }
+    get height() { return _image_getHeight(this._native); }
     set height(v) { this._height = v; }
 
-    get naturalWidth() { return _image_getNaturalWidth(this._id); }
-    get naturalHeight() { return _image_getNaturalHeight(this._id); }
+    get naturalWidth() { return _image_getNaturalWidth(this._native); }
+    get naturalHeight() { return _image_getNaturalHeight(this._native); }
 
-    get complete() { return _image_isComplete(this._id); }
+    get complete() { return _image_isComplete(this._native); }
 
     get onload() { return this._onload; }
     set onload(fn) { this._onload = fn; }
@@ -6500,60 +6464,63 @@ class Audio {
 // Path2D class - Extended with Skia PathBuilder features
 class Path2D {
     constructor(pathOrSvg) {
-        if (typeof pathOrSvg === 'string') {
-            this._id = _path2d_create(pathOrSvg);
+        if (typeof pathOrSvg === 'object' && pathOrSvg !== null && !(pathOrSvg instanceof Path2D)) {
+            // Internal: create from existing native object
+            this._native = pathOrSvg;
+        } else if (typeof pathOrSvg === 'string') {
+            this._native = _path2d_create(pathOrSvg);
         } else if (pathOrSvg instanceof Path2D) {
-            this._id = _path2d_create('');
-            _path2d_addPath(this._id, pathOrSvg._id);
+            this._native = _path2d_create('');
+            _path2d_addPath(this._native, pathOrSvg._native);
         } else {
-            this._id = _path2d_create('');
+            this._native = _path2d_create('');
         }
     }
 
     // === Basic path operations ===
-    moveTo(x, y) { _path2d_moveTo(this._id, x, y); }
-    lineTo(x, y) { _path2d_lineTo(this._id, x, y); }
+    moveTo(x, y) { _path2d_moveTo(this._native, x, y); }
+    lineTo(x, y) { _path2d_lineTo(this._native, x, y); }
     arc(x, y, radius, startAngle, endAngle, ccw = false) {
-        _path2d_arc(this._id, x, y, radius, startAngle, endAngle, ccw);
+        _path2d_arc(this._native, x, y, radius, startAngle, endAngle, ccw);
     }
-    arcTo(x1, y1, x2, y2, radius) { _path2d_arcTo(this._id, x1, y1, x2, y2, radius); }
+    arcTo(x1, y1, x2, y2, radius) { _path2d_arcTo(this._native, x1, y1, x2, y2, radius); }
     bezierCurveTo(cp1x, cp1y, cp2x, cp2y, x, y) {
-        _path2d_bezierCurveTo(this._id, cp1x, cp1y, cp2x, cp2y, x, y);
+        _path2d_bezierCurveTo(this._native, cp1x, cp1y, cp2x, cp2y, x, y);
     }
-    quadraticCurveTo(cpx, cpy, x, y) { _path2d_quadraticCurveTo(this._id, cpx, cpy, x, y); }
-    rect(x, y, w, h) { _path2d_rect(this._id, x, y, w, h); }
-    roundRect(x, y, w, h, radii) { _path2d_roundRect(this._id, x, y, w, h, radii); }
+    quadraticCurveTo(cpx, cpy, x, y) { _path2d_quadraticCurveTo(this._native, cpx, cpy, x, y); }
+    rect(x, y, w, h) { _path2d_rect(this._native, x, y, w, h); }
+    roundRect(x, y, w, h, radii) { _path2d_roundRect(this._native, x, y, w, h, radii); }
     ellipse(x, y, rx, ry, rotation, startAngle, endAngle, ccw = false) {
-        _path2d_ellipse(this._id, x, y, rx, ry, rotation, startAngle, endAngle, ccw);
+        _path2d_ellipse(this._native, x, y, rx, ry, rotation, startAngle, endAngle, ccw);
     }
-    closePath() { _path2d_closePath(this._id); }
-    addPath(path) { _path2d_addPath(this._id, path._id); }
+    closePath() { _path2d_closePath(this._native); }
+    addPath(path) { _path2d_addPath(this._native, path._native); }
 
     // === Conic curves (weighted quadratic - precise circles/ellipses) ===
     // Weight of 1.0 is equivalent to quadraticCurveTo
     // Weight < 1.0 creates elliptical curves, weight > 1.0 creates hyperbolic curves
     conicTo(cpx, cpy, x, y, weight = 1.0) {
-        _path2d_conicTo(this._id, cpx, cpy, x, y, weight);
+        _path2d_conicTo(this._native, cpx, cpy, x, y, weight);
     }
 
     // === Relative path commands (relative to current point) ===
-    rMoveTo(dx, dy) { _path2d_rMoveTo(this._id, dx, dy); }
-    rLineTo(dx, dy) { _path2d_rLineTo(this._id, dx, dy); }
+    rMoveTo(dx, dy) { _path2d_rMoveTo(this._native, dx, dy); }
+    rLineTo(dx, dy) { _path2d_rLineTo(this._native, dx, dy); }
     rQuadraticCurveTo(dcpx, dcpy, dx, dy) {
-        _path2d_rQuadraticCurveTo(this._id, dcpx, dcpy, dx, dy);
+        _path2d_rQuadraticCurveTo(this._native, dcpx, dcpy, dx, dy);
     }
     rBezierCurveTo(dcp1x, dcp1y, dcp2x, dcp2y, dx, dy) {
-        _path2d_rBezierCurveTo(this._id, dcp1x, dcp1y, dcp2x, dcp2y, dx, dy);
+        _path2d_rBezierCurveTo(this._native, dcp1x, dcp1y, dcp2x, dcp2y, dx, dy);
     }
     rConicTo(dcpx, dcpy, dx, dy, weight = 1.0) {
-        _path2d_rConicTo(this._id, dcpx, dcpy, dx, dy, weight);
+        _path2d_rConicTo(this._native, dcpx, dcpy, dx, dy, weight);
     }
 
     // === Add primitives directly ===
-    addCircle(cx, cy, radius) { _path2d_addCircle(this._id, cx, cy, radius); }
-    addOval(x, y, width, height) { _path2d_addOval(this._id, x, y, width, height); }
+    addCircle(cx, cy, radius) { _path2d_addCircle(this._native, cx, cy, radius); }
+    addOval(x, y, width, height) { _path2d_addOval(this._native, x, y, width, height); }
     addArc(x, y, width, height, startAngle, sweepAngle) {
-        _path2d_addArc(this._id, x, y, width, height, startAngle, sweepAngle);
+        _path2d_addArc(this._native, x, y, width, height, startAngle, sweepAngle);
     }
     addPolygon(points, close = true) {
         // points can be [[x,y], [x,y], ...] or [x,y,x,y,...]
@@ -6561,82 +6528,72 @@ class Path2D {
         if (points.length > 0 && Array.isArray(points[0])) {
             flat = points.flat();
         }
-        _path2d_addPolygon(this._id, flat, close);
+        _path2d_addPolygon(this._native, flat, close);
     }
 
     // === Path queries ===
-    isEmpty() { return _path2d_isEmpty(this._id); }
-    getBounds() { return _path2d_getBounds(this._id); }
-    getTightBounds() { return _path2d_getTightBounds(this._id); }
-    getLastPoint() { return _path2d_getLastPoint(this._id); }
-    countPoints() { return _path2d_countPoints(this._id); }
-    countVerbs() { return _path2d_countVerbs(this._id); }
-    contains(x, y) { return _path2d_contains(this._id, x, y); }
+    isEmpty() { return _path2d_isEmpty(this._native); }
+    getBounds() { return _path2d_getBounds(this._native); }
+    getTightBounds() { return _path2d_getTightBounds(this._native); }
+    getLastPoint() { return _path2d_getLastPoint(this._native); }
+    countPoints() { return _path2d_countPoints(this._native); }
+    countVerbs() { return _path2d_countVerbs(this._native); }
+    contains(x, y) { return _path2d_contains(this._native, x, y); }
 
     // === Fill type ===
-    get fillType() { return _path2d_getFillType(this._id); }
-    set fillType(value) { _path2d_setFillType(this._id, value); }
+    get fillType() { return _path2d_getFillType(this._native); }
+    set fillType(value) { _path2d_setFillType(this._native, value); }
 
     // === Path modifications ===
-    reset() { _path2d_reset(this._id); }
+    reset() { _path2d_reset(this._native); }
     transform(a, b, c, d, e, f) {
-        _path2d_transform(this._id, a, b, c, d, e, f);
+        _path2d_transform(this._native, a, b, c, d, e, f);
     }
-    offset(dx, dy) { _path2d_offset(this._id, dx, dy); }
-    reverse() { _path2d_reverse(this._id); }
+    offset(dx, dy) { _path2d_offset(this._native, dx, dy); }
+    reverse() { _path2d_reverse(this._native); }
 
     // === Boolean operations (modifies this path in place) ===
     op(otherPath, operation) {
-        return _path2d_op(this._id, otherPath._id, operation);
+        return _path2d_op(this._native, otherPath._native, operation);
     }
 
     // === Static boolean operations (return new paths) ===
     static unite(path1, path2) {
-        const newId = _path2d_unite(path1._id, path2._id);
-        if (newId < 0) return null;
-        const result = new Path2D();
-        result._id = newId;
-        return result;
+        const native = _path2d_unite(path1._native, path2._native);
+        if (!native) return null;
+        return new Path2D(native);
     }
     static intersect(path1, path2) {
-        const newId = _path2d_intersect(path1._id, path2._id);
-        if (newId < 0) return null;
-        const result = new Path2D();
-        result._id = newId;
-        return result;
+        const native = _path2d_intersect(path1._native, path2._native);
+        if (!native) return null;
+        return new Path2D(native);
     }
     static subtract(path1, path2) {
-        const newId = _path2d_subtract(path1._id, path2._id);
-        if (newId < 0) return null;
-        const result = new Path2D();
-        result._id = newId;
-        return result;
+        const native = _path2d_subtract(path1._native, path2._native);
+        if (!native) return null;
+        return new Path2D(native);
     }
     static exclude(path1, path2) {
-        const newId = _path2d_exclude(path1._id, path2._id);
-        if (newId < 0) return null;
-        const result = new Path2D();
-        result._id = newId;
-        return result;
+        const native = _path2d_exclude(path1._native, path2._native);
+        if (!native) return null;
+        return new Path2D(native);
     }
 
     // === Path simplification ===
-    simplify() { return _path2d_simplify(this._id); }
+    simplify() { return _path2d_simplify(this._native); }
 
     // === Stroke to fill conversion ===
     strokeToFill(strokeWidth = 1, lineCap = 'butt', lineJoin = 'miter', miterLimit = 4) {
-        const newId = _path2d_strokeToFill(this._id, strokeWidth, lineCap, lineJoin, miterLimit);
-        if (newId < 0) return null;
-        const result = new Path2D();
-        result._id = newId;
-        return result;
+        const native = _path2d_strokeToFill(this._native, strokeWidth, lineCap, lineJoin, miterLimit);
+        if (!native) return null;
+        return new Path2D(native);
     }
 
     // === Export ===
-    toSVGString() { return _path2d_toSVGString(this._id); }
+    toSVGString() { return _path2d_toSVGString(this._native); }
 
     // === Raw data access ===
-    getPoints() { return _path2d_getPoints(this._id); }
+    getPoints() { return _path2d_getPoints(this._native); }
 }
 
 // RuntimeShader - SkSL runtime shader support
@@ -6659,12 +6616,12 @@ class RuntimeShader {
     // Create from SkSL source code
     // type: 'shader' (default), 'colorFilter', or 'blender'
     constructor(skslSource, type = 'shader') {
-        if (typeof skslSource === 'number') {
-            // Internal: create from existing ID
-            this._id = skslSource;
+        if (typeof skslSource === 'object' && skslSource !== null) {
+            // Internal: create from existing native object
+            this._native = skslSource;
         } else {
-            this._id = _shader_compile(skslSource, type);
-            if (this._id < 0) {
+            this._native = _shader_compile(skslSource, type);
+            if (!this._native) {
                 this._error = _shader_getError();
                 throw new Error('Shader compilation failed: ' + this._error);
             }
@@ -6675,42 +6632,42 @@ class RuntimeShader {
 
     // Load shader from file
     static fromFile(path, type = 'shader') {
-        const id = _shader_compileFromFile(path, type);
-        if (id < 0) {
+        const native = _shader_compileFromFile(path, type);
+        if (!native) {
             const error = _shader_getError();
             throw new Error('Shader compilation failed: ' + error);
         }
-        const shader = new RuntimeShader(id);
+        const shader = new RuntimeShader(native);
         shader._type = type;
         return shader;
     }
 
     // Load shader from ResourceManager (supports res:// paths and embedded resources)
     static fromResource(path, type = 'shader') {
-        const id = _shader_compileFromResource(path, type);
-        if (id < 0) {
+        const native = _shader_compileFromResource(path, type);
+        if (!native) {
             const error = _shader_getError();
             throw new Error('Shader compilation failed: ' + error);
         }
-        const shader = new RuntimeShader(id);
+        const shader = new RuntimeShader(native);
         shader._type = type;
         return shader;
     }
 
     // Check if shader is valid
     get isValid() {
-        return _shader_isValid(this._id);
+        return _shader_isValid(this._native);
     }
 
     // Get shader source code
     get source() {
-        return _shader_getSource(this._id);
+        return _shader_getSource(this._native);
     }
 
     // Get uniform metadata
     getUniforms() {
         if (!this._uniforms) {
-            this._uniforms = _shader_getUniforms(this._id);
+            this._uniforms = _shader_getUniforms(this._native);
         }
         return this._uniforms;
     }
@@ -6724,26 +6681,26 @@ class RuntimeShader {
         if (values.length === 0) return this;
         // Always use float uniforms (most common in shaders)
         // Use setUniformInt() explicitly for integer uniforms
-        _shader_setUniformFloat(this._id, name, ...values);
+        _shader_setUniformFloat(this._native, name, ...values);
         return this;
     }
 
     // Set integer uniform (for int/int2/int3/int4 uniforms)
     setUniformInt(name, ...values) {
         if (values.length === 0) return this;
-        _shader_setUniformInt(this._id, name, ...values);
+        _shader_setUniformInt(this._native, name, ...values);
         return this;
     }
 
     // Set color uniform (RGBA, 0-1 range)
     setColor(name, r, g, b, a = 1.0) {
-        _shader_setUniformColor(this._id, name, r, g, b, a);
+        _shader_setUniformColor(this._native, name, r, g, b, a);
         return this;
     }
 
     // Clear all uniform values
     clearUniforms() {
-        _shader_clearUniforms(this._id);
+        _shader_clearUniforms(this._native);
         this._uniforms = null;
         return this;
     }
@@ -6751,47 +6708,45 @@ class RuntimeShader {
     // Set child shader (for shaders with 'uniform shader' declarations)
     // childShaderId is the ID returned from camera.makeShader() or image.makeShader()
     setChildShader(name, childShaderId) {
-        _shader_setChildShader(this._id, name, childShaderId);
+        _shader_setChildShader(this._native, name, childShaderId);
         return this;
     }
 
     // Clear all child shaders
     clearChildShaders() {
-        _shader_clearChildShaders(this._id);
+        _shader_clearChildShaders(this._native);
         return this;
     }
 
     // Draw shader to a rectangle
     // If no dimensions specified, fills the entire canvas
     draw(x = 0, y = 0, width = -1, height = -1) {
-        _shader_draw(this._id, x, y, width, height);
+        _shader_draw(this._native, x, y, width, height);
         return this;
     }
 
     // Draw shader to full canvas
     drawFullscreen() {
-        _shader_draw(this._id, 0, 0, -1, -1);
+        _shader_draw(this._native, 0, 0, -1, -1);
         return this;
     }
 
-    // Get internal ID (for advanced use)
-    get _shaderId() {
-        return this._id;
+    // Get internal native object (for advanced use)
+    get _nativeShader() {
+        return this._native;
     }
 
-    // Destroy shader and free resources
+    // Destroy shader - no-op, GC handles cleanup
     destroy() {
-        if (this._id >= 0) {
-            _shader_destroy(this._id);
-            this._id = -1;
-        }
+        // GC handles cleanup via finalizer
+        this._native = null;
     }
 }
 
 )JS" R"JS(// SVGImage class - similar to HTML Image but for SVG
 class SVGImage {
     constructor() {
-        this._id = -1;
+        this._native = null;
         this._loaded = false;
         this._onload = null;
         this._onerror = null;
@@ -6804,11 +6759,11 @@ class SVGImage {
     static async load(path) {
         const img = new SVGImage();
         return new Promise((resolve, reject) => {
-            const id = _svg_loadFromFile(path);
-            if (id < 0) {
+            const native = _svg_loadFromFile(path);
+            if (!native) {
                 reject(new Error(`Failed to load SVG: ${path}`));
             } else {
-                img._id = id;
+                img._native = native;
                 img._loaded = true;
                 resolve(img);
             }
@@ -6821,11 +6776,11 @@ class SVGImage {
      */
     static fromString(svgContent) {
         const img = new SVGImage();
-        const id = _svg_loadFromString(svgContent);
-        if (id < 0) {
+        const native = _svg_loadFromString(svgContent);
+        if (!native) {
             throw new Error('Failed to parse SVG content');
         }
-        img._id = id;
+        img._native = native;
         img._loaded = true;
         return img;
     }
@@ -6834,21 +6789,21 @@ class SVGImage {
      * Get intrinsic width of SVG
      */
     get width() {
-        return this._id >= 0 ? _svg_getWidth(this._id) : 0;
+        return this._native ? _svg_getWidth(this._native) : 0;
     }
 
     /**
      * Get intrinsic height of SVG
      */
     get height() {
-        return this._id >= 0 ? _svg_getHeight(this._id) : 0;
+        return this._native ? _svg_getHeight(this._native) : 0;
     }
 
     /**
      * Check if the SVG is loaded and valid
      */
     get loaded() {
-        return this._loaded && this._id >= 0;
+        return this._loaded && this._native;
     }
 
     /**
@@ -6857,20 +6812,17 @@ class SVGImage {
      * @param {number} height - Container height
      */
     setContainerSize(width, height) {
-        if (this._id >= 0) {
-            _svg_setContainerSize(this._id, width, height);
+        if (this._native) {
+            _svg_setContainerSize(this._native, width, height);
         }
     }
 
     /**
-     * Clean up resources when done with the SVG
+     * Clean up resources - now a no-op, GC handles cleanup
      */
     dispose() {
-        if (this._id >= 0) {
-            _svg_destroy(this._id);
-            this._id = -1;
-            this._loaded = false;
-        }
+        this._native = null;
+        this._loaded = false;
     }
 }
 // CanvasRenderingContext2D class
@@ -6978,9 +6930,9 @@ class CanvasRenderingContext2D {
             return;
         }
         if (dWidth !== undefined && dHeight !== undefined) {
-            _canvas_drawSVG(svg._id, dx, dy, dWidth, dHeight);
+            _canvas_drawSVG(svg._native, dx, dy, dWidth, dHeight);
         } else {
-            _canvas_drawSVG(svg._id, dx, dy);
+            _canvas_drawSVG(svg._native, dx, dy);
         }
     }
 
@@ -6996,21 +6948,21 @@ class CanvasRenderingContext2D {
     // Fill a Path2D with a RuntimeShader
     fillWithShader(shader, path) {
         if (shader instanceof RuntimeShader && path instanceof Path2D) {
-            _canvas_fillWithShader(shader._id, path._id);
+            _canvas_fillWithShader(shader._native, path._native);
         }
     }
 
     // Stroke a Path2D with a RuntimeShader
     strokeWithShader(shader, path) {
         if (shader instanceof RuntimeShader && path instanceof Path2D) {
-            _canvas_strokeWithShader(shader._id, path._id, this._lineWidth);
+            _canvas_strokeWithShader(shader._native, path._native, this._lineWidth);
         }
     }
 
     // Fill a rectangle with a RuntimeShader
     fillRectWithShader(shader, x, y, w, h) {
         if (shader instanceof RuntimeShader) {
-            _canvas_fillRectWithShader(shader._id, x, y, w, h);
+            _canvas_fillRectWithShader(shader._native, x, y, w, h);
         }
     }
 
@@ -7033,8 +6985,8 @@ class CanvasRenderingContext2D {
             console.warn('drawImage: image not loaded yet');
             return;
         }
-        // Pass image ID and remaining args
-        _canvas_drawImage(image._id, ...args);
+        // Pass native image object
+        _canvas_drawImage(image._native, ...args);
     }
 
     // Patterns
@@ -7047,9 +6999,9 @@ class CanvasRenderingContext2D {
             console.warn('createPattern: image not loaded yet');
             return null;
         }
-        const id = _canvas_createPattern(image._id, repetition);
-        if (id < 0) return null;
-        return new CanvasPattern(id);
+        const native = _canvas_createPattern(image._native, repetition);
+        if (!native) return null;
+        return new CanvasPattern(native);
     }
 
     // Style properties
@@ -7057,9 +7009,9 @@ class CanvasRenderingContext2D {
     set fillStyle(v) {
         this._fillStyle = v;
         if (v instanceof CanvasGradient) {
-            _canvas_setFillStyle('gradient', v._id);
+            _canvas_setFillStyle('gradient', v._native);
         } else if (v instanceof CanvasPattern) {
-            _canvas_setFillStylePattern(v._id);
+            _canvas_setFillStylePattern(v._native);
         } else {
             _canvas_setFillStyle('color', v);
         }
@@ -7069,9 +7021,9 @@ class CanvasRenderingContext2D {
     set strokeStyle(v) {
         this._strokeStyle = v;
         if (v instanceof CanvasGradient) {
-            _canvas_setStrokeStyle('gradient', v._id);
+            _canvas_setStrokeStyle('gradient', v._native);
         } else if (v instanceof CanvasPattern) {
-            _canvas_setStrokeStylePattern(v._id);
+            _canvas_setStrokeStylePattern(v._native);
         } else {
             _canvas_setStrokeStyle('color', v);
         }
@@ -7223,17 +7175,18 @@ const MenuItemFlags = {
 )JS" R"JS(// PopupMenu class - creates and manages native popup/context menus
 class PopupMenu {
     constructor(title = '') {
-        this._id = _popupmenu_create(title);
+        this._native = _popupmenu_create(title);
         this._items = [];
     }
 
     // Add a regular menu item
     // Returns this for chaining
     addItem(text, tag = -1, options = {}) {
+        if (!this._native) return this;
         let flags = 0;
         if (options.disabled) flags |= MenuItemFlags.Disabled;
         if (options.checked) flags |= MenuItemFlags.Checked;
-        _popupmenu_addItem(this._id, text, tag, flags);
+        _popupmenu_addItem(this._native, text, tag, flags);
         this._items.push({ text, tag, type: 'item' });
         return this;
     }
@@ -7250,55 +7203,63 @@ class PopupMenu {
 
     // Add a separator line
     addSeparator() {
-        _popupmenu_addSeparator(this._id);
+        if (!this._native) return this;
+        _popupmenu_addSeparator(this._native);
         this._items.push({ type: 'separator' });
         return this;
     }
 
     // Add a section title (non-selectable header)
     addTitle(text) {
-        _popupmenu_addTitle(this._id, text);
+        if (!this._native) return this;
+        _popupmenu_addTitle(this._native, text);
         this._items.push({ text, type: 'title' });
         return this;
     }
 
-    // Add a submenu
+    // Add a submenu - transfers ownership to this menu
     addSubmenu(text, submenu, tag = -1) {
+        if (!this._native) return this;
         if (!(submenu instanceof PopupMenu)) {
             throw new Error('submenu must be a PopupMenu instance');
         }
-        _popupmenu_addSubmenu(this._id, submenu._id, text, tag);
-        submenu._id = -1; // Invalidate the submenu as it's now owned by the parent
+        _popupmenu_addSubmenu(this._native, submenu._native, text, tag);
+        submenu._native = null; // Ownership transferred to parent
         this._items.push({ text, tag, type: 'submenu', submenu });
         return this;
     }
 
     // Set checked state for an item by index
     setChecked(index, checked) {
-        _popupmenu_setChecked(this._id, index, checked);
+        if (!this._native) return this;
+        _popupmenu_setChecked(this._native, index, checked);
         return this;
     }
 
     // Set disabled state for an item by index
     setDisabled(index, disabled) {
-        _popupmenu_setDisabled(this._id, index, disabled);
+        if (!this._native) return this;
+        _popupmenu_setDisabled(this._native, index, disabled);
         return this;
     }
 
     // Set radio checked (check one item, uncheck all others)
     setRadioChecked(index) {
-        _popupmenu_setRadioChecked(this._id, index);
+        if (!this._native) return this;
+        _popupmenu_setRadioChecked(this._native, index);
         return this;
     }
 
     // Get the number of items
     get itemCount() {
-        return _popupmenu_itemCount(this._id);
+        if (!this._native) return 0;
+        return _popupmenu_itemCount(this._native);
     }
 
     // Clear all items
     clear() {
-        _popupmenu_clear(this._id);
+        if (!this._native) return this;
+        _popupmenu_clear(this._native);
         this._items = [];
         return this;
     }
@@ -7306,7 +7267,8 @@ class PopupMenu {
     // Show the menu at a position (x, y)
     // Returns { index, tag } of selected item, or { index: -1, tag: -1 } if cancelled
     show(x, y) {
-        return _popupmenu_show(this._id, x, y);
+        if (!this._native) return { index: -1, tag: -1 };
+        return _popupmenu_show(this._native, x, y);
     }
 
     // Show the menu anchored to a rectangle (e.g., below a button)
@@ -7314,19 +7276,17 @@ class PopupMenu {
     // preferBelow: if true, show below the anchor; if false, above
     // Returns { index, tag } of selected item, or { index: -1, tag: -1 } if cancelled
     showAnchored(anchor, preferBelow = true) {
+        if (!this._native) return { index: -1, tag: -1 };
         return _popupmenu_showAnchored(
-            this._id,
+            this._native,
             anchor.x, anchor.y, anchor.width, anchor.height,
             preferBelow
         );
     }
 
-    // Destroy the native menu (called automatically if not already destroyed)
+    // Destroy is now a no-op - GC handles cleanup
     destroy() {
-        if (this._id >= 0) {
-            _popupmenu_destroy(this._id);
-            this._id = -1;
-        }
+        this._native = null;
     }
 }
 
@@ -7540,47 +7500,55 @@ class TextInput {
      * @param {string} options.placeholder - Placeholder text when empty
      */
     constructor(options = {}) {
-        this._id = _textInput_create(options);
+        this._native = _textInput_create(options);
     }
 
     /** Get the current text content */
     get text() {
-        return _textInput_getText(this._id);
+        if (!this._native) return '';
+        return _textInput_getText(this._native);
     }
 
     /** Set the text content */
     set text(value) {
-        _textInput_setText(this._id, value);
+        if (!this._native) return;
+        _textInput_setText(this._native, value);
     }
 
     /** Check if input is focused */
     get focused() {
-        return _textInput_isFocused(this._id);
+        if (!this._native) return false;
+        return _textInput_isFocused(this._native);
     }
 
     /** Set focus state */
     set focused(value) {
-        _textInput_setFocused(this._id, value);
+        if (!this._native) return;
+        _textInput_setFocused(this._native, value);
     }
 
     /** Get width in pixels */
     get width() {
-        return _textInput_getWidth(this._id);
+        if (!this._native) return 0;
+        return _textInput_getWidth(this._native);
     }
 
     /** Get height in pixels */
     get height() {
-        return _textInput_getHeight(this._id);
+        if (!this._native) return 0;
+        return _textInput_getHeight(this._native);
     }
 
     /** Check if there's a text selection */
     hasSelection() {
-        return _textInput_hasSelection(this._id);
+        if (!this._native) return false;
+        return _textInput_hasSelection(this._native);
     }
 
     /** Select all text */
     selectAll() {
-        _textInput_selectAll(this._id);
+        if (!this._native) return;
+        _textInput_selectAll(this._native);
     }
 
     /**
@@ -7589,7 +7557,8 @@ class TextInput {
      * @param {number} y - Y coordinate relative to input
      */
     onMouseDown(x, y) {
-        return _textInput_onMouseDown(this._id, x, y);
+        if (!this._native) return false;
+        return _textInput_onMouseDown(this._native, x, y);
     }
 
     /**
@@ -7598,7 +7567,8 @@ class TextInput {
      * @param {number} y - Y coordinate relative to input
      */
     onMouseDrag(x, y) {
-        return _textInput_onMouseDrag(this._id, x, y);
+        if (!this._native) return false;
+        return _textInput_onMouseDrag(this._native, x, y);
     }
 
     /**
@@ -7607,7 +7577,8 @@ class TextInput {
      * @param {number} y - Y coordinate relative to input
      */
     onMouseUp(x, y) {
-        return _textInput_onMouseUp(this._id, x, y);
+        if (!this._native) return false;
+        return _textInput_onMouseUp(this._native, x, y);
     }
 
     /**
@@ -7619,7 +7590,8 @@ class TextInput {
      * @param {boolean} meta - Meta/Cmd key pressed
      */
     onKeyDown(key, shift = false, ctrl = false, alt = false, meta = false) {
-        return _textInput_onKeyDown(this._id, key, shift, ctrl, alt, meta);
+        if (!this._native) return false;
+        return _textInput_onKeyDown(this._native, key, shift, ctrl, alt, meta);
     }
 
     /**
@@ -7627,7 +7599,8 @@ class TextInput {
      * @param {string} text - Text to insert
      */
     onTextInput(text) {
-        return _textInput_onTextInput(this._id, text);
+        if (!this._native) return false;
+        return _textInput_onTextInput(this._native, text);
     }
 
     /**
@@ -7636,12 +7609,13 @@ class TextInput {
      * @param {number} y - Y position
      */
     paint(x, y) {
-        _textInput_paint(this._id, x, y);
+        if (!this._native) return;
+        _textInput_paint(this._native, x, y);
     }
 
-    /** Clean up native resources */
+    /** Clean up native resources - now a no-op, GC handles cleanup */
     dispose() {
-        _textInput_destroy(this._id);
+        this._native = null;
     }
 }
 

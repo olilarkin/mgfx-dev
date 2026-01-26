@@ -331,7 +331,7 @@ struct JsContext::Impl {
     // Post-processing pipeline
     std::unique_ptr<PostProcessPipeline> postProcessPipeline;
 
-    // Frame capture storage (id -> capture info)
+    // Frame capture info (stored as private data on JS objects)
     struct FrameCaptureInfo {
         std::unique_ptr<FrameCapture> capture;
         std::string pendingBase64Type;  // For async data URL requests
@@ -339,10 +339,8 @@ struct JsContext::Impl {
         bool dataUrlReady = false;
         std::string dataUrlResult;
     };
-    std::map<int, FrameCaptureInfo> frameCaptures;
-    int nextFrameCaptureId = 1;
 
-    // Offscreen 3D texture storage (id -> offscreen info)
+    // Offscreen 3D texture info (stored as private data on JS objects)
     // Enables rendering WebGPU 3D content and drawing it to Canvas 2D
     struct Offscreen3DInfo {
         std::unique_ptr<Offscreen3DTexture> texture;
@@ -351,8 +349,6 @@ struct JsContext::Impl {
         int depthViewId = -1;
         int msaaViewId = -1;
     };
-    std::map<int, Offscreen3DInfo> offscreen3DTextures;
-    int nextOffscreen3DId = 1;
 #endif
 
     // WebGPU object registry (for WebGPU JS bindings)
@@ -1928,6 +1924,22 @@ struct JsContext::Impl {
     jsengine::Value createParagraphObject(jsengine::Context& c, Paragraph* paragraph) {
         auto obj = c.newInstance(paragraphClass);
         obj.setPrivateData(paragraph);
+        return obj;
+    }
+#endif
+
+#ifdef MGFX_HAS_GRAPHITE
+    // Helper to create a new FrameCapture JS object with private data
+    jsengine::Value createFrameCaptureObject(jsengine::Context& c, FrameCaptureInfo* info) {
+        auto obj = c.newInstance(frameCaptureClass);
+        obj.setPrivateData(info);
+        return obj;
+    }
+
+    // Helper to create a new Offscreen3D JS object with private data
+    jsengine::Value createOffscreen3DObject(jsengine::Context& c, Offscreen3DInfo* info) {
+        auto obj = c.newInstance(offscreen3DClass);
+        obj.setPrivateData(info);
         return obj;
     }
 #endif
@@ -4465,34 +4477,31 @@ struct JsContext::Impl {
     void registerFrameCaptureBindings()
     {
         auto& ctx = *jsContext;
-        // Create a FrameCapture object and return its ID
+        // Create a FrameCapture object - returns JS object with private data
         registerFunc(ctx, "_framecapture_create", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             auto windowId = getArg<int>(args, 0, 0);
             (void)windowId;  // TODO: Support multi-window when context is available
 
-            if (!window) return c.number(-1);
+            if (!window) return c.null();
 
-            int id = nextFrameCaptureId++;
-            frameCaptures[id] = FrameCaptureInfo();
+            auto* info = new FrameCaptureInfo();
             if (context) {
-                frameCaptures[id].capture = std::make_unique<FrameCapture>(*context, window);
+                info->capture = std::make_unique<FrameCapture>(*context, window);
             } else {
-                frameCaptures[id].capture = std::make_unique<FrameCapture>(window);
+                info->capture = std::make_unique<FrameCapture>(window);
             }
-            return c.number(id);
+            return createFrameCaptureObject(c, info);
         });
 
-        // Destroy a FrameCapture object
-        registerFunc(ctx, "_framecapture_destroy", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            frameCaptures.erase(id);
+        // Destroy a FrameCapture object - now a no-op, GC handles cleanup
+        registerFunc(ctx, "_framecapture_destroy", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             return c.undefined();
         });
 
         // Request a frame capture (async)
-        registerFunc(ctx, "_framecapture_request", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (!frameCaptures.count(id) || !frameCaptures[id].capture) {
+        registerFunc(ctx, "_framecapture_request", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* info = args.empty() ? nullptr : args[0].getPrivateData<FrameCaptureInfo>();
+            if (!info || !info->capture) {
                 return c.boolean(false);
             }
 
@@ -4509,71 +4518,71 @@ struct JsContext::Impl {
                 }
             }
 
-            frameCaptures[id].capture->requestCapture(region);
+            info->capture->requestCapture(region);
             return c.boolean(true);
         });
 
         // Check if capture is pending
-        registerFunc(ctx, "_framecapture_isPending", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (!frameCaptures.count(id) || !frameCaptures[id].capture) {
+        registerFunc(ctx, "_framecapture_isPending", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* info = args.empty() ? nullptr : args[0].getPrivateData<FrameCaptureInfo>();
+            if (!info || !info->capture) {
                 return c.boolean(false);
             }
-            return c.boolean(frameCaptures[id].capture->isPending());
+            return c.boolean(info->capture->isPending());
         });
 
         // Check if captured data is ready
-        registerFunc(ctx, "_framecapture_isReady", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (!frameCaptures.count(id) || !frameCaptures[id].capture) {
+        registerFunc(ctx, "_framecapture_isReady", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* info = args.empty() ? nullptr : args[0].getPrivateData<FrameCaptureInfo>();
+            if (!info || !info->capture) {
                 return c.boolean(false);
             }
-            return c.boolean(frameCaptures[id].capture->isReady());
+            return c.boolean(info->capture->isReady());
         });
 
         // Clear ready state (must call before next capture)
-        registerFunc(ctx, "_framecapture_clearReady", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (frameCaptures.count(id) && frameCaptures[id].capture) {
-                frameCaptures[id].capture->clearReady();
+        registerFunc(ctx, "_framecapture_clearReady", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* info = args.empty() ? nullptr : args[0].getPrivateData<FrameCaptureInfo>();
+            if (info && info->capture) {
+                info->capture->clearReady();
             }
             return c.undefined();
         });
 
         // Get captured frame width
-        registerFunc(ctx, "_framecapture_getWidth", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (frameCaptures.count(id) && frameCaptures[id].capture) {
-                return c.number(frameCaptures[id].capture->getWidth());
+        registerFunc(ctx, "_framecapture_getWidth", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* info = args.empty() ? nullptr : args[0].getPrivateData<FrameCaptureInfo>();
+            if (info && info->capture) {
+                return c.number(info->capture->getWidth());
             }
             return c.number(0);
         });
 
         // Get captured frame height
-        registerFunc(ctx, "_framecapture_getHeight", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (frameCaptures.count(id) && frameCaptures[id].capture) {
-                return c.number(frameCaptures[id].capture->getHeight());
+        registerFunc(ctx, "_framecapture_getHeight", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* info = args.empty() ? nullptr : args[0].getPrivateData<FrameCaptureInfo>();
+            if (info && info->capture) {
+                return c.number(info->capture->getHeight());
             }
             return c.number(0);
         });
 
         // Get bytes per row (for manual buffer processing)
-        registerFunc(ctx, "_framecapture_getBytesPerRow", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (frameCaptures.count(id) && frameCaptures[id].capture) {
-                return c.number(static_cast<int>(frameCaptures[id].capture->getBytesPerRow()));
+        registerFunc(ctx, "_framecapture_getBytesPerRow", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* info = args.empty() ? nullptr : args[0].getPrivateData<FrameCaptureInfo>();
+            if (info && info->capture) {
+                return c.number(static_cast<int>(info->capture->getBytesPerRow()));
             }
             return c.number(0);
         });
 
         // Save captured frame to file
-        registerFunc(ctx, "_framecapture_saveToFile", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
+        registerFunc(ctx, "_framecapture_saveToFile", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* info = args.empty() ? nullptr : args[0].getPrivateData<FrameCaptureInfo>();
             auto path = getArgStr(args, 1, "");
             auto quality = getArg<int>(args, 2, 90);
 
-            if (!frameCaptures.count(id) || !frameCaptures[id].capture || path.empty()) {
+            if (!info || !info->capture || path.empty()) {
                 return c.boolean(false);
             }
 
@@ -4590,35 +4599,33 @@ struct JsContext::Impl {
                 }
             }
 
-            frameCaptures[id].capture->captureToFile(path, quality, region);
+            info->capture->captureToFile(path, quality, region);
             return c.boolean(true);
         });
 
         // Get captured frame as base64 data URL (PNG or JPEG)
         // This returns null if not ready, or the data URL string if ready
-        registerFunc(ctx, "_framecapture_getDataURL", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
+        registerFunc(ctx, "_framecapture_getDataURL", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* info = args.empty() ? nullptr : args[0].getPrivateData<FrameCaptureInfo>();
             auto mimeType = getArgStr(args, 1, "image/png");
             auto quality = getArg<float>(args, 2, 0.92f);
 
-            if (!frameCaptures.count(id) || !frameCaptures[id].capture) {
+            if (!info || !info->capture) {
                 return c.undefined();  // null
             }
-
-            auto& info = frameCaptures[id];
-            if (!info.capture->isReady()) {
+            if (!info->capture->isReady()) {
                 return c.undefined();  // null - not ready yet
             }
 
-            const void* data = info.capture->getBufferData();
+            const void* data = info->capture->getBufferData();
             if (!data) {
                 return c.undefined();  // null
             }
 
-            int width = info.capture->getWidth();
-            int height = info.capture->getHeight();
-            uint32_t bytesPerRow = info.capture->getBytesPerRow();
-            WGPUTextureFormat format = info.capture->getFormat();
+            int width = info->capture->getWidth();
+            int height = info->capture->getHeight();
+            uint32_t bytesPerRow = info->capture->getBytesPerRow();
+            WGPUTextureFormat format = info->capture->getFormat();
 
             // Determine Skia color type
             SkColorType colorType;
@@ -4701,12 +4708,11 @@ struct JsContext::Impl {
     {
         auto& ctx = *jsContext;
 
-        // Create an offscreen 3D texture
+        // Create an offscreen 3D texture - returns JS object with private data
         // Args: width, height, format, sampleCount, withDepth
-        // Returns: offscreen ID or -1 on failure
         registerFunc(ctx, "_offscreen3d_create",
             [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-                if (!window) return c.number(-1);
+                if (!window) return c.null();
 
                 int width = getArg<int>(args, 0, 256);
                 int height = getArg<int>(args, 1, 256);
@@ -4737,41 +4743,41 @@ struct JsContext::Impl {
 
                 if (!texture) {
                     log::error("[JS] Failed to create Offscreen3DTexture");
-                    return c.number(-1);
+                    return c.null();
                 }
 
-                int id = nextOffscreen3DId++;
-                auto& info = offscreen3DTextures[id];
-                info.texture = std::move(texture);
+                auto* info = new Offscreen3DInfo();
+                info->texture = std::move(texture);
 
                 // Register texture views in WebGPU registry for JS access
                 // Color view (resolve target)
-                if (info.texture->textureView()) {
-                    info.colorViewId = webgpuRegistry.nextId++;
-                    webgpuRegistry.textureViews[info.colorViewId] = info.texture->textureView();
+                if (info->texture->textureView()) {
+                    info->colorViewId = webgpuRegistry.nextId++;
+                    webgpuRegistry.textureViews[info->colorViewId] = info->texture->textureView();
                 }
 
-                return c.number(id);
+                return createOffscreen3DObject(c, info);
             });
 
-        // Destroy an offscreen 3D texture
+        // Destroy an offscreen 3D texture - cleans up webgpuRegistry entries
+        // Note: GC handles memory, but explicit destroy() cleans up registry
         registerFunc(ctx, "_offscreen3d_destroy",
             [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-                int id = getArg<int>(args, 0, -1);
-                auto it = offscreen3DTextures.find(id);
-                if (it != offscreen3DTextures.end()) {
-                    auto& info = it->second;
+                auto* info = args.empty() ? nullptr : args[0].getPrivateData<Offscreen3DInfo>();
+                if (info) {
                     // Remove views from registry (don't release - texture owns them)
-                    if (info.colorViewId >= 0) {
-                        webgpuRegistry.textureViews.erase(info.colorViewId);
+                    if (info->colorViewId >= 0) {
+                        webgpuRegistry.textureViews.erase(info->colorViewId);
+                        info->colorViewId = -1;
                     }
-                    if (info.depthViewId >= 0) {
-                        webgpuRegistry.textureViews.erase(info.depthViewId);
+                    if (info->depthViewId >= 0) {
+                        webgpuRegistry.textureViews.erase(info->depthViewId);
+                        info->depthViewId = -1;
                     }
-                    if (info.msaaViewId >= 0) {
-                        webgpuRegistry.textureViews.erase(info.msaaViewId);
+                    if (info->msaaViewId >= 0) {
+                        webgpuRegistry.textureViews.erase(info->msaaViewId);
+                        info->msaaViewId = -1;
                     }
-                    offscreen3DTextures.erase(it);
                 }
                 return c.undefined();
             });
@@ -4779,41 +4785,38 @@ struct JsContext::Impl {
         // Resize an offscreen 3D texture
         registerFunc(ctx, "_offscreen3d_resize",
             [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-                int id = getArg<int>(args, 0, -1);
+                auto* info = args.empty() ? nullptr : args[0].getPrivateData<Offscreen3DInfo>();
                 int width = getArg<int>(args, 1, 0);
                 int height = getArg<int>(args, 2, 0);
 
-                auto it = offscreen3DTextures.find(id);
-                if (it == offscreen3DTextures.end() || !it->second.texture) {
+                if (!info || !info->texture) {
                     return c.boolean(false);
                 }
 
-                auto& info = it->second;
-
                 // Remove old views from registry before resize
-                if (info.colorViewId >= 0) {
-                    webgpuRegistry.textureViews.erase(info.colorViewId);
-                    info.colorViewId = -1;
+                if (info->colorViewId >= 0) {
+                    webgpuRegistry.textureViews.erase(info->colorViewId);
+                    info->colorViewId = -1;
                 }
-                if (info.depthViewId >= 0) {
-                    webgpuRegistry.textureViews.erase(info.depthViewId);
-                    info.depthViewId = -1;
+                if (info->depthViewId >= 0) {
+                    webgpuRegistry.textureViews.erase(info->depthViewId);
+                    info->depthViewId = -1;
                 }
-                if (info.msaaViewId >= 0) {
-                    webgpuRegistry.textureViews.erase(info.msaaViewId);
-                    info.msaaViewId = -1;
+                if (info->msaaViewId >= 0) {
+                    webgpuRegistry.textureViews.erase(info->msaaViewId);
+                    info->msaaViewId = -1;
                 }
 
                 // Clear cached image
-                info.currentImage = nullptr;
+                info->currentImage = nullptr;
 
                 // Resize
-                bool success = info.texture->resize(width, height);
+                bool success = info->texture->resize(width, height);
 
                 // Re-register views
-                if (success && info.texture->textureView()) {
-                    info.colorViewId = webgpuRegistry.nextId++;
-                    webgpuRegistry.textureViews[info.colorViewId] = info.texture->textureView();
+                if (success && info->texture->textureView()) {
+                    info->colorViewId = webgpuRegistry.nextId++;
+                    webgpuRegistry.textureViews[info->colorViewId] = info->texture->textureView();
                 }
 
                 return c.boolean(success);
@@ -4821,53 +4824,49 @@ struct JsContext::Impl {
 
         // Get dimensions
         registerFunc(ctx, "_offscreen3d_getWidth",
-            [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-                int id = getArg<int>(args, 0, -1);
-                auto it = offscreen3DTextures.find(id);
-                if (it != offscreen3DTextures.end() && it->second.texture) {
-                    return c.number(it->second.texture->width());
+            [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+                auto* info = args.empty() ? nullptr : args[0].getPrivateData<Offscreen3DInfo>();
+                if (info && info->texture) {
+                    return c.number(info->texture->width());
                 }
                 return c.number(0);
             });
 
         registerFunc(ctx, "_offscreen3d_getHeight",
-            [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-                int id = getArg<int>(args, 0, -1);
-                auto it = offscreen3DTextures.find(id);
-                if (it != offscreen3DTextures.end() && it->second.texture) {
-                    return c.number(it->second.texture->height());
+            [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+                auto* info = args.empty() ? nullptr : args[0].getPrivateData<Offscreen3DInfo>();
+                if (info && info->texture) {
+                    return c.number(info->texture->height());
                 }
                 return c.number(0);
             });
 
         registerFunc(ctx, "_offscreen3d_getSampleCount",
-            [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-                int id = getArg<int>(args, 0, -1);
-                auto it = offscreen3DTextures.find(id);
-                if (it != offscreen3DTextures.end() && it->second.texture) {
-                    return c.number(it->second.texture->sampleCount());
+            [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+                auto* info = args.empty() ? nullptr : args[0].getPrivateData<Offscreen3DInfo>();
+                if (info && info->texture) {
+                    return c.number(info->texture->sampleCount());
                 }
                 return c.number(1);
             });
 
         // Get view IDs for WebGPU rendering
         registerFunc(ctx, "_offscreen3d_getColorViewId",
-            [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-                int id = getArg<int>(args, 0, -1);
-                auto it = offscreen3DTextures.find(id);
-                if (it != offscreen3DTextures.end()) {
-                    return c.number(it->second.colorViewId);
+            [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+                auto* info = args.empty() ? nullptr : args[0].getPrivateData<Offscreen3DInfo>();
+                if (info) {
+                    return c.number(info->colorViewId);
                 }
                 return c.number(-1);
             });
 
         // Begin a render pass targeting the offscreen texture
         // This is a convenience method that sets up the render pass correctly
-        // Args: id, encoderId, clearR, clearG, clearB, clearA, loadOp, storeOp
+        // Args: native, encoderId, clearR, clearG, clearB, clearA, loadOp, storeOp
         // Returns: render pass ID
         registerFunc(ctx, "_offscreen3d_beginRenderPass",
             [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-                int id = getArg<int>(args, 0, -1);
+                auto* info = args.empty() ? nullptr : args[0].getPrivateData<Offscreen3DInfo>();
                 int encoderId = getArg<int>(args, 1, -1);
                 double clearR = getArg<double>(args, 2, 0.0);
                 double clearG = getArg<double>(args, 3, 0.0);
@@ -4876,9 +4875,8 @@ struct JsContext::Impl {
                 auto loadOpStr = getArgStr(args, 6, "clear");
                 auto storeOpStr = getArgStr(args, 7, "store");
 
-                auto it = offscreen3DTextures.find(id);
-                if (it == offscreen3DTextures.end() || !it->second.texture) {
-                    log::error("[JS] offscreen3d_beginRenderPass: invalid offscreen ID");
+                if (!info || !info->texture) {
+                    log::error("[JS] offscreen3d_beginRenderPass: invalid offscreen");
                     return c.number(-1);
                 }
 
@@ -4888,8 +4886,7 @@ struct JsContext::Impl {
                     return c.number(-1);
                 }
 
-                auto& info = it->second;
-                auto* tex = info.texture.get();
+                auto* tex = info->texture.get();
 
                 // Convert string to enums
                 WGPULoadOp loadOp = (loadOpStr == "load") ? WGPULoadOp_Load : WGPULoadOp_Clear;
@@ -4931,10 +4928,8 @@ struct JsContext::Impl {
         // Must be called before drawing to canvas
         registerFunc(ctx, "_offscreen3d_updateImage",
             [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-                int id = getArg<int>(args, 0, -1);
-
-                auto it = offscreen3DTextures.find(id);
-                if (it == offscreen3DTextures.end() || !it->second.texture) {
+                auto* info = args.empty() ? nullptr : args[0].getPrivateData<Offscreen3DInfo>();
+                if (!info || !info->texture) {
                     return c.boolean(false);
                 }
 
@@ -4943,24 +4938,22 @@ struct JsContext::Impl {
                     return c.boolean(false);
                 }
 
-                auto& info = it->second;
-                info.currentImage = info.texture->makeImage(recorder);
-                return c.boolean(info.currentImage != nullptr);
+                info->currentImage = info->texture->makeImage(recorder);
+                return c.boolean(info->currentImage != nullptr);
             });
 
         // Draw the offscreen texture to the current canvas
-        // Args: id, dx, dy, [dw, dh] or [sx, sy, sw, sh, dx, dy, dw, dh]
+        // Args: native, dx, dy, [dw, dh] or [sx, sy, sw, sh, dx, dy, dw, dh]
         registerFunc(ctx, "_offscreen3d_drawImage",
             [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
                 if (!currentCanvas) return c.undefined();
 
-                int id = getArg<int>(args, 0, -1);
-                auto it = offscreen3DTextures.find(id);
-                if (it == offscreen3DTextures.end() || !it->second.currentImage) {
+                auto* info = args.empty() ? nullptr : args[0].getPrivateData<Offscreen3DInfo>();
+                if (!info || !info->currentImage) {
                     return c.undefined();
                 }
 
-                auto* img = it->second.currentImage.get();
+                auto* img = info->currentImage.get();
                 auto numArgs = args.size();
 
                 if (numArgs == 3) {
@@ -6166,8 +6159,8 @@ class FrameCapture {
         if (typeof _framecapture_create !== 'function') {
             throw new Error('FrameCapture not available. Ensure SKIA_USE_GRAPHITE=ON');
         }
-        this._id = _framecapture_create(windowId);
-        if (this._id < 0) {
+        this._native = _framecapture_create(windowId);
+        if (!this._native) {
             throw new Error('Failed to create FrameCapture');
         }
     }
@@ -6175,44 +6168,52 @@ class FrameCapture {
     // Request a frame capture (async - must wait for isReady)
     // Optional region: {x, y, w, h} to capture a portion of the frame
     request(region = null) {
-        return _framecapture_request(this._id, region);
+        if (!this._native) return false;
+        return _framecapture_request(this._native, region);
     }
 
     // Check if a capture is pending (waiting for frame)
     get isPending() {
-        return _framecapture_isPending(this._id);
+        if (!this._native) return false;
+        return _framecapture_isPending(this._native);
     }
 
     // Check if captured data is ready to read
     get isReady() {
-        return _framecapture_isReady(this._id);
+        if (!this._native) return false;
+        return _framecapture_isReady(this._native);
     }
 
     // Get captured frame width
     get width() {
-        return _framecapture_getWidth(this._id);
+        if (!this._native) return 0;
+        return _framecapture_getWidth(this._native);
     }
 
     // Get captured frame height
     get height() {
-        return _framecapture_getHeight(this._id);
+        if (!this._native) return 0;
+        return _framecapture_getHeight(this._native);
     }
 
     // Get bytes per row (for raw buffer access)
     get bytesPerRow() {
-        return _framecapture_getBytesPerRow(this._id);
+        if (!this._native) return 0;
+        return _framecapture_getBytesPerRow(this._native);
     }
 
     // Clear ready state (must call before next capture)
     clearReady() {
-        _framecapture_clearReady(this._id);
+        if (!this._native) return;
+        _framecapture_clearReady(this._native);
     }
 
     // Save captured frame to file (PNG or JPEG based on extension)
     // quality: 1-100 for JPEG (ignored for PNG)
     // region: optional {x, y, w, h} to save a portion
     saveToFile(path, quality = 90, region = null) {
-        return _framecapture_saveToFile(this._id, path, quality, region);
+        if (!this._native) return false;
+        return _framecapture_saveToFile(this._native, path, quality, region);
     }
 
     // Get captured frame as base64 data URL
@@ -6220,7 +6221,8 @@ class FrameCapture {
     // quality: 0.0-1.0 for JPEG (ignored for PNG)
     // Returns null if not ready, data URL string if ready
     getDataURL(mimeType = 'image/png', quality = 0.92) {
-        return _framecapture_getDataURL(this._id, mimeType, quality);
+        if (!this._native) return null;
+        return _framecapture_getDataURL(this._native, mimeType, quality);
     }
 
     // Promise-based capture - request and wait for completion
@@ -6282,9 +6284,8 @@ class FrameCapture {
         });
     }
 
-    // Destroy the FrameCapture (cleanup resources)
+    // Destroy the FrameCapture (no-op, GC handles cleanup)
     destroy() {
-        _framecapture_destroy(this._id);
     }
 }
 

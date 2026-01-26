@@ -33,6 +33,10 @@
 
 #include "mgfx_log.h"
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -1043,7 +1047,7 @@ void Window::setCursor(CursorType type) {
         impl_->currentCursor_ = type;
 
         if (type == CursorType::Hidden) {
-#ifdef __APPLE__
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
             // Use CoreGraphics for reliable cursor hiding in embedded mode
             platformHideCursor();
 #else
@@ -1052,7 +1056,7 @@ void Window::setCursor(CursorType type) {
         } else {
             // If we were hidden, show cursor first
             if (oldType == CursorType::Hidden) {
-#ifdef __APPLE__
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
                 platformShowCursor();
 #else
                 SDL_ShowCursor();

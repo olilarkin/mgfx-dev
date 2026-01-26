@@ -200,9 +200,13 @@ private:
 };
 
 // Platform-specific cursor hiding (more reliable than SDL in embedded mode)
-#ifdef __APPLE__
+// macOS only - iOS/visionOS have no cursor
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#if !TARGET_OS_IPHONE
 void platformHideCursor();
 void platformShowCursor();
+#endif
 #endif
 
 } // namespace mgfx

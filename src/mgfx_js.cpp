@@ -256,6 +256,7 @@ struct JsContext::Impl {
     jsengine::ClassID imageClass = jsengine::InvalidClassID;
     jsengine::ClassID patternClass = jsengine::InvalidClassID;
     jsengine::ClassID shaderClass = jsengine::InvalidClassID;
+    jsengine::ClassID rawShaderClass = jsengine::InvalidClassID;  // For camera/image shaders as children
     jsengine::ClassID popupMenuClass = jsengine::InvalidClassID;
 #ifdef MGFX_HAS_SVG
     jsengine::ClassID svgClass = jsengine::InvalidClassID;
@@ -290,9 +291,11 @@ struct JsContext::Impl {
     };
     std::string lastShaderError;
 
-    // Raw SkShader storage (for image/camera shaders used as children)
-    std::map<int, sk_sp<SkShader>> rawShaders;
-    int nextRawShaderId = 10000;  // Start high to avoid collision with RuntimeShader IDs
+    // Raw SkShader wrapper (stored as private data on JS objects)
+    // Used for camera/image shaders as children of RuntimeShaders
+    struct RawShaderInfo {
+        sk_sp<SkShader> shader;
+    };
 
 
     // Image storage (id -> image info)
@@ -392,6 +395,9 @@ struct JsContext::Impl {
         });
         shaderClass = jsContext->registerClass("Shader", [](void* data) {
             delete static_cast<ShaderInfo*>(data);
+        });
+        rawShaderClass = jsContext->registerClass("RawShader", [](void* data) {
+            delete static_cast<RawShaderInfo*>(data);
         });
         popupMenuClass = jsContext->registerClass("PopupMenu", [](void* data) {
             delete static_cast<dialogs::PopupMenu*>(data);
@@ -1863,6 +1869,13 @@ struct JsContext::Impl {
         return obj;
     }
 
+    // Helper to create a new RawShader JS object with private data
+    jsengine::Value createRawShaderObject(jsengine::Context& c, RawShaderInfo* rawShader) {
+        auto obj = c.newInstance(rawShaderClass);
+        obj.setPrivateData(rawShader);
+        return obj;
+    }
+
     // Helper to create a new PopupMenu JS object with private data
     jsengine::Value createPopupMenuObject(jsengine::Context& c, dialogs::PopupMenu* menu) {
         auto obj = c.newInstance(popupMenuClass);
@@ -2636,19 +2649,19 @@ struct JsContext::Impl {
         });
 
         // Set child shader (for shaders with 'uniform shader' declarations)
-        // Child shaders come from rawShaders map (camera/image shaders)
-        registerFunc(ctx, "_shader_setChildShader", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        // Child shaders come from RawShader objects (camera/image shaders)
+        registerFunc(ctx, "_shader_setChildShader", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             auto* info = args.empty() ? nullptr : args[0].getPrivateData<ShaderInfo>();
             auto childName = getArgStr(args, 1, "");
-            int childShaderId = getArg<int>(args, 2, -1);
+            auto* rawInfo = args.size() > 2 ? args[2].getPrivateData<RawShaderInfo>() : nullptr;
 
             if (!info || childName.empty()) {
                 return c.boolean(false);
             }
 
-            // Look up the child shader in rawShaders (from camera/image)
-            if (rawShaders.count(childShaderId)) {
-                info->childShaders[childName] = rawShaders[childShaderId];
+            // Extract shader from RawShader object
+            if (rawInfo && rawInfo->shader) {
+                info->childShaders[childName] = rawInfo->shader;
                 return c.boolean(true);
             }
 
@@ -3826,11 +3839,11 @@ struct JsContext::Impl {
         });
 
         // Get camera frame as shader for use with RuntimeShader
-        // The shader is scaled so that 0-1 normalized coordinates map to the full image
+        // Returns a RawShader object for use as child shader
         registerFunc(ctx, "_camera_makeShader", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             auto* info = args.empty() ? nullptr : args[0].getPrivateData<CameraInfo>();
             if (!info || !info->currentFrame) {
-                return c.number(-1);
+                return c.null();
             }
 
             // Create shader from the camera image (samples at pixel coordinates)
@@ -3841,14 +3854,13 @@ struct JsContext::Impl {
             );
 
             if (!imgShader) {
-                return c.number(-1);
+                return c.null();
             }
 
-            // Store in rawShaders map for use as child shader
-            int shaderId = nextRawShaderId++;
-            rawShaders[shaderId] = imgShader;
-
-            return c.number(shaderId);
+            // Create RawShader object for use as child shader
+            auto* rawInfo = new RawShaderInfo();
+            rawInfo->shader = imgShader;
+            return createRawShaderObject(c, rawInfo);
         });
     }
 #endif // MGFX_HAS_CAMERA

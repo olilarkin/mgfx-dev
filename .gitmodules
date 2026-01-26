@@ -38,3 +38,9 @@
 [submodule "modules/jsengine"]
 	path = modules/jsengine
 	url = https://github.com/olilarkin/jsengine.git
+[submodule "modules/signalsmith-linear"]
+	path = modules/signalsmith-linear
+	url = https://github.com/Signalsmith-Audio/linear
+[submodule "modules/colormap-shaders"]
+	path = modules/colormap-shaders
+	url = https://github.com/kbinani/colormap-shaders

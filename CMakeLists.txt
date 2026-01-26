@@ -153,6 +153,9 @@ add_subdirectory(modules/sdl3webgpu)
 # GLM math library (header-only)
 add_subdirectory(modules/glm)
 
+# Signalsmith Linear DSP library (header-only, with platform optimizations)
+add_subdirectory(modules/signalsmith-linear)
+
 # Helper function to configure Emscripten targets
 function(configure_emscripten_target Target)
   if(EMSCRIPTEN)
@@ -1384,6 +1387,24 @@ if(MGFX_ENABLE_PLAYER AND MGFX_ENABLE_IMGUI)
   target_copy_webgpu_binaries(oscilloscope_demo)
   target_copy_sdl3_binaries(oscilloscope_demo)
   target_copy_mgfx_binaries(oscilloscope_demo)
+endif()
+
+# Spectrogram demo (requires AudioPlayer for audio, ImGui for controls)
+if(MGFX_ENABLE_PLAYER AND MGFX_ENABLE_IMGUI)
+  add_executable(spectrogram_demo
+      examples/spectrogram/main.cpp
+  )
+  target_link_libraries(spectrogram_demo PRIVATE
+      mgfx example_common glm::glm signalsmith-linear)
+  target_include_directories(spectrogram_demo PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/examples/spectrogram
+      ${CMAKE_CURRENT_SOURCE_DIR}/modules/colormap-shaders/include
+  )
+  set_target_properties(spectrogram_demo PROPERTIES CXX_STANDARD 20)
+  target_treat_all_warnings_as_errors(spectrogram_demo)
+  target_copy_webgpu_binaries(spectrogram_demo)
+  target_copy_sdl3_binaries(spectrogram_demo)
+  target_copy_mgfx_binaries(spectrogram_demo)
 endif()
 
 # WebGPU Audio Synthesis demo (requires ImGui for controls, SFX for SDL audio)

@@ -89,12 +89,11 @@
 #include "mgfx_webview.h"
 #endif
 
-// Include CHOC QuickJS (this includes the entire QuickJS implementation)
-#ifdef __EMSCRIPTEN__
-// Emscripten needs sys/time.h for struct timeval used in QuickJS
-#include <sys/time.h>
-#endif
-#include <choc/javascript/choc_javascript_QuickJS.h>
+// jsengine for JavaScript support (QuickJS-based, replaces CHOC wrapper)
+#include <jsengine/jsengine.h>
+
+// CHOC for JSON parsing and file watching
+#include <choc/text/choc_JSON.h>
 #ifdef MGFX_HAS_FILE_WATCHER
 #include <choc/platform/choc_FileWatcher.h>
 #endif
@@ -112,6 +111,58 @@
 namespace mgfx {
 
 namespace {
+
+// Helper functions for extracting arguments from jsengine::Value with defaults
+template<typename T>
+T getArg(std::span<const jsengine::Value> args, size_t index, T defaultValue);
+
+template<>
+double getArg(std::span<const jsengine::Value> args, size_t index, double defaultValue) {
+    if (index < args.size() && !args[index].isNullOrUndefined())
+        return args[index].toNumber();
+    return defaultValue;
+}
+
+template<>
+float getArg(std::span<const jsengine::Value> args, size_t index, float defaultValue) {
+    if (index < args.size() && !args[index].isNullOrUndefined())
+        return static_cast<float>(args[index].toNumber());
+    return defaultValue;
+}
+
+template<>
+int getArg(std::span<const jsengine::Value> args, size_t index, int defaultValue) {
+    if (index < args.size() && !args[index].isNullOrUndefined())
+        return args[index].toInt32();
+    return defaultValue;
+}
+
+template<>
+bool getArg(std::span<const jsengine::Value> args, size_t index, bool defaultValue) {
+    if (index < args.size() && !args[index].isNullOrUndefined())
+        return args[index].toBoolean();
+    return defaultValue;
+}
+
+template<>
+std::string getArg(std::span<const jsengine::Value> args, size_t index, std::string defaultValue) {
+    if (index < args.size() && !args[index].isNullOrUndefined())
+        return args[index].toString();
+    return defaultValue;
+}
+
+// Convenience: get argument with const char* default that returns std::string
+inline std::string getArgStr(std::span<const jsengine::Value> args, size_t index, const char* defaultValue = "") {
+    if (index < args.size() && !args[index].isNullOrUndefined())
+        return args[index].toString();
+    return defaultValue;
+}
+
+// Helper to register a function as a global
+template<typename Fn>
+void registerFunc(jsengine::Context& ctx, const char* name, Fn&& fn) {
+    ctx.setGlobal(name, ctx.function(name, std::forward<Fn>(fn)));
+}
 
 // Get native window handle from SDL window
 void* getNativeWindowHandle(SDL_Window* sdlWindow)
@@ -179,7 +230,8 @@ struct JsContext::Impl {
     Window* window = nullptr;
     Canvas2D* currentCanvas = nullptr;
     Canvas2D* overlayCanvas = nullptr;  // For overlay rendering (after post-processing)
-    choc::javascript::Context jsContext;
+    std::unique_ptr<jsengine::Engine> jsEngine;
+    std::unique_ptr<jsengine::Context> jsContext;
     JsErrorCallback errorCallback;
     std::filesystem::path basePath_;
     std::string entryModulePath_;
@@ -348,7 +400,8 @@ struct JsContext::Impl {
 
     void initContext()
     {
-        jsContext = choc::javascript::createQuickJSContext();
+        jsEngine = jsengine::createQuickJSEngine();
+        jsContext = jsEngine->createContext();
         registerBindings();
         setupFontEnumerationBindings();
         setupTextInputBindings();
@@ -356,49 +409,51 @@ struct JsContext::Impl {
 
         // WebGPU bindings (after main preamble so canvas object exists)
         // Pass pointer to resourceManager so it can be accessed when JS runs
-        registerWebGPUBindings(jsContext, window, webgpuRegistry, &resourceManager);
-        injectWebGPUPreamble(jsContext);
+        registerWebGPUBindings(*jsContext, window, webgpuRegistry, &resourceManager);
+        injectWebGPUPreamble(*jsContext);
     }
 
     void registerBindings()
     {
+        auto& ctx = *jsContext;
+
         // Console
-        jsContext.registerFunction("_console_log", [](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_console_log", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             for (size_t i = 0; i < args.size(); ++i) {
                 if (i > 0) std::cout << " ";
-                if (auto* v = args[i])
-                    std::cout << choc::json::toString(*v, false);
+                if (!args[i].isNullOrUndefined())
+                    std::cout << args[i].toString();
             }
             std::cout << std::endl;
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_console_warn", [](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_console_warn", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             std::cerr << "[WARN] ";
             for (size_t i = 0; i < args.size(); ++i) {
                 if (i > 0) std::cerr << " ";
-                if (auto* v = args[i])
-                    std::cerr << choc::json::toString(*v, false);
+                if (!args[i].isNullOrUndefined())
+                    std::cerr << args[i].toString();
             }
             std::cerr << std::endl;
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_console_error", [](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_console_error", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             std::cerr << "[ERROR] ";
             for (size_t i = 0; i < args.size(); ++i) {
                 if (i > 0) std::cerr << " ";
-                if (auto* v = args[i])
-                    std::cerr << choc::json::toString(*v, false);
+                if (!args[i].isNullOrUndefined())
+                    std::cerr << args[i].toString();
             }
             std::cerr << std::endl;
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Timers - store callback as string to call later
-        jsContext.registerFunction("_setTimeout", [this](choc::javascript::ArgumentList args) {
-            auto callbackName = args.get<std::string>(0, "");
-            auto delay = args.get<double>(1, 0.0);
+        registerFunc(ctx, "_setTimeout", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto callbackName = getArgStr(args, 0);
+            auto delay = getArg<double>(args, 1, 0.0);
 
             Timer timer;
             timer.id = nextTimerId++;
@@ -407,12 +462,12 @@ struct JsContext::Impl {
             timer.interval = 0;
             timers.push_back(timer);
 
-            return choc::value::createInt32(timer.id);
+            return c.number(timer.id);
         });
 
-        jsContext.registerFunction("_setInterval", [this](choc::javascript::ArgumentList args) {
-            auto callbackName = args.get<std::string>(0, "");
-            auto delay = args.get<double>(1, 0.0);
+        registerFunc(ctx, "_setInterval", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto callbackName = getArgStr(args, 0);
+            auto delay = getArg<double>(args, 1, 0.0);
 
             Timer timer;
             timer.id = nextTimerId++;
@@ -421,75 +476,75 @@ struct JsContext::Impl {
             timer.interval = delay;
             timers.push_back(timer);
 
-            return choc::value::createInt32(timer.id);
+            return c.number(timer.id);
         });
 
-        jsContext.registerFunction("_clearTimeout", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, 0);
+        registerFunc(ctx, "_clearTimeout", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, 0);
             for (auto& t : timers) {
                 if (t.id == id)
                     t.cancelled = true;
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_clearInterval", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, 0);
+        registerFunc(ctx, "_clearInterval", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, 0);
             for (auto& t : timers) {
                 if (t.id == id)
                     t.cancelled = true;
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_requestAnimationFrame", [this](choc::javascript::ArgumentList args) {
-            auto callbackName = args.get<std::string>(0, "");
+        registerFunc(ctx, "_requestAnimationFrame", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto callbackName = getArgStr(args, 0);
 
             AnimationFrameCallback cb;
             cb.id = nextAnimationFrameId++;
             cb.callback = callbackName;
             animationFrameCallbacks.push_back(cb);
 
-            return choc::value::createInt32(cb.id);
+            return c.number(cb.id);
         });
 
-        jsContext.registerFunction("_cancelAnimationFrame", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, 0);
+        registerFunc(ctx, "_cancelAnimationFrame", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, 0);
             for (auto& cb : animationFrameCallbacks) {
                 if (cb.id == id)
                     cb.cancelled = true;
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Window invalidation (on-demand rendering)
-        jsContext.registerFunction("_invalidate", [this](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_invalidate", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             if (window) {
                 window->invalidate();
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Event listeners
-        jsContext.registerFunction("_addEventListener", [this](choc::javascript::ArgumentList args) {
-            auto eventType = args.get<std::string>(0, "");
-            auto callbackName = args.get<std::string>(1, "");
-            if (! eventType.empty() && ! callbackName.empty()) {
+        registerFunc(ctx, "_addEventListener", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto eventType = getArgStr(args, 0);
+            auto callbackName = getArgStr(args, 1);
+            if (!eventType.empty() && !callbackName.empty()) {
                 eventListeners[eventType].push_back(callbackName);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_removeEventListener", [this](choc::javascript::ArgumentList args) {
-            auto eventType = args.get<std::string>(0, "");
-            auto callbackName = args.get<std::string>(1, "");
+        registerFunc(ctx, "_removeEventListener", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto eventType = getArgStr(args, 0);
+            auto callbackName = getArgStr(args, 1);
             if (eventListeners.count(eventType)) {
                 auto& listeners = eventListeners[eventType];
                 listeners.erase(
                     std::remove(listeners.begin(), listeners.end(), callbackName),
                     listeners.end());
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Canvas2D bindings
@@ -568,266 +623,268 @@ struct JsContext::Impl {
 
     void registerCanvasBindings()
     {
+        auto& ctx = *jsContext;
+
         // State
-        jsContext.registerFunction("_canvas_save", [this](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_canvas_save", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             if (currentCanvas) currentCanvas->save();
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_restore", [this](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_canvas_restore", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             if (currentCanvas) currentCanvas->restore();
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Transform
-        jsContext.registerFunction("_canvas_scale", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_scale", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
-                currentCanvas->scale(args.get<float>(0, 1.0f), args.get<float>(1, 1.0f));
+                currentCanvas->scale(getArg<float>(args, 0, 1.0f), getArg<float>(args, 1, 1.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_rotate", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_rotate", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
-                currentCanvas->rotate(args.get<float>(0, 0.0f));
+                currentCanvas->rotate(getArg<float>(args, 0, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_translate", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_translate", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
-                currentCanvas->translate(args.get<float>(0, 0.0f), args.get<float>(1, 0.0f));
+                currentCanvas->translate(getArg<float>(args, 0, 0.0f), getArg<float>(args, 1, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_transform", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_transform", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
                 currentCanvas->transform(
-                    args.get<float>(0, 1.0f), args.get<float>(1, 0.0f),
-                    args.get<float>(2, 0.0f), args.get<float>(3, 1.0f),
-                    args.get<float>(4, 0.0f), args.get<float>(5, 0.0f));
+                    getArg<float>(args, 0, 1.0f), getArg<float>(args, 1, 0.0f),
+                    getArg<float>(args, 2, 0.0f), getArg<float>(args, 3, 1.0f),
+                    getArg<float>(args, 4, 0.0f), getArg<float>(args, 5, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_setTransform", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_setTransform", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
                 currentCanvas->setTransform(
-                    args.get<float>(0, 1.0f), args.get<float>(1, 0.0f),
-                    args.get<float>(2, 0.0f), args.get<float>(3, 1.0f),
-                    args.get<float>(4, 0.0f), args.get<float>(5, 0.0f));
+                    getArg<float>(args, 0, 1.0f), getArg<float>(args, 1, 0.0f),
+                    getArg<float>(args, 2, 0.0f), getArg<float>(args, 3, 1.0f),
+                    getArg<float>(args, 4, 0.0f), getArg<float>(args, 5, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_resetTransform", [this](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_canvas_resetTransform", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             if (currentCanvas) currentCanvas->resetTransform();
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Drawing rectangles
-        jsContext.registerFunction("_canvas_clearRect", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_clearRect", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
                 currentCanvas->clearRect(
-                    args.get<float>(0, 0.0f), args.get<float>(1, 0.0f),
-                    args.get<float>(2, 0.0f), args.get<float>(3, 0.0f));
+                    getArg<float>(args, 0, 0.0f), getArg<float>(args, 1, 0.0f),
+                    getArg<float>(args, 2, 0.0f), getArg<float>(args, 3, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_fillRect", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_fillRect", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
                 currentCanvas->fillRect(
-                    args.get<float>(0, 0.0f), args.get<float>(1, 0.0f),
-                    args.get<float>(2, 0.0f), args.get<float>(3, 0.0f));
+                    getArg<float>(args, 0, 0.0f), getArg<float>(args, 1, 0.0f),
+                    getArg<float>(args, 2, 0.0f), getArg<float>(args, 3, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_strokeRect", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_strokeRect", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
                 currentCanvas->strokeRect(
-                    args.get<float>(0, 0.0f), args.get<float>(1, 0.0f),
-                    args.get<float>(2, 0.0f), args.get<float>(3, 0.0f));
+                    getArg<float>(args, 0, 0.0f), getArg<float>(args, 1, 0.0f),
+                    getArg<float>(args, 2, 0.0f), getArg<float>(args, 3, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Path operations
-        jsContext.registerFunction("_canvas_beginPath", [this](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_canvas_beginPath", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             if (currentCanvas) currentCanvas->beginPath();
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_closePath", [this](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_canvas_closePath", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             if (currentCanvas) currentCanvas->closePath();
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_moveTo", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_moveTo", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
-                currentCanvas->moveTo(args.get<float>(0, 0.0f), args.get<float>(1, 0.0f));
+                currentCanvas->moveTo(getArg<float>(args, 0, 0.0f), getArg<float>(args, 1, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_lineTo", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_lineTo", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
-                currentCanvas->lineTo(args.get<float>(0, 0.0f), args.get<float>(1, 0.0f));
+                currentCanvas->lineTo(getArg<float>(args, 0, 0.0f), getArg<float>(args, 1, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_arc", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_arc", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
                 currentCanvas->arc(
-                    args.get<float>(0, 0.0f), args.get<float>(1, 0.0f),
-                    args.get<float>(2, 0.0f),
-                    args.get<float>(3, 0.0f), args.get<float>(4, 0.0f),
-                    args.get<bool>(5, false));
+                    getArg<float>(args, 0, 0.0f), getArg<float>(args, 1, 0.0f),
+                    getArg<float>(args, 2, 0.0f),
+                    getArg<float>(args, 3, 0.0f), getArg<float>(args, 4, 0.0f),
+                    getArg<bool>(args, 5, false));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_arcTo", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_arcTo", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
                 currentCanvas->arcTo(
-                    args.get<float>(0, 0.0f), args.get<float>(1, 0.0f),
-                    args.get<float>(2, 0.0f), args.get<float>(3, 0.0f),
-                    args.get<float>(4, 0.0f));
+                    getArg<float>(args, 0, 0.0f), getArg<float>(args, 1, 0.0f),
+                    getArg<float>(args, 2, 0.0f), getArg<float>(args, 3, 0.0f),
+                    getArg<float>(args, 4, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_bezierCurveTo", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_bezierCurveTo", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
                 currentCanvas->bezierCurveTo(
-                    args.get<float>(0, 0.0f), args.get<float>(1, 0.0f),
-                    args.get<float>(2, 0.0f), args.get<float>(3, 0.0f),
-                    args.get<float>(4, 0.0f), args.get<float>(5, 0.0f));
+                    getArg<float>(args, 0, 0.0f), getArg<float>(args, 1, 0.0f),
+                    getArg<float>(args, 2, 0.0f), getArg<float>(args, 3, 0.0f),
+                    getArg<float>(args, 4, 0.0f), getArg<float>(args, 5, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_quadraticCurveTo", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_quadraticCurveTo", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
                 currentCanvas->quadraticCurveTo(
-                    args.get<float>(0, 0.0f), args.get<float>(1, 0.0f),
-                    args.get<float>(2, 0.0f), args.get<float>(3, 0.0f));
+                    getArg<float>(args, 0, 0.0f), getArg<float>(args, 1, 0.0f),
+                    getArg<float>(args, 2, 0.0f), getArg<float>(args, 3, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_rect", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_rect", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
                 currentCanvas->rect(
-                    args.get<float>(0, 0.0f), args.get<float>(1, 0.0f),
-                    args.get<float>(2, 0.0f), args.get<float>(3, 0.0f));
+                    getArg<float>(args, 0, 0.0f), getArg<float>(args, 1, 0.0f),
+                    getArg<float>(args, 2, 0.0f), getArg<float>(args, 3, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_roundRect", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_roundRect", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
                 currentCanvas->roundRect(
-                    args.get<float>(0, 0.0f), args.get<float>(1, 0.0f),
-                    args.get<float>(2, 0.0f), args.get<float>(3, 0.0f),
-                    args.get<float>(4, 0.0f));
+                    getArg<float>(args, 0, 0.0f), getArg<float>(args, 1, 0.0f),
+                    getArg<float>(args, 2, 0.0f), getArg<float>(args, 3, 0.0f),
+                    getArg<float>(args, 4, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_ellipse", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_ellipse", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
                 currentCanvas->ellipse(
-                    args.get<float>(0, 0.0f), args.get<float>(1, 0.0f),
-                    args.get<float>(2, 0.0f), args.get<float>(3, 0.0f),
-                    args.get<float>(4, 0.0f),
-                    args.get<float>(5, 0.0f), args.get<float>(6, 0.0f),
-                    args.get<bool>(7, false));
+                    getArg<float>(args, 0, 0.0f), getArg<float>(args, 1, 0.0f),
+                    getArg<float>(args, 2, 0.0f), getArg<float>(args, 3, 0.0f),
+                    getArg<float>(args, 4, 0.0f),
+                    getArg<float>(args, 5, 0.0f), getArg<float>(args, 6, 0.0f),
+                    getArg<bool>(args, 7, false));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Fill and stroke
-        jsContext.registerFunction("_canvas_fill", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_fill", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
-                auto pathId = args.get<int>(0, -1);
+                auto pathId = getArg<int>(args, 0, -1);
                 if (pathId >= 0 && paths.count(pathId)) {
                     currentCanvas->fill(paths[pathId]);
                 } else {
                     currentCanvas->fill();
                 }
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_stroke", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_stroke", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
-                auto pathId = args.get<int>(0, -1);
+                auto pathId = getArg<int>(args, 0, -1);
                 if (pathId >= 0 && paths.count(pathId)) {
                     currentCanvas->stroke(paths[pathId]);
                 } else {
                     currentCanvas->stroke();
                 }
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_clip", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_clip", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
-                auto pathId = args.get<int>(0, -1);
+                auto pathId = getArg<int>(args, 0, -1);
                 if (pathId >= 0 && paths.count(pathId)) {
                     currentCanvas->clip(paths[pathId]);
                 } else {
                     currentCanvas->clip();
                 }
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Text
-        jsContext.registerFunction("_canvas_fillText", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_fillText", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
-                auto text = args.get<std::string>(0, "");
+                auto text = getArgStr(args, 0);
                 currentCanvas->fillText(
                     text.c_str(),
-                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f));
+                    getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_strokeText", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_strokeText", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
-                auto text = args.get<std::string>(0, "");
+                auto text = getArgStr(args, 0);
                 currentCanvas->strokeText(
                     text.c_str(),
-                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f));
+                    getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_measureText", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_measureText", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
-                auto text = args.get<std::string>(0, "");
+                auto text = getArgStr(args, 0);
                 auto metrics = currentCanvas->measureText(text.c_str());
-                auto result = choc::value::createObject("TextMetrics");
-                result.setMember("width", metrics.width);
+                auto result = c.object();
+                result.setProperty("width", c.number(metrics.width));
                 return result;
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Style setters
-        jsContext.registerFunction("_canvas_setFillStyle", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_setFillStyle", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
-                auto styleType = args.get<std::string>(0, "color");
+                auto styleType = getArgStr(args, 0, "color");
                 if (styleType == "color") {
-                    auto color = args.get<std::string>(1, "#000000");
+                    auto color = getArgStr(args, 1, "#000000");
                     currentCanvas->setFillStyle(color.c_str());
                 } else if (styleType == "gradient") {
-                    auto gradId = args.get<int>(1, -1);
+                    auto gradId = getArg<int>(args, 1, -1);
                     if (gradients.count(gradId)) {
                         auto& g = gradients[gradId];
                         CanvasGradient grad = g.isLinear
@@ -840,17 +897,17 @@ struct JsContext::Impl {
                     }
                 }
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_setStrokeStyle", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_setStrokeStyle", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
-                auto styleType = args.get<std::string>(0, "color");
+                auto styleType = getArgStr(args, 0, "color");
                 if (styleType == "color") {
-                    auto color = args.get<std::string>(1, "#000000");
+                    auto color = getArgStr(args, 1, "#000000");
                     currentCanvas->setStrokeStyle(color.c_str());
                 } else if (styleType == "gradient") {
-                    auto gradId = args.get<int>(1, -1);
+                    auto gradId = getArg<int>(args, 1, -1);
                     if (gradients.count(gradId)) {
                         auto& g = gradients[gradId];
                         CanvasGradient grad = g.isLinear
@@ -863,13 +920,13 @@ struct JsContext::Impl {
                     }
                 }
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Fill/stroke current path with a shader
-        jsContext.registerFunction("_canvas_fillWithShader", [this](choc::javascript::ArgumentList args) {
-            int shaderId = args.get<int>(0, -1);
-            int pathId = args.get<int>(1, -1);
+        registerFunc(ctx, "_canvas_fillWithShader", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            int shaderId = getArg<int>(args, 0, -1);
+            int pathId = getArg<int>(args, 1, -1);
 
             if (currentCanvas && shaders.count(shaderId)) {
                 auto& info = shaders[shaderId];
@@ -887,13 +944,13 @@ struct JsContext::Impl {
                     }
                 }
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_strokeWithShader", [this](choc::javascript::ArgumentList args) {
-            int shaderId = args.get<int>(0, -1);
-            int pathId = args.get<int>(1, -1);
-            float lineWidth = args.get<float>(2, 1.0f);
+        registerFunc(ctx, "_canvas_strokeWithShader", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            int shaderId = getArg<int>(args, 0, -1);
+            int pathId = getArg<int>(args, 1, -1);
+            float lineWidth = getArg<float>(args, 2, 1.0f);
 
             if (currentCanvas && shaders.count(shaderId)) {
                 auto& info = shaders[shaderId];
@@ -912,16 +969,16 @@ struct JsContext::Impl {
                     }
                 }
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Fill rect with shader (convenience method)
-        jsContext.registerFunction("_canvas_fillRectWithShader", [this](choc::javascript::ArgumentList args) {
-            int shaderId = args.get<int>(0, -1);
-            float x = args.get<float>(1, 0.0f);
-            float y = args.get<float>(2, 0.0f);
-            float width = args.get<float>(3, 0.0f);
-            float height = args.get<float>(4, 0.0f);
+        registerFunc(ctx, "_canvas_fillRectWithShader", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            int shaderId = getArg<int>(args, 0, -1);
+            float x = getArg<float>(args, 1, 0.0f);
+            float y = getArg<float>(args, 2, 0.0f);
+            float width = getArg<float>(args, 3, 0.0f);
+            float height = getArg<float>(args, 4, 0.0f);
 
             if (currentCanvas && shaders.count(shaderId)) {
                 auto& info = shaders[shaderId];
@@ -935,78 +992,78 @@ struct JsContext::Impl {
                     }
                 }
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_setLineWidth", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_setLineWidth", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
-                currentCanvas->setLineWidth(args.get<float>(0, 1.0f));
+                currentCanvas->setLineWidth(getArg<float>(args, 0, 1.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_setLineCap", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_setLineCap", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
-                auto cap = args.get<std::string>(0, "butt");
+                auto cap = getArgStr(args, 0, "butt");
                 LineCap lineCap = LineCap::Butt;
                 if (cap == "round") lineCap = LineCap::Round;
                 else if (cap == "square") lineCap = LineCap::Square;
                 currentCanvas->setLineCap(lineCap);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_setLineJoin", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_setLineJoin", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
-                auto join = args.get<std::string>(0, "miter");
+                auto join = getArgStr(args, 0, "miter");
                 LineJoin lineJoin = LineJoin::Miter;
                 if (join == "round") lineJoin = LineJoin::Round;
                 else if (join == "bevel") lineJoin = LineJoin::Bevel;
                 currentCanvas->setLineJoin(lineJoin);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_setMiterLimit", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_setMiterLimit", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
-                currentCanvas->setMiterLimit(args.get<float>(0, 10.0f));
+                currentCanvas->setMiterLimit(getArg<float>(args, 0, 10.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_setLineDash", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_setLineDash", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
                 std::vector<float> dashes;
-                if (auto* arr = args[0]) {
-                    if (arr->isArray()) {
-                        for (uint32_t i = 0; i < arr->size(); ++i) {
-                            dashes.push_back(static_cast<float>((*arr)[i].getFloat64()));
-                        }
+                if (!args.empty() && args[0].isArray()) {
+                    auto arr = args[0];
+                    uint32_t len = arr.length();
+                    for (uint32_t i = 0; i < len; ++i) {
+                        dashes.push_back(static_cast<float>(arr.getProperty(i).toNumber()));
                     }
                 }
                 currentCanvas->setLineDash(dashes);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_setLineDashOffset", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_setLineDashOffset", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
-                currentCanvas->setLineDashOffset(args.get<float>(0, 0.0f));
+                currentCanvas->setLineDashOffset(getArg<float>(args, 0, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_setFont", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_setFont", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
-                auto font = args.get<std::string>(0, "10px sans-serif");
+                auto font = getArgStr(args, 0, "10px sans-serif");
                 currentCanvas->setFont(font.c_str());
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_setTextAlign", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_setTextAlign", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
-                auto align = args.get<std::string>(0, "start");
+                auto align = getArgStr(args, 0, "start");
                 TextAlign textAlign = TextAlign::Start;
                 if (align == "left") textAlign = TextAlign::Left;
                 else if (align == "right") textAlign = TextAlign::Right;
@@ -1014,12 +1071,12 @@ struct JsContext::Impl {
                 else if (align == "end") textAlign = TextAlign::End;
                 currentCanvas->setTextAlign(textAlign);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_setTextBaseline", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_setTextBaseline", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
-                auto baseline = args.get<std::string>(0, "alphabetic");
+                auto baseline = getArgStr(args, 0, "alphabetic");
                 TextBaseline textBaseline = TextBaseline::Alphabetic;
                 if (baseline == "top") textBaseline = TextBaseline::Top;
                 else if (baseline == "hanging") textBaseline = TextBaseline::Hanging;
@@ -1028,19 +1085,19 @@ struct JsContext::Impl {
                 else if (baseline == "bottom") textBaseline = TextBaseline::Bottom;
                 currentCanvas->setTextBaseline(textBaseline);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_setGlobalAlpha", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_setGlobalAlpha", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
-                currentCanvas->setGlobalAlpha(args.get<float>(0, 1.0f));
+                currentCanvas->setGlobalAlpha(getArg<float>(args, 0, 1.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_setGlobalCompositeOperation", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_setGlobalCompositeOperation", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
-                auto op = args.get<std::string>(0, "source-over");
+                auto op = getArgStr(args, 0, "source-over");
                 CompositeOperation compOp = CompositeOperation::SourceOver;
                 if (op == "source-in") compOp = CompositeOperation::SourceIn;
                 else if (op == "source-out") compOp = CompositeOperation::SourceOut;
@@ -1069,104 +1126,106 @@ struct JsContext::Impl {
                 else if (op == "luminosity") compOp = CompositeOperation::Luminosity;
                 currentCanvas->setGlobalCompositeOperation(compOp);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_setShadowColor", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_setShadowColor", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
-                auto color = args.get<std::string>(0, "transparent");
+                auto color = getArgStr(args, 0, "transparent");
                 currentCanvas->setShadowColor(color.c_str());
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_setShadowBlur", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_setShadowBlur", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
-                currentCanvas->setShadowBlur(args.get<float>(0, 0.0f));
+                currentCanvas->setShadowBlur(getArg<float>(args, 0, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_setShadowOffsetX", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_setShadowOffsetX", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
-                currentCanvas->setShadowOffsetX(args.get<float>(0, 0.0f));
+                currentCanvas->setShadowOffsetX(getArg<float>(args, 0, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_canvas_setShadowOffsetY", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_canvas_setShadowOffsetY", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
-                currentCanvas->setShadowOffsetY(args.get<float>(0, 0.0f));
+                currentCanvas->setShadowOffsetY(getArg<float>(args, 0, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Canvas info - return logical (CSS-like) dimensions
         // JS draws in logical coordinates, host applies HiDPI scaling
-        jsContext.registerFunction("_canvas_getWidth", [this](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_canvas_getWidth", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
 #ifdef __EMSCRIPTEN__
             // Web: use SkCanvas dimensions (always current) divided by DPR
             if (currentCanvas && window) {
                 float scale = window->displayScale();
-                return choc::value::createFloat64(currentCanvas->width() / scale);
+                return c.number(currentCanvas->width() / scale);
             }
 #endif
             if (window) {
-                return choc::value::createFloat64(window->width());
+                return c.number(window->width());
             }
             if (currentCanvas) {
-                return choc::value::createFloat64(currentCanvas->width());
+                return c.number(currentCanvas->width());
             }
-            return choc::value::createFloat64(0);
+            return c.number(0);
         });
 
-        jsContext.registerFunction("_canvas_getHeight", [this](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_canvas_getHeight", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
 #ifdef __EMSCRIPTEN__
             // Web: use SkCanvas dimensions (always current) divided by DPR
             if (currentCanvas && window) {
                 float scale = window->displayScale();
-                return choc::value::createFloat64(currentCanvas->height() / scale);
+                return c.number(currentCanvas->height() / scale);
             }
 #endif
             if (window) {
-                return choc::value::createFloat64(window->height());
+                return c.number(window->height());
             }
             if (currentCanvas) {
-                return choc::value::createFloat64(currentCanvas->height());
+                return c.number(currentCanvas->height());
             }
-            return choc::value::createFloat64(0);
+            return c.number(0);
         });
     }
 
     void registerWindowBindings()
     {
-        jsContext.registerFunction("_window_setSize", [this](choc::javascript::ArgumentList args) {
-            auto width = args.get<int>(0, 800);
-            auto height = args.get<int>(1, 600);
+        auto& ctx = *jsContext;
+
+        registerFunc(ctx, "_window_setSize", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto width = getArg<int>(args, 0, 800);
+            auto height = getArg<int>(args, 1, 600);
             if (window) window->setSize(width, height);
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_window_setTitle", [this](choc::javascript::ArgumentList args) {
-            auto title = args.get<std::string>(0, "");
+        registerFunc(ctx, "_window_setTitle", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto title = getArgStr(args, 0, "");
             if (window) window->setTitle(title.c_str());
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_window_setAspectRatio", [this](choc::javascript::ArgumentList args) {
-            auto num = args.get<int>(0, 0);
-            auto den = args.get<int>(1, 0);
+        registerFunc(ctx, "_window_setAspectRatio", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto num = getArg<int>(args, 0, 0);
+            auto den = getArg<int>(args, 1, 0);
             if (window) window->setAspectRatio(num, den);
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_window_close", [this](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_window_close", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             if (window) window->close();
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_window_setCursor", [this](choc::javascript::ArgumentList args) {
-            auto cursor = args.get<std::string>(0, "default");
+        registerFunc(ctx, "_window_setCursor", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto cursor = getArgStr(args, 0, "default");
             if (window) {
                 CursorType type = CursorType::Arrow;
                 if (cursor == "none" || cursor == "hidden") type = CursorType::Hidden;
@@ -1181,7 +1240,7 @@ struct JsContext::Impl {
                 else if (cursor == "not-allowed") type = CursorType::NotAllowed;
                 window->setCursor(type);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
     }
 
@@ -1227,42 +1286,43 @@ struct JsContext::Impl {
 
     void registerMultiWindowBindings()
     {
+        auto& ctx = *jsContext;
         // Create a new window
-        jsContext.registerFunction("_mgfx_createWindow", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_mgfx_createWindow", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (!context) {
                 mgfx::log::error("[JS] mgfx.createWindow requires Context - use JsContext(ctx, window) constructor");
-                return choc::value::Value(-1);
+                return c.number(-1);
             }
 
             Config config;
-            auto titleStr = args.get<std::string>(0, "Window");
+            auto titleStr = getArgStr(args, 0, "Window");
             config.title = titleStr.c_str();
-            config.width = args.get<int>(1, 400);
-            config.height = args.get<int>(2, 300);
+            config.width = getArg<int>(args, 1, 400);
+            config.height = getArg<int>(args, 2, 300);
 
             // Optional config from object (4th arg)
-            if (args.size() > 3 && args[3] && args[3]->isObject()) {
-                auto& obj = *args[3];
-                if (obj.hasObjectMember("popup")) config.popup = obj["popup"].getBool();
-                if (obj.hasObjectMember("transparent")) config.transparent = obj["transparent"].getBool();
-                if (obj.hasObjectMember("resizable")) config.resizable = obj["resizable"].getBool();
-                if (obj.hasObjectMember("borderless")) config.borderless = obj["borderless"].getBool();
-                if (obj.hasObjectMember("alwaysOnTop")) config.alwaysOnTop = obj["alwaysOnTop"].getBool();
+            if (args.size() > 3 && args[3].isObject()) {
+                auto obj = args[3];
+                if (obj.hasProperty("popup")) config.popup = obj.getProperty("popup").toBoolean();
+                if (obj.hasProperty("transparent")) config.transparent = obj.getProperty("transparent").toBoolean();
+                if (obj.hasProperty("resizable")) config.resizable = obj.getProperty("resizable").toBoolean();
+                if (obj.hasProperty("borderless")) config.borderless = obj.getProperty("borderless").toBoolean();
+                if (obj.hasProperty("alwaysOnTop")) config.alwaysOnTop = obj.getProperty("alwaysOnTop").toBoolean();
                 // Extended window options
-                if (obj.hasObjectMember("hidden")) config.hidden = obj["hidden"].getBool();
-                if (obj.hasObjectMember("minimized")) config.minimized = obj["minimized"].getBool();
-                if (obj.hasObjectMember("maximized")) config.maximized = obj["maximized"].getBool();
-                if (obj.hasObjectMember("fullscreen")) config.fullscreen = obj["fullscreen"].getBool();
-                if (obj.hasObjectMember("utility")) config.utility = obj["utility"].getBool();
-                if (obj.hasObjectMember("notFocusable")) config.notFocusable = obj["notFocusable"].getBool();
-                if (obj.hasObjectMember("centered")) config.centered = obj["centered"].getBool();
-                if (obj.hasObjectMember("x")) config.x = static_cast<int>(obj["x"].getFloat64());
-                if (obj.hasObjectMember("y")) config.y = static_cast<int>(obj["y"].getFloat64());
+                if (obj.hasProperty("hidden")) config.hidden = obj.getProperty("hidden").toBoolean();
+                if (obj.hasProperty("minimized")) config.minimized = obj.getProperty("minimized").toBoolean();
+                if (obj.hasProperty("maximized")) config.maximized = obj.getProperty("maximized").toBoolean();
+                if (obj.hasProperty("fullscreen")) config.fullscreen = obj.getProperty("fullscreen").toBoolean();
+                if (obj.hasProperty("utility")) config.utility = obj.getProperty("utility").toBoolean();
+                if (obj.hasProperty("notFocusable")) config.notFocusable = obj.getProperty("notFocusable").toBoolean();
+                if (obj.hasProperty("centered")) config.centered = obj.getProperty("centered").toBoolean();
+                if (obj.hasProperty("x")) config.x = static_cast<int>(obj.getProperty("x").toNumber());
+                if (obj.hasProperty("y")) config.y = static_cast<int>(obj.getProperty("y").toNumber());
             }
 
             Window* win = context->createWindow(config);
             if (!win) {
-                return choc::value::Value(-1);
+                return c.number(-1);
             }
 
             uint32_t id = nextJsWindowId++;
@@ -1289,8 +1349,8 @@ struct JsContext::Impl {
                         auto now = std::chrono::steady_clock::now();
                         double timestamp = std::chrono::duration<double, std::milli>(now.time_since_epoch()).count();
                         std::string code = cbIt->second + "(" + std::to_string(timestamp) + ")";
-                        jsContext.evaluateExpression(code);
-                    } catch (const choc::javascript::Error& e) {
+                        jsContext->eval(code);
+                    } catch (const std::exception& e) {
                         reportError(e.what());
                     }
 
@@ -1325,8 +1385,8 @@ struct JsContext::Impl {
                             std::string code = cbIt->second + "(" +
                                 std::to_string(event.button.x) + ", " +
                                 std::to_string(event.button.y) + ")";
-                            jsContext.evaluateExpression(code);
-                        } catch (const choc::javascript::Error& e) {
+                            jsContext->eval(code);
+                        } catch (const std::exception& e) {
                             reportError(e.what());
                         }
                     }
@@ -1337,8 +1397,8 @@ struct JsContext::Impl {
                             std::string code = cbIt->second + "(" +
                                 std::to_string(event.motion.x) + ", " +
                                 std::to_string(event.motion.y) + ")";
-                            jsContext.evaluateExpression(code);
-                        } catch (const choc::javascript::Error& e) {
+                            jsContext->eval(code);
+                        } catch (const std::exception& e) {
                             reportError(e.what());
                         }
                     }
@@ -1362,8 +1422,8 @@ struct JsContext::Impl {
                                 !!(event.key.mod & KeyMod::Gui),
                                 event.key.repeat);
                             std::string code = cbIt->second + "(" + eventJson + ")";
-                            jsContext.evaluateExpression(code);
-                        } catch (const choc::javascript::Error& e) {
+                            jsContext->eval(code);
+                        } catch (const std::exception& e) {
                             reportError(e.what());
                         }
                     }
@@ -1387,8 +1447,8 @@ struct JsContext::Impl {
                                 !!(event.key.mod & KeyMod::Gui),
                                 event.key.repeat);
                             std::string code = cbIt->second + "(" + eventJson + ")";
-                            jsContext.evaluateExpression(code);
-                        } catch (const choc::javascript::Error& e) {
+                            jsContext->eval(code);
+                        } catch (const std::exception& e) {
                             reportError(e.what());
                         }
                     }
@@ -1396,8 +1456,8 @@ struct JsContext::Impl {
                     auto cbIt = windowFocusCallbacks.find(id);
                     if (cbIt != windowFocusCallbacks.end() && !cbIt->second.empty()) {
                         try {
-                            jsContext.evaluateExpression(cbIt->second + "()");
-                        } catch (const choc::javascript::Error& e) {
+                            jsContext->eval(cbIt->second + "()");
+                        } catch (const std::exception& e) {
                             reportError(e.what());
                         }
                     }
@@ -1405,8 +1465,8 @@ struct JsContext::Impl {
                     auto cbIt = windowBlurCallbacks.find(id);
                     if (cbIt != windowBlurCallbacks.end() && !cbIt->second.empty()) {
                         try {
-                            jsContext.evaluateExpression(cbIt->second + "()");
-                        } catch (const choc::javascript::Error& e) {
+                            jsContext->eval(cbIt->second + "()");
+                        } catch (const std::exception& e) {
                             reportError(e.what());
                         }
                     }
@@ -1417,48 +1477,48 @@ struct JsContext::Impl {
                             std::string code = cbIt->second + "(" +
                                 std::to_string(event.window.data1) + ", " +
                                 std::to_string(event.window.data2) + ")";
-                            jsContext.evaluateExpression(code);
-                        } catch (const choc::javascript::Error& e) {
+                            jsContext->eval(code);
+                        } catch (const std::exception& e) {
                             reportError(e.what());
                         }
                     }
                 }
             });
 
-            return choc::value::createInt32(static_cast<int32_t>(id));
+            return c.number(static_cast<int32_t>(id));
         });
 
         // Destroy a window by ID
-        jsContext.registerFunction("_mgfx_destroyWindow", [this](choc::javascript::ArgumentList args) {
-            if (!context) return choc::value::Value();
+        registerFunc(ctx, "_mgfx_destroyWindow", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (!context) return c.undefined();
 
-            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+            auto id = static_cast<uint32_t>(getArg<int>(args, 0, 0));
             auto it = jsWindows.find(id);
             if (it != jsWindows.end()) {
                 context->destroyWindow(it->second);
                 cleanupWindowCallbacks(id);
                 jsWindows.erase(it);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Get window count
-        jsContext.registerFunction("_mgfx_getWindowCount", [this](choc::javascript::ArgumentList) {
-            if (!context) return choc::value::createInt32(0);
-            return choc::value::createInt32(static_cast<int32_t>(context->windows().size()));
+        registerFunc(ctx, "_mgfx_getWindowCount", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
+            if (!context) return c.number(0);
+            return c.number(static_cast<int32_t>(context->windows().size()));
         });
 
         // Check if a window is still valid (not closed)
-        jsContext.registerFunction("_mgfx_window_isValid", [this](choc::javascript::ArgumentList args) {
-            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+        registerFunc(ctx, "_mgfx_window_isValid", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = static_cast<uint32_t>(getArg<int>(args, 0, 0));
             auto it = jsWindows.find(id);
-            if (it == jsWindows.end()) return choc::value::createBool(false);
+            if (it == jsWindows.end()) return c.boolean(false);
 
             auto* win = it->second;
             if (!win) {
                 cleanupWindowCallbacks(id);
                 jsWindows.erase(it);
-                return choc::value::createBool(false);
+                return c.boolean(false);
             }
 
             // IMPORTANT: Check if window is still in context's list BEFORE dereferencing
@@ -1468,769 +1528,770 @@ struct JsContext::Impl {
             if (!found) {
                 cleanupWindowCallbacks(id);
                 jsWindows.erase(it);
-                return choc::value::createBool(false);
+                return c.boolean(false);
             }
 
             // Now safe to check shouldClose since we know the pointer is valid
             if (win->shouldClose()) {
                 cleanupWindowCallbacks(id);
                 jsWindows.erase(it);
-                return choc::value::createBool(false);
+                return c.boolean(false);
             }
 
-            return choc::value::createBool(true);
+            return c.boolean(true);
         });
 
         // Window operations by ID
-        jsContext.registerFunction("_mgfx_window_setPosition", [this](choc::javascript::ArgumentList args) {
-            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
-            auto x = args.get<int>(1, 0);
-            auto y = args.get<int>(2, 0);
+        registerFunc(ctx, "_mgfx_window_setPosition", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = static_cast<uint32_t>(getArg<int>(args, 0, 0));
+            auto x = getArg<int>(args, 1, 0);
+            auto y = getArg<int>(args, 2, 0);
 
             auto it = jsWindows.find(id);
             if (it != jsWindows.end() && it->second) {
                 it->second->setPosition(x, y);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_mgfx_window_getPosition", [this](choc::javascript::ArgumentList args) {
-            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+        registerFunc(ctx, "_mgfx_window_getPosition", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = static_cast<uint32_t>(getArg<int>(args, 0, 0));
 
             auto it = jsWindows.find(id);
             if (it != jsWindows.end() && it->second) {
                 int x, y;
                 it->second->getPosition(x, y);
-                auto result = choc::value::createObject("Position");
-                result.setMember("x", choc::value::createInt32(x));
-                result.setMember("y", choc::value::createInt32(y));
+                auto result = c.object();
+                result.setProperty("x", c.number(x));
+                result.setProperty("y", c.number(y));
                 return result;
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_mgfx_window_setSize", [this](choc::javascript::ArgumentList args) {
-            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
-            auto width = args.get<int>(1, 400);
-            auto height = args.get<int>(2, 300);
+        registerFunc(ctx, "_mgfx_window_setSize", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = static_cast<uint32_t>(getArg<int>(args, 0, 0));
+            auto width = getArg<int>(args, 1, 400);
+            auto height = getArg<int>(args, 2, 300);
 
             auto it = jsWindows.find(id);
             if (it != jsWindows.end() && it->second) {
                 it->second->setSize(width, height);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_mgfx_window_getSize", [this](choc::javascript::ArgumentList args) {
-            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+        registerFunc(ctx, "_mgfx_window_getSize", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = static_cast<uint32_t>(getArg<int>(args, 0, 0));
 
             auto it = jsWindows.find(id);
             if (it != jsWindows.end() && it->second) {
-                auto result = choc::value::createObject("Size");
-                result.setMember("width", choc::value::createInt32(it->second->width()));
-                result.setMember("height", choc::value::createInt32(it->second->height()));
+                auto result = c.object();
+                result.setProperty("width", c.number(it->second->width()));
+                result.setProperty("height", c.number(it->second->height()));
                 return result;
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_mgfx_window_getDisplayScale", [this](choc::javascript::ArgumentList args) {
-            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+        registerFunc(ctx, "_mgfx_window_getDisplayScale", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = static_cast<uint32_t>(getArg<int>(args, 0, 0));
 
             auto it = jsWindows.find(id);
             if (it != jsWindows.end() && it->second) {
-                return choc::value::createFloat64(it->second->displayScale());
+                return c.number(it->second->displayScale());
             }
-            return choc::value::createFloat64(1.0);
+            return c.number(1.0);
         });
 
-        jsContext.registerFunction("_mgfx_window_setTitle", [this](choc::javascript::ArgumentList args) {
-            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
-            auto title = args.get<std::string>(1, "");
+        registerFunc(ctx, "_mgfx_window_setTitle", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = static_cast<uint32_t>(getArg<int>(args, 0, 0));
+            auto title = getArgStr(args, 1, "");
 
             auto it = jsWindows.find(id);
             if (it != jsWindows.end() && it->second) {
                 it->second->setTitle(title.c_str());
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_mgfx_window_close", [this](choc::javascript::ArgumentList args) {
-            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+        registerFunc(ctx, "_mgfx_window_close", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = static_cast<uint32_t>(getArg<int>(args, 0, 0));
 
             auto it = jsWindows.find(id);
             if (it != jsWindows.end() && it->second) {
                 it->second->close();
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_mgfx_window_invalidate", [this](choc::javascript::ArgumentList args) {
-            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+        registerFunc(ctx, "_mgfx_window_invalidate", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = static_cast<uint32_t>(getArg<int>(args, 0, 0));
 
             auto it = jsWindows.find(id);
             if (it != jsWindows.end() && it->second) {
                 it->second->invalidate();
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Set render callback for a window
-        jsContext.registerFunction("_mgfx_window_setRenderCallback", [this](choc::javascript::ArgumentList args) {
-            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
-            auto callbackName = args.get<std::string>(1, "");
+        registerFunc(ctx, "_mgfx_window_setRenderCallback", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = static_cast<uint32_t>(getArg<int>(args, 0, 0));
+            auto callbackName = getArgStr(args, 1, "");
 
             auto it = jsWindows.find(id);
             if (it != jsWindows.end() && it->second) {
                 windowRenderCallbacks[id] = callbackName;
                 it->second->invalidate();  // Trigger redraw
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Set click callback for a window
-        jsContext.registerFunction("_mgfx_window_setClickCallback", [this](choc::javascript::ArgumentList args) {
-            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
-            auto callbackName = args.get<std::string>(1, "");
+        registerFunc(ctx, "_mgfx_window_setClickCallback", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = static_cast<uint32_t>(getArg<int>(args, 0, 0));
+            auto callbackName = getArgStr(args, 1, "");
             windowClickCallbacks[id] = callbackName;
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Set mousemove callback for a window
-        jsContext.registerFunction("_mgfx_window_setMouseMoveCallback", [this](choc::javascript::ArgumentList args) {
-            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
-            auto callbackName = args.get<std::string>(1, "");
+        registerFunc(ctx, "_mgfx_window_setMouseMoveCallback", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = static_cast<uint32_t>(getArg<int>(args, 0, 0));
+            auto callbackName = getArgStr(args, 1, "");
             windowMouseMoveCallbacks[id] = callbackName;
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Visibility methods
-        jsContext.registerFunction("_mgfx_window_show", [this](choc::javascript::ArgumentList args) {
-            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+        registerFunc(ctx, "_mgfx_window_show", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = static_cast<uint32_t>(getArg<int>(args, 0, 0));
             auto it = jsWindows.find(id);
             if (it != jsWindows.end() && it->second) {
                 it->second->show();
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_mgfx_window_hide", [this](choc::javascript::ArgumentList args) {
-            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+        registerFunc(ctx, "_mgfx_window_hide", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = static_cast<uint32_t>(getArg<int>(args, 0, 0));
             auto it = jsWindows.find(id);
             if (it != jsWindows.end() && it->second) {
                 it->second->hide();
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_mgfx_window_isVisible", [this](choc::javascript::ArgumentList args) {
-            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+        registerFunc(ctx, "_mgfx_window_isVisible", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = static_cast<uint32_t>(getArg<int>(args, 0, 0));
             auto it = jsWindows.find(id);
             if (it != jsWindows.end() && it->second) {
-                return choc::value::Value(it->second->isVisible());
+                return c.boolean(it->second->isVisible());
             }
-            return choc::value::Value(false);
+            return c.boolean(false);
         });
 
         // Window state methods
-        jsContext.registerFunction("_mgfx_window_minimize", [this](choc::javascript::ArgumentList args) {
-            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+        registerFunc(ctx, "_mgfx_window_minimize", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = static_cast<uint32_t>(getArg<int>(args, 0, 0));
             auto it = jsWindows.find(id);
             if (it != jsWindows.end() && it->second) {
                 it->second->minimize();
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_mgfx_window_maximize", [this](choc::javascript::ArgumentList args) {
-            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+        registerFunc(ctx, "_mgfx_window_maximize", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = static_cast<uint32_t>(getArg<int>(args, 0, 0));
             auto it = jsWindows.find(id);
             if (it != jsWindows.end() && it->second) {
                 it->second->maximize();
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_mgfx_window_restore", [this](choc::javascript::ArgumentList args) {
-            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+        registerFunc(ctx, "_mgfx_window_restore", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = static_cast<uint32_t>(getArg<int>(args, 0, 0));
             auto it = jsWindows.find(id);
             if (it != jsWindows.end() && it->second) {
                 it->second->restore();
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_mgfx_window_isMinimized", [this](choc::javascript::ArgumentList args) {
-            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+        registerFunc(ctx, "_mgfx_window_isMinimized", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = static_cast<uint32_t>(getArg<int>(args, 0, 0));
             auto it = jsWindows.find(id);
             if (it != jsWindows.end() && it->second) {
-                return choc::value::Value(it->second->isMinimized());
+                return c.boolean(it->second->isMinimized());
             }
-            return choc::value::Value(false);
+            return c.boolean(false);
         });
 
-        jsContext.registerFunction("_mgfx_window_isMaximized", [this](choc::javascript::ArgumentList args) {
-            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+        registerFunc(ctx, "_mgfx_window_isMaximized", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = static_cast<uint32_t>(getArg<int>(args, 0, 0));
             auto it = jsWindows.find(id);
             if (it != jsWindows.end() && it->second) {
-                return choc::value::Value(it->second->isMaximized());
+                return c.boolean(it->second->isMaximized());
             }
-            return choc::value::Value(false);
+            return c.boolean(false);
         });
 
         // Fullscreen methods
-        jsContext.registerFunction("_mgfx_window_setFullscreen", [this](choc::javascript::ArgumentList args) {
-            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
-            auto fullscreen = args.get<bool>(1, false);
+        registerFunc(ctx, "_mgfx_window_setFullscreen", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = static_cast<uint32_t>(getArg<int>(args, 0, 0));
+            auto fullscreen = getArg<bool>(args, 1, false);
             auto it = jsWindows.find(id);
             if (it != jsWindows.end() && it->second) {
                 it->second->setFullscreen(fullscreen);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_mgfx_window_isFullscreen", [this](choc::javascript::ArgumentList args) {
-            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+        registerFunc(ctx, "_mgfx_window_isFullscreen", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = static_cast<uint32_t>(getArg<int>(args, 0, 0));
             auto it = jsWindows.find(id);
             if (it != jsWindows.end() && it->second) {
-                return choc::value::Value(it->second->isFullscreen());
+                return c.boolean(it->second->isFullscreen());
             }
-            return choc::value::Value(false);
+            return c.boolean(false);
         });
 
         // Focus methods
-        jsContext.registerFunction("_mgfx_window_focus", [this](choc::javascript::ArgumentList args) {
-            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+        registerFunc(ctx, "_mgfx_window_focus", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = static_cast<uint32_t>(getArg<int>(args, 0, 0));
             auto it = jsWindows.find(id);
             if (it != jsWindows.end() && it->second) {
                 it->second->focus();
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_mgfx_window_raise", [this](choc::javascript::ArgumentList args) {
-            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+        registerFunc(ctx, "_mgfx_window_raise", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = static_cast<uint32_t>(getArg<int>(args, 0, 0));
             auto it = jsWindows.find(id);
             if (it != jsWindows.end() && it->second) {
                 it->second->raise();
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_mgfx_window_hasFocus", [this](choc::javascript::ArgumentList args) {
-            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
+        registerFunc(ctx, "_mgfx_window_hasFocus", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = static_cast<uint32_t>(getArg<int>(args, 0, 0));
             auto it = jsWindows.find(id);
             if (it != jsWindows.end() && it->second) {
-                return choc::value::Value(it->second->hasFocus());
+                return c.boolean(it->second->hasFocus());
             }
-            return choc::value::Value(false);
+            return c.boolean(false);
         });
 
         // Keyboard callbacks
-        jsContext.registerFunction("_mgfx_window_setKeyDownCallback", [this](choc::javascript::ArgumentList args) {
-            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
-            auto callbackName = args.get<std::string>(1, "");
+        registerFunc(ctx, "_mgfx_window_setKeyDownCallback", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = static_cast<uint32_t>(getArg<int>(args, 0, 0));
+            auto callbackName = getArgStr(args, 1, "");
             windowKeyDownCallbacks[id] = callbackName;
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_mgfx_window_setKeyUpCallback", [this](choc::javascript::ArgumentList args) {
-            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
-            auto callbackName = args.get<std::string>(1, "");
+        registerFunc(ctx, "_mgfx_window_setKeyUpCallback", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = static_cast<uint32_t>(getArg<int>(args, 0, 0));
+            auto callbackName = getArgStr(args, 1, "");
             windowKeyUpCallbacks[id] = callbackName;
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Focus callbacks
-        jsContext.registerFunction("_mgfx_window_setFocusCallback", [this](choc::javascript::ArgumentList args) {
-            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
-            auto callbackName = args.get<std::string>(1, "");
+        registerFunc(ctx, "_mgfx_window_setFocusCallback", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = static_cast<uint32_t>(getArg<int>(args, 0, 0));
+            auto callbackName = getArgStr(args, 1, "");
             windowFocusCallbacks[id] = callbackName;
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_mgfx_window_setBlurCallback", [this](choc::javascript::ArgumentList args) {
-            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
-            auto callbackName = args.get<std::string>(1, "");
+        registerFunc(ctx, "_mgfx_window_setBlurCallback", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = static_cast<uint32_t>(getArg<int>(args, 0, 0));
+            auto callbackName = getArgStr(args, 1, "");
             windowBlurCallbacks[id] = callbackName;
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_mgfx_window_setResizeCallback", [this](choc::javascript::ArgumentList args) {
-            auto id = static_cast<uint32_t>(args.get<int>(0, 0));
-            auto callbackName = args.get<std::string>(1, "");
+        registerFunc(ctx, "_mgfx_window_setResizeCallback", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = static_cast<uint32_t>(getArg<int>(args, 0, 0));
+            auto callbackName = getArgStr(args, 1, "");
             windowResizeCallbacks[id] = callbackName;
-            return choc::value::Value();
+            return c.undefined();
         });
     }
 
     void registerPath2DBindings()
     {
-        jsContext.registerFunction("_path2d_create", [this](choc::javascript::ArgumentList args) {
+        auto& ctx = *jsContext;
+        registerFunc(ctx, "_path2d_create", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             int id = nextPathId++;
-            auto svgPath = args.get<std::string>(0, "");
+            auto svgPath = getArgStr(args, 0, "");
             if (! svgPath.empty()) {
                 paths[id] = Path2D(svgPath.c_str());
             } else {
                 paths[id] = Path2D();
             }
-            return choc::value::createInt32(id);
+            return c.number(id);
         });
 
-        jsContext.registerFunction("_path2d_destroy", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_destroy", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             paths.erase(id);
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_path2d_moveTo", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_moveTo", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
-                paths[id].moveTo(args.get<float>(1, 0.0f), args.get<float>(2, 0.0f));
+                paths[id].moveTo(getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_path2d_lineTo", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_lineTo", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
-                paths[id].lineTo(args.get<float>(1, 0.0f), args.get<float>(2, 0.0f));
+                paths[id].lineTo(getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_path2d_arc", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_arc", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
                 paths[id].arc(
-                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f),
-                    args.get<float>(3, 0.0f),
-                    args.get<float>(4, 0.0f), args.get<float>(5, 0.0f),
-                    args.get<bool>(6, false));
+                    getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f),
+                    getArg<float>(args, 3, 0.0f),
+                    getArg<float>(args, 4, 0.0f), getArg<float>(args, 5, 0.0f),
+                    getArg<bool>(args, 6, false));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_path2d_arcTo", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_arcTo", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
                 paths[id].arcTo(
-                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f),
-                    args.get<float>(3, 0.0f), args.get<float>(4, 0.0f),
-                    args.get<float>(5, 0.0f));
+                    getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f),
+                    getArg<float>(args, 3, 0.0f), getArg<float>(args, 4, 0.0f),
+                    getArg<float>(args, 5, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_path2d_bezierCurveTo", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_bezierCurveTo", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
                 paths[id].bezierCurveTo(
-                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f),
-                    args.get<float>(3, 0.0f), args.get<float>(4, 0.0f),
-                    args.get<float>(5, 0.0f), args.get<float>(6, 0.0f));
+                    getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f),
+                    getArg<float>(args, 3, 0.0f), getArg<float>(args, 4, 0.0f),
+                    getArg<float>(args, 5, 0.0f), getArg<float>(args, 6, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_path2d_quadraticCurveTo", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_quadraticCurveTo", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
                 paths[id].quadraticCurveTo(
-                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f),
-                    args.get<float>(3, 0.0f), args.get<float>(4, 0.0f));
+                    getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f),
+                    getArg<float>(args, 3, 0.0f), getArg<float>(args, 4, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_path2d_rect", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_rect", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
                 paths[id].rect(
-                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f),
-                    args.get<float>(3, 0.0f), args.get<float>(4, 0.0f));
+                    getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f),
+                    getArg<float>(args, 3, 0.0f), getArg<float>(args, 4, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_path2d_roundRect", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_roundRect", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
                 paths[id].roundRect(
-                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f),
-                    args.get<float>(3, 0.0f), args.get<float>(4, 0.0f),
-                    args.get<float>(5, 0.0f));
+                    getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f),
+                    getArg<float>(args, 3, 0.0f), getArg<float>(args, 4, 0.0f),
+                    getArg<float>(args, 5, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_path2d_ellipse", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_ellipse", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
                 paths[id].ellipse(
-                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f),
-                    args.get<float>(3, 0.0f), args.get<float>(4, 0.0f),
-                    args.get<float>(5, 0.0f),
-                    args.get<float>(6, 0.0f), args.get<float>(7, 0.0f),
-                    args.get<bool>(8, false));
+                    getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f),
+                    getArg<float>(args, 3, 0.0f), getArg<float>(args, 4, 0.0f),
+                    getArg<float>(args, 5, 0.0f),
+                    getArg<float>(args, 6, 0.0f), getArg<float>(args, 7, 0.0f),
+                    getArg<bool>(args, 8, false));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_path2d_closePath", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_closePath", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
                 paths[id].closePath();
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_path2d_addPath", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
-            auto otherId = args.get<int>(1, -1);
+        registerFunc(ctx, "_path2d_addPath", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
+            auto otherId = getArg<int>(args, 1, -1);
             if (paths.count(id) && paths.count(otherId)) {
                 paths[id].addPath(paths[otherId]);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // === Conic curves ===
-        jsContext.registerFunction("_path2d_conicTo", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_conicTo", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
                 paths[id].conicTo(
-                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f),
-                    args.get<float>(3, 0.0f), args.get<float>(4, 0.0f),
-                    args.get<float>(5, 1.0f));
+                    getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f),
+                    getArg<float>(args, 3, 0.0f), getArg<float>(args, 4, 0.0f),
+                    getArg<float>(args, 5, 1.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // === Relative path commands ===
-        jsContext.registerFunction("_path2d_rMoveTo", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_rMoveTo", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
-                paths[id].rMoveTo(args.get<float>(1, 0.0f), args.get<float>(2, 0.0f));
+                paths[id].rMoveTo(getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_path2d_rLineTo", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_rLineTo", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
-                paths[id].rLineTo(args.get<float>(1, 0.0f), args.get<float>(2, 0.0f));
+                paths[id].rLineTo(getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_path2d_rQuadraticCurveTo", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_rQuadraticCurveTo", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
                 paths[id].rQuadraticCurveTo(
-                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f),
-                    args.get<float>(3, 0.0f), args.get<float>(4, 0.0f));
+                    getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f),
+                    getArg<float>(args, 3, 0.0f), getArg<float>(args, 4, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_path2d_rBezierCurveTo", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_rBezierCurveTo", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
                 paths[id].rBezierCurveTo(
-                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f),
-                    args.get<float>(3, 0.0f), args.get<float>(4, 0.0f),
-                    args.get<float>(5, 0.0f), args.get<float>(6, 0.0f));
+                    getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f),
+                    getArg<float>(args, 3, 0.0f), getArg<float>(args, 4, 0.0f),
+                    getArg<float>(args, 5, 0.0f), getArg<float>(args, 6, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_path2d_rConicTo", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_rConicTo", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
                 paths[id].rConicTo(
-                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f),
-                    args.get<float>(3, 0.0f), args.get<float>(4, 0.0f),
-                    args.get<float>(5, 1.0f));
+                    getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f),
+                    getArg<float>(args, 3, 0.0f), getArg<float>(args, 4, 0.0f),
+                    getArg<float>(args, 5, 1.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // === Add primitives ===
-        jsContext.registerFunction("_path2d_addCircle", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_addCircle", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
                 paths[id].addCircle(
-                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f),
-                    args.get<float>(3, 0.0f));
+                    getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f),
+                    getArg<float>(args, 3, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_path2d_addOval", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_addOval", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
                 paths[id].addOval(
-                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f),
-                    args.get<float>(3, 0.0f), args.get<float>(4, 0.0f));
+                    getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f),
+                    getArg<float>(args, 3, 0.0f), getArg<float>(args, 4, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_path2d_addArc", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_addArc", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
                 paths[id].addArc(
-                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f),
-                    args.get<float>(3, 0.0f), args.get<float>(4, 0.0f),
-                    args.get<float>(5, 0.0f), args.get<float>(6, 0.0f));
+                    getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f),
+                    getArg<float>(args, 3, 0.0f), getArg<float>(args, 4, 0.0f),
+                    getArg<float>(args, 5, 0.0f), getArg<float>(args, 6, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_path2d_addPolygon", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_addPolygon", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
                 std::vector<float> points;
-                if (auto* arr = args[1]) {
-                    if (arr->isArray()) {
-                        for (uint32_t i = 0; i < arr->size(); ++i) {
-                            points.push_back(static_cast<float>((*arr)[i].getFloat64()));
-                        }
+                if (args.size() > 1 && args[1].isArray()) {
+                    auto arr = args[1];
+                    uint32_t len = arr.length();
+                    for (uint32_t i = 0; i < len; ++i) {
+                        points.push_back(static_cast<float>(arr.getProperty(i).toNumber()));
                     }
                 }
-                bool close = args.get<bool>(2, true);
+                bool close = getArg<bool>(args, 2, true);
                 if (points.size() >= 4) {
                     paths[id].addPolygon(points, close);
                 }
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // === Path queries ===
-        jsContext.registerFunction("_path2d_isEmpty", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_isEmpty", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
-                return choc::value::createBool(paths[id].isEmpty());
+                return c.boolean(paths[id].isEmpty());
             }
-            return choc::value::createBool(true);
+            return c.boolean(true);
         });
 
-        jsContext.registerFunction("_path2d_getBounds", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_getBounds", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
                 auto bounds = paths[id].getBounds();
-                auto result = choc::value::createObject("PathBounds");
-                result.setMember("left", bounds.left);
-                result.setMember("top", bounds.top);
-                result.setMember("right", bounds.right);
-                result.setMember("bottom", bounds.bottom);
-                result.setMember("width", bounds.width());
-                result.setMember("height", bounds.height());
+                auto result = c.object();
+                result.setProperty("left", c.number(bounds.left));
+                result.setProperty("top", c.number(bounds.top));
+                result.setProperty("right", c.number(bounds.right));
+                result.setProperty("bottom", c.number(bounds.bottom));
+                result.setProperty("width", c.number(bounds.width()));
+                result.setProperty("height", c.number(bounds.height()));
                 return result;
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_path2d_getTightBounds", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_getTightBounds", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
                 auto bounds = paths[id].getTightBounds();
-                auto result = choc::value::createObject("PathBounds");
-                result.setMember("left", bounds.left);
-                result.setMember("top", bounds.top);
-                result.setMember("right", bounds.right);
-                result.setMember("bottom", bounds.bottom);
-                result.setMember("width", bounds.width());
-                result.setMember("height", bounds.height());
+                auto result = c.object();
+                result.setProperty("left", c.number(bounds.left));
+                result.setProperty("top", c.number(bounds.top));
+                result.setProperty("right", c.number(bounds.right));
+                result.setProperty("bottom", c.number(bounds.bottom));
+                result.setProperty("width", c.number(bounds.width()));
+                result.setProperty("height", c.number(bounds.height()));
                 return result;
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_path2d_getLastPoint", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_getLastPoint", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
                 float x, y;
                 if (paths[id].getLastPoint(x, y)) {
-                    auto result = choc::value::createObject("Point");
-                    result.setMember("x", x);
-                    result.setMember("y", y);
+                    auto result = c.object();
+                    result.setProperty("x", c.number(x));
+                    result.setProperty("y", c.number(y));
                     return result;
                 }
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_path2d_countPoints", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_countPoints", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
-                return choc::value::createInt32(paths[id].countPoints());
+                return c.number(paths[id].countPoints());
             }
-            return choc::value::createInt32(0);
+            return c.number(0);
         });
 
-        jsContext.registerFunction("_path2d_countVerbs", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_countVerbs", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
-                return choc::value::createInt32(paths[id].countVerbs());
+                return c.number(paths[id].countVerbs());
             }
-            return choc::value::createInt32(0);
+            return c.number(0);
         });
 
-        jsContext.registerFunction("_path2d_contains", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_contains", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
-                return choc::value::createBool(paths[id].contains(
-                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f)));
+                return c.boolean(paths[id].contains(
+                    getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f)));
             }
-            return choc::value::createBool(false);
+            return c.boolean(false);
         });
 
         // === Fill type ===
-        jsContext.registerFunction("_path2d_getFillType", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_getFillType", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
                 auto fillType = paths[id].getFillType();
                 switch (fillType) {
-                    case PathFillType::Winding: return choc::value::createString("nonzero");
-                    case PathFillType::EvenOdd: return choc::value::createString("evenodd");
-                    case PathFillType::InverseWinding: return choc::value::createString("inverse-nonzero");
-                    case PathFillType::InverseEvenOdd: return choc::value::createString("inverse-evenodd");
+                    case PathFillType::Winding: return c.string("nonzero");
+                    case PathFillType::EvenOdd: return c.string("evenodd");
+                    case PathFillType::InverseWinding: return c.string("inverse-nonzero");
+                    case PathFillType::InverseEvenOdd: return c.string("inverse-evenodd");
                 }
             }
-            return choc::value::createString("nonzero");
+            return c.string("nonzero");
         });
 
-        jsContext.registerFunction("_path2d_setFillType", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_setFillType", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
-                auto fillType = args.get<std::string>(1, "nonzero");
+                auto fillType = getArgStr(args, 1, "nonzero");
                 PathFillType ft = PathFillType::Winding;
                 if (fillType == "evenodd") ft = PathFillType::EvenOdd;
                 else if (fillType == "inverse-nonzero") ft = PathFillType::InverseWinding;
                 else if (fillType == "inverse-evenodd") ft = PathFillType::InverseEvenOdd;
                 paths[id].setFillType(ft);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // === Path modifications ===
-        jsContext.registerFunction("_path2d_reset", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_reset", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
                 paths[id].reset();
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_path2d_transform", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_transform", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
                 TransformMatrix matrix;
-                matrix.a = args.get<float>(1, 1.0f);
-                matrix.b = args.get<float>(2, 0.0f);
-                matrix.c = args.get<float>(3, 0.0f);
-                matrix.d = args.get<float>(4, 1.0f);
-                matrix.e = args.get<float>(5, 0.0f);
-                matrix.f = args.get<float>(6, 0.0f);
+                matrix.a = getArg<float>(args, 1, 1.0f);
+                matrix.b = getArg<float>(args, 2, 0.0f);
+                matrix.c = getArg<float>(args, 3, 0.0f);
+                matrix.d = getArg<float>(args, 4, 1.0f);
+                matrix.e = getArg<float>(args, 5, 0.0f);
+                matrix.f = getArg<float>(args, 6, 0.0f);
                 paths[id].transform(matrix);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_path2d_offset", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_offset", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
-                paths[id].offset(args.get<float>(1, 0.0f), args.get<float>(2, 0.0f));
+                paths[id].offset(getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_path2d_reverse", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_reverse", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
                 paths[id].reverse();
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // === Boolean operations ===
-        jsContext.registerFunction("_path2d_op", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
-            auto otherId = args.get<int>(1, -1);
-            auto opName = args.get<std::string>(2, "union");
+        registerFunc(ctx, "_path2d_op", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
+            auto otherId = getArg<int>(args, 1, -1);
+            auto opName = getArgStr(args, 2, "union");
             if (paths.count(id) && paths.count(otherId)) {
                 PathOp op = PathOp::Union;
                 if (opName == "difference") op = PathOp::Difference;
                 else if (opName == "intersect") op = PathOp::Intersect;
                 else if (opName == "xor") op = PathOp::XOR;
                 else if (opName == "reverseDifference") op = PathOp::ReverseDifference;
-                return choc::value::createBool(paths[id].op(paths[otherId], op));
+                return c.boolean(paths[id].op(paths[otherId], op));
             }
-            return choc::value::createBool(false);
+            return c.boolean(false);
         });
 
-        jsContext.registerFunction("_path2d_unite", [this](choc::javascript::ArgumentList args) {
-            auto id1 = args.get<int>(0, -1);
-            auto id2 = args.get<int>(1, -1);
+        registerFunc(ctx, "_path2d_unite", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id1 = getArg<int>(args, 0, -1);
+            auto id2 = getArg<int>(args, 1, -1);
             if (paths.count(id1) && paths.count(id2)) {
                 int newId = nextPathId++;
                 paths[newId] = Path2D::unite(paths[id1], paths[id2]);
-                return choc::value::createInt32(newId);
+                return c.number(newId);
             }
-            return choc::value::createInt32(-1);
+            return c.number(-1);
         });
 
-        jsContext.registerFunction("_path2d_intersect", [this](choc::javascript::ArgumentList args) {
-            auto id1 = args.get<int>(0, -1);
-            auto id2 = args.get<int>(1, -1);
+        registerFunc(ctx, "_path2d_intersect", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id1 = getArg<int>(args, 0, -1);
+            auto id2 = getArg<int>(args, 1, -1);
             if (paths.count(id1) && paths.count(id2)) {
                 int newId = nextPathId++;
                 paths[newId] = Path2D::intersect(paths[id1], paths[id2]);
-                return choc::value::createInt32(newId);
+                return c.number(newId);
             }
-            return choc::value::createInt32(-1);
+            return c.number(-1);
         });
 
-        jsContext.registerFunction("_path2d_subtract", [this](choc::javascript::ArgumentList args) {
-            auto id1 = args.get<int>(0, -1);
-            auto id2 = args.get<int>(1, -1);
+        registerFunc(ctx, "_path2d_subtract", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id1 = getArg<int>(args, 0, -1);
+            auto id2 = getArg<int>(args, 1, -1);
             if (paths.count(id1) && paths.count(id2)) {
                 int newId = nextPathId++;
                 paths[newId] = Path2D::subtract(paths[id1], paths[id2]);
-                return choc::value::createInt32(newId);
+                return c.number(newId);
             }
-            return choc::value::createInt32(-1);
+            return c.number(-1);
         });
 
-        jsContext.registerFunction("_path2d_exclude", [this](choc::javascript::ArgumentList args) {
-            auto id1 = args.get<int>(0, -1);
-            auto id2 = args.get<int>(1, -1);
+        registerFunc(ctx, "_path2d_exclude", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id1 = getArg<int>(args, 0, -1);
+            auto id2 = getArg<int>(args, 1, -1);
             if (paths.count(id1) && paths.count(id2)) {
                 int newId = nextPathId++;
                 paths[newId] = Path2D::exclude(paths[id1], paths[id2]);
-                return choc::value::createInt32(newId);
+                return c.number(newId);
             }
-            return choc::value::createInt32(-1);
+            return c.number(-1);
         });
 
         // === Path simplification ===
-        jsContext.registerFunction("_path2d_simplify", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_simplify", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
-                return choc::value::createBool(paths[id].simplify());
+                return c.boolean(paths[id].simplify());
             }
-            return choc::value::createBool(false);
+            return c.boolean(false);
         });
 
         // === Stroke to fill ===
-        jsContext.registerFunction("_path2d_strokeToFill", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_strokeToFill", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
-                float strokeWidth = args.get<float>(1, 1.0f);
-                auto capStr = args.get<std::string>(2, "butt");
-                auto joinStr = args.get<std::string>(3, "miter");
-                float miterLimit = args.get<float>(4, 4.0f);
+                float strokeWidth = getArg<float>(args, 1, 1.0f);
+                auto capStr = getArgStr(args, 2, "butt");
+                auto joinStr = getArgStr(args, 3, "miter");
+                float miterLimit = getArg<float>(args, 4, 4.0f);
 
                 LineCap cap = LineCap::Butt;
                 if (capStr == "round") cap = LineCap::Round;
@@ -2242,94 +2303,97 @@ struct JsContext::Impl {
 
                 int newId = nextPathId++;
                 paths[newId] = paths[id].strokeToFill(strokeWidth, cap, join, miterLimit);
-                return choc::value::createInt32(newId);
+                return c.number(newId);
             }
-            return choc::value::createInt32(-1);
+            return c.number(-1);
         });
 
         // === Export ===
-        jsContext.registerFunction("_path2d_toSVGString", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_toSVGString", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
-                return choc::value::createString(paths[id].toSVGString());
+                return c.string(paths[id].toSVGString());
             }
-            return choc::value::createString("");
+            return c.string("");
         });
 
         // === Raw data access ===
-        jsContext.registerFunction("_path2d_getPoints", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_path2d_getPoints", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paths.count(id)) {
                 auto points = paths[id].getPoints();
-                auto result = choc::value::createEmptyArray();
+                auto result = c.array();
+                uint32_t idx = 0;
                 for (const auto& [x, y] : points) {
-                    auto pt = choc::value::createObject("Point");
-                    pt.setMember("x", x);
-                    pt.setMember("y", y);
-                    result.addArrayElement(pt);
+                    auto pt = c.object();
+                    pt.setProperty("x", c.number(x));
+                    pt.setProperty("y", c.number(y));
+                    result.setProperty(idx++, pt);
                 }
                 return result;
             }
-            return choc::value::createEmptyArray();
+            return c.array();
         });
     }
 
     void registerGradientBindings()
     {
-        jsContext.registerFunction("_gradient_createLinear", [this](choc::javascript::ArgumentList args) {
+        auto& ctx = *jsContext;
+        registerFunc(ctx, "_gradient_createLinear", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             int id = nextGradientId++;
             GradientInfo info;
             info.isLinear = true;
-            info.x0 = args.get<float>(0, 0.0f);
-            info.y0 = args.get<float>(1, 0.0f);
-            info.x1 = args.get<float>(2, 0.0f);
-            info.y1 = args.get<float>(3, 0.0f);
+            info.x0 = getArg<float>(args, 0, 0.0f);
+            info.y0 = getArg<float>(args, 1, 0.0f);
+            info.x1 = getArg<float>(args, 2, 0.0f);
+            info.y1 = getArg<float>(args, 3, 0.0f);
             info.r0 = 0;
             info.r1 = 0;
             gradients[id] = info;
-            return choc::value::createInt32(id);
+            return c.number(id);
         });
 
-        jsContext.registerFunction("_gradient_createRadial", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_gradient_createRadial", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             int id = nextGradientId++;
             GradientInfo info;
             info.isLinear = false;
-            info.x0 = args.get<float>(0, 0.0f);
-            info.y0 = args.get<float>(1, 0.0f);
-            info.r0 = args.get<float>(2, 0.0f);
-            info.x1 = args.get<float>(3, 0.0f);
-            info.y1 = args.get<float>(4, 0.0f);
-            info.r1 = args.get<float>(5, 0.0f);
+            info.x0 = getArg<float>(args, 0, 0.0f);
+            info.y0 = getArg<float>(args, 1, 0.0f);
+            info.r0 = getArg<float>(args, 2, 0.0f);
+            info.x1 = getArg<float>(args, 3, 0.0f);
+            info.y1 = getArg<float>(args, 4, 0.0f);
+            info.r1 = getArg<float>(args, 5, 0.0f);
             gradients[id] = info;
-            return choc::value::createInt32(id);
+            return c.number(id);
         });
 
-        jsContext.registerFunction("_gradient_addColorStop", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_gradient_addColorStop", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (gradients.count(id)) {
-                auto color = args.get<std::string>(2, "#000000");
+                auto color = getArgStr(args, 2, "#000000");
                 gradients[id].stops.push_back({
-                    args.get<float>(1, 0.0f),
+                    getArg<float>(args, 1, 0.0f),
                     color
                 });
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_gradient_destroy", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_gradient_destroy", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             gradients.erase(id);
-            return choc::value::Value();
+            return c.undefined();
         });
     }
 
     void registerShaderBindings()
     {
+        auto& ctx = *jsContext;
         // Compile shader from SkSL source
         // Returns shader ID on success, -1 on failure
-        jsContext.registerFunction("_shader_compile", [this](choc::javascript::ArgumentList args) {
-            auto skslSource = args.get<std::string>(0, "");
-            auto shaderType = args.get<std::string>(1, "shader");
+        registerFunc(ctx, "_shader_compile", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto skslSource = getArgStr(args, 0, "");
+            auto shaderType = getArgStr(args, 1, "shader");
 
             Result<RuntimeShader> result;
             if (shaderType == "colorFilter") {
@@ -2345,17 +2409,17 @@ struct JsContext::Impl {
                 ShaderInfo info;
                 info.shader = std::move(*result);
                 shaders[id] = std::move(info);
-                return choc::value::createInt32(id);
+                return c.number(id);
             } else {
                 lastShaderError = result.error;
-                return choc::value::createInt32(-1);
+                return c.number(-1);
             }
         });
 
         // Load and compile shader from file
-        jsContext.registerFunction("_shader_compileFromFile", [this](choc::javascript::ArgumentList args) {
-            auto path = args.get<std::string>(0, "");
-            auto shaderType = args.get<std::string>(1, "shader");
+        registerFunc(ctx, "_shader_compileFromFile", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto path = getArgStr(args, 0, "");
+            auto shaderType = getArgStr(args, 1, "shader");
 
             // Resolve path relative to base path
             std::filesystem::path fullPath;
@@ -2380,21 +2444,21 @@ struct JsContext::Impl {
                 ShaderInfo info;
                 info.shader = std::move(*result);
                 shaders[id] = std::move(info);
-                return choc::value::createInt32(id);
+                return c.number(id);
             } else {
                 lastShaderError = result.error;
-                return choc::value::createInt32(-1);
+                return c.number(-1);
             }
         });
 
         // Load and compile shader from ResourceManager (supports res:// paths)
-        jsContext.registerFunction("_shader_compileFromResource", [this](choc::javascript::ArgumentList args) {
-            auto path = args.get<std::string>(0, "");
-            auto shaderType = args.get<std::string>(1, "shader");
+        registerFunc(ctx, "_shader_compileFromResource", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto path = getArgStr(args, 0, "");
+            auto shaderType = getArgStr(args, 1, "shader");
 
             if (!resourceManager) {
                 lastShaderError = "No ResourceManager available";
-                return choc::value::createInt32(-1);
+                return c.number(-1);
             }
 
             // Convert shader type string to enum
@@ -2411,167 +2475,168 @@ struct JsContext::Impl {
                 ShaderInfo info;
                 info.shader = std::move(*result);
                 shaders[id] = std::move(info);
-                return choc::value::createInt32(id);
+                return c.number(id);
             } else {
                 lastShaderError = result.error;
-                return choc::value::createInt32(-1);
+                return c.number(-1);
             }
         });
 
         // Get last shader compilation error
-        jsContext.registerFunction("_shader_getError", [this](choc::javascript::ArgumentList) {
-            return choc::value::createString(lastShaderError);
+        registerFunc(ctx, "_shader_getError", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
+            return c.string(lastShaderError);
         });
 
         // Get shader uniforms metadata
-        jsContext.registerFunction("_shader_getUniforms", [this](choc::javascript::ArgumentList args) {
-            int shaderId = args.get<int>(0, -1);
+        registerFunc(ctx, "_shader_getUniforms", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            int shaderId = getArg<int>(args, 0, -1);
             if (shaders.count(shaderId)) {
                 auto& shader = shaders[shaderId].shader;
                 auto uniforms = shader.uniforms();
 
-                return choc::value::createArray(static_cast<uint32_t>(uniforms.size()),
-                    [&](uint32_t i) {
-                        const auto& u = uniforms[i];
-                        auto uniformObj = choc::value::createObject("Uniform");
-                        uniformObj.setMember("name", u.name);
-                        uniformObj.setMember("type", static_cast<int>(u.type));
-                        uniformObj.setMember("count", u.count);
-                        uniformObj.setMember("isColor", u.isColor);
-                        return uniformObj;
-                    });
+                auto result = c.array();
+                for (uint32_t i = 0; i < static_cast<uint32_t>(uniforms.size()); ++i) {
+                    const auto& u = uniforms[i];
+                    auto uniformObj = c.object();
+                    uniformObj.setProperty("name", c.string(u.name));
+                    uniformObj.setProperty("type", c.number(static_cast<int>(u.type)));
+                    uniformObj.setProperty("count", c.number(u.count));
+                    uniformObj.setProperty("isColor", c.boolean(u.isColor));
+                    result.setProperty(i, uniformObj);
+                }
+                return result;
             }
-            return choc::value::createArray(std::vector<choc::value::Value>{});
+            return c.array();
         });
 
         // Set float uniform (1-4 components)
-        jsContext.registerFunction("_shader_setUniformFloat", [this](choc::javascript::ArgumentList args) {
-            int shaderId = args.get<int>(0, -1);
-            auto name = args.get<std::string>(1, "");
+        registerFunc(ctx, "_shader_setUniformFloat", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            int shaderId = getArg<int>(args, 0, -1);
+            auto name = getArgStr(args, 1, "");
             if (shaders.count(shaderId) && !name.empty()) {
                 auto& uniforms = shaders[shaderId].uniforms;
                 size_t numValues = args.size() - 2;
                 if (numValues == 1) {
-                    uniforms.set(name, args.get<float>(2, 0.0f));
+                    uniforms.set(name, getArg<float>(args, 2, 0.0f));
                 } else if (numValues == 2) {
-                    uniforms.set(name, args.get<float>(2, 0.0f), args.get<float>(3, 0.0f));
+                    uniforms.set(name, getArg<float>(args, 2, 0.0f), getArg<float>(args, 3, 0.0f));
                 } else if (numValues == 3) {
-                    uniforms.set(name, args.get<float>(2, 0.0f), args.get<float>(3, 0.0f),
-                                args.get<float>(4, 0.0f));
+                    uniforms.set(name, getArg<float>(args, 2, 0.0f), getArg<float>(args, 3, 0.0f),
+                                getArg<float>(args, 4, 0.0f));
                 } else if (numValues >= 4) {
-                    uniforms.set(name, args.get<float>(2, 0.0f), args.get<float>(3, 0.0f),
-                                args.get<float>(4, 0.0f), args.get<float>(5, 0.0f));
+                    uniforms.set(name, getArg<float>(args, 2, 0.0f), getArg<float>(args, 3, 0.0f),
+                                getArg<float>(args, 4, 0.0f), getArg<float>(args, 5, 0.0f));
                 }
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Set int uniform (1-4 components)
-        jsContext.registerFunction("_shader_setUniformInt", [this](choc::javascript::ArgumentList args) {
-            int shaderId = args.get<int>(0, -1);
-            auto name = args.get<std::string>(1, "");
+        registerFunc(ctx, "_shader_setUniformInt", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            int shaderId = getArg<int>(args, 0, -1);
+            auto name = getArgStr(args, 1, "");
             if (shaders.count(shaderId) && !name.empty()) {
                 auto& uniforms = shaders[shaderId].uniforms;
                 size_t numValues = args.size() - 2;
                 if (numValues == 1) {
-                    uniforms.set(name, args.get<int>(2, 0));
+                    uniforms.set(name, getArg<int>(args, 2, 0));
                 } else if (numValues == 2) {
-                    uniforms.setInt(name, args.get<int>(2, 0), args.get<int>(3, 0));
+                    uniforms.setInt(name, getArg<int>(args, 2, 0), getArg<int>(args, 3, 0));
                 } else if (numValues == 3) {
-                    uniforms.setInt(name, args.get<int>(2, 0), args.get<int>(3, 0),
-                                   args.get<int>(4, 0));
+                    uniforms.setInt(name, getArg<int>(args, 2, 0), getArg<int>(args, 3, 0),
+                                   getArg<int>(args, 4, 0));
                 } else if (numValues >= 4) {
-                    uniforms.setInt(name, args.get<int>(2, 0), args.get<int>(3, 0),
-                                   args.get<int>(4, 0), args.get<int>(5, 0));
+                    uniforms.setInt(name, getArg<int>(args, 2, 0), getArg<int>(args, 3, 0),
+                                   getArg<int>(args, 4, 0), getArg<int>(args, 5, 0));
                 }
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Set color uniform (RGBA 0-1 range)
-        jsContext.registerFunction("_shader_setUniformColor", [this](choc::javascript::ArgumentList args) {
-            int shaderId = args.get<int>(0, -1);
-            auto name = args.get<std::string>(1, "");
+        registerFunc(ctx, "_shader_setUniformColor", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            int shaderId = getArg<int>(args, 0, -1);
+            auto name = getArgStr(args, 1, "");
             if (shaders.count(shaderId) && !name.empty()) {
                 auto& uniforms = shaders[shaderId].uniforms;
                 uniforms.setColor(name,
-                    args.get<float>(2, 0.0f),
-                    args.get<float>(3, 0.0f),
-                    args.get<float>(4, 0.0f),
-                    args.get<float>(5, 1.0f));
+                    getArg<float>(args, 2, 0.0f),
+                    getArg<float>(args, 3, 0.0f),
+                    getArg<float>(args, 4, 0.0f),
+                    getArg<float>(args, 5, 1.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Clear all uniforms for a shader
-        jsContext.registerFunction("_shader_clearUniforms", [this](choc::javascript::ArgumentList args) {
-            int shaderId = args.get<int>(0, -1);
+        registerFunc(ctx, "_shader_clearUniforms", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            int shaderId = getArg<int>(args, 0, -1);
             if (shaders.count(shaderId)) {
                 shaders[shaderId].uniforms.clear();
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Set child shader (for shaders with 'uniform shader' declarations)
-        jsContext.registerFunction("_shader_setChildShader", [this](choc::javascript::ArgumentList args) {
-            int shaderId = args.get<int>(0, -1);
-            auto childName = args.get<std::string>(1, "");
-            int childShaderId = args.get<int>(2, -1);
+        registerFunc(ctx, "_shader_setChildShader", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            int shaderId = getArg<int>(args, 0, -1);
+            auto childName = getArgStr(args, 1, "");
+            int childShaderId = getArg<int>(args, 2, -1);
 
             if (!shaders.count(shaderId) || childName.empty()) {
-                return choc::value::createBool(false);
+                return c.boolean(false);
             }
 
             // Look up the child shader in rawShaders (from camera/image)
             if (rawShaders.count(childShaderId)) {
                 shaders[shaderId].childShaders[childName] = rawShaders[childShaderId];
-                return choc::value::createBool(true);
+                return c.boolean(true);
             }
 
-            return choc::value::createBool(false);
+            return c.boolean(false);
         });
 
         // Clear child shaders
-        jsContext.registerFunction("_shader_clearChildShaders", [this](choc::javascript::ArgumentList args) {
-            int shaderId = args.get<int>(0, -1);
+        registerFunc(ctx, "_shader_clearChildShaders", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            int shaderId = getArg<int>(args, 0, -1);
             if (shaders.count(shaderId)) {
                 shaders[shaderId].childShaders.clear();
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Destroy shader
-        jsContext.registerFunction("_shader_destroy", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_shader_destroy", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             shaders.erase(id);
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Check if shader is valid
-        jsContext.registerFunction("_shader_isValid", [this](choc::javascript::ArgumentList args) {
-            int shaderId = args.get<int>(0, -1);
+        registerFunc(ctx, "_shader_isValid", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            int shaderId = getArg<int>(args, 0, -1);
             if (shaders.count(shaderId)) {
-                return choc::value::createBool(shaders[shaderId].shader.isValid());
+                return c.boolean(shaders[shaderId].shader.isValid());
             }
-            return choc::value::createBool(false);
+            return c.boolean(false);
         });
 
         // Get shader source
-        jsContext.registerFunction("_shader_getSource", [this](choc::javascript::ArgumentList args) {
-            int shaderId = args.get<int>(0, -1);
+        registerFunc(ctx, "_shader_getSource", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            int shaderId = getArg<int>(args, 0, -1);
             if (shaders.count(shaderId)) {
-                return choc::value::createString(shaders[shaderId].shader.source());
+                return c.string(shaders[shaderId].shader.source());
             }
-            return choc::value::createString("");
+            return c.string("");
         });
 
         // Draw shader to full canvas rect
-        jsContext.registerFunction("_shader_draw", [this](choc::javascript::ArgumentList args) {
-            int shaderId = args.get<int>(0, -1);
-            float x = args.get<float>(1, 0.0f);
-            float y = args.get<float>(2, 0.0f);
-            float width = args.get<float>(3, -1.0f);
-            float height = args.get<float>(4, -1.0f);
+        registerFunc(ctx, "_shader_draw", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            int shaderId = getArg<int>(args, 0, -1);
+            float x = getArg<float>(args, 1, 0.0f);
+            float y = getArg<float>(args, 2, 0.0f);
+            float width = getArg<float>(args, 3, -1.0f);
+            float height = getArg<float>(args, 4, -1.0f);
 
             if (currentCanvas && shaders.count(shaderId)) {
                 auto& info = shaders[shaderId];
@@ -2596,83 +2661,84 @@ struct JsContext::Impl {
                     }
                 }
             }
-            return choc::value::Value();
+            return c.undefined();
         });
     }
 
     void registerPopupMenuBindings()
     {
+        auto& ctx = *jsContext;
         // Create a new popup menu
-        jsContext.registerFunction("_popupmenu_create", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_popupmenu_create", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             int id = nextPopupMenuId++;
-            auto title = args.get<std::string>(0, "");
+            auto title = getArgStr(args, 0, "");
             popupMenus[id] = std::make_unique<dialogs::PopupMenu>(title);
-            return choc::value::createInt32(id);
+            return c.number(id);
         });
 
         // Destroy a popup menu
-        jsContext.registerFunction("_popupmenu_destroy", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_popupmenu_destroy", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             popupMenus.erase(id);
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Add a regular item
-        jsContext.registerFunction("_popupmenu_addItem", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_popupmenu_addItem", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (popupMenus.count(id)) {
-                auto text = args.get<std::string>(1, "");
-                auto tag = args.get<int>(2, -1);
-                auto flagsInt = args.get<int>(3, 0);
+                auto text = getArgStr(args, 1, "");
+                auto tag = getArg<int>(args, 2, -1);
+                auto flagsInt = getArg<int>(args, 3, 0);
                 auto flags = static_cast<dialogs::MenuItemFlags>(flagsInt);
                 popupMenus[id]->addItem(text, flags, tag);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Add a separator
-        jsContext.registerFunction("_popupmenu_addSeparator", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_popupmenu_addSeparator", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (popupMenus.count(id)) {
                 popupMenus[id]->addSeparator();
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Add a title (section header)
-        jsContext.registerFunction("_popupmenu_addTitle", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_popupmenu_addTitle", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (popupMenus.count(id)) {
-                auto text = args.get<std::string>(1, "");
+                auto text = getArgStr(args, 1, "");
                 popupMenus[id]->addTitle(text);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Add a submenu
-        jsContext.registerFunction("_popupmenu_addSubmenu", [this](choc::javascript::ArgumentList args) {
-            auto menuId = args.get<int>(0, -1);
-            auto submenuId = args.get<int>(1, -1);
-            auto text = args.get<std::string>(2, "");
-            auto tag = args.get<int>(3, -1);
+        registerFunc(ctx, "_popupmenu_addSubmenu", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto menuId = getArg<int>(args, 0, -1);
+            auto submenuId = getArg<int>(args, 1, -1);
+            auto text = getArgStr(args, 2, "");
+            auto tag = getArg<int>(args, 3, -1);
             if (popupMenus.count(menuId) && popupMenus.count(submenuId)) {
                 // Move the submenu into the parent menu
                 popupMenus[menuId]->addSubmenu(text, std::move(popupMenus[submenuId]), tag);
                 popupMenus.erase(submenuId);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Show popup menu at position
-        jsContext.registerFunction("_popupmenu_show", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
-            auto x = args.get<float>(1, 0.0f);
-            auto y = args.get<float>(2, 0.0f);
+        registerFunc(ctx, "_popupmenu_show", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
+            auto x = getArg<float>(args, 1, 0.0f);
+            auto y = getArg<float>(args, 2, 0.0f);
 
             if (!popupMenus.count(id) || !window) {
-                auto result = choc::value::createObject("MenuSelection");
-                result.setMember("index", -1);
-                result.setMember("tag", -1);
+                auto result = c.object();
+                result.setProperty("index", c.number(-1));
+                result.setProperty("tag", c.number(-1));
                 return result;
             }
 
@@ -2681,25 +2747,25 @@ struct JsContext::Impl {
             dialogs::DialogContext dlg(nativeHandle);
             auto selection = dlg.showPopupMenu(*popupMenus[id], x, y);
 
-            auto result = choc::value::createObject("MenuSelection");
-            result.setMember("index", selection.index);
-            result.setMember("tag", selection.tag);
+            auto result = c.object();
+            result.setProperty("index", c.number(selection.index));
+            result.setProperty("tag", c.number(selection.tag));
             return result;
         });
 
         // Show popup menu anchored to a rectangle
-        jsContext.registerFunction("_popupmenu_showAnchored", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
-            auto anchorX = args.get<float>(1, 0.0f);
-            auto anchorY = args.get<float>(2, 0.0f);
-            auto anchorW = args.get<float>(3, 0.0f);
-            auto anchorH = args.get<float>(4, 0.0f);
-            auto preferBelow = args.get<bool>(5, true);
+        registerFunc(ctx, "_popupmenu_showAnchored", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
+            auto anchorX = getArg<float>(args, 1, 0.0f);
+            auto anchorY = getArg<float>(args, 2, 0.0f);
+            auto anchorW = getArg<float>(args, 3, 0.0f);
+            auto anchorH = getArg<float>(args, 4, 0.0f);
+            auto preferBelow = getArg<bool>(args, 5, true);
 
             if (!popupMenus.count(id) || !window) {
-                auto result = choc::value::createObject("MenuSelection");
-                result.setMember("index", -1);
-                result.setMember("tag", -1);
+                auto result = c.object();
+                result.setProperty("index", c.number(-1));
+                result.setProperty("tag", c.number(-1));
                 return result;
             }
 
@@ -2709,88 +2775,89 @@ struct JsContext::Impl {
             dialogs::Rect anchor(anchorX, anchorY, anchorW, anchorH);
             auto selection = dlg.showPopupMenuAnchored(*popupMenus[id], anchor, preferBelow);
 
-            auto result = choc::value::createObject("MenuSelection");
-            result.setMember("index", selection.index);
-            result.setMember("tag", selection.tag);
+            auto result = c.object();
+            result.setProperty("index", c.number(selection.index));
+            result.setProperty("tag", c.number(selection.tag));
             return result;
         });
 
         // Set checked state for an item by index
-        jsContext.registerFunction("_popupmenu_setChecked", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
-            auto index = args.get<int>(1, -1);
-            auto checked = args.get<bool>(2, false);
+        registerFunc(ctx, "_popupmenu_setChecked", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
+            auto index = getArg<int>(args, 1, -1);
+            auto checked = getArg<bool>(args, 2, false);
             if (popupMenus.count(id)) {
                 popupMenus[id]->setChecked(index, checked);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Set disabled state for an item by index
-        jsContext.registerFunction("_popupmenu_setDisabled", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
-            auto index = args.get<int>(1, -1);
-            auto disabled = args.get<bool>(2, false);
+        registerFunc(ctx, "_popupmenu_setDisabled", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
+            auto index = getArg<int>(args, 1, -1);
+            auto disabled = getArg<bool>(args, 2, false);
             if (popupMenus.count(id)) {
                 popupMenus[id]->setDisabled(index, disabled);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Set radio checked (check one, uncheck others)
-        jsContext.registerFunction("_popupmenu_setRadioChecked", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
-            auto index = args.get<int>(1, -1);
+        registerFunc(ctx, "_popupmenu_setRadioChecked", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
+            auto index = getArg<int>(args, 1, -1);
             if (popupMenus.count(id)) {
                 popupMenus[id]->setRadioChecked(index);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Get item count
-        jsContext.registerFunction("_popupmenu_itemCount", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_popupmenu_itemCount", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (popupMenus.count(id)) {
-                return choc::value::createInt32(static_cast<int>(popupMenus[id]->itemCount()));
+                return c.number(static_cast<int>(popupMenus[id]->itemCount()));
             }
-            return choc::value::createInt32(0);
+            return c.number(0);
         });
 
         // Clear all items
-        jsContext.registerFunction("_popupmenu_clear", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_popupmenu_clear", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (popupMenus.count(id)) {
                 popupMenus[id]->clear();
             }
-            return choc::value::Value();
+            return c.undefined();
         });
     }
 
 #ifdef MGFX_HAS_SVG
     void registerSVGBindings()
     {
+        auto& ctx = *jsContext;
         // Load SVG from string content
-        jsContext.registerFunction("_svg_loadFromString", [this](choc::javascript::ArgumentList args) {
-            auto svgContent = args.get<std::string>(0, "");
+        registerFunc(ctx, "_svg_loadFromString", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto svgContent = getArgStr(args, 0, "");
             if (svgContent.empty()) {
-                return choc::value::createInt32(-1);
+                return c.number(-1);
             }
 
             SVGDocument doc = SVGDocument::MakeFromString(svgContent);
             if (!doc) {
-                return choc::value::createInt32(-1);
+                return c.number(-1);
             }
 
             int id = nextSvgId++;
             svgDocuments.emplace(id, std::move(doc));
-            return choc::value::createInt32(id);
+            return c.number(id);
         });
 
         // Load SVG from file path (relative to basePath)
-        jsContext.registerFunction("_svg_loadFromFile", [this](choc::javascript::ArgumentList args) {
-            auto path = args.get<std::string>(0, "");
+        registerFunc(ctx, "_svg_loadFromFile", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto path = getArgStr(args, 0, "");
             if (path.empty()) {
-                return choc::value::createInt32(-1);
+                return c.number(-1);
             }
 
             // Resolve path relative to basePath
@@ -2804,94 +2871,95 @@ struct JsContext::Impl {
             // Read file content
             auto content = readFile(fullPath);
             if (!content) {
-                return choc::value::createInt32(-1);
+                return c.number(-1);
             }
 
             SVGDocument doc = SVGDocument::MakeFromString(*content);
             if (!doc) {
-                return choc::value::createInt32(-1);
+                return c.number(-1);
             }
 
             int id = nextSvgId++;
             svgDocuments.emplace(id, std::move(doc));
-            return choc::value::createInt32(id);
+            return c.number(id);
         });
 
         // Get SVG intrinsic width
-        jsContext.registerFunction("_svg_getWidth", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_svg_getWidth", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (svgDocuments.count(id)) {
-                return choc::value::createFloat64(svgDocuments.at(id).intrinsicWidth());
+                return c.number(svgDocuments.at(id).intrinsicWidth());
             }
-            return choc::value::createFloat64(0);
+            return c.number(0);
         });
 
         // Get SVG intrinsic height
-        jsContext.registerFunction("_svg_getHeight", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_svg_getHeight", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (svgDocuments.count(id)) {
-                return choc::value::createFloat64(svgDocuments.at(id).intrinsicHeight());
+                return c.number(svgDocuments.at(id).intrinsicHeight());
             }
-            return choc::value::createFloat64(0);
+            return c.number(0);
         });
 
         // Set container size for responsive SVGs
-        jsContext.registerFunction("_svg_setContainerSize", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_svg_setContainerSize", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (svgDocuments.count(id)) {
                 svgDocuments.at(id).setContainerSize(
-                    args.get<float>(1, 0.0f),
-                    args.get<float>(2, 0.0f));
+                    getArg<float>(args, 1, 0.0f),
+                    getArg<float>(args, 2, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Destroy SVG document
-        jsContext.registerFunction("_svg_destroy", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_svg_destroy", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             svgDocuments.erase(id);
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Draw SVG on canvas (with optional size)
-        jsContext.registerFunction("_canvas_drawSVG", [this](choc::javascript::ArgumentList args) {
-            auto svgId = args.get<int>(0, -1);
+        registerFunc(ctx, "_canvas_drawSVG", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto svgId = getArg<int>(args, 0, -1);
             if (!currentCanvas || !svgDocuments.count(svgId)) {
-                return choc::value::Value();
+                return c.undefined();
             }
 
-            float dx = args.get<float>(1, 0.0f);
-            float dy = args.get<float>(2, 0.0f);
+            float dx = getArg<float>(args, 1, 0.0f);
+            float dy = getArg<float>(args, 2, 0.0f);
 
             // Check if width and height are provided
             if (args.size() >= 5) {
-                float dWidth = args.get<float>(3, 0.0f);
-                float dHeight = args.get<float>(4, 0.0f);
+                float dWidth = getArg<float>(args, 3, 0.0f);
+                float dHeight = getArg<float>(args, 4, 0.0f);
                 currentCanvas->drawSVG(svgDocuments.at(svgId), dx, dy, dWidth, dHeight);
             } else {
                 currentCanvas->drawSVG(svgDocuments.at(svgId), dx, dy);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
     }
 #endif
 
     void registerImageBindings()
     {
+        auto& ctx = *jsContext;
         // Create an image object and return its ID
-        jsContext.registerFunction("_image_create", [this](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_image_create", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             int id = nextImageId++;
             images[id] = ImageInfo();
-            return choc::value::createInt32(id);
+            return c.number(id);
         });
 
         // Set image source (path) and trigger loading
-        jsContext.registerFunction("_image_setSrc", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
-            if (! images.count(id)) return choc::value::Value();
+        registerFunc(ctx, "_image_setSrc", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
+            if (! images.count(id)) return c.undefined();
 
-            auto path = args.get<std::string>(1, "");
-            if (path.empty()) return choc::value::Value();
+            auto path = getArgStr(args, 1, "");
+            if (path.empty()) return c.undefined();
 
             auto& info = images[id];
             info.path = path;
@@ -2908,68 +2976,68 @@ struct JsContext::Impl {
                 }
             }
 
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Get image width
-        jsContext.registerFunction("_image_getWidth", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_image_getWidth", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (images.count(id)) {
-                return choc::value::createInt32(images[id].width);
+                return c.number(images[id].width);
             }
-            return choc::value::createInt32(0);
+            return c.number(0);
         });
 
         // Get image height
-        jsContext.registerFunction("_image_getHeight", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_image_getHeight", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (images.count(id)) {
-                return choc::value::createInt32(images[id].height);
+                return c.number(images[id].height);
             }
-            return choc::value::createInt32(0);
+            return c.number(0);
         });
 
         // Get image naturalWidth
-        jsContext.registerFunction("_image_getNaturalWidth", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_image_getNaturalWidth", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (images.count(id)) {
-                return choc::value::createInt32(images[id].width);
+                return c.number(images[id].width);
             }
-            return choc::value::createInt32(0);
+            return c.number(0);
         });
 
         // Get image naturalHeight
-        jsContext.registerFunction("_image_getNaturalHeight", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_image_getNaturalHeight", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (images.count(id)) {
-                return choc::value::createInt32(images[id].height);
+                return c.number(images[id].height);
             }
-            return choc::value::createInt32(0);
+            return c.number(0);
         });
 
         // Get image complete status
-        jsContext.registerFunction("_image_isComplete", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_image_isComplete", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (images.count(id)) {
-                return choc::value::createBool(images[id].complete);
+                return c.boolean(images[id].complete);
             }
-            return choc::value::createBool(false);
+            return c.boolean(false);
         });
 
         // Destroy image
-        jsContext.registerFunction("_image_destroy", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_image_destroy", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             images.erase(id);
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Draw image - basic: drawImage(imgId, dx, dy)
-        jsContext.registerFunction("_canvas_drawImage", [this](choc::javascript::ArgumentList args) {
-            if (! currentCanvas) return choc::value::Value();
+        registerFunc(ctx, "_canvas_drawImage", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (! currentCanvas) return c.undefined();
 
-            auto imageId = args.get<int>(0, -1);
+            auto imageId = getArg<int>(args, 0, -1);
             if (! images.count(imageId) || ! images[imageId].image) {
-                return choc::value::Value();
+                return c.undefined();
             }
 
             auto numArgs = args.size();
@@ -2977,39 +3045,39 @@ struct JsContext::Impl {
 
             if (numArgs == 3) {
                 // drawImage(img, dx, dy)
-                auto dx = args.get<float>(1, 0.0f);
-                auto dy = args.get<float>(2, 0.0f);
+                auto dx = getArg<float>(args, 1, 0.0f);
+                auto dy = getArg<float>(args, 2, 0.0f);
                 currentCanvas->drawImage(img, dx, dy);
             } else if (numArgs == 5) {
                 // drawImage(img, dx, dy, dWidth, dHeight)
-                auto dx = args.get<float>(1, 0.0f);
-                auto dy = args.get<float>(2, 0.0f);
-                auto dw = args.get<float>(3, 0.0f);
-                auto dh = args.get<float>(4, 0.0f);
+                auto dx = getArg<float>(args, 1, 0.0f);
+                auto dy = getArg<float>(args, 2, 0.0f);
+                auto dw = getArg<float>(args, 3, 0.0f);
+                auto dh = getArg<float>(args, 4, 0.0f);
                 currentCanvas->drawImage(img, dx, dy, dw, dh);
             } else if (numArgs == 9) {
                 // drawImage(img, sx, sy, sWidth, sHeight, dx, dy, dWidth, dHeight)
-                auto sx = args.get<float>(1, 0.0f);
-                auto sy = args.get<float>(2, 0.0f);
-                auto sw = args.get<float>(3, 0.0f);
-                auto sh = args.get<float>(4, 0.0f);
-                auto dx = args.get<float>(5, 0.0f);
-                auto dy = args.get<float>(6, 0.0f);
-                auto dw = args.get<float>(7, 0.0f);
-                auto dh = args.get<float>(8, 0.0f);
+                auto sx = getArg<float>(args, 1, 0.0f);
+                auto sy = getArg<float>(args, 2, 0.0f);
+                auto sw = getArg<float>(args, 3, 0.0f);
+                auto sh = getArg<float>(args, 4, 0.0f);
+                auto dx = getArg<float>(args, 5, 0.0f);
+                auto dy = getArg<float>(args, 6, 0.0f);
+                auto dw = getArg<float>(args, 7, 0.0f);
+                auto dh = getArg<float>(args, 8, 0.0f);
                 currentCanvas->drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
             }
 
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Create pattern - returns pattern ID
-        jsContext.registerFunction("_canvas_createPattern", [this](choc::javascript::ArgumentList args) {
-            auto imageId = args.get<int>(0, -1);
-            auto repeatStr = args.get<std::string>(1, "repeat");
+        registerFunc(ctx, "_canvas_createPattern", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto imageId = getArg<int>(args, 0, -1);
+            auto repeatStr = getArgStr(args, 1, "repeat");
 
             if (! images.count(imageId) || ! images[imageId].image) {
-                return choc::value::createInt32(-1);
+                return c.number(-1);
             }
 
             int id = nextPatternId++;
@@ -3018,19 +3086,19 @@ struct JsContext::Impl {
             patternInfo.repeat = repeatStr;
             patterns[id] = patternInfo;
 
-            return choc::value::createInt32(id);
+            return c.number(id);
         });
 
         // Set fill style to pattern
-        jsContext.registerFunction("_canvas_setFillStylePattern", [this](choc::javascript::ArgumentList args) {
-            if (! currentCanvas) return choc::value::Value();
+        registerFunc(ctx, "_canvas_setFillStylePattern", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (! currentCanvas) return c.undefined();
 
-            auto patternId = args.get<int>(0, -1);
-            if (! patterns.count(patternId)) return choc::value::Value();
+            auto patternId = getArg<int>(args, 0, -1);
+            if (! patterns.count(patternId)) return c.undefined();
 
             auto& patInfo = patterns[patternId];
             if (! images.count(patInfo.imageId) || ! images[patInfo.imageId].image) {
-                return choc::value::Value();
+                return c.undefined();
             }
 
             PatternRepeat repeat = PatternRepeat::Repeat;
@@ -3041,19 +3109,19 @@ struct JsContext::Impl {
             auto pattern = currentCanvas->createPattern(images[patInfo.imageId].image.get(), repeat);
             currentCanvas->setFillStyle(pattern);
 
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Set stroke style to pattern
-        jsContext.registerFunction("_canvas_setStrokeStylePattern", [this](choc::javascript::ArgumentList args) {
-            if (! currentCanvas) return choc::value::Value();
+        registerFunc(ctx, "_canvas_setStrokeStylePattern", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (! currentCanvas) return c.undefined();
 
-            auto patternId = args.get<int>(0, -1);
-            if (! patterns.count(patternId)) return choc::value::Value();
+            auto patternId = getArg<int>(args, 0, -1);
+            if (! patterns.count(patternId)) return c.undefined();
 
             auto& patInfo = patterns[patternId];
             if (! images.count(patInfo.imageId) || ! images[patInfo.imageId].image) {
-                return choc::value::Value();
+                return c.undefined();
             }
 
             PatternRepeat repeat = PatternRepeat::Repeat;
@@ -3064,14 +3132,14 @@ struct JsContext::Impl {
             auto pattern = currentCanvas->createPattern(images[patInfo.imageId].image.get(), repeat);
             currentCanvas->setStrokeStyle(pattern);
 
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Destroy pattern
-        jsContext.registerFunction("_pattern_destroy", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_pattern_destroy", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             patterns.erase(id);
-            return choc::value::Value();
+            return c.undefined();
         });
     }
 
@@ -3103,15 +3171,16 @@ struct JsContext::Impl {
 
     void registerParagraphBindings()
     {
+        auto& ctx = *jsContext;
         // === ParagraphBuilder ===
 
         // Create a new ParagraphBuilder with optional style config
         // Args: textAlign, textDirection, maxLines, ellipsis, lineHeightMultiplier
-        jsContext.registerFunction("_paragraphBuilder_create", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_paragraphBuilder_create", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             ParagraphStyleConfig config;
 
             // Parse textAlign
-            auto align = args.get<std::string>(0, "left");
+            auto align = getArgStr(args, 0, "left");
             if (align == "left") config.textAlign = ParagraphAlign::Left;
             else if (align == "right") config.textAlign = ParagraphAlign::Right;
             else if (align == "center") config.textAlign = ParagraphAlign::Center;
@@ -3120,48 +3189,48 @@ struct JsContext::Impl {
             else if (align == "end") config.textAlign = ParagraphAlign::End;
 
             // Parse textDirection
-            auto dir = args.get<std::string>(1, "ltr");
+            auto dir = getArgStr(args, 1, "ltr");
             config.textDirection = (dir == "rtl") ? TextDirection::RightToLeft : TextDirection::LeftToRight;
 
             // maxLines (0 or negative = unlimited)
-            auto maxLines = args.get<int>(2, 0);
+            auto maxLines = getArg<int>(args, 2, 0);
             config.maxLines = (maxLines > 0) ? static_cast<size_t>(maxLines) : SIZE_MAX;
 
             // ellipsis
-            config.ellipsis = args.get<std::string>(3, "");
+            config.ellipsis = getArgStr(args, 3, "");
 
             // lineHeightMultiplier
-            config.lineHeightMultiplier = args.get<float>(4, 1.0f);
+            config.lineHeightMultiplier = getArg<float>(args, 4, 1.0f);
 
             int id = nextParagraphBuilderId++;
             paragraphBuilders[id] = std::make_unique<ParagraphBuilder>(config);
-            return choc::value::createInt32(id);
+            return c.number(id);
         });
 
         // Destroy a ParagraphBuilder
-        jsContext.registerFunction("_paragraphBuilder_destroy", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_paragraphBuilder_destroy", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             paragraphBuilders.erase(id);
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Push a text style onto the style stack
         // Args: id, fontFamily, fontSize, color, bold, italic, decoration, decorationColor,
         //       letterSpacing, wordSpacing, backgroundColor
-        jsContext.registerFunction("_paragraphBuilder_pushStyle", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_paragraphBuilder_pushStyle", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (!paragraphBuilders.count(id))
-                return choc::value::Value();
+                return c.undefined();
 
             TextStyleSpan style;
-            style.fontFamily = args.get<std::string>(1, "sans-serif");
-            style.fontSize = args.get<float>(2, 14.0f);
-            style.color = parseColor(args.get<std::string>(3, "#FFFFFFFF"));
-            style.bold = args.get<bool>(4, false);
-            style.italic = args.get<bool>(5, false);
+            style.fontFamily = getArgStr(args, 1, "sans-serif");
+            style.fontSize = getArg<float>(args, 2, 14.0f);
+            style.color = parseColor(getArgStr(args, 3, "#FFFFFFFF"));
+            style.bold = getArg<bool>(args, 4, false);
+            style.italic = getArg<bool>(args, 5, false);
 
             // Parse decoration flags
-            auto decStr = args.get<std::string>(6, "none");
+            auto decStr = getArgStr(args, 6, "none");
             style.decoration = TextDecoration::None;
             if (decStr.find("underline") != std::string::npos)
                 style.decoration = style.decoration | TextDecoration::Underline;
@@ -3170,200 +3239,201 @@ struct JsContext::Impl {
             if (decStr.find("line-through") != std::string::npos)
                 style.decoration = style.decoration | TextDecoration::LineThrough;
 
-            style.decorationColor = parseColor(args.get<std::string>(7, "#FFFFFFFF"));
-            style.letterSpacing = args.get<float>(8, 0.0f);
-            style.wordSpacing = args.get<float>(9, 0.0f);
-            style.backgroundColor = parseColor(args.get<std::string>(10, "#00000000"), 0x00000000);
+            style.decorationColor = parseColor(getArgStr(args, 7, "#FFFFFFFF"));
+            style.letterSpacing = getArg<float>(args, 8, 0.0f);
+            style.wordSpacing = getArg<float>(args, 9, 0.0f);
+            style.backgroundColor = parseColor(getArgStr(args, 10, "#00000000"), 0x00000000);
 
             paragraphBuilders[id]->pushStyle(style);
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Pop the top style from the stack
-        jsContext.registerFunction("_paragraphBuilder_pop", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_paragraphBuilder_pop", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paragraphBuilders.count(id)) {
                 paragraphBuilders[id]->pop();
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Add text to the paragraph
-        jsContext.registerFunction("_paragraphBuilder_addText", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_paragraphBuilder_addText", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paragraphBuilders.count(id)) {
-                auto text = args.get<std::string>(1, "");
+                auto text = getArgStr(args, 1, "");
                 paragraphBuilders[id]->addText(text);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Build the paragraph (returns paragraph ID)
-        jsContext.registerFunction("_paragraphBuilder_build", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_paragraphBuilder_build", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (!paragraphBuilders.count(id))
-                return choc::value::createInt32(-1);
+                return c.number(-1);
 
             auto paragraph = paragraphBuilders[id]->build();
             if (!paragraph)
-                return choc::value::createInt32(-1);
+                return c.number(-1);
 
             int paragraphId = nextParagraphId++;
             paragraphs[paragraphId] = std::move(paragraph);
-            return choc::value::createInt32(paragraphId);
+            return c.number(paragraphId);
         });
 
         // Reset the builder for reuse
-        jsContext.registerFunction("_paragraphBuilder_reset", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_paragraphBuilder_reset", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paragraphBuilders.count(id)) {
                 paragraphBuilders[id]->reset();
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // === Paragraph ===
 
         // Destroy a Paragraph
-        jsContext.registerFunction("_paragraph_destroy", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_paragraph_destroy", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             paragraphs.erase(id);
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Layout the paragraph for a given width
-        jsContext.registerFunction("_paragraph_layout", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_paragraph_layout", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paragraphs.count(id)) {
-                auto width = args.get<float>(1, 0.0f);
+                auto width = getArg<float>(args, 1, 0.0f);
                 paragraphs[id]->layout(width);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Paint the paragraph at position (x, y)
-        jsContext.registerFunction("_paragraph_paint", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_paragraph_paint", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paragraphs.count(id) && currentCanvas) {
-                auto x = args.get<float>(1, 0.0f);
-                auto y = args.get<float>(2, 0.0f);
+                auto x = getArg<float>(args, 1, 0.0f);
+                auto y = getArg<float>(args, 2, 0.0f);
                 paragraphs[id]->paint(*currentCanvas, x, y);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Get paragraph height (after layout)
-        jsContext.registerFunction("_paragraph_getHeight", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_paragraph_getHeight", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paragraphs.count(id)) {
-                return choc::value::createFloat64(paragraphs[id]->height());
+                return c.number(paragraphs[id]->height());
             }
-            return choc::value::createFloat64(0);
+            return c.number(0);
         });
 
         // Get paragraph width (after layout)
-        jsContext.registerFunction("_paragraph_getWidth", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_paragraph_getWidth", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paragraphs.count(id)) {
-                return choc::value::createFloat64(paragraphs[id]->width());
+                return c.number(paragraphs[id]->width());
             }
-            return choc::value::createFloat64(0);
+            return c.number(0);
         });
 
         // Get min intrinsic width
-        jsContext.registerFunction("_paragraph_getMinIntrinsicWidth", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_paragraph_getMinIntrinsicWidth", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paragraphs.count(id)) {
-                return choc::value::createFloat64(paragraphs[id]->minIntrinsicWidth());
+                return c.number(paragraphs[id]->minIntrinsicWidth());
             }
-            return choc::value::createFloat64(0);
+            return c.number(0);
         });
 
         // Get max intrinsic width
-        jsContext.registerFunction("_paragraph_getMaxIntrinsicWidth", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_paragraph_getMaxIntrinsicWidth", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paragraphs.count(id)) {
-                return choc::value::createFloat64(paragraphs[id]->maxIntrinsicWidth());
+                return c.number(paragraphs[id]->maxIntrinsicWidth());
             }
-            return choc::value::createFloat64(0);
+            return c.number(0);
         });
 
         // Get longest line width
-        jsContext.registerFunction("_paragraph_getLongestLine", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_paragraph_getLongestLine", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paragraphs.count(id)) {
-                return choc::value::createFloat64(paragraphs[id]->longestLine());
+                return c.number(paragraphs[id]->longestLine());
             }
-            return choc::value::createFloat64(0);
+            return c.number(0);
         });
 
         // Get alphabetic baseline
-        jsContext.registerFunction("_paragraph_getAlphabeticBaseline", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_paragraph_getAlphabeticBaseline", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paragraphs.count(id)) {
-                return choc::value::createFloat64(paragraphs[id]->alphabeticBaseline());
+                return c.number(paragraphs[id]->alphabeticBaseline());
             }
-            return choc::value::createFloat64(0);
+            return c.number(0);
         });
 
         // Get line count
-        jsContext.registerFunction("_paragraph_getLineCount", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_paragraph_getLineCount", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paragraphs.count(id)) {
-                return choc::value::createInt32(static_cast<int>(paragraphs[id]->lineCount()));
+                return c.number(static_cast<int>(paragraphs[id]->lineCount()));
             }
-            return choc::value::createInt32(0);
+            return c.number(0);
         });
 
         // Get line metrics (returns array of objects)
-        jsContext.registerFunction("_paragraph_getLineMetrics", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_paragraph_getLineMetrics", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (!paragraphs.count(id)) {
-                return choc::value::createEmptyArray();
+                return c.array();
             }
 
             auto metrics = paragraphs[id]->getLineMetrics();
-            auto result = choc::value::createEmptyArray();
+            auto result = c.array();
+            uint32_t idx = 0;
 
             for (const auto& m : metrics) {
-                auto lineObj = choc::value::createObject("LineMetrics");
-                lineObj.setMember("ascent", m.ascent);
-                lineObj.setMember("descent", m.descent);
-                lineObj.setMember("height", m.height);
-                lineObj.setMember("width", m.width);
-                lineObj.setMember("left", m.left);
-                lineObj.setMember("startIndex", static_cast<int>(m.startIndex));
-                lineObj.setMember("endIndex", static_cast<int>(m.endIndex));
-                result.addArrayElement(lineObj);
+                auto lineObj = c.object();
+                lineObj.setProperty("ascent", c.number(m.ascent));
+                lineObj.setProperty("descent", c.number(m.descent));
+                lineObj.setProperty("height", c.number(m.height));
+                lineObj.setProperty("width", c.number(m.width));
+                lineObj.setProperty("left", c.number(m.left));
+                lineObj.setProperty("startIndex", c.number(static_cast<int>(m.startIndex)));
+                lineObj.setProperty("endIndex", c.number(static_cast<int>(m.endIndex)));
+                result.setProperty(idx++, lineObj);
             }
             return result;
         });
 
         // Hit test - get character index at coordinate
-        jsContext.registerFunction("_paragraph_getGlyphPositionAtCoordinate", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_paragraph_getGlyphPositionAtCoordinate", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (paragraphs.count(id)) {
-                auto x = args.get<float>(1, 0.0f);
-                auto y = args.get<float>(2, 0.0f);
-                return choc::value::createInt32(static_cast<int>(paragraphs[id]->getGlyphPositionAtCoordinate(x, y)));
+                auto x = getArg<float>(args, 1, 0.0f);
+                auto y = getArg<float>(args, 2, 0.0f);
+                return c.number(static_cast<int>(paragraphs[id]->getGlyphPositionAtCoordinate(x, y)));
             }
-            return choc::value::createInt32(0);
+            return c.number(0);
         });
 
         // Register a custom font file for use with ParagraphBuilder
         // Args: path (relative to script), familyName
         // Returns: true on success, false on failure
-        jsContext.registerFunction("_font_register", [this](choc::javascript::ArgumentList args) {
-            auto path = args.get<std::string>(0, "");
-            auto familyName = args.get<std::string>(1, "");
+        registerFunc(ctx, "_font_register", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto path = getArgStr(args, 0, "");
+            auto familyName = getArgStr(args, 1, "");
 
             if (path.empty() || familyName.empty()) {
-                return choc::value::createBool(false);
+                return c.boolean(false);
             }
 
             if (!resourceManager) {
                 mgfx::log::warn("[JS] Font registration failed: no ResourceManager available");
-                return choc::value::createBool(false);
+                return c.boolean(false);
             }
 
             // Resolve path relative to basePath
@@ -3382,7 +3452,7 @@ struct JsContext::Impl {
                 mgfx::log::error("[JS] Failed to register font: {} as '{}'", fullPath.string(), familyName);
             }
 
-            return choc::value::createBool(success);
+            return c.boolean(success);
         });
     }
 #endif // MGFX_HAS_SKPARAGRAPH
@@ -3390,10 +3460,11 @@ struct JsContext::Impl {
 #ifdef MGFX_HAS_CLAY
     void registerClayBindings()
     {
+        auto& ctx = *jsContext;
         // Initialize Clay
-        jsContext.registerFunction("_clay_init", [this](choc::javascript::ArgumentList args) {
-            float width = args.get<float>(0, 800.0f);
-            float height = args.get<float>(1, 600.0f);
+        registerFunc(ctx, "_clay_init", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            float width = getArg<float>(args, 0, 800.0f);
+            float height = getArg<float>(args, 1, 600.0f);
 
             clayContext = std::make_unique<ClayContext>();
             clayRenderer = std::make_unique<ClayRenderer>();
@@ -3413,37 +3484,37 @@ struct JsContext::Impl {
             });
 
             clayContext->initialize(width, height);
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_clay_setDimensions", [this](choc::javascript::ArgumentList args) {
-            if (clayContext) clayContext->setDimensions(args.get<float>(0, 800.0f), args.get<float>(1, 600.0f));
-            return choc::value::Value();
+        registerFunc(ctx, "_clay_setDimensions", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (clayContext) clayContext->setDimensions(getArg<float>(args, 0, 800.0f), getArg<float>(args, 1, 600.0f));
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_clay_setPointerState", [this](choc::javascript::ArgumentList args) {
-            if (clayContext) clayContext->setPointerState(args.get<float>(0, 0.0f), args.get<float>(1, 0.0f), args.get<bool>(2, false));
-            return choc::value::Value();
+        registerFunc(ctx, "_clay_setPointerState", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (clayContext) clayContext->setPointerState(getArg<float>(args, 0, 0.0f), getArg<float>(args, 1, 0.0f), getArg<bool>(args, 2, false));
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_clay_beginLayout", [this](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_clay_beginLayout", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             if (clayContext) clayContext->beginLayout();
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_clay_endLayoutAndRender", [this](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_clay_endLayoutAndRender", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             if (clayContext && clayRenderer && currentCanvas) {
                 clayContext->endLayout();
                 clayContext->render(*currentCanvas, *clayRenderer);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_clay_openElement", [this](choc::javascript::ArgumentList args) {
-            if (!clayContext) return choc::value::createInt32(0);
+        registerFunc(ctx, "_clay_openElement", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (!clayContext) return c.number(0);
 
-            auto id = args.get<std::string>(0, "element");
-            int index = args.get<int>(1, 0);
+            auto id = getArgStr(args, 0, "element");
+            int index = getArg<int>(args, 1, 0);
 
             ClayLayout layout;
             if (auto* layoutObj = args[2]) {
@@ -3516,18 +3587,18 @@ struct JsContext::Impl {
             }
 
             uint32_t elemId = clayContext->openElement(id.c_str(), index, layout, hasRect ? &rect : nullptr);
-            return choc::value::createInt32(static_cast<int32_t>(elemId));
+            return c.number(static_cast<int32_t>(elemId));
         });
 
-        jsContext.registerFunction("_clay_closeElement", [this](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_clay_closeElement", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             if (clayContext) clayContext->closeElement();
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_clay_text", [this](choc::javascript::ArgumentList args) {
-            if (!clayContext) return choc::value::Value();
+        registerFunc(ctx, "_clay_text", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (!clayContext) return c.undefined();
 
-            auto text = args.get<std::string>(0, "");
+            auto text = getArgStr(args, 0, "");
             ClayTextConfig config;
 
             if (auto* configObj = args[1]) {
@@ -3548,16 +3619,16 @@ struct JsContext::Impl {
             }
 
             clayContext->text(text.c_str(), config);
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_clay_isHovered", [this](choc::javascript::ArgumentList) {
-            return choc::value::createBool(clayContext ? clayContext->isHovered() : false);
+        registerFunc(ctx, "_clay_isHovered", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
+            return c.boolean(clayContext ? clayContext->isHovered() : false);
         });
 
-        jsContext.registerFunction("_clay_setDebugEnabled", [this](choc::javascript::ArgumentList args) {
-            if (clayContext) clayContext->setDebugEnabled(args.get<bool>(0, false));
-            return choc::value::Value();
+        registerFunc(ctx, "_clay_setDebugEnabled", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (clayContext) clayContext->setDebugEnabled(getArg<bool>(args, 0, false));
+            return c.undefined();
         });
     }
 #endif // MGFX_HAS_CLAY
@@ -3565,61 +3636,62 @@ struct JsContext::Impl {
 #ifdef MGFX_HAS_CAMERA
     void registerCameraBindings()
     {
+        auto& ctx = *jsContext;
         // Enumerate available cameras
-        jsContext.registerFunction("_camera_enumerate", [](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_camera_enumerate", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             auto cameras = Camera::enumerate();
-            auto result = choc::value::createEmptyArray();
+            auto result = c.array();
             for (const auto& cam : cameras) {
-                auto camObj = choc::value::createObject("camera");
-                camObj.setMember("id", static_cast<int64_t>(cam.id));
-                camObj.setMember("name", cam.name);
-                result.addArrayElement(camObj);
+                auto camObj = c.object();
+                camObj.setProperty("id", static_cast<int64_t>(cam.id));
+                camObj.setProperty("name", cam.name);
+                result.setProperty(idx++, camObj);
             }
             return result;
         });
 
         // Create a camera object and return its ID
-        jsContext.registerFunction("_camera_create", [this](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_camera_create", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             int id = nextCameraId++;
             cameras[id] = CameraInfo();
             cameras[id].camera = std::make_unique<Camera>();
-            return choc::value::createInt32(id);
+            return c.number(id);
         });
 
         // Open camera by device ID
-        jsContext.registerFunction("_camera_open", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_camera_open", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             auto deviceId = args.get<int64_t>(1, 0);
             if (!cameras.count(id) || !cameras[id].camera) {
-                return choc::value::createBool(false);
+                return c.boolean(false);
             }
-            return choc::value::createBool(cameras[id].camera->open(static_cast<SDL_CameraID>(deviceId)));
+            return c.boolean(cameras[id].camera->open(static_cast<SDL_CameraID>(deviceId)));
         });
 
         // Close camera
-        jsContext.registerFunction("_camera_close", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_camera_close", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (cameras.count(id) && cameras[id].camera) {
                 cameras[id].camera->close();
                 cameras[id].currentFrame = nullptr;
                 cameras[id].width = 0;
                 cameras[id].height = 0;
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Destroy camera
-        jsContext.registerFunction("_camera_destroy", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_camera_destroy", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             cameras.erase(id);
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Check if camera permission is approved
-        jsContext.registerFunction("_camera_isApproved", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_camera_isApproved", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (!cameras.count(id) || !cameras[id].camera) {
-                return choc::value::createBool(false);
+                return c.boolean(false);
             }
             return choc::value::createBool(
                 cameras[id].camera->permissionState() == Camera::PermissionState::Approved
@@ -3627,57 +3699,57 @@ struct JsContext::Impl {
         });
 
         // Get camera permission state
-        jsContext.registerFunction("_camera_permissionState", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_camera_permissionState", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (!cameras.count(id) || !cameras[id].camera) {
-                return choc::value::createString("denied");
+                return c.string("denied");
             }
             switch (cameras[id].camera->permissionState()) {
-                case Camera::PermissionState::Pending: return choc::value::createString("pending");
-                case Camera::PermissionState::Approved: return choc::value::createString("approved");
+                case Camera::PermissionState::Pending: return c.string("pending");
+                case Camera::PermissionState::Approved: return c.string("approved");
                 case Camera::PermissionState::Denied:
-                default: return choc::value::createString("denied");
+                default: return c.string("denied");
             }
         });
 
         // Get camera width
-        jsContext.registerFunction("_camera_getWidth", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_camera_getWidth", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (cameras.count(id)) {
-                return choc::value::createInt32(cameras[id].width);
+                return c.number(cameras[id].width);
             }
-            return choc::value::createInt32(0);
+            return c.number(0);
         });
 
         // Get camera height
-        jsContext.registerFunction("_camera_getHeight", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_camera_getHeight", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (cameras.count(id)) {
-                return choc::value::createInt32(cameras[id].height);
+                return c.number(cameras[id].height);
             }
-            return choc::value::createInt32(0);
+            return c.number(0);
         });
 
         // Update camera frame - acquires frame and converts to SkImage
         // Returns true if we have valid frame data to draw (even if not new)
-        jsContext.registerFunction("_camera_updateFrame", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_camera_updateFrame", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (!cameras.count(id) || !cameras[id].camera) {
-                return choc::value::createBool(false);
+                return c.boolean(false);
             }
 
             auto& info = cameras[id];
 
             // Check permission
             if (info.camera->permissionState() != Camera::PermissionState::Approved) {
-                return choc::value::createBool(false);
+                return c.boolean(false);
             }
 
             // Get device and queue from window
             WGPUDevice device = window->device();
             WGPUQueue queue = window->queue();
             if (!device || !queue) {
-                return choc::value::createBool(false);
+                return c.boolean(false);
             }
 
             // Try to update WebGPU texture from camera (may fail if no new frame)
@@ -3686,19 +3758,19 @@ struct JsContext::Impl {
             // Check if we have a valid texture (from this or previous frame)
             WGPUTexture tex = info.camera->texture();
             if (!tex) {
-                return choc::value::createBool(false);
+                return c.boolean(false);
             }
 
             // Always re-wrap the texture as SkImage each frame
             // (Graphite may invalidate the wrapper between frames)
             auto* recorder = window->graphiteRecorder();
             if (!recorder) {
-                return choc::value::createBool(false);
+                return c.boolean(false);
             }
 
             auto backendTex = skgpu::graphite::BackendTextures::MakeDawn(tex);
             if (!backendTex.isValid()) {
-                return choc::value::createBool(false);
+                return c.boolean(false);
             }
 
             info.currentFrame = SkImages::WrapTexture(
@@ -3712,16 +3784,16 @@ struct JsContext::Impl {
             info.width = info.camera->width();
             info.height = info.camera->height();
 
-            return choc::value::createBool(info.currentFrame != nullptr);
+            return c.boolean(info.currentFrame != nullptr);
         });
 
         // Draw camera frame - draws to current canvas
-        jsContext.registerFunction("_camera_drawImage", [this](choc::javascript::ArgumentList args) {
-            if (!currentCanvas) return choc::value::Value();
+        registerFunc(ctx, "_camera_drawImage", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (!currentCanvas) return c.undefined();
 
-            auto cameraId = args.get<int>(0, -1);
+            auto cameraId = getArg<int>(args, 0, -1);
             if (!cameras.count(cameraId) || !cameras[cameraId].currentFrame) {
-                return choc::value::Value();
+                return c.undefined();
             }
 
             auto* img = cameras[cameraId].currentFrame.get();
@@ -3729,38 +3801,38 @@ struct JsContext::Impl {
 
             if (numArgs == 3) {
                 // drawImage(camera, dx, dy)
-                auto dx = args.get<float>(1, 0.0f);
-                auto dy = args.get<float>(2, 0.0f);
+                auto dx = getArg<float>(args, 1, 0.0f);
+                auto dy = getArg<float>(args, 2, 0.0f);
                 currentCanvas->drawImage(img, dx, dy);
             } else if (numArgs == 5) {
                 // drawImage(camera, dx, dy, dWidth, dHeight)
-                auto dx = args.get<float>(1, 0.0f);
-                auto dy = args.get<float>(2, 0.0f);
-                auto dw = args.get<float>(3, 0.0f);
-                auto dh = args.get<float>(4, 0.0f);
+                auto dx = getArg<float>(args, 1, 0.0f);
+                auto dy = getArg<float>(args, 2, 0.0f);
+                auto dw = getArg<float>(args, 3, 0.0f);
+                auto dh = getArg<float>(args, 4, 0.0f);
                 currentCanvas->drawImage(img, dx, dy, dw, dh);
             } else if (numArgs == 9) {
                 // drawImage(camera, sx, sy, sWidth, sHeight, dx, dy, dWidth, dHeight)
-                auto sx = args.get<float>(1, 0.0f);
-                auto sy = args.get<float>(2, 0.0f);
-                auto sw = args.get<float>(3, 0.0f);
-                auto sh = args.get<float>(4, 0.0f);
-                auto dx = args.get<float>(5, 0.0f);
-                auto dy = args.get<float>(6, 0.0f);
-                auto dw = args.get<float>(7, 0.0f);
-                auto dh = args.get<float>(8, 0.0f);
+                auto sx = getArg<float>(args, 1, 0.0f);
+                auto sy = getArg<float>(args, 2, 0.0f);
+                auto sw = getArg<float>(args, 3, 0.0f);
+                auto sh = getArg<float>(args, 4, 0.0f);
+                auto dx = getArg<float>(args, 5, 0.0f);
+                auto dy = getArg<float>(args, 6, 0.0f);
+                auto dw = getArg<float>(args, 7, 0.0f);
+                auto dh = getArg<float>(args, 8, 0.0f);
                 currentCanvas->drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
             }
 
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Get camera frame as shader for use with RuntimeShader
         // The shader is scaled so that 0-1 normalized coordinates map to the full image
-        jsContext.registerFunction("_camera_makeShader", [this](choc::javascript::ArgumentList args) {
-            auto cameraId = args.get<int>(0, -1);
+        registerFunc(ctx, "_camera_makeShader", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto cameraId = getArg<int>(args, 0, -1);
             if (!cameras.count(cameraId) || !cameras[cameraId].currentFrame) {
-                return choc::value::createInt64(-1);
+                return c.number(-1);
             }
 
             auto& info = cameras[cameraId];
@@ -3773,14 +3845,14 @@ struct JsContext::Impl {
             );
 
             if (!imgShader) {
-                return choc::value::createInt64(-1);
+                return c.number(-1);
             }
 
             // Store in rawShaders map for use as child shader
             int shaderId = nextRawShaderId++;
             rawShaders[shaderId] = imgShader;
 
-            return choc::value::createInt64(shaderId);
+            return c.number(shaderId);
         });
     }
 #endif // MGFX_HAS_CAMERA
@@ -3788,25 +3860,26 @@ struct JsContext::Impl {
 #ifdef MGFX_HAS_SFX
     void registerSfxBindings()
     {
+        auto& ctx = *jsContext;
         // Initialize the sound effects engine lazily
-        jsContext.registerFunction("_sfx_init", [this](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_sfx_init", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             if (!sfxEngine) {
                 sfxEngine = std::make_unique<SfxEngine>();
             }
-            return choc::value::createBool(sfxEngine && sfxEngine->isValid());
+            return c.boolean(sfxEngine && sfxEngine->isValid());
         });
 
         // Load a WAV file and return its ID
         // Supports res:// paths (via ResourceManager) and filesystem paths
-        jsContext.registerFunction("_sfx_load", [this](choc::javascript::ArgumentList args) {
-            auto path = args.get<std::string>(0, "");
-            if (path.empty()) return choc::value::createInt32(-1);
+        registerFunc(ctx, "_sfx_load", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto path = getArgStr(args, 0, "");
+            if (path.empty()) return c.number(-1);
 
             // Ensure engine is initialized
             if (!sfxEngine) {
                 sfxEngine = std::make_unique<SfxEngine>();
             }
-            if (!sfxEngine->isValid()) return choc::value::createInt32(-1);
+            if (!sfxEngine->isValid()) return c.number(-1);
 
             std::unique_ptr<SoundEffect> sfx;
 
@@ -3823,80 +3896,80 @@ struct JsContext::Impl {
             }
 
             if (!sfx || !sfx->isValid()) {
-                return choc::value::createInt32(-1);
+                return c.number(-1);
             }
 
             int id = nextSoundId++;
             sounds[id] = std::move(sfx);
-            return choc::value::createInt32(id);
+            return c.number(id);
         });
 
         // Play a sound by ID
-        jsContext.registerFunction("_sfx_play", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
-            auto volume = args.get<double>(1, 1.0);
+        registerFunc(ctx, "_sfx_play", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
+            auto volume = getArg<double>(args, 1, 1.0);
             if (sfxEngine && sounds.count(id)) {
                 sfxEngine->play(sounds[id].get(), static_cast<float>(volume));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Check if a sound is valid
-        jsContext.registerFunction("_sfx_isValid", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_sfx_isValid", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (sounds.count(id) && sounds[id]) {
-                return choc::value::createBool(sounds[id]->isValid());
+                return c.boolean(sounds[id]->isValid());
             }
-            return choc::value::createBool(false);
+            return c.boolean(false);
         });
 
         // Get sound duration
-        jsContext.registerFunction("_sfx_duration", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_sfx_duration", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (sounds.count(id) && sounds[id]) {
-                return choc::value::createFloat64(sounds[id]->duration());
+                return c.number(sounds[id]->duration());
             }
-            return choc::value::createFloat64(0);
+            return c.number(0);
         });
 
         // Set master volume
-        jsContext.registerFunction("_sfx_setMasterVolume", [this](choc::javascript::ArgumentList args) {
-            auto volume = args.get<double>(0, 1.0);
+        registerFunc(ctx, "_sfx_setMasterVolume", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto volume = getArg<double>(args, 0, 1.0);
             if (sfxEngine) {
                 sfxEngine->setMasterVolume(static_cast<float>(volume));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Get master volume
-        jsContext.registerFunction("_sfx_getMasterVolume", [this](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_sfx_getMasterVolume", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             if (sfxEngine) {
-                return choc::value::createFloat64(sfxEngine->masterVolume());
+                return c.number(sfxEngine->masterVolume());
             }
-            return choc::value::createFloat64(1.0);
+            return c.number(1.0);
         });
 
         // Stop all sounds
-        jsContext.registerFunction("_sfx_stopAll", [this](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_sfx_stopAll", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             if (sfxEngine) {
                 sfxEngine->stopAll();
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Unload a sound
-        jsContext.registerFunction("_sfx_unload", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_sfx_unload", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             sounds.erase(id);
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Get last error
-        jsContext.registerFunction("_sfx_lastError", [this](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_sfx_lastError", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             if (sfxEngine) {
-                return choc::value::createString(sfxEngine->lastError());
+                return c.string(sfxEngine->lastError());
             }
-            return choc::value::createString("Not initialized");
+            return c.string("Not initialized");
         });
     }
 #endif // MGFX_HAS_SFX
@@ -3904,10 +3977,11 @@ struct JsContext::Impl {
 #ifdef MGFX_HAS_GRAPHITE
     void registerPostProcessBindings()
     {
+        auto& ctx = *jsContext;
         // Initialize/get post-processing pipeline
         // This creates the pipeline lazily on first use
-        jsContext.registerFunction("_postprocess_init", [this](choc::javascript::ArgumentList) {
-            if (!window) return choc::value::createBool(false);
+        registerFunc(ctx, "_postprocess_init", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
+            if (!window) return c.boolean(false);
 
             if (!postProcessPipeline) {
                 postProcessPipeline = PostProcessPipeline::Create(
@@ -3921,35 +3995,35 @@ struct JsContext::Impl {
                     window->setPostProcessPipeline(postProcessPipeline.get());
                 }
             }
-            return choc::value::createBool(postProcessPipeline != nullptr);
+            return c.boolean(postProcessPipeline != nullptr);
         });
 
         // Check if post-processing is available
-        jsContext.registerFunction("_postprocess_isAvailable", [this](choc::javascript::ArgumentList) {
-            return choc::value::createBool(postProcessPipeline != nullptr);
+        registerFunc(ctx, "_postprocess_isAvailable", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
+            return c.boolean(postProcessPipeline != nullptr);
         });
 
         // Enable/disable the entire pipeline
-        jsContext.registerFunction("_postprocess_setEnabled", [this](choc::javascript::ArgumentList args) {
-            auto enabled = args.get<bool>(0, true);
+        registerFunc(ctx, "_postprocess_setEnabled", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto enabled = getArg<bool>(args, 0, true);
             if (postProcessPipeline) {
                 postProcessPipeline->setEnabled(enabled);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Get enabled state
-        jsContext.registerFunction("_postprocess_isEnabled", [this](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_postprocess_isEnabled", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             if (postProcessPipeline) {
-                return choc::value::createBool(postProcessPipeline->isEnabled());
+                return c.boolean(postProcessPipeline->isEnabled());
             }
-            return choc::value::createBool(false);
+            return c.boolean(false);
         });
 
         // Add effect by name with optional parameters
-        jsContext.registerFunction("_postprocess_addEffect", [this](choc::javascript::ArgumentList args) {
-            auto name = args.get<std::string>(0, "");
-            if (name.empty()) return choc::value::createBool(false);
+        registerFunc(ctx, "_postprocess_addEffect", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto name = getArgStr(args, 0, "");
+            if (name.empty()) return c.boolean(false);
 
             // Auto-initialize pipeline if needed
             if (!postProcessPipeline && window) {
@@ -3965,57 +4039,47 @@ struct JsContext::Impl {
                 }
             }
 
-            if (!postProcessPipeline) return choc::value::createBool(false);
+            if (!postProcessPipeline) return c.boolean(false);
 
             // Check if effect already exists
             if (postProcessPipeline->getEffect(name)) {
-                return choc::value::createBool(true); // Already exists
+                return c.boolean(true); // Already exists
             }
 
             auto effect = createEffect(name);
-            if (!effect) return choc::value::createBool(false);
+            if (!effect) return c.boolean(false);
 
             // Apply initial parameters if provided
-            if (args.size() > 1 && args[1]) {
-                auto& params = *args[1];
-                // Iterate through the object members
-                for (uint32_t i = 0; i < params.size(); i++) {
-                    auto memberName = params.getObjectMemberAt(i).name;
-                    auto value = params[memberName];
-                    if (value.isFloat() || value.isInt()) {
-                        effect->setFloat(memberName, static_cast<float>(value.getWithDefault(0.0)));
-                    } else if (value.isBool()) {
-                        effect->setFloat(memberName, value.getWithDefault(false) ? 1.0f : 0.0f);
-                    }
-                }
-            }
+            // Note: jsengine doesn't support object iteration, so params must be set individually
+            // via _postprocess_setParam after adding the effect
+            (void)args; // Suppress unused warning
 
             postProcessPipeline->addEffect(std::move(effect));
-            return choc::value::createBool(true);
+            return c.boolean(true);
         });
 
         // Remove effect by name
-        jsContext.registerFunction("_postprocess_removeEffect", [this](choc::javascript::ArgumentList args) {
-            auto name = args.get<std::string>(0, "");
+        registerFunc(ctx, "_postprocess_removeEffect", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto name = getArgStr(args, 0, "");
             if (!name.empty() && postProcessPipeline) {
                 postProcessPipeline->removeEffect(name);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Clear all effects
-        jsContext.registerFunction("_postprocess_clearEffects", [this](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_postprocess_clearEffects", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             if (postProcessPipeline) {
                 postProcessPipeline->clearEffects();
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Set effect parameter (float)
-        jsContext.registerFunction("_postprocess_setEffectParam", [this](choc::javascript::ArgumentList args) {
-            auto effectName = args.get<std::string>(0, "");
-            auto paramName = args.get<std::string>(1, "");
-            auto value = args.get<double>(2, 0.0);
+        registerFunc(ctx, "_postprocess_setEffectParam", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto effectName = getArgStr(args, 0, "");
+            auto paramName = getArgStr(args, 1, "");
+            auto value = getArg<double>(args, 2, 0.0);
 
             if (!effectName.empty() && !paramName.empty() && postProcessPipeline) {
                 auto* effect = postProcessPipeline->getEffect(effectName);
@@ -4023,13 +4087,13 @@ struct JsContext::Impl {
                     effect->setFloat(paramName, static_cast<float>(value));
                 }
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Enable/disable specific effect
-        jsContext.registerFunction("_postprocess_setEffectEnabled", [this](choc::javascript::ArgumentList args) {
-            auto effectName = args.get<std::string>(0, "");
-            auto enabled = args.get<bool>(1, true);
+        registerFunc(ctx, "_postprocess_setEffectEnabled", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto effectName = getArgStr(args, 0, "");
+            auto enabled = getArg<bool>(args, 1, true);
 
             if (!effectName.empty() && postProcessPipeline) {
                 auto* effect = postProcessPipeline->getEffect(effectName);
@@ -4037,290 +4101,292 @@ struct JsContext::Impl {
                     effect->setEnabled(enabled);
                 }
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Check if effect is enabled
-        jsContext.registerFunction("_postprocess_isEffectEnabled", [this](choc::javascript::ArgumentList args) {
-            auto effectName = args.get<std::string>(0, "");
+        registerFunc(ctx, "_postprocess_isEffectEnabled", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto effectName = getArgStr(args, 0, "");
 
             if (!effectName.empty() && postProcessPipeline) {
                 auto* effect = postProcessPipeline->getEffect(effectName);
                 if (effect) {
-                    return choc::value::createBool(effect->isEnabled());
+                    return c.boolean(effect->isEnabled());
                 }
             }
-            return choc::value::createBool(false);
+            return c.boolean(false);
         });
 
         // Set animation time (for animated effects like CRT flicker, film grain)
-        jsContext.registerFunction("_postprocess_setTime", [this](choc::javascript::ArgumentList args) {
-            auto time = args.get<double>(0, 0.0);
+        registerFunc(ctx, "_postprocess_setTime", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto time = getArg<double>(args, 0, 0.0);
             if (window) {
                 window->setPostProcessTime(static_cast<float>(time));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Get list of available effect names
-        jsContext.registerFunction("_postprocess_getAvailableEffects", [](choc::javascript::ArgumentList) {
-            auto result = choc::value::createEmptyArray();
-            result.addArrayElement(choc::value::createString("vignette"));
-            result.addArrayElement(choc::value::createString("pixelate"));
-            result.addArrayElement(choc::value::createString("chromatic"));
-            result.addArrayElement(choc::value::createString("colorgrade"));
-            result.addArrayElement(choc::value::createString("crt"));
-            result.addArrayElement(choc::value::createString("filmgrain"));
-            result.addArrayElement(choc::value::createString("bloom"));
+        registerFunc(ctx, "_postprocess_getAvailableEffects", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
+            auto result = c.array();
+            result.setProperty(0u, c.string("vignette"));
+            result.setProperty(1u, c.string("pixelate"));
+            result.setProperty(2u, c.string("chromatic"));
+            result.setProperty(3u, c.string("colorgrade"));
+            result.setProperty(4u, c.string("crt"));
+            result.setProperty(5u, c.string("filmgrain"));
+            result.setProperty(6u, c.string("bloom"));
             return result;
         });
 
         // Get list of active effects
-        jsContext.registerFunction("_postprocess_getActiveEffects", [this](choc::javascript::ArgumentList) {
-            auto result = choc::value::createEmptyArray();
+        registerFunc(ctx, "_postprocess_getActiveEffects", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
+            auto result = c.array();
             if (postProcessPipeline) {
+                uint32_t idx = 0;
                 for (const auto& effect : postProcessPipeline->effects()) {
-                    result.addArrayElement(choc::value::createString(effect->name()));
+                    result.setProperty(idx++, c.string(effect->name()));
                 }
             }
             return result;
         });
 
         // Set the effective resolution for effects (for when canvas is smaller than window)
-        jsContext.registerFunction("_postprocess_setResolution", [this](choc::javascript::ArgumentList args) {
-            auto width = args.get<int>(0, 0);
-            auto height = args.get<int>(1, 0);
+        registerFunc(ctx, "_postprocess_setResolution", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto width = getArg<int>(args, 0, 0);
+            auto height = getArg<int>(args, 1, 0);
             if (postProcessPipeline && width > 0 && height > 0) {
                 postProcessPipeline->setEffectResolution(width, height);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
     }
 
     // Overlay canvas bindings - mirrors Canvas2D API but renders after post-processing
     void registerOverlayCanvasBindings()
     {
+        auto& ctx = *jsContext;
         // State
-        jsContext.registerFunction("_overlay_save", [this](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_overlay_save", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             if (overlayCanvas) overlayCanvas->save();
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_overlay_restore", [this](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_overlay_restore", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             if (overlayCanvas) overlayCanvas->restore();
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Transform
-        jsContext.registerFunction("_overlay_scale", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_overlay_scale", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (overlayCanvas) {
-                overlayCanvas->scale(args.get<float>(0, 1.0f), args.get<float>(1, 1.0f));
+                overlayCanvas->scale(getArg<float>(args, 0, 1.0f), getArg<float>(args, 1, 1.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_overlay_rotate", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_overlay_rotate", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (overlayCanvas) {
-                overlayCanvas->rotate(args.get<float>(0, 0.0f));
+                overlayCanvas->rotate(getArg<float>(args, 0, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_overlay_translate", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_overlay_translate", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (overlayCanvas) {
-                overlayCanvas->translate(args.get<float>(0, 0.0f), args.get<float>(1, 0.0f));
+                overlayCanvas->translate(getArg<float>(args, 0, 0.0f), getArg<float>(args, 1, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_overlay_resetTransform", [this](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_overlay_resetTransform", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             if (overlayCanvas) overlayCanvas->resetTransform();
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Drawing rectangles
-        jsContext.registerFunction("_overlay_clearRect", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_overlay_clearRect", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (overlayCanvas) {
                 overlayCanvas->clearRect(
-                    args.get<float>(0, 0.0f), args.get<float>(1, 0.0f),
-                    args.get<float>(2, 0.0f), args.get<float>(3, 0.0f));
+                    getArg<float>(args, 0, 0.0f), getArg<float>(args, 1, 0.0f),
+                    getArg<float>(args, 2, 0.0f), getArg<float>(args, 3, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_overlay_fillRect", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_overlay_fillRect", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (overlayCanvas) {
                 overlayCanvas->fillRect(
-                    args.get<float>(0, 0.0f), args.get<float>(1, 0.0f),
-                    args.get<float>(2, 0.0f), args.get<float>(3, 0.0f));
+                    getArg<float>(args, 0, 0.0f), getArg<float>(args, 1, 0.0f),
+                    getArg<float>(args, 2, 0.0f), getArg<float>(args, 3, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_overlay_strokeRect", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_overlay_strokeRect", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (overlayCanvas) {
                 overlayCanvas->strokeRect(
-                    args.get<float>(0, 0.0f), args.get<float>(1, 0.0f),
-                    args.get<float>(2, 0.0f), args.get<float>(3, 0.0f));
+                    getArg<float>(args, 0, 0.0f), getArg<float>(args, 1, 0.0f),
+                    getArg<float>(args, 2, 0.0f), getArg<float>(args, 3, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Path operations
-        jsContext.registerFunction("_overlay_beginPath", [this](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_overlay_beginPath", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             if (overlayCanvas) overlayCanvas->beginPath();
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_overlay_closePath", [this](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_overlay_closePath", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             if (overlayCanvas) overlayCanvas->closePath();
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_overlay_moveTo", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_overlay_moveTo", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (overlayCanvas) {
-                overlayCanvas->moveTo(args.get<float>(0, 0.0f), args.get<float>(1, 0.0f));
+                overlayCanvas->moveTo(getArg<float>(args, 0, 0.0f), getArg<float>(args, 1, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_overlay_lineTo", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_overlay_lineTo", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (overlayCanvas) {
-                overlayCanvas->lineTo(args.get<float>(0, 0.0f), args.get<float>(1, 0.0f));
+                overlayCanvas->lineTo(getArg<float>(args, 0, 0.0f), getArg<float>(args, 1, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_overlay_arc", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_overlay_arc", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (overlayCanvas) {
                 overlayCanvas->arc(
-                    args.get<float>(0, 0.0f), args.get<float>(1, 0.0f),
-                    args.get<float>(2, 0.0f),
-                    args.get<float>(3, 0.0f), args.get<float>(4, 0.0f),
-                    args.get<bool>(5, false));
+                    getArg<float>(args, 0, 0.0f), getArg<float>(args, 1, 0.0f),
+                    getArg<float>(args, 2, 0.0f),
+                    getArg<float>(args, 3, 0.0f), getArg<float>(args, 4, 0.0f),
+                    getArg<bool>(args, 5, false));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_overlay_rect", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_overlay_rect", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (overlayCanvas) {
                 overlayCanvas->rect(
-                    args.get<float>(0, 0.0f), args.get<float>(1, 0.0f),
-                    args.get<float>(2, 0.0f), args.get<float>(3, 0.0f));
+                    getArg<float>(args, 0, 0.0f), getArg<float>(args, 1, 0.0f),
+                    getArg<float>(args, 2, 0.0f), getArg<float>(args, 3, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_overlay_roundRect", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_overlay_roundRect", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (overlayCanvas) {
                 overlayCanvas->roundRect(
-                    args.get<float>(0, 0.0f), args.get<float>(1, 0.0f),
-                    args.get<float>(2, 0.0f), args.get<float>(3, 0.0f),
-                    args.get<float>(4, 0.0f));
+                    getArg<float>(args, 0, 0.0f), getArg<float>(args, 1, 0.0f),
+                    getArg<float>(args, 2, 0.0f), getArg<float>(args, 3, 0.0f),
+                    getArg<float>(args, 4, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Fill and stroke
-        jsContext.registerFunction("_overlay_fill", [this](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_overlay_fill", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             if (overlayCanvas) overlayCanvas->fill();
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_overlay_stroke", [this](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_overlay_stroke", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             if (overlayCanvas) overlayCanvas->stroke();
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Text
-        jsContext.registerFunction("_overlay_fillText", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_overlay_fillText", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (overlayCanvas) {
-                auto text = args.get<std::string>(0, "");
+                auto text = getArgStr(args, 0, "");
                 overlayCanvas->fillText(
                     text.c_str(),
-                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f));
+                    getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_overlay_strokeText", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_overlay_strokeText", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (overlayCanvas) {
-                auto text = args.get<std::string>(0, "");
+                auto text = getArgStr(args, 0, "");
                 overlayCanvas->strokeText(
                     text.c_str(),
-                    args.get<float>(1, 0.0f), args.get<float>(2, 0.0f));
+                    getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_overlay_measureText", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_overlay_measureText", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (overlayCanvas) {
-                auto text = args.get<std::string>(0, "");
+                auto text = getArgStr(args, 0, "");
                 auto metrics = overlayCanvas->measureText(text.c_str());
-                auto result = choc::value::createObject("TextMetrics");
-                result.setMember("width", metrics.width);
+                auto result = c.object();
+                result.setProperty("width", c.number(metrics.width));
                 return result;
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Style setters
-        jsContext.registerFunction("_overlay_setFillStyle", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_overlay_setFillStyle", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (overlayCanvas) {
-                auto color = args.get<std::string>(0, "#000000");
+                auto color = getArgStr(args, 0, "#000000");
                 overlayCanvas->setFillStyle(color.c_str());
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_overlay_setStrokeStyle", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_overlay_setStrokeStyle", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (overlayCanvas) {
-                auto color = args.get<std::string>(0, "#000000");
+                auto color = getArgStr(args, 0, "#000000");
                 overlayCanvas->setStrokeStyle(color.c_str());
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_overlay_setLineWidth", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_overlay_setLineWidth", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (overlayCanvas) {
-                overlayCanvas->setLineWidth(args.get<float>(0, 1.0f));
+                overlayCanvas->setLineWidth(getArg<float>(args, 0, 1.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_overlay_setLineCap", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_overlay_setLineCap", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (overlayCanvas) {
-                auto cap = args.get<std::string>(0, "butt");
+                auto cap = getArgStr(args, 0, "butt");
                 LineCap lineCap = LineCap::Butt;
                 if (cap == "round") lineCap = LineCap::Round;
                 else if (cap == "square") lineCap = LineCap::Square;
                 overlayCanvas->setLineCap(lineCap);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_overlay_setLineJoin", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_overlay_setLineJoin", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (overlayCanvas) {
-                auto join = args.get<std::string>(0, "miter");
+                auto join = getArgStr(args, 0, "miter");
                 LineJoin lineJoin = LineJoin::Miter;
                 if (join == "round") lineJoin = LineJoin::Round;
                 else if (join == "bevel") lineJoin = LineJoin::Bevel;
                 overlayCanvas->setLineJoin(lineJoin);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_overlay_setFont", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_overlay_setFont", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (overlayCanvas) {
-                auto font = args.get<std::string>(0, "10px sans-serif");
+                auto font = getArgStr(args, 0, "10px sans-serif");
                 overlayCanvas->setFont(font.c_str());
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_overlay_setTextAlign", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_overlay_setTextAlign", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (overlayCanvas) {
-                auto align = args.get<std::string>(0, "start");
+                auto align = getArgStr(args, 0, "start");
                 TextAlign textAlign = TextAlign::Start;
                 if (align == "left") textAlign = TextAlign::Left;
                 else if (align == "right") textAlign = TextAlign::Right;
@@ -4328,12 +4394,12 @@ struct JsContext::Impl {
                 else if (align == "end") textAlign = TextAlign::End;
                 overlayCanvas->setTextAlign(textAlign);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_overlay_setTextBaseline", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_overlay_setTextBaseline", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (overlayCanvas) {
-                auto baseline = args.get<std::string>(0, "alphabetic");
+                auto baseline = getArgStr(args, 0, "alphabetic");
                 TextBaseline textBaseline = TextBaseline::Alphabetic;
                 if (baseline == "top") textBaseline = TextBaseline::Top;
                 else if (baseline == "hanging") textBaseline = TextBaseline::Hanging;
@@ -4342,19 +4408,19 @@ struct JsContext::Impl {
                 else if (baseline == "bottom") textBaseline = TextBaseline::Bottom;
                 overlayCanvas->setTextBaseline(textBaseline);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_overlay_setGlobalAlpha", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_overlay_setGlobalAlpha", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (overlayCanvas) {
-                overlayCanvas->setGlobalAlpha(args.get<float>(0, 1.0f));
+                overlayCanvas->setGlobalAlpha(getArg<float>(args, 0, 1.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_overlay_setGlobalCompositeOperation", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_overlay_setGlobalCompositeOperation", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (overlayCanvas) {
-                auto op = args.get<std::string>(0, "source-over");
+                auto op = getArgStr(args, 0, "source-over");
                 CompositeOperation compOp = CompositeOperation::SourceOver;
                 if (op == "source-atop") compOp = CompositeOperation::SourceAtop;
                 else if (op == "source-in") compOp = CompositeOperation::SourceIn;
@@ -4383,47 +4449,48 @@ struct JsContext::Impl {
                 else if (op == "luminosity") compOp = CompositeOperation::Luminosity;
                 overlayCanvas->setGlobalCompositeOperation(compOp);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_overlay_setShadowColor", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_overlay_setShadowColor", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (overlayCanvas) {
-                auto color = args.get<std::string>(0, "transparent");
+                auto color = getArgStr(args, 0, "transparent");
                 overlayCanvas->setShadowColor(color.c_str());
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_overlay_setShadowBlur", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_overlay_setShadowBlur", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (overlayCanvas) {
-                overlayCanvas->setShadowBlur(args.get<float>(0, 0.0f));
+                overlayCanvas->setShadowBlur(getArg<float>(args, 0, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_overlay_setShadowOffsetX", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_overlay_setShadowOffsetX", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (overlayCanvas) {
-                overlayCanvas->setShadowOffsetX(args.get<float>(0, 0.0f));
+                overlayCanvas->setShadowOffsetX(getArg<float>(args, 0, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_overlay_setShadowOffsetY", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_overlay_setShadowOffsetY", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (overlayCanvas) {
-                overlayCanvas->setShadowOffsetY(args.get<float>(0, 0.0f));
+                overlayCanvas->setShadowOffsetY(getArg<float>(args, 0, 0.0f));
             }
-            return choc::value::Value();
+            return c.undefined();
         });
     }
 
     void registerFrameCaptureBindings()
     {
+        auto& ctx = *jsContext;
         // Create a FrameCapture object and return its ID
-        jsContext.registerFunction("_framecapture_create", [this](choc::javascript::ArgumentList args) {
-            auto windowId = args.get<int>(0, 0);
+        registerFunc(ctx, "_framecapture_create", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto windowId = getArg<int>(args, 0, 0);
             (void)windowId;  // TODO: Support multi-window when context is available
 
-            if (!window) return choc::value::createInt32(-1);
+            if (!window) return c.number(-1);
 
             int id = nextFrameCaptureId++;
             frameCaptures[id] = FrameCaptureInfo();
@@ -4432,140 +4499,140 @@ struct JsContext::Impl {
             } else {
                 frameCaptures[id].capture = std::make_unique<FrameCapture>(window);
             }
-            return choc::value::createInt32(id);
+            return c.number(id);
         });
 
         // Destroy a FrameCapture object
-        jsContext.registerFunction("_framecapture_destroy", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_framecapture_destroy", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             frameCaptures.erase(id);
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Request a frame capture (async)
-        jsContext.registerFunction("_framecapture_request", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_framecapture_request", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (!frameCaptures.count(id) || !frameCaptures[id].capture) {
-                return choc::value::createBool(false);
+                return c.boolean(false);
             }
 
             // Parse optional region
             ScreenshotRegion region;
-            if (args.size() > 1 && args[1] && args[1]->isObject()) {
-                auto& regionObj = *args[1];
-                if (regionObj["x"].isInt() || regionObj["x"].isFloat()) {
-                    region.x = static_cast<int>(regionObj["x"].getWithDefault(0.0));
-                    region.y = static_cast<int>(regionObj["y"].getWithDefault(0.0));
-                    region.w = static_cast<int>(regionObj["w"].getWithDefault(0.0));
-                    region.h = static_cast<int>(regionObj["h"].getWithDefault(0.0));
+            if (args.size() > 1 && args[1].isObject()) {
+                auto regionObj = args[1];
+                if (regionObj.hasProperty("x")) {
+                    region.x = static_cast<int>(regionObj.getProperty("x").toNumber());
+                    region.y = static_cast<int>(regionObj.getProperty("y").toNumber());
+                    region.w = static_cast<int>(regionObj.getProperty("w").toNumber());
+                    region.h = static_cast<int>(regionObj.getProperty("h").toNumber());
                     region.valid = region.w > 0 && region.h > 0;
                 }
             }
 
             frameCaptures[id].capture->requestCapture(region);
-            return choc::value::createBool(true);
+            return c.boolean(true);
         });
 
         // Check if capture is pending
-        jsContext.registerFunction("_framecapture_isPending", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_framecapture_isPending", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (!frameCaptures.count(id) || !frameCaptures[id].capture) {
-                return choc::value::createBool(false);
+                return c.boolean(false);
             }
-            return choc::value::createBool(frameCaptures[id].capture->isPending());
+            return c.boolean(frameCaptures[id].capture->isPending());
         });
 
         // Check if captured data is ready
-        jsContext.registerFunction("_framecapture_isReady", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_framecapture_isReady", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (!frameCaptures.count(id) || !frameCaptures[id].capture) {
-                return choc::value::createBool(false);
+                return c.boolean(false);
             }
-            return choc::value::createBool(frameCaptures[id].capture->isReady());
+            return c.boolean(frameCaptures[id].capture->isReady());
         });
 
         // Clear ready state (must call before next capture)
-        jsContext.registerFunction("_framecapture_clearReady", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_framecapture_clearReady", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (frameCaptures.count(id) && frameCaptures[id].capture) {
                 frameCaptures[id].capture->clearReady();
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Get captured frame width
-        jsContext.registerFunction("_framecapture_getWidth", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_framecapture_getWidth", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (frameCaptures.count(id) && frameCaptures[id].capture) {
-                return choc::value::createInt32(frameCaptures[id].capture->getWidth());
+                return c.number(frameCaptures[id].capture->getWidth());
             }
-            return choc::value::createInt32(0);
+            return c.number(0);
         });
 
         // Get captured frame height
-        jsContext.registerFunction("_framecapture_getHeight", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_framecapture_getHeight", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (frameCaptures.count(id) && frameCaptures[id].capture) {
-                return choc::value::createInt32(frameCaptures[id].capture->getHeight());
+                return c.number(frameCaptures[id].capture->getHeight());
             }
-            return choc::value::createInt32(0);
+            return c.number(0);
         });
 
         // Get bytes per row (for manual buffer processing)
-        jsContext.registerFunction("_framecapture_getBytesPerRow", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_framecapture_getBytesPerRow", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (frameCaptures.count(id) && frameCaptures[id].capture) {
-                return choc::value::createInt32(static_cast<int>(frameCaptures[id].capture->getBytesPerRow()));
+                return c.number(static_cast<int>(frameCaptures[id].capture->getBytesPerRow()));
             }
-            return choc::value::createInt32(0);
+            return c.number(0);
         });
 
         // Save captured frame to file
-        jsContext.registerFunction("_framecapture_saveToFile", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
-            auto path = args.get<std::string>(1, "");
-            auto quality = args.get<int>(2, 90);
+        registerFunc(ctx, "_framecapture_saveToFile", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
+            auto path = getArgStr(args, 1, "");
+            auto quality = getArg<int>(args, 2, 90);
 
             if (!frameCaptures.count(id) || !frameCaptures[id].capture || path.empty()) {
-                return choc::value::createBool(false);
+                return c.boolean(false);
             }
 
             // Parse optional region
             ScreenshotRegion region;
-            if (args.size() > 3 && args[3] && args[3]->isObject()) {
-                auto& regionObj = *args[3];
-                if (regionObj["x"].isInt() || regionObj["x"].isFloat()) {
-                    region.x = static_cast<int>(regionObj["x"].getWithDefault(0.0));
-                    region.y = static_cast<int>(regionObj["y"].getWithDefault(0.0));
-                    region.w = static_cast<int>(regionObj["w"].getWithDefault(0.0));
-                    region.h = static_cast<int>(regionObj["h"].getWithDefault(0.0));
+            if (args.size() > 3 && args[3].isObject()) {
+                auto regionObj = args[3];
+                if (regionObj.hasProperty("x")) {
+                    region.x = static_cast<int>(regionObj.getProperty("x").toNumber());
+                    region.y = static_cast<int>(regionObj.getProperty("y").toNumber());
+                    region.w = static_cast<int>(regionObj.getProperty("w").toNumber());
+                    region.h = static_cast<int>(regionObj.getProperty("h").toNumber());
                     region.valid = region.w > 0 && region.h > 0;
                 }
             }
 
             frameCaptures[id].capture->captureToFile(path, quality, region);
-            return choc::value::createBool(true);
+            return c.boolean(true);
         });
 
         // Get captured frame as base64 data URL (PNG or JPEG)
         // This returns null if not ready, or the data URL string if ready
-        jsContext.registerFunction("_framecapture_getDataURL", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
-            auto mimeType = args.get<std::string>(1, "image/png");
-            auto quality = args.get<float>(2, 0.92f);
+        registerFunc(ctx, "_framecapture_getDataURL", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
+            auto mimeType = getArgStr(args, 1, "image/png");
+            auto quality = getArg<float>(args, 2, 0.92f);
 
             if (!frameCaptures.count(id) || !frameCaptures[id].capture) {
-                return choc::value::Value();  // null
+                return c.undefined();  // null
             }
 
             auto& info = frameCaptures[id];
             if (!info.capture->isReady()) {
-                return choc::value::Value();  // null - not ready yet
+                return c.undefined();  // null - not ready yet
             }
 
             const void* data = info.capture->getBufferData();
             if (!data) {
-                return choc::value::Value();  // null
+                return c.undefined();  // null
             }
 
             int width = info.capture->getWidth();
@@ -4591,7 +4658,7 @@ struct JsContext::Impl {
             SkImageInfo imageInfo = SkImageInfo::Make(width, height, colorType, kPremul_SkAlphaType);
             SkBitmap bitmap;
             if (!bitmap.tryAllocPixels(imageInfo)) {
-                return choc::value::Value();
+                return c.undefined();
             }
 
             // Copy row by row (source may have padding)
@@ -4616,7 +4683,7 @@ struct JsContext::Impl {
             }
 
             if (!success) {
-                return choc::value::Value();
+                return c.undefined();
             }
 
             // Convert to base64
@@ -4644,7 +4711,7 @@ struct JsContext::Impl {
 
             // Return data URL
             std::string dataUrl = "data:" + mimeType + ";base64," + base64;
-            return choc::value::createString(dataUrl);
+            return c.string(dataUrl);
         });
     }
 
@@ -4652,18 +4719,20 @@ struct JsContext::Impl {
     // and drawing it to Canvas 2D using Skia Graphite
     void registerOffscreen3DBindings()
     {
+        auto& ctx = *jsContext;
+
         // Create an offscreen 3D texture
         // Args: width, height, format, sampleCount, withDepth
         // Returns: offscreen ID or -1 on failure
-        jsContext.registerFunction("_offscreen3d_create",
-            [this](choc::javascript::ArgumentList args) {
-                if (!window) return choc::value::createInt32(-1);
+        registerFunc(ctx, "_offscreen3d_create",
+            [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+                if (!window) return c.number(-1);
 
-                int width = args.get<int>(0, 256);
-                int height = args.get<int>(1, 256);
-                auto formatStr = args.get<std::string>(2, "bgra8unorm");
-                int sampleCount = args.get<int>(3, 1);
-                bool withDepth = args.get<bool>(4, true);
+                int width = getArg<int>(args, 0, 256);
+                int height = getArg<int>(args, 1, 256);
+                auto formatStr = getArgStr(args, 2, "bgra8unorm");
+                int sampleCount = getArg<int>(args, 3, 1);
+                bool withDepth = getArg<bool>(args, 4, true);
 
                 // Validate sample count (must be 1 or 4)
                 if (sampleCount != 1 && sampleCount != 4) {
@@ -4688,7 +4757,7 @@ struct JsContext::Impl {
 
                 if (!texture) {
                     log::error("[JS] Failed to create Offscreen3DTexture");
-                    return choc::value::createInt32(-1);
+                    return c.number(-1);
                 }
 
                 int id = nextOffscreen3DId++;
@@ -4702,13 +4771,13 @@ struct JsContext::Impl {
                     webgpuRegistry.textureViews[info.colorViewId] = info.texture->textureView();
                 }
 
-                return choc::value::createInt32(id);
+                return c.number(id);
             });
 
         // Destroy an offscreen 3D texture
-        jsContext.registerFunction("_offscreen3d_destroy",
-            [this](choc::javascript::ArgumentList args) {
-                int id = args.get<int>(0, -1);
+        registerFunc(ctx, "_offscreen3d_destroy",
+            [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+                int id = getArg<int>(args, 0, -1);
                 auto it = offscreen3DTextures.find(id);
                 if (it != offscreen3DTextures.end()) {
                     auto& info = it->second;
@@ -4724,19 +4793,19 @@ struct JsContext::Impl {
                     }
                     offscreen3DTextures.erase(it);
                 }
-                return choc::value::Value();
+                return c.undefined();
             });
 
         // Resize an offscreen 3D texture
-        jsContext.registerFunction("_offscreen3d_resize",
-            [this](choc::javascript::ArgumentList args) {
-                int id = args.get<int>(0, -1);
-                int width = args.get<int>(1, 0);
-                int height = args.get<int>(2, 0);
+        registerFunc(ctx, "_offscreen3d_resize",
+            [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+                int id = getArg<int>(args, 0, -1);
+                int width = getArg<int>(args, 1, 0);
+                int height = getArg<int>(args, 2, 0);
 
                 auto it = offscreen3DTextures.find(id);
                 if (it == offscreen3DTextures.end() || !it->second.texture) {
-                    return choc::value::createBool(false);
+                    return c.boolean(false);
                 }
 
                 auto& info = it->second;
@@ -4767,76 +4836,76 @@ struct JsContext::Impl {
                     webgpuRegistry.textureViews[info.colorViewId] = info.texture->textureView();
                 }
 
-                return choc::value::createBool(success);
+                return c.boolean(success);
             });
 
         // Get dimensions
-        jsContext.registerFunction("_offscreen3d_getWidth",
-            [this](choc::javascript::ArgumentList args) {
-                int id = args.get<int>(0, -1);
+        registerFunc(ctx, "_offscreen3d_getWidth",
+            [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+                int id = getArg<int>(args, 0, -1);
                 auto it = offscreen3DTextures.find(id);
                 if (it != offscreen3DTextures.end() && it->second.texture) {
-                    return choc::value::createInt32(it->second.texture->width());
+                    return c.number(it->second.texture->width());
                 }
-                return choc::value::createInt32(0);
+                return c.number(0);
             });
 
-        jsContext.registerFunction("_offscreen3d_getHeight",
-            [this](choc::javascript::ArgumentList args) {
-                int id = args.get<int>(0, -1);
+        registerFunc(ctx, "_offscreen3d_getHeight",
+            [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+                int id = getArg<int>(args, 0, -1);
                 auto it = offscreen3DTextures.find(id);
                 if (it != offscreen3DTextures.end() && it->second.texture) {
-                    return choc::value::createInt32(it->second.texture->height());
+                    return c.number(it->second.texture->height());
                 }
-                return choc::value::createInt32(0);
+                return c.number(0);
             });
 
-        jsContext.registerFunction("_offscreen3d_getSampleCount",
-            [this](choc::javascript::ArgumentList args) {
-                int id = args.get<int>(0, -1);
+        registerFunc(ctx, "_offscreen3d_getSampleCount",
+            [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+                int id = getArg<int>(args, 0, -1);
                 auto it = offscreen3DTextures.find(id);
                 if (it != offscreen3DTextures.end() && it->second.texture) {
-                    return choc::value::createInt32(it->second.texture->sampleCount());
+                    return c.number(it->second.texture->sampleCount());
                 }
-                return choc::value::createInt32(1);
+                return c.number(1);
             });
 
         // Get view IDs for WebGPU rendering
-        jsContext.registerFunction("_offscreen3d_getColorViewId",
-            [this](choc::javascript::ArgumentList args) {
-                int id = args.get<int>(0, -1);
+        registerFunc(ctx, "_offscreen3d_getColorViewId",
+            [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+                int id = getArg<int>(args, 0, -1);
                 auto it = offscreen3DTextures.find(id);
                 if (it != offscreen3DTextures.end()) {
-                    return choc::value::createInt32(it->second.colorViewId);
+                    return c.number(it->second.colorViewId);
                 }
-                return choc::value::createInt32(-1);
+                return c.number(-1);
             });
 
         // Begin a render pass targeting the offscreen texture
         // This is a convenience method that sets up the render pass correctly
         // Args: id, encoderId, clearR, clearG, clearB, clearA, loadOp, storeOp
         // Returns: render pass ID
-        jsContext.registerFunction("_offscreen3d_beginRenderPass",
-            [this](choc::javascript::ArgumentList args) {
-                int id = args.get<int>(0, -1);
-                int encoderId = args.get<int>(1, -1);
-                double clearR = args.get<double>(2, 0.0);
-                double clearG = args.get<double>(3, 0.0);
-                double clearB = args.get<double>(4, 0.0);
-                double clearA = args.get<double>(5, 1.0);
-                auto loadOpStr = args.get<std::string>(6, "clear");
-                auto storeOpStr = args.get<std::string>(7, "store");
+        registerFunc(ctx, "_offscreen3d_beginRenderPass",
+            [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+                int id = getArg<int>(args, 0, -1);
+                int encoderId = getArg<int>(args, 1, -1);
+                double clearR = getArg<double>(args, 2, 0.0);
+                double clearG = getArg<double>(args, 3, 0.0);
+                double clearB = getArg<double>(args, 4, 0.0);
+                double clearA = getArg<double>(args, 5, 1.0);
+                auto loadOpStr = getArgStr(args, 6, "clear");
+                auto storeOpStr = getArgStr(args, 7, "store");
 
                 auto it = offscreen3DTextures.find(id);
                 if (it == offscreen3DTextures.end() || !it->second.texture) {
                     log::error("[JS] offscreen3d_beginRenderPass: invalid offscreen ID");
-                    return choc::value::createInt32(-1);
+                    return c.number(-1);
                 }
 
                 auto encIt = webgpuRegistry.commandEncoders.find(encoderId);
                 if (encIt == webgpuRegistry.commandEncoders.end()) {
                     log::error("[JS] offscreen3d_beginRenderPass: encoder not found");
-                    return choc::value::createInt32(-1);
+                    return c.number(-1);
                 }
 
                 auto& info = it->second;
@@ -4861,7 +4930,7 @@ struct JsContext::Impl {
                 WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(
                     encIt->second, &passDesc);
                 if (!pass) {
-                    return choc::value::createInt32(-1);
+                    return c.number(-1);
                 }
 
                 // Set viewport to match texture size
@@ -4875,40 +4944,40 @@ struct JsContext::Impl {
 
                 int passId = webgpuRegistry.nextId++;
                 webgpuRegistry.renderPassEncoders[passId] = pass;
-                return choc::value::createInt32(passId);
+                return c.number(passId);
             });
 
         // Update the cached SkImage from the texture
         // Must be called before drawing to canvas
-        jsContext.registerFunction("_offscreen3d_updateImage",
-            [this](choc::javascript::ArgumentList args) {
-                int id = args.get<int>(0, -1);
+        registerFunc(ctx, "_offscreen3d_updateImage",
+            [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+                int id = getArg<int>(args, 0, -1);
 
                 auto it = offscreen3DTextures.find(id);
                 if (it == offscreen3DTextures.end() || !it->second.texture) {
-                    return choc::value::createBool(false);
+                    return c.boolean(false);
                 }
 
                 auto* recorder = window->graphiteRecorder();
                 if (!recorder) {
-                    return choc::value::createBool(false);
+                    return c.boolean(false);
                 }
 
                 auto& info = it->second;
                 info.currentImage = info.texture->makeImage(recorder);
-                return choc::value::createBool(info.currentImage != nullptr);
+                return c.boolean(info.currentImage != nullptr);
             });
 
         // Draw the offscreen texture to the current canvas
         // Args: id, dx, dy, [dw, dh] or [sx, sy, sw, sh, dx, dy, dw, dh]
-        jsContext.registerFunction("_offscreen3d_drawImage",
-            [this](choc::javascript::ArgumentList args) {
-                if (!currentCanvas) return choc::value::Value();
+        registerFunc(ctx, "_offscreen3d_drawImage",
+            [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+                if (!currentCanvas) return c.undefined();
 
-                int id = args.get<int>(0, -1);
+                int id = getArg<int>(args, 0, -1);
                 auto it = offscreen3DTextures.find(id);
                 if (it == offscreen3DTextures.end() || !it->second.currentImage) {
-                    return choc::value::Value();
+                    return c.undefined();
                 }
 
                 auto* img = it->second.currentImage.get();
@@ -4916,30 +4985,30 @@ struct JsContext::Impl {
 
                 if (numArgs == 3) {
                     // drawImage(id, dx, dy)
-                    auto dx = args.get<float>(1, 0.0f);
-                    auto dy = args.get<float>(2, 0.0f);
+                    auto dx = getArg<float>(args, 1, 0.0f);
+                    auto dy = getArg<float>(args, 2, 0.0f);
                     currentCanvas->drawImage(img, dx, dy);
                 } else if (numArgs == 5) {
                     // drawImage(id, dx, dy, dWidth, dHeight)
-                    auto dx = args.get<float>(1, 0.0f);
-                    auto dy = args.get<float>(2, 0.0f);
-                    auto dw = args.get<float>(3, 0.0f);
-                    auto dh = args.get<float>(4, 0.0f);
+                    auto dx = getArg<float>(args, 1, 0.0f);
+                    auto dy = getArg<float>(args, 2, 0.0f);
+                    auto dw = getArg<float>(args, 3, 0.0f);
+                    auto dh = getArg<float>(args, 4, 0.0f);
                     currentCanvas->drawImage(img, dx, dy, dw, dh);
                 } else if (numArgs == 9) {
                     // drawImage(id, sx, sy, sWidth, sHeight, dx, dy, dWidth, dHeight)
-                    auto sx = args.get<float>(1, 0.0f);
-                    auto sy = args.get<float>(2, 0.0f);
-                    auto sw = args.get<float>(3, 0.0f);
-                    auto sh = args.get<float>(4, 0.0f);
-                    auto dx = args.get<float>(5, 0.0f);
-                    auto dy = args.get<float>(6, 0.0f);
-                    auto dw = args.get<float>(7, 0.0f);
-                    auto dh = args.get<float>(8, 0.0f);
+                    auto sx = getArg<float>(args, 1, 0.0f);
+                    auto sy = getArg<float>(args, 2, 0.0f);
+                    auto sw = getArg<float>(args, 3, 0.0f);
+                    auto sh = getArg<float>(args, 4, 0.0f);
+                    auto dx = getArg<float>(args, 5, 0.0f);
+                    auto dy = getArg<float>(args, 6, 0.0f);
+                    auto dw = getArg<float>(args, 7, 0.0f);
+                    auto dh = getArg<float>(args, 8, 0.0f);
                     currentCanvas->drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
                 }
 
-                return choc::value::Value();
+                return c.undefined();
             });
     }
 #endif // MGFX_HAS_GRAPHITE
@@ -4947,89 +5016,90 @@ struct JsContext::Impl {
 #ifdef MGFX_HAS_IMGUI
     void registerImGuiBindings()
     {
+        auto& ctx = *jsContext;
         // Window management
-        jsContext.registerFunction("_imgui_begin", [](choc::javascript::ArgumentList args) {
-            auto name = args.get<std::string>(0, "Window");
-            auto flags = args.get<int>(1, 0);
+        registerFunc(ctx, "_imgui_begin", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto name = getArgStr(args, 0, "Window");
+            auto flags = getArg<int>(args, 1, 0);
             bool open = ImGui::Begin(name.c_str(), nullptr, flags);
-            return choc::value::createBool(open);
+            return c.boolean(open);
         });
 
-        jsContext.registerFunction("_imgui_end", [](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_imgui_end", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             ImGui::End();
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Text
-        jsContext.registerFunction("_imgui_text", [](choc::javascript::ArgumentList args) {
-            auto text = args.get<std::string>(0, "");
+        registerFunc(ctx, "_imgui_text", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto text = getArgStr(args, 0, "");
             ImGui::TextUnformatted(text.c_str());
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_imgui_textColored", [](choc::javascript::ArgumentList args) {
-            float r = args.get<float>(0, 1.0f);
-            float g = args.get<float>(1, 1.0f);
-            float b = args.get<float>(2, 1.0f);
-            float a = args.get<float>(3, 1.0f);
-            auto text = args.get<std::string>(4, "");
+        registerFunc(ctx, "_imgui_textColored", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            float r = getArg<float>(args, 0, 1.0f);
+            float g = getArg<float>(args, 1, 1.0f);
+            float b = getArg<float>(args, 2, 1.0f);
+            float a = getArg<float>(args, 3, 1.0f);
+            auto text = getArgStr(args, 4, "");
             ImGui::TextColored(ImVec4(r, g, b, a), "%s", text.c_str());
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_imgui_textDisabled", [](choc::javascript::ArgumentList args) {
-            auto text = args.get<std::string>(0, "");
+        registerFunc(ctx, "_imgui_textDisabled", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto text = getArgStr(args, 0, "");
             ImGui::TextDisabled("%s", text.c_str());
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Buttons
-        jsContext.registerFunction("_imgui_button", [](choc::javascript::ArgumentList args) {
-            auto label = args.get<std::string>(0, "Button");
-            float w = args.get<float>(1, 0.0f);
-            float h = args.get<float>(2, 0.0f);
+        registerFunc(ctx, "_imgui_button", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto label = getArgStr(args, 0, "Button");
+            float w = getArg<float>(args, 1, 0.0f);
+            float h = getArg<float>(args, 2, 0.0f);
             bool clicked = ImGui::Button(label.c_str(), ImVec2(w, h));
-            return choc::value::createBool(clicked);
+            return c.boolean(clicked);
         });
 
-        jsContext.registerFunction("_imgui_smallButton", [](choc::javascript::ArgumentList args) {
-            auto label = args.get<std::string>(0, "Button");
+        registerFunc(ctx, "_imgui_smallButton", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto label = getArgStr(args, 0, "Button");
             bool clicked = ImGui::SmallButton(label.c_str());
-            return choc::value::createBool(clicked);
+            return c.boolean(clicked);
         });
 
         // Checkbox
-        jsContext.registerFunction("_imgui_checkbox", [](choc::javascript::ArgumentList args) {
-            auto label = args.get<std::string>(0, "");
-            bool value = args.get<bool>(1, false);
+        registerFunc(ctx, "_imgui_checkbox", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto label = getArgStr(args, 0, "");
+            bool value = getArg<bool>(args, 1, false);
             ImGui::Checkbox(label.c_str(), &value);
-            return choc::value::createBool(value);
+            return c.boolean(value);
         });
 
         // Sliders
-        jsContext.registerFunction("_imgui_sliderFloat", [](choc::javascript::ArgumentList args) {
-            auto label = args.get<std::string>(0, "");
-            float value = args.get<float>(1, 0.0f);
-            float min = args.get<float>(2, 0.0f);
-            float max = args.get<float>(3, 1.0f);
+        registerFunc(ctx, "_imgui_sliderFloat", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto label = getArgStr(args, 0, "");
+            float value = getArg<float>(args, 1, 0.0f);
+            float min = getArg<float>(args, 2, 0.0f);
+            float max = getArg<float>(args, 3, 1.0f);
             ImGui::SliderFloat(label.c_str(), &value, min, max);
-            return choc::value::createFloat64(value);
+            return c.number(value);
         });
 
-        jsContext.registerFunction("_imgui_sliderInt", [](choc::javascript::ArgumentList args) {
-            auto label = args.get<std::string>(0, "");
-            int value = args.get<int>(1, 0);
-            int min = args.get<int>(2, 0);
-            int max = args.get<int>(3, 100);
+        registerFunc(ctx, "_imgui_sliderInt", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto label = getArgStr(args, 0, "");
+            int value = getArg<int>(args, 1, 0);
+            int min = getArg<int>(args, 2, 0);
+            int max = getArg<int>(args, 3, 100);
             ImGui::SliderInt(label.c_str(), &value, min, max);
-            return choc::value::createInt32(value);
+            return c.number(value);
         });
 
         // Input text
-        jsContext.registerFunction("_imgui_inputText", [](choc::javascript::ArgumentList args) {
-            auto label = args.get<std::string>(0, "");
-            auto value = args.get<std::string>(1, "");
-            int maxLen = args.get<int>(2, 256);
+        registerFunc(ctx, "_imgui_inputText", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto label = getArgStr(args, 0, "");
+            auto value = getArgStr(args, 1, "");
+            int maxLen = getArg<int>(args, 2, 256);
 
             // Create buffer for editing
             std::vector<char> buffer(maxLen + 1);
@@ -5037,19 +5107,20 @@ struct JsContext::Impl {
             buffer[maxLen] = '\0';
 
             ImGui::InputText(label.c_str(), buffer.data(), maxLen);
-            return choc::value::createString(buffer.data());
+            return c.string(buffer.data());
         });
 
         // Combo box
-        jsContext.registerFunction("_imgui_combo", [](choc::javascript::ArgumentList args) {
-            auto label = args.get<std::string>(0, "");
-            int currentIndex = args.get<int>(1, 0);
+        registerFunc(ctx, "_imgui_combo", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto label = getArgStr(args, 0, "");
+            int currentIndex = getArg<int>(args, 1, 0);
 
             // Get items array
             std::vector<std::string> items;
-            if (args.size() > 2 && args[2] && args[2]->isArray()) {
-                for (uint32_t i = 0; i < args[2]->size(); ++i) {
-                    items.push_back((*args[2])[i].toString());
+            if (args.size() > 2 && args[2].isArray()) {
+                uint32_t len = args[2].length();
+                for (uint32_t i = 0; i < len; ++i) {
+                    items.push_back(args[2].getProperty(i).toString());
                 }
             }
 
@@ -5070,153 +5141,153 @@ struct JsContext::Impl {
                 ImGui::EndCombo();
             }
 
-            return choc::value::createInt32(currentIndex);
+            return c.number(currentIndex);
         });
 
         // Color picker
-        jsContext.registerFunction("_imgui_colorEdit3", [](choc::javascript::ArgumentList args) {
-            auto label = args.get<std::string>(0, "");
-            float r = args.get<float>(1, 0.0f);
-            float g = args.get<float>(2, 0.0f);
-            float b = args.get<float>(3, 0.0f);
+        registerFunc(ctx, "_imgui_colorEdit3", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto label = getArgStr(args, 0, "");
+            float r = getArg<float>(args, 1, 0.0f);
+            float g = getArg<float>(args, 2, 0.0f);
+            float b = getArg<float>(args, 3, 0.0f);
 
             float color[3] = {r, g, b};
             ImGui::ColorEdit3(label.c_str(), color);
 
-            auto result = choc::value::createEmptyArray();
-            result.addArrayElement(choc::value::createFloat64(color[0]));
-            result.addArrayElement(choc::value::createFloat64(color[1]));
-            result.addArrayElement(choc::value::createFloat64(color[2]));
+            auto result = c.array();
+            result.setProperty(0u, c.number(color[0]));
+            result.setProperty(1u, c.number(color[1]));
+            result.setProperty(2u, c.number(color[2]));
             return result;
         });
 
-        jsContext.registerFunction("_imgui_colorEdit4", [](choc::javascript::ArgumentList args) {
-            auto label = args.get<std::string>(0, "");
-            float r = args.get<float>(1, 0.0f);
-            float g = args.get<float>(2, 0.0f);
-            float b = args.get<float>(3, 0.0f);
-            float a = args.get<float>(4, 1.0f);
+        registerFunc(ctx, "_imgui_colorEdit4", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto label = getArgStr(args, 0, "");
+            float r = getArg<float>(args, 1, 0.0f);
+            float g = getArg<float>(args, 2, 0.0f);
+            float b = getArg<float>(args, 3, 0.0f);
+            float a = getArg<float>(args, 4, 1.0f);
 
             float color[4] = {r, g, b, a};
             ImGui::ColorEdit4(label.c_str(), color);
 
-            auto result = choc::value::createEmptyArray();
-            result.addArrayElement(choc::value::createFloat64(color[0]));
-            result.addArrayElement(choc::value::createFloat64(color[1]));
-            result.addArrayElement(choc::value::createFloat64(color[2]));
-            result.addArrayElement(choc::value::createFloat64(color[3]));
+            auto result = c.array();
+            result.setProperty(0u, c.number(color[0]));
+            result.setProperty(1u, c.number(color[1]));
+            result.setProperty(2u, c.number(color[2]));
+            result.setProperty(3u, c.number(color[3]));
             return result;
         });
 
         // Progress bar
-        jsContext.registerFunction("_imgui_progressBar", [](choc::javascript::ArgumentList args) {
-            float fraction = args.get<float>(0, 0.0f);
-            float w = args.get<float>(1, -1.0f);
-            float h = args.get<float>(2, 0.0f);
-            auto overlay = args.get<std::string>(3, "");
+        registerFunc(ctx, "_imgui_progressBar", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            float fraction = getArg<float>(args, 0, 0.0f);
+            float w = getArg<float>(args, 1, -1.0f);
+            float h = getArg<float>(args, 2, 0.0f);
+            auto overlay = getArgStr(args, 3, "");
             ImGui::ProgressBar(fraction, ImVec2(w, h), overlay.empty() ? nullptr : overlay.c_str());
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Layout
-        jsContext.registerFunction("_imgui_separator", [](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_imgui_separator", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             ImGui::Separator();
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_imgui_sameLine", [](choc::javascript::ArgumentList args) {
-            float offset = args.get<float>(0, 0.0f);
-            float spacing = args.get<float>(1, -1.0f);
+        registerFunc(ctx, "_imgui_sameLine", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            float offset = getArg<float>(args, 0, 0.0f);
+            float spacing = getArg<float>(args, 1, -1.0f);
             ImGui::SameLine(offset, spacing);
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_imgui_spacing", [](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_imgui_spacing", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             ImGui::Spacing();
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_imgui_newLine", [](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_imgui_newLine", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             ImGui::NewLine();
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_imgui_indent", [](choc::javascript::ArgumentList args) {
-            float width = args.get<float>(0, 0.0f);
+        registerFunc(ctx, "_imgui_indent", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            float width = getArg<float>(args, 0, 0.0f);
             ImGui::Indent(width);
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_imgui_unindent", [](choc::javascript::ArgumentList args) {
-            float width = args.get<float>(0, 0.0f);
+        registerFunc(ctx, "_imgui_unindent", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            float width = getArg<float>(args, 0, 0.0f);
             ImGui::Unindent(width);
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Tree nodes
-        jsContext.registerFunction("_imgui_treeNode", [](choc::javascript::ArgumentList args) {
-            auto label = args.get<std::string>(0, "");
+        registerFunc(ctx, "_imgui_treeNode", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto label = getArgStr(args, 0, "");
             bool open = ImGui::TreeNode(label.c_str());
-            return choc::value::createBool(open);
+            return c.boolean(open);
         });
 
-        jsContext.registerFunction("_imgui_treePop", [](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_imgui_treePop", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             ImGui::TreePop();
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_imgui_collapsingHeader", [](choc::javascript::ArgumentList args) {
-            auto label = args.get<std::string>(0, "");
-            auto flags = args.get<int>(1, 0);
+        registerFunc(ctx, "_imgui_collapsingHeader", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto label = getArgStr(args, 0, "");
+            auto flags = getArg<int>(args, 1, 0);
             bool open = ImGui::CollapsingHeader(label.c_str(), flags);
-            return choc::value::createBool(open);
+            return c.boolean(open);
         });
 
         // Window utilities
-        jsContext.registerFunction("_imgui_setNextWindowPos", [](choc::javascript::ArgumentList args) {
-            float x = args.get<float>(0, 0.0f);
-            float y = args.get<float>(1, 0.0f);
-            auto cond = args.get<int>(2, 0);
+        registerFunc(ctx, "_imgui_setNextWindowPos", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            float x = getArg<float>(args, 0, 0.0f);
+            float y = getArg<float>(args, 1, 0.0f);
+            auto cond = getArg<int>(args, 2, 0);
             ImGui::SetNextWindowPos(ImVec2(x, y), cond);
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_imgui_setNextWindowSize", [](choc::javascript::ArgumentList args) {
-            float w = args.get<float>(0, 0.0f);
-            float h = args.get<float>(1, 0.0f);
-            auto cond = args.get<int>(2, 0);
+        registerFunc(ctx, "_imgui_setNextWindowSize", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            float w = getArg<float>(args, 0, 0.0f);
+            float h = getArg<float>(args, 1, 0.0f);
+            auto cond = getArg<int>(args, 2, 0);
             ImGui::SetNextWindowSize(ImVec2(w, h), cond);
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // State queries
-        jsContext.registerFunction("_imgui_isItemHovered", [](choc::javascript::ArgumentList) {
-            return choc::value::createBool(ImGui::IsItemHovered());
+        registerFunc(ctx, "_imgui_isItemHovered", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
+            return c.boolean(ImGui::IsItemHovered());
         });
 
-        jsContext.registerFunction("_imgui_isItemClicked", [](choc::javascript::ArgumentList args) {
-            int button = args.get<int>(0, 0);
-            return choc::value::createBool(ImGui::IsItemClicked(button));
+        registerFunc(ctx, "_imgui_isItemClicked", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            int button = getArg<int>(args, 0, 0);
+            return c.boolean(ImGui::IsItemClicked(button));
         });
 
-        jsContext.registerFunction("_imgui_isItemActive", [](choc::javascript::ArgumentList) {
-            return choc::value::createBool(ImGui::IsItemActive());
+        registerFunc(ctx, "_imgui_isItemActive", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
+            return c.boolean(ImGui::IsItemActive());
         });
 
         // Tooltip
-        jsContext.registerFunction("_imgui_beginTooltip", [](choc::javascript::ArgumentList) {
-            return choc::value::createBool(ImGui::BeginTooltip());
+        registerFunc(ctx, "_imgui_beginTooltip", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
+            return c.boolean(ImGui::BeginTooltip());
         });
 
-        jsContext.registerFunction("_imgui_endTooltip", [](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_imgui_endTooltip", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             ImGui::EndTooltip();
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_imgui_setTooltip", [](choc::javascript::ArgumentList args) {
-            auto text = args.get<std::string>(0, "");
+        registerFunc(ctx, "_imgui_setTooltip", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto text = getArgStr(args, 0, "");
             ImGui::SetTooltip("%s", text.c_str());
-            return choc::value::Value();
+            return c.undefined();
         });
     }
 #endif // MGFX_HAS_IMGUI
@@ -5244,30 +5315,31 @@ struct JsContext::Impl {
 
     void registerWebViewBindings()
     {
+        auto& ctx = *jsContext;
         // Create a WebView for a window
         // Args: windowId, opaque, enableDevTools, customUrlScheme, webRoot
-        jsContext.registerFunction("_webview_create", [this](choc::javascript::ArgumentList args) {
-            auto windowId = static_cast<uint32_t>(args.get<int>(0, 0));
+        registerFunc(ctx, "_webview_create", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto windowId = static_cast<uint32_t>(getArg<int>(args, 0, 0));
 
             // Find the window
             auto winIt = jsWindows.find(windowId);
             if (winIt == jsWindows.end() || !winIt->second) {
                 mgfx::log::error("[JS] WebView: invalid window ID {}", windowId);
-                return choc::value::createBool(false);
+                return c.boolean(false);
             }
 
             // Check if webview already exists for this window
             if (jsWebViews.count(windowId)) {
                 mgfx::log::warn("[JS] WebView already exists for window {}", windowId);
-                return choc::value::createBool(true);
+                return c.boolean(true);
             }
 
             // Get config options from separate arguments
             WebViewConfig config;
-            config.opaque = args.get<bool>(1, true);
-            config.enableDevTools = args.get<bool>(2, false);
-            config.customUrlScheme = args.get<std::string>(3, "mgfx");
-            config.webRoot = args.get<std::string>(4, "");
+            config.opaque = getArg<bool>(args, 1, true);
+            config.enableDevTools = getArg<bool>(args, 2, false);
+            config.customUrlScheme = getArgStr(args, 3, "mgfx");
+            config.webRoot = getArgStr(args, 4, "");
 
             // Create WebView
             auto webView = std::make_unique<WebView>(config);
@@ -5290,8 +5362,8 @@ struct JsContext::Impl {
                             else escaped += c;
                         }
                         std::string code = cbIt->second + "(\"" + escaped + "\")";
-                        jsContext.evaluateExpression(code);
-                    } catch (const choc::javascript::Error& e) {
+                        jsContext->eval(code);
+                    } catch (const std::exception& e) {
                         reportError(e.what());
                     }
                 }
@@ -5306,8 +5378,8 @@ struct JsContext::Impl {
                 auto cbIt = webViewReadyCallbacks.find(windowId);
                 if (cbIt != webViewReadyCallbacks.end() && !cbIt->second.empty()) {
                     try {
-                        jsContext.evaluateExpression(cbIt->second + "()");
-                    } catch (const choc::javascript::Error& e) {
+                        jsContext->eval(cbIt->second + "()");
+                    } catch (const std::exception& e) {
                         reportError(e.what());
                     }
                 }
@@ -5318,8 +5390,8 @@ struct JsContext::Impl {
                 auto cbIt = webViewLoadedCallbacks.find(windowId);
                 if (cbIt != webViewLoadedCallbacks.end() && !cbIt->second.empty()) {
                     try {
-                        jsContext.evaluateExpression(cbIt->second + "()");
-                    } catch (const choc::javascript::Error& e) {
+                        jsContext->eval(cbIt->second + "()");
+                    } catch (const std::exception& e) {
                         reportError(e.what());
                     }
                 }
@@ -5335,12 +5407,12 @@ struct JsContext::Impl {
             }
 
             jsWebViews[windowId] = std::move(webView);
-            return choc::value::createBool(true);
+            return c.boolean(true);
         });
 
         // Destroy WebView for a window
-        jsContext.registerFunction("_webview_destroy", [this](choc::javascript::ArgumentList args) {
-            auto windowId = static_cast<uint32_t>(args.get<int>(0, 0));
+        registerFunc(ctx, "_webview_destroy", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto windowId = static_cast<uint32_t>(getArg<int>(args, 0, 0));
             auto it = jsWebViews.find(windowId);
             if (it != jsWebViews.end()) {
                 it->second->close();
@@ -5350,57 +5422,57 @@ struct JsContext::Impl {
                 webViewLoadedCallbacks.erase(windowId);
                 webViewReadyFired.erase(windowId);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Load HTML content
-        jsContext.registerFunction("_webview_loadHTML", [this](choc::javascript::ArgumentList args) {
-            auto windowId = static_cast<uint32_t>(args.get<int>(0, 0));
-            auto html = args.get<std::string>(1, "");
+        registerFunc(ctx, "_webview_loadHTML", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto windowId = static_cast<uint32_t>(getArg<int>(args, 0, 0));
+            auto html = getArgStr(args, 1, "");
             auto it = jsWebViews.find(windowId);
             if (it != jsWebViews.end()) {
                 it->second->loadHTML(html);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Load URL
-        jsContext.registerFunction("_webview_loadURL", [this](choc::javascript::ArgumentList args) {
-            auto windowId = static_cast<uint32_t>(args.get<int>(0, 0));
-            auto url = args.get<std::string>(1, "");
+        registerFunc(ctx, "_webview_loadURL", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto windowId = static_cast<uint32_t>(getArg<int>(args, 0, 0));
+            auto url = getArgStr(args, 1, "");
             auto it = jsWebViews.find(windowId);
             if (it != jsWebViews.end()) {
                 it->second->loadURL(url);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Load file (relative to webRoot)
-        jsContext.registerFunction("_webview_loadFile", [this](choc::javascript::ArgumentList args) {
-            auto windowId = static_cast<uint32_t>(args.get<int>(0, 0));
-            auto path = args.get<std::string>(1, "");
+        registerFunc(ctx, "_webview_loadFile", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto windowId = static_cast<uint32_t>(getArg<int>(args, 0, 0));
+            auto path = getArgStr(args, 1, "");
             auto it = jsWebViews.find(windowId);
             if (it != jsWebViews.end()) {
                 it->second->loadFile(path);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Reload
-        jsContext.registerFunction("_webview_reload", [this](choc::javascript::ArgumentList args) {
-            auto windowId = static_cast<uint32_t>(args.get<int>(0, 0));
+        registerFunc(ctx, "_webview_reload", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto windowId = static_cast<uint32_t>(getArg<int>(args, 0, 0));
             auto it = jsWebViews.find(windowId);
             if (it != jsWebViews.end()) {
                 it->second->reload();
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Evaluate JavaScript in WebView
-        jsContext.registerFunction("_webview_evaluateJS", [this](choc::javascript::ArgumentList args) {
-            auto windowId = static_cast<uint32_t>(args.get<int>(0, 0));
-            auto script = args.get<std::string>(1, "");
-            auto callbackName = args.get<std::string>(2, "");
+        registerFunc(ctx, "_webview_evaluateJS", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto windowId = static_cast<uint32_t>(getArg<int>(args, 0, 0));
+            auto script = getArgStr(args, 1, "");
+            auto callbackName = getArgStr(args, 2, "");
             auto it = jsWebViews.find(windowId);
             if (it != jsWebViews.end()) {
                 if (callbackName.empty()) {
@@ -5418,106 +5490,110 @@ struct JsContext::Impl {
                                 else escaped += c;
                             }
                             std::string code = callbackName + "(\"" + escaped + "\")";
-                            jsContext.evaluateExpression(code);
-                        } catch (const choc::javascript::Error& e) {
+                            jsContext->eval(code);
+                        } catch (const std::exception& e) {
                             reportError(e.what());
                         }
                     });
                 }
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Set bounds
-        jsContext.registerFunction("_webview_setBounds", [this](choc::javascript::ArgumentList args) {
-            auto windowId = static_cast<uint32_t>(args.get<int>(0, 0));
-            auto x = args.get<float>(1, 0);
-            auto y = args.get<float>(2, 0);
-            auto w = args.get<float>(3, 0);
-            auto h = args.get<float>(4, 0);
-            auto scale = args.get<float>(5, 1.0f);
+        registerFunc(ctx, "_webview_setBounds", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto windowId = static_cast<uint32_t>(getArg<int>(args, 0, 0));
+            auto x = getArg<float>(args, 1, 0);
+            auto y = getArg<float>(args, 2, 0);
+            auto w = getArg<float>(args, 3, 0);
+            auto h = getArg<float>(args, 4, 0);
+            auto scale = getArg<float>(args, 5, 1.0f);
             auto it = jsWebViews.find(windowId);
             if (it != jsWebViews.end()) {
                 it->second->setBounds(x, y, w, h, scale);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Hide/show
-        jsContext.registerFunction("_webview_hide", [this](choc::javascript::ArgumentList args) {
-            auto windowId = static_cast<uint32_t>(args.get<int>(0, 0));
-            auto hidden = args.get<bool>(1, true);
+        registerFunc(ctx, "_webview_hide", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto windowId = static_cast<uint32_t>(getArg<int>(args, 0, 0));
+            auto hidden = getArg<bool>(args, 1, true);
             auto it = jsWebViews.find(windowId);
             if (it != jsWebViews.end()) {
                 it->second->hide(hidden);
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Set callbacks
-        jsContext.registerFunction("_webview_setMessageCallback", [this](choc::javascript::ArgumentList args) {
-            auto windowId = static_cast<uint32_t>(args.get<int>(0, 0));
-            auto callbackName = args.get<std::string>(1, "");
+        registerFunc(ctx, "_webview_setMessageCallback", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto windowId = static_cast<uint32_t>(getArg<int>(args, 0, 0));
+            auto callbackName = getArgStr(args, 1, "");
             webViewMessageCallbacks[windowId] = callbackName;
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_webview_setReadyCallback", [this](choc::javascript::ArgumentList args) {
-            auto windowId = static_cast<uint32_t>(args.get<int>(0, 0));
-            auto callbackName = args.get<std::string>(1, "");
+        registerFunc(ctx, "_webview_setReadyCallback", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto windowId = static_cast<uint32_t>(getArg<int>(args, 0, 0));
+            auto callbackName = getArgStr(args, 1, "");
             webViewReadyCallbacks[windowId] = callbackName;
 
             // If ready already fired (synchronous from open()), call the callback now
             if (webViewReadyFired.count(windowId) > 0 && !callbackName.empty()) {
                 try {
-                    jsContext.evaluateExpression(callbackName + "()");
-                } catch (const choc::javascript::Error& e) {
+                    jsContext->eval(callbackName + "()");
+                } catch (const std::exception& e) {
                     reportError(e.what());
                 }
             }
 
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_webview_setLoadedCallback", [this](choc::javascript::ArgumentList args) {
-            auto windowId = static_cast<uint32_t>(args.get<int>(0, 0));
-            auto callbackName = args.get<std::string>(1, "");
+        registerFunc(ctx, "_webview_setLoadedCallback", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto windowId = static_cast<uint32_t>(getArg<int>(args, 0, 0));
+            auto callbackName = getArgStr(args, 1, "");
             webViewLoadedCallbacks[windowId] = callbackName;
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Check if WebView exists for window
-        jsContext.registerFunction("_webview_exists", [this](choc::javascript::ArgumentList args) {
-            auto windowId = static_cast<uint32_t>(args.get<int>(0, 0));
-            return choc::value::createBool(jsWebViews.count(windowId) > 0);
+        registerFunc(ctx, "_webview_exists", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto windowId = static_cast<uint32_t>(getArg<int>(args, 0, 0));
+            return c.boolean(jsWebViews.count(windowId) > 0);
         });
     }
 #endif // MGFX_HAS_WEBVIEW
 
     void setupFontEnumerationBindings()
     {
+        auto& ctx = *jsContext;
+
         // Enumerate all font families on the system
-        jsContext.registerFunction("_font_enumerateFamilies", [](choc::javascript::ArgumentList) {
+        registerFunc(ctx, "_font_enumerateFamilies", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             auto families = mgfx::enumerateFontFamilies();
-            auto result = choc::value::createEmptyArray();
+            auto result = c.array();
+            uint32_t idx = 0;
             for (const auto& family : families) {
-                result.addArrayElement(choc::value::createString(family));
+                result.setProperty(idx++, c.string(family));
             }
             return result;
         });
 
         // Get available styles for a font family
-        jsContext.registerFunction("_font_getStyles", [](choc::javascript::ArgumentList args) {
-            auto family = args.get<std::string>(0, "");
+        registerFunc(ctx, "_font_getStyles", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto family = getArgStr(args, 0, "");
             auto styles = mgfx::getFontStyles(family);
-            auto result = choc::value::createEmptyArray();
+            auto result = c.array();
+            uint32_t idx = 0;
             for (const auto& style : styles) {
-                auto styleObj = choc::value::createObject("FontStyle");
-                styleObj.setMember("name", style.name);
-                styleObj.setMember("weight", style.weight);
-                styleObj.setMember("width", style.width);
-                styleObj.setMember("italic", style.italic);
-                result.addArrayElement(styleObj);
+                auto styleObj = c.object();
+                styleObj.setProperty("name", c.string(style.name));
+                styleObj.setProperty("weight", c.number(style.weight));
+                styleObj.setProperty("width", c.number(style.width));
+                styleObj.setProperty("italic", c.boolean(style.italic));
+                result.setProperty(idx++, styleObj);
             }
             return result;
         });
@@ -5525,55 +5601,57 @@ struct JsContext::Impl {
 
     void setupTextInputBindings()
     {
+        auto& ctx = *jsContext;
+
         // Create a TextInput
-        jsContext.registerFunction("_textInput_create", [this](choc::javascript::ArgumentList args) {
+        registerFunc(ctx, "_textInput_create", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             TextInput::Options opts;
-            if (args.size() > 0 && args[0]) {
-                auto& options = *args[0];
-                if (options.hasObjectMember("multiline"))
-                    opts.multiline = options["multiline"].getWithDefault(false);
-                if (options.hasObjectMember("fontFamily"))
-                    opts.fontFamily = options["fontFamily"].getWithDefault(std::string(""));
-                if (options.hasObjectMember("fontSize"))
-                    opts.fontSize = static_cast<float>(options["fontSize"].getWithDefault(16.0));
-                if (options.hasObjectMember("width"))
-                    opts.width = static_cast<float>(options["width"].getWithDefault(200.0));
-                if (options.hasObjectMember("placeholder"))
-                    opts.placeholder = options["placeholder"].getWithDefault(std::string(""));
+            if (!args.empty() && args[0].isObject()) {
+                auto options = args[0];
+                if (options.hasProperty("multiline"))
+                    opts.multiline = options.getProperty("multiline").toBoolean();
+                if (options.hasProperty("fontFamily"))
+                    opts.fontFamily = options.getProperty("fontFamily").toString();
+                if (options.hasProperty("fontSize"))
+                    opts.fontSize = static_cast<float>(options.getProperty("fontSize").toNumber());
+                if (options.hasProperty("width"))
+                    opts.width = static_cast<float>(options.getProperty("width").toNumber());
+                if (options.hasProperty("placeholder"))
+                    opts.placeholder = options.getProperty("placeholder").toString();
             }
 
             int id = nextTextInputId++;
             textInputs[id] = std::make_unique<TextInput>(opts);
-            return choc::value::createInt32(id);
+            return c.number(id);
         });
 
         // Destroy a TextInput
-        jsContext.registerFunction("_textInput_destroy", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_textInput_destroy", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             textInputs.erase(id);
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Get/set text
-        jsContext.registerFunction("_textInput_getText", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_textInput_getText", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (textInputs.count(id))
-                return choc::value::createString(textInputs[id]->text());
-            return choc::value::createString("");
+                return c.string(textInputs[id]->text());
+            return c.string("");
         });
 
-        jsContext.registerFunction("_textInput_setText", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
-            auto text = args.get<std::string>(1, "");
+        registerFunc(ctx, "_textInput_setText", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
+            auto text = getArgStr(args, 1, "");
             if (textInputs.count(id))
                 textInputs[id]->setText(text);
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Focus - also controls SDL text input mode
-        jsContext.registerFunction("_textInput_setFocused", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
-            auto focused = args.get<bool>(1, false);
+        registerFunc(ctx, "_textInput_setFocused", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
+            auto focused = getArg<bool>(args, 1, false);
             if (textInputs.count(id)) {
                 textInputs[id]->setFocused(focused);
                 // Enable/disable SDL text input for proper character handling
@@ -5583,85 +5661,85 @@ struct JsContext::Impl {
                     SDL_StopTextInput(window->sdlWindow());
                 }
             }
-            return choc::value::Value();
+            return c.undefined();
         });
 
-        jsContext.registerFunction("_textInput_isFocused", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_textInput_isFocused", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (textInputs.count(id))
-                return choc::value::createBool(textInputs[id]->isFocused());
-            return choc::value::createBool(false);
+                return c.boolean(textInputs[id]->isFocused());
+            return c.boolean(false);
         });
 
         // Dimensions
-        jsContext.registerFunction("_textInput_getWidth", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_textInput_getWidth", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (textInputs.count(id))
-                return choc::value::createFloat64(textInputs[id]->width());
-            return choc::value::createFloat64(0);
+                return c.number(textInputs[id]->width());
+            return c.number(0);
         });
 
-        jsContext.registerFunction("_textInput_getHeight", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_textInput_getHeight", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (textInputs.count(id))
-                return choc::value::createFloat64(textInputs[id]->height());
-            return choc::value::createFloat64(0);
+                return c.number(textInputs[id]->height());
+            return c.number(0);
         });
 
         // Selection
-        jsContext.registerFunction("_textInput_hasSelection", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_textInput_hasSelection", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (textInputs.count(id))
-                return choc::value::createBool(textInputs[id]->hasSelection());
-            return choc::value::createBool(false);
+                return c.boolean(textInputs[id]->hasSelection());
+            return c.boolean(false);
         });
 
-        jsContext.registerFunction("_textInput_selectAll", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
+        registerFunc(ctx, "_textInput_selectAll", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
             if (textInputs.count(id))
                 textInputs[id]->selectAll();
-            return choc::value::Value();
+            return c.undefined();
         });
 
         // Mouse events
-        jsContext.registerFunction("_textInput_onMouseDown", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
-            auto x = static_cast<float>(args.get<double>(1, 0.0));
-            auto y = static_cast<float>(args.get<double>(2, 0.0));
+        registerFunc(ctx, "_textInput_onMouseDown", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
+            auto x = static_cast<float>(getArg<double>(args, 1, 0.0));
+            auto y = static_cast<float>(getArg<double>(args, 2, 0.0));
             if (textInputs.count(id))
-                return choc::value::createBool(textInputs[id]->onMouseDown(x, y));
-            return choc::value::createBool(false);
+                return c.boolean(textInputs[id]->onMouseDown(x, y));
+            return c.boolean(false);
         });
 
-        jsContext.registerFunction("_textInput_onMouseDrag", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
-            auto x = static_cast<float>(args.get<double>(1, 0.0));
-            auto y = static_cast<float>(args.get<double>(2, 0.0));
+        registerFunc(ctx, "_textInput_onMouseDrag", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
+            auto x = static_cast<float>(getArg<double>(args, 1, 0.0));
+            auto y = static_cast<float>(getArg<double>(args, 2, 0.0));
             if (textInputs.count(id))
-                return choc::value::createBool(textInputs[id]->onMouseDrag(x, y));
-            return choc::value::createBool(false);
+                return c.boolean(textInputs[id]->onMouseDrag(x, y));
+            return c.boolean(false);
         });
 
-        jsContext.registerFunction("_textInput_onMouseUp", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
-            auto x = static_cast<float>(args.get<double>(1, 0.0));
-            auto y = static_cast<float>(args.get<double>(2, 0.0));
+        registerFunc(ctx, "_textInput_onMouseUp", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
+            auto x = static_cast<float>(getArg<double>(args, 1, 0.0));
+            auto y = static_cast<float>(getArg<double>(args, 2, 0.0));
             if (textInputs.count(id))
-                return choc::value::createBool(textInputs[id]->onMouseUp(x, y));
-            return choc::value::createBool(false);
+                return c.boolean(textInputs[id]->onMouseUp(x, y));
+            return c.boolean(false);
         });
 
         // Key events - map JS key names to KeyCode
-        jsContext.registerFunction("_textInput_onKeyDown", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
-            auto key = args.get<std::string>(1, "");
-            auto shift = args.get<bool>(2, false);
-            auto ctrl = args.get<bool>(3, false);
-            auto alt = args.get<bool>(4, false);
-            auto meta = args.get<bool>(5, false);
+        registerFunc(ctx, "_textInput_onKeyDown", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
+            auto key = getArgStr(args, 1, "");
+            auto shift = getArg<bool>(args, 2, false);
+            auto ctrl = getArg<bool>(args, 3, false);
+            auto alt = getArg<bool>(args, 4, false);
+            auto meta = getArg<bool>(args, 5, false);
 
             if (!textInputs.count(id))
-                return choc::value::createBool(false);
+                return c.boolean(false);
 
             KeyCode keyCode = KeyCode::Unknown;
             if (key == "Backspace") keyCode = KeyCode::Backspace;
@@ -5689,26 +5767,26 @@ struct JsContext::Impl {
             if (alt) mods = mods | KeyModifiers::Alt;
             if (meta) mods = mods | KeyModifiers::Meta;
 
-            return choc::value::createBool(textInputs[id]->onKeyDown(keyCode, mods));
+            return c.boolean(textInputs[id]->onKeyDown(keyCode, mods));
         });
 
         // Text input event
-        jsContext.registerFunction("_textInput_onTextInput", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
-            auto text = args.get<std::string>(1, "");
+        registerFunc(ctx, "_textInput_onTextInput", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
+            auto text = getArgStr(args, 1, "");
             if (textInputs.count(id))
-                return choc::value::createBool(textInputs[id]->onTextInput(text));
-            return choc::value::createBool(false);
+                return c.boolean(textInputs[id]->onTextInput(text));
+            return c.boolean(false);
         });
 
         // Paint - uses current canvas context
-        jsContext.registerFunction("_textInput_paint", [this](choc::javascript::ArgumentList args) {
-            auto id = args.get<int>(0, -1);
-            auto x = static_cast<float>(args.get<double>(1, 0.0));
-            auto y = static_cast<float>(args.get<double>(2, 0.0));
+        registerFunc(ctx, "_textInput_paint", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto id = getArg<int>(args, 0, -1);
+            auto x = static_cast<float>(getArg<double>(args, 1, 0.0));
+            auto y = static_cast<float>(getArg<double>(args, 2, 0.0));
 
             if (!currentCanvas || !textInputs.count(id))
-                return choc::value::Value();
+                return c.undefined();
 
             SkCanvas* sk = currentCanvas->skCanvas();
             if (sk) {
@@ -5717,7 +5795,7 @@ struct JsContext::Impl {
                 textInputs[id]->paint(sk);
                 sk->restore();
             }
-            return choc::value::Value();
+            return c.undefined();
         });
     }
 
@@ -8620,8 +8698,8 @@ globalThis._jsImGuiRender = function() {
 )JS";
 
         try {
-            jsContext.evaluateExpression(preamble);
-        } catch (const choc::javascript::Error& e) {
+            jsContext->eval(preamble);
+        } catch (const std::exception& e) {
             mgfx::log::error("JS preamble error: {}", e.what());
         }
     }
@@ -8690,8 +8768,9 @@ bool JsContext::loadModule(const std::filesystem::path& path)
     auto moduleDir = fullPath.parent_path();
 
     try {
-        impl_->jsContext.runModule(
+        impl_->jsContext->evalModule(
             *content,
+            fullPath.filename().string().c_str(),
             [moduleDir](std::string_view specifier) -> std::optional<std::string> {
                 std::filesystem::path importPath(specifier);
                 std::filesystem::path resolvedPath;
@@ -8703,16 +8782,16 @@ bool JsContext::loadModule(const std::filesystem::path& path)
                 }
 
                 return readFile(resolvedPath);
-            },
-            [this](const std::string& error, const choc::value::ValueView& result) {
-                (void)result;
-                if (! error.empty()) {
-                    impl_->reportError(error);
-                }
             }
         );
+        // Check for exceptions after module evaluation
+        if (impl_->jsContext->hasException()) {
+            impl_->reportError(impl_->jsContext->getExceptionMessage());
+            impl_->jsContext->clearException();
+            return false;
+        }
         return true;
-    } catch (const choc::javascript::Error& e) {
+    } catch (const std::exception& e) {
         impl_->reportError(e.what());
         return false;
     }
@@ -8722,9 +8801,9 @@ bool JsContext::executeScript(const std::string& code, const std::string& filena
 {
     (void)filename;
     try {
-        impl_->jsContext.evaluateExpression(code);
+        impl_->jsContext->eval(code);
         return true;
-    } catch (const choc::javascript::Error& e) {
+    } catch (const std::exception& e) {
         impl_->reportError(e.what());
         return false;
     }
@@ -8906,8 +8985,8 @@ void JsContext::dispatchEvent(const Event& event)
                     for (const auto& listener : impl_->eventListeners["click"]) {
                         try {
                             auto code = std::format("{}({})", listener, clickInit);
-                            impl_->jsContext.evaluateExpression(code);
-                        } catch (const choc::javascript::Error& e) {
+                            impl_->jsContext->eval(code);
+                        } catch (const std::exception& e) {
                             impl_->reportError(e.what());
                         }
                     }
@@ -8966,8 +9045,8 @@ void JsContext::dispatchEvent(const Event& event)
         for (const auto& listener : impl_->eventListeners[eventType]) {
             try {
                 auto code = std::format("{}({})", listener, eventInit);
-                impl_->jsContext.evaluateExpression(code);
-            } catch (const choc::javascript::Error& e) {
+                impl_->jsContext->eval(code);
+            } catch (const std::exception& e) {
                 impl_->reportError(e.what());
             }
         }
@@ -8987,8 +9066,8 @@ void JsContext::processAnimationFrame(double timestamp)
 
         try {
             std::string code = cb.callback + "(" + std::to_string(timestamp) + ")";
-            impl_->jsContext.evaluateExpression(code);
-        } catch (const choc::javascript::Error& e) {
+            impl_->jsContext->eval(code);
+        } catch (const std::exception& e) {
             impl_->reportError(e.what());
         }
     }
@@ -9007,8 +9086,8 @@ void JsContext::processTimers()
 
         if (now >= timer.fireTime) {
             try {
-                impl_->jsContext.evaluateExpression(timer.callback + "()");
-            } catch (const choc::javascript::Error& e) {
+                impl_->jsContext->eval(timer.callback + "()");
+            } catch (const std::exception& e) {
                 impl_->reportError(e.what());
             }
 
@@ -9023,8 +9102,7 @@ void JsContext::processTimers()
     }
     impl_->timers = std::move(remaining);
 
-    // Pump Promise job queue (resolves async/await)
-    impl_->jsContext.pumpMessageLoop();
+    // Note: jsengine handles Promise jobs internally after eval calls
 }
 
 bool JsContext::hasAnimationFrameCallbacks() const
@@ -9084,7 +9162,16 @@ ResourceManager* JsContext::resourceManager() const
 bool JsContext::run(const std::string& code)
 {
     try {
-        impl_->jsContext.run(code);
+        impl_->jsContext->eval(code);
+        // Check for exceptions
+        if (impl_->jsContext->hasException()) {
+            std::string errMsg = impl_->jsContext->getExceptionMessage();
+            impl_->jsContext->clearException();
+            if (impl_->errorCallback) {
+                impl_->errorCallback(errMsg, "");
+            }
+            return false;
+        }
         return true;
     } catch (const std::exception& e) {
         if (impl_->errorCallback) {
@@ -9111,8 +9198,8 @@ Canvas2D* JsContext::overlayCanvas() const
 void JsContext::callOverlayRender()
 {
     try {
-        impl_->jsContext.evaluateExpression("_jsOverlayRender()");
-    } catch (const choc::javascript::Error& e) {
+        impl_->jsContext->eval("_jsOverlayRender()");
+    } catch (const std::exception& e) {
         impl_->reportError(e.what());
     }
 }
@@ -9120,8 +9207,8 @@ void JsContext::callOverlayRender()
 void JsContext::callImGuiRender()
 {
     try {
-        impl_->jsContext.evaluateExpression("_jsImGuiRender()");
-    } catch (const choc::javascript::Error& e) {
+        impl_->jsContext->eval("_jsImGuiRender()");
+    } catch (const std::exception& e) {
         impl_->reportError(e.what());
     }
 }
@@ -9142,57 +9229,57 @@ void registerAudioBridgeBindings(JsContext& js, AudioDataBridge& bridge, const c
     static std::map<std::string, AudioDataBridge*> bridges;
     bridges[name] = &bridge;
 
-    // Access the internal choc context directly (friend function)
-    auto& jsCtx = js.impl_->jsContext;
+    // Access the internal jsengine context directly (friend function)
+    auto& ctx = *js.impl_->jsContext;
     std::string prefix = std::string("_audio_") + name + "_";
 
     // Register getter for FFT size
-    jsCtx.registerFunction(prefix + "getFftSize", [name](choc::javascript::ArgumentList /*args*/) -> choc::value::Value {
+    registerFunc(ctx, (prefix + "getFftSize").c_str(), [name](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
         auto it = bridges.find(name);
-        if (it == bridges.end()) return choc::value::Value(0);
-        return choc::value::Value(static_cast<int32_t>(it->second->fftSize()));
+        if (it == bridges.end()) return c.number(0);
+        return c.number(static_cast<int32_t>(it->second->fftSize()));
     });
 
     // Register getter for waveform size
-    jsCtx.registerFunction(prefix + "getWaveformSize", [name](choc::javascript::ArgumentList /*args*/) -> choc::value::Value {
+    registerFunc(ctx, (prefix + "getWaveformSize").c_str(), [name](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
         auto it = bridges.find(name);
-        if (it == bridges.end()) return choc::value::Value(0);
-        return choc::value::Value(static_cast<int32_t>(it->second->waveformSize()));
+        if (it == bridges.end()) return c.number(0);
+        return c.number(static_cast<int32_t>(it->second->waveformSize()));
     });
 
     // Register getter for number of channels
-    jsCtx.registerFunction(prefix + "getNumChannels", [name](choc::javascript::ArgumentList /*args*/) -> choc::value::Value {
+    registerFunc(ctx, (prefix + "getNumChannels").c_str(), [name](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
         auto it = bridges.find(name);
-        if (it == bridges.end()) return choc::value::Value(0);
-        return choc::value::Value(static_cast<int32_t>(it->second->numChannels()));
+        if (it == bridges.end()) return c.number(0);
+        return c.number(static_cast<int32_t>(it->second->numChannels()));
     });
 
     // Register getter for custom data size
-    jsCtx.registerFunction(prefix + "getCustomDataSize", [name](choc::javascript::ArgumentList /*args*/) -> choc::value::Value {
+    registerFunc(ctx, (prefix + "getCustomDataSize").c_str(), [name](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
         auto it = bridges.find(name);
-        if (it == bridges.end()) return choc::value::Value(0);
-        return choc::value::Value(static_cast<int32_t>(it->second->customDataSize()));
+        if (it == bridges.end()) return c.number(0);
+        return c.number(static_cast<int32_t>(it->second->customDataSize()));
     });
 
     // Register getter for frame counter (for change detection)
-    jsCtx.registerFunction(prefix + "getFrameCounter", [name](choc::javascript::ArgumentList /*args*/) -> choc::value::Value {
+    registerFunc(ctx, (prefix + "getFrameCounter").c_str(), [name](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
         auto it = bridges.find(name);
-        if (it == bridges.end()) return choc::value::Value(0);
-        return choc::value::Value(static_cast<int32_t>(it->second->frameCounter()));
+        if (it == bridges.end()) return c.number(0);
+        return c.number(static_cast<int32_t>(it->second->frameCounter()));
     });
 
     // Register getter for FFT data (returns array of floats)
-    jsCtx.registerFunction(prefix + "getFFT", [name](choc::javascript::ArgumentList args) -> choc::value::Value {
+    registerFunc(ctx, (prefix + "getFFT").c_str(), [name](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         auto it = bridges.find(name);
-        if (it == bridges.end()) return choc::value::Value();
+        if (it == bridges.end()) return c.undefined();
 
         int channel = 0;
-        if (args.size() > 0 && args[0]->isInt())
-            channel = args[0]->getInt32();
+        if (!args.empty())
+            channel = static_cast<int>(args[0].toNumber());
 
         auto* bridgePtr = it->second;
         if (channel < 0 || static_cast<size_t>(channel) >= bridgePtr->numChannels())
-            return choc::value::Value();
+            return c.undefined();
 
         // Get read buffer and extract FFT data
         const auto* buffer = bridgePtr->readBuffer();
@@ -9202,24 +9289,24 @@ void registerAudioBridgeBindings(JsContext& js, AudioDataBridge& bridge, const c
                                (channel * header->fftSize);
 
         // Create array of floats
-        auto result = choc::value::createEmptyArray();
+        auto result = c.array();
         for (uint32_t i = 0; i < header->fftSize; ++i)
-            result.addArrayElement(choc::value::Value(fftData[i]));
+            result.setProperty(i, c.number(fftData[i]));
         return result;
     });
 
     // Register getter for waveform data (returns array of floats)
-    jsCtx.registerFunction(prefix + "getWaveform", [name](choc::javascript::ArgumentList args) -> choc::value::Value {
+    registerFunc(ctx, (prefix + "getWaveform").c_str(), [name](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         auto it = bridges.find(name);
-        if (it == bridges.end()) return choc::value::Value();
+        if (it == bridges.end()) return c.undefined();
 
         int channel = 0;
-        if (args.size() > 0 && args[0]->isInt())
-            channel = args[0]->getInt32();
+        if (!args.empty())
+            channel = static_cast<int>(args[0].toNumber());
 
         auto* bridgePtr = it->second;
         if (channel < 0 || static_cast<size_t>(channel) >= bridgePtr->numChannels())
-            return choc::value::Value();
+            return c.undefined();
 
         // Get read buffer and extract waveform data
         const auto* buffer = bridgePtr->readBuffer();
@@ -9229,20 +9316,20 @@ void registerAudioBridgeBindings(JsContext& js, AudioDataBridge& bridge, const c
                                 (channel * header->waveformSize);
 
         // Create array of floats
-        auto result = choc::value::createEmptyArray();
+        auto result = c.array();
         for (uint32_t i = 0; i < header->waveformSize; ++i)
-            result.addArrayElement(choc::value::Value(waveData[i]));
+            result.setProperty(i, c.number(waveData[i]));
         return result;
     });
 
     // Register getter for custom data (returns array of floats)
-    jsCtx.registerFunction(prefix + "getCustomData", [name](choc::javascript::ArgumentList /*args*/) -> choc::value::Value {
+    registerFunc(ctx, (prefix + "getCustomData").c_str(), [name](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
         auto it = bridges.find(name);
-        if (it == bridges.end()) return choc::value::Value();
+        if (it == bridges.end()) return c.undefined();
 
         auto* bridgePtr = it->second;
         if (bridgePtr->customDataSize() == 0)
-            return choc::value::Value();
+            return c.undefined();
 
         // Get read buffer and extract custom data
         const auto* buffer = bridgePtr->readBuffer();
@@ -9251,9 +9338,9 @@ void registerAudioBridgeBindings(JsContext& js, AudioDataBridge& bridge, const c
         const float* customData = reinterpret_cast<const float*>(base + header->customOffset);
 
         // Create array of floats
-        auto result = choc::value::createEmptyArray();
+        auto result = c.array();
         for (uint32_t i = 0; i < header->customDataSize; ++i)
-            result.addArrayElement(choc::value::Value(customData[i]));
+            result.setProperty(i, c.number(customData[i]));
         return result;
     });
 
@@ -9320,215 +9407,213 @@ namespace {
     }
 }
 
-void registerWidgetBindings(JsContext& js, WidgetContext& ctx)
+void registerWidgetBindings(JsContext& js, WidgetContext& widgetCtx)
 {
-    gCurrentWidgetContext = &ctx;
+    gCurrentWidgetContext = &widgetCtx;
     gCurrentJsContext = &js;
-    auto& jsCtx = js.impl_->jsContext;
+    auto& ctx = *js.impl_->jsContext;
 
     // Helper to get widget ID from JS argument (handles both int and float)
     // JavaScript numbers are always floats, so we need to accept both types
-    auto getWidgetIdArg = [](const choc::value::Value& arg) -> int {
-        if (arg.isInt()) return arg.getInt32();
-        if (arg.isFloat()) return static_cast<int>(arg.getFloat64());
-        return -1;
+    auto getWidgetIdArg = [](const jsengine::Value& arg) -> int {
+        return static_cast<int>(arg.toNumber());
     };
 
     // Rect creation helper
-    jsCtx.registerFunction("_mgfx_rect", [](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 4) return {};
-        float x = static_cast<float>(args[0]->getFloat64());
-        float y = static_cast<float>(args[1]->getFloat64());
-        float w = static_cast<float>(args[2]->getFloat64());
-        float h = static_cast<float>(args[3]->getFloat64());
+    registerFunc(ctx, "_mgfx_rect", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 4) return c.undefined();
+        float x = static_cast<float>(args[0].toNumber());
+        float y = static_cast<float>(args[1].toNumber());
+        float w = static_cast<float>(args[2].toNumber());
+        float h = static_cast<float>(args[3].toNumber());
 
-        auto result = choc::value::createObject("Rect");
-        result.setMember("left", x);
-        result.setMember("top", y);
-        result.setMember("right", x + w);
-        result.setMember("bottom", y + h);
+        auto result = c.object();
+        result.setProperty("left", c.number(x));
+        result.setProperty("top", c.number(y));
+        result.setProperty("right", c.number(x + w));
+        result.setProperty("bottom", c.number(y + h));
         return result;
     });
 
     // Widget property accessors
-    jsCtx.registerFunction("_widget_getBounds", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 1) return {};
-        int id = getWidgetIdArg(*args[0]);
+    registerFunc(ctx, "_widget_getBounds", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.empty()) return c.undefined();
+        int id = getWidgetIdArg(args[0]);
         Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
-        if (!widget) return {};
+        if (!widget) return c.undefined();
 
         const Rect& r = widget->bounds();
-        auto result = choc::value::createObject("Rect");
-        result.setMember("left", r.left);
-        result.setMember("top", r.top);
-        result.setMember("right", r.right);
-        result.setMember("bottom", r.bottom);
-        result.setMember("width", r.width());
-        result.setMember("height", r.height());
+        auto result = c.object();
+        result.setProperty("left", c.number(r.left));
+        result.setProperty("top", c.number(r.top));
+        result.setProperty("right", c.number(r.right));
+        result.setProperty("bottom", c.number(r.bottom));
+        result.setProperty("width", c.number(r.width()));
+        result.setProperty("height", c.number(r.height()));
         return result;
     });
 
-    jsCtx.registerFunction("_widget_setBounds", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 5) return {};
-        int id = getWidgetIdArg(*args[0]);
+    registerFunc(ctx, "_widget_setBounds", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 5) return c.undefined();
+        int id = getWidgetIdArg(args[0]);
         Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
-        if (!widget) return {};
+        if (!widget) return c.undefined();
 
-        float x = static_cast<float>(args[1]->getFloat64());
-        float y = static_cast<float>(args[2]->getFloat64());
-        float w = static_cast<float>(args[3]->getFloat64());
-        float h = static_cast<float>(args[4]->getFloat64());
+        float x = static_cast<float>(args[1].toNumber());
+        float y = static_cast<float>(args[2].toNumber());
+        float w = static_cast<float>(args[3].toNumber());
+        float h = static_cast<float>(args[4].toNumber());
         widget->setBounds(Rect(x, y, x + w, y + h));
-        return {};
+        return c.undefined();
     });
 
-    jsCtx.registerFunction("_widget_getTag", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 1) return choc::value::Value(-1);
-        int id = getWidgetIdArg(*args[0]);
+    registerFunc(ctx, "_widget_getTag", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.empty()) return c.number(-1);
+        int id = getWidgetIdArg(args[0]);
         Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
-        if (!widget) return choc::value::Value(-1);
-        return choc::value::Value(static_cast<int>(widget->tag()));
+        if (!widget) return c.number(-1);
+        return c.number(static_cast<int>(widget->tag()));
     });
 
-    jsCtx.registerFunction("_widget_setTag", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 2) return {};
-        int id = getWidgetIdArg(*args[0]);
-        int tag = getWidgetIdArg(*args[1]);  // Tag is also a number
+    registerFunc(ctx, "_widget_setTag", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 2) return c.undefined();
+        int id = getWidgetIdArg(args[0]);
+        int tag = getWidgetIdArg(args[1]);  // Tag is also a number
         Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
         if (widget) widget->setTag(tag);
-        return {};
+        return c.undefined();
     });
 
-    jsCtx.registerFunction("_widget_getName", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 1) return choc::value::Value("");
-        int id = getWidgetIdArg(*args[0]);
+    registerFunc(ctx, "_widget_getName", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.empty()) return c.string("");
+        int id = getWidgetIdArg(args[0]);
         Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
-        if (!widget) return choc::value::Value("");
-        return choc::value::Value(std::string(widget->name()));
+        if (!widget) return c.string("");
+        return c.string(std::string(widget->name()));
     });
 
-    jsCtx.registerFunction("_widget_setName", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 2 || !args[1]->isString()) return {};
-        int id = getWidgetIdArg(*args[0]);
+    registerFunc(ctx, "_widget_setName", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 2 || !args[1].isString()) return c.undefined();
+        int id = getWidgetIdArg(args[0]);
         Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
-        if (widget) widget->setName(args[1]->getString());
-        return {};
+        if (widget) widget->setName(args[1].toString());
+        return c.undefined();
     });
 
-    jsCtx.registerFunction("_widget_isHidden", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 1) return choc::value::Value(false);
-        int id = getWidgetIdArg(*args[0]);
+    registerFunc(ctx, "_widget_isHidden", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.empty()) return c.boolean(false);
+        int id = getWidgetIdArg(args[0]);
         Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
-        return choc::value::Value(widget ? widget->isHidden() : false);
+        return c.boolean(widget ? widget->isHidden() : false);
     });
 
-    jsCtx.registerFunction("_widget_setHidden", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 2) return {};
-        int id = getWidgetIdArg(*args[0]);
+    registerFunc(ctx, "_widget_setHidden", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 2) return c.undefined();
+        int id = getWidgetIdArg(args[0]);
         Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
-        if (widget) widget->setHidden(args[1]->getBool());
-        return {};
+        if (widget) widget->setHidden(args[1].toBoolean());
+        return c.undefined();
     });
 
-    jsCtx.registerFunction("_widget_isDisabled", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 1) return choc::value::Value(false);
-        int id = getWidgetIdArg(*args[0]);
+    registerFunc(ctx, "_widget_isDisabled", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.empty()) return c.boolean(false);
+        int id = getWidgetIdArg(args[0]);
         Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
-        return choc::value::Value(widget ? widget->isDisabled() : false);
+        return c.boolean(widget ? widget->isDisabled() : false);
     });
 
-    jsCtx.registerFunction("_widget_setDisabled", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 2) return {};
-        int id = getWidgetIdArg(*args[0]);
+    registerFunc(ctx, "_widget_setDisabled", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 2) return c.undefined();
+        int id = getWidgetIdArg(args[0]);
         Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
-        if (widget) widget->setDisabled(args[1]->getBool());
-        return {};
+        if (widget) widget->setDisabled(args[1].toBoolean());
+        return c.undefined();
     });
 
-    jsCtx.registerFunction("_widget_setDirty", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 1) return {};
-        int id = getWidgetIdArg(*args[0]);
+    registerFunc(ctx, "_widget_setDirty", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.empty()) return c.undefined();
+        int id = getWidgetIdArg(args[0]);
         Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
         if (widget) widget->setDirty();
-        return {};
+        return c.undefined();
     });
 
     // Parameter widget value access
-    jsCtx.registerFunction("_widget_getValue", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 1) return choc::value::Value(0.0);
-        int id = getWidgetIdArg(*args[0]);
-        if (id < 0) return choc::value::Value(0.0);
+    registerFunc(ctx, "_widget_getValue", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.empty()) return c.number(0.0);
+        int id = getWidgetIdArg(args[0]);
+        if (id < 0) return c.number(0.0);
         Widget* widget = getWidgetById(id);
         auto* paramWidget = dynamic_cast<ParameterWidget*>(widget);
-        if (!paramWidget) return choc::value::Value(0.0);
-        return choc::value::Value(paramWidget->value());
+        if (!paramWidget) return c.number(0.0);
+        return c.number(paramWidget->value());
     });
 
-    jsCtx.registerFunction("_widget_setValue", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 2) return {};
-        int id = getWidgetIdArg(*args[0]);
-        if (id < 0) return {};
+    registerFunc(ctx, "_widget_setValue", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 2) return c.undefined();
+        int id = getWidgetIdArg(args[0]);
+        if (id < 0) return c.undefined();
         Widget* widget = getWidgetById(id);
         auto* paramWidget = dynamic_cast<ParameterWidget*>(widget);
-        if (paramWidget) paramWidget->setValue(args[1]->getFloat64());
-        return {};
+        if (paramWidget) paramWidget->setValue(args[1].toNumber());
+        return c.undefined();
     });
 
-    jsCtx.registerFunction("_widget_getParamIndex", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 1) return choc::value::Value(-1);
-        int id = getWidgetIdArg(*args[0]);
+    registerFunc(ctx, "_widget_getParamIndex", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.empty()) return c.number(-1);
+        int id = getWidgetIdArg(args[0]);
         Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
         auto* paramWidget = dynamic_cast<ParameterWidget*>(widget);
-        if (!paramWidget) return choc::value::Value(-1);
-        return choc::value::Value(paramWidget->paramIndex());
+        if (!paramWidget) return c.number(-1);
+        return c.number(paramWidget->paramIndex());
     });
 
     // Style getter - returns object with fgColor, bgColor, frameColor, roundness
-    jsCtx.registerFunction("_widget_getStyle", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 1) return {};
-        int id = getWidgetIdArg(*args[0]);
+    registerFunc(ctx, "_widget_getStyle", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.empty()) return c.undefined();
+        int id = getWidgetIdArg(args[0]);
         Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
-        if (!widget) return {};
+        if (!widget) return c.undefined();
 
-        auto result = choc::value::createObject("Style");
+        auto result = c.object();
 
         if (auto* knob = dynamic_cast<VectorKnob*>(widget)) {
             const auto& s = knob->style();
-            result.setMember("fgColor", static_cast<int64_t>(s.fgColor));
-            result.setMember("bgColor", static_cast<int64_t>(s.bgColor));
-            result.setMember("frameColor", static_cast<int64_t>(s.frameColor));
-            result.setMember("roundness", s.roundness);
+            result.setProperty("fgColor", c.number(static_cast<double>(s.fgColor)));
+            result.setProperty("bgColor", c.number(static_cast<double>(s.bgColor)));
+            result.setProperty("frameColor", c.number(static_cast<double>(s.frameColor)));
+            result.setProperty("roundness", c.number(s.roundness));
         } else if (auto* slider = dynamic_cast<VectorSlider*>(widget)) {
             const auto& s = slider->style();
-            result.setMember("fgColor", static_cast<int64_t>(s.fgColor));
-            result.setMember("bgColor", static_cast<int64_t>(s.bgColor));
-            result.setMember("frameColor", static_cast<int64_t>(s.frameColor));
-            result.setMember("roundness", s.roundness);
+            result.setProperty("fgColor", c.number(static_cast<double>(s.fgColor)));
+            result.setProperty("bgColor", c.number(static_cast<double>(s.bgColor)));
+            result.setProperty("frameColor", c.number(static_cast<double>(s.frameColor)));
+            result.setProperty("roundness", c.number(s.roundness));
         } else if (auto* button = dynamic_cast<VectorButton*>(widget)) {
             const auto& s = button->style();
-            result.setMember("fgColor", static_cast<int64_t>(s.fgColor));
-            result.setMember("bgColor", static_cast<int64_t>(s.bgColor));
-            result.setMember("frameColor", static_cast<int64_t>(s.frameColor));
-            result.setMember("roundness", s.roundness);
+            result.setProperty("fgColor", c.number(static_cast<double>(s.fgColor)));
+            result.setProperty("bgColor", c.number(static_cast<double>(s.bgColor)));
+            result.setProperty("frameColor", c.number(static_cast<double>(s.frameColor)));
+            result.setProperty("roundness", c.number(s.roundness));
         } else if (auto* sw = dynamic_cast<VectorSwitch*>(widget)) {
             const auto& s = sw->style();
-            result.setMember("fgColor", static_cast<int64_t>(s.fgColor));
-            result.setMember("bgColor", static_cast<int64_t>(s.bgColor));
-            result.setMember("frameColor", static_cast<int64_t>(s.frameColor));
-            result.setMember("roundness", s.roundness);
+            result.setProperty("fgColor", c.number(static_cast<double>(s.fgColor)));
+            result.setProperty("bgColor", c.number(static_cast<double>(s.bgColor)));
+            result.setProperty("frameColor", c.number(static_cast<double>(s.frameColor)));
+            result.setProperty("roundness", c.number(s.roundness));
         }
 
         return result;
     });
 
     // Style setter - accepts object with fgColor, bgColor, frameColor, roundness
-    jsCtx.registerFunction("_widget_setStyle", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 2 || !args[1]->isObject()) return {};
-        int id = getWidgetIdArg(*args[0]);
+    registerFunc(ctx, "_widget_setStyle", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 2 || !args[1].isObject()) return c.undefined();
+        int id = getWidgetIdArg(args[0]);
         Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
-        if (!widget) return {};
+        if (!widget) return c.undefined();
 
-        auto styleObj = *args[1];
+        auto styleObj = args[1];
         VectorStyle style;
 
         // Read existing style first to preserve unset properties
@@ -9542,26 +9627,23 @@ void registerWidgetBindings(JsContext& js, WidgetContext& ctx)
             style = sw->style();
         }
 
-        // Helper to get uint32 color from JS value (handles both int and float)
-        auto getColorValue = [](const choc::value::ValueView& v) -> uint32_t {
-            if (v.isInt64()) return static_cast<uint32_t>(v.getInt64());
-            if (v.isInt()) return static_cast<uint32_t>(v.getInt32());
-            if (v.isFloat()) return static_cast<uint32_t>(v.getFloat64());
-            return 0;
+        // Helper to get uint32 color from JS value
+        auto getColorValue = [](const jsengine::Value& v) -> uint32_t {
+            return static_cast<uint32_t>(v.toNumber());
         };
 
         // Update with provided values
-        if (styleObj.hasObjectMember("fgColor")) {
-            style.fgColor = getColorValue(styleObj["fgColor"]);
+        if (styleObj.hasProperty("fgColor")) {
+            style.fgColor = getColorValue(styleObj.getProperty("fgColor"));
         }
-        if (styleObj.hasObjectMember("bgColor")) {
-            style.bgColor = getColorValue(styleObj["bgColor"]);
+        if (styleObj.hasProperty("bgColor")) {
+            style.bgColor = getColorValue(styleObj.getProperty("bgColor"));
         }
-        if (styleObj.hasObjectMember("frameColor")) {
-            style.frameColor = getColorValue(styleObj["frameColor"]);
+        if (styleObj.hasProperty("frameColor")) {
+            style.frameColor = getColorValue(styleObj.getProperty("frameColor"));
         }
-        if (styleObj.hasObjectMember("roundness")) {
-            style.roundness = static_cast<float>(styleObj["roundness"].getFloat64());
+        if (styleObj.hasProperty("roundness")) {
+            style.roundness = static_cast<float>(styleObj.getProperty("roundness").toNumber());
         }
 
         // Apply to widget
@@ -9575,32 +9657,32 @@ void registerWidgetBindings(JsContext& js, WidgetContext& ctx)
             sw->setStyle(style);
         }
 
-        return {};
+        return c.undefined();
     });
 
     // Callback registration for onValueChange
-    jsCtx.registerFunction("_widget_setOnValueChange", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (args.size() < 2) return {};
-        int widgetId = getWidgetIdArg(*args[0]);
-        if (widgetId < 0) return {};
+    registerFunc(ctx, "_widget_setOnValueChange", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 2) return c.undefined();
+        int widgetId = getWidgetIdArg(args[0]);
+        if (widgetId < 0) return c.undefined();
 
-        if (args[1]->isString()) {
-            gWidgetCallbacks[widgetId] = args[1]->getString();
+        if (args[1].isString()) {
+            gWidgetCallbacks[widgetId] = args[1].toString();
         } else {
             gWidgetCallbacks.erase(widgetId);
         }
-        return {};
+        return c.undefined();
     });
 
     // Widget creation
-    jsCtx.registerFunction("_widget_createVectorKnob", [](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (!gCurrentWidgetContext || args.size() < 4) return choc::value::Value(-1);
+    registerFunc(ctx, "_widget_createVectorKnob", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (!gCurrentWidgetContext || args.size() < 4) return c.number(-1);
 
-        float x = static_cast<float>(args[0]->getFloat64());
-        float y = static_cast<float>(args[1]->getFloat64());
-        float w = static_cast<float>(args[2]->getFloat64());
-        float h = static_cast<float>(args[3]->getFloat64());
-        int paramIdx = args.size() > 4 && args[4]->isInt() ? args[4]->getInt32() : ParameterWidget::kNoParameter;
+        float x = static_cast<float>(args[0].toNumber());
+        float y = static_cast<float>(args[1].toNumber());
+        float w = static_cast<float>(args[2].toNumber());
+        float h = static_cast<float>(args[3].toNumber());
+        int paramIdx = args.size() > 4 ? static_cast<int>(args[4].toNumber()) : ParameterWidget::kNoParameter;
 
         Container* root = gCurrentWidgetContext->root();
         auto* knob = root->createChild<VectorKnob>(Rect(x, y, x + w, y + h), paramIdx);
@@ -9617,17 +9699,17 @@ void registerWidgetBindings(JsContext& js, WidgetContext& ctx)
             }
         });
 
-        return choc::value::Value(widgetId);
+        return c.number(widgetId);
     });
 
-    jsCtx.registerFunction("_widget_createVectorSlider", [](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (!gCurrentWidgetContext || args.size() < 4) return choc::value::Value(-1);
+    registerFunc(ctx, "_widget_createVectorSlider", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (!gCurrentWidgetContext || args.size() < 4) return c.number(-1);
 
-        float x = static_cast<float>(args[0]->getFloat64());
-        float y = static_cast<float>(args[1]->getFloat64());
-        float w = static_cast<float>(args[2]->getFloat64());
-        float h = static_cast<float>(args[3]->getFloat64());
-        int paramIdx = args.size() > 4 && args[4]->isInt() ? args[4]->getInt32() : ParameterWidget::kNoParameter;
+        float x = static_cast<float>(args[0].toNumber());
+        float y = static_cast<float>(args[1].toNumber());
+        float w = static_cast<float>(args[2].toNumber());
+        float h = static_cast<float>(args[3].toNumber());
+        int paramIdx = args.size() > 4 ? static_cast<int>(args[4].toNumber()) : ParameterWidget::kNoParameter;
 
         Container* root = gCurrentWidgetContext->root();
         auto* slider = root->createChild<VectorSlider>(Rect(x, y, x + w, y + h), paramIdx);
@@ -9643,19 +9725,19 @@ void registerWidgetBindings(JsContext& js, WidgetContext& ctx)
             }
         });
 
-        return choc::value::Value(widgetId);
+        return c.number(widgetId);
     });
 
-    jsCtx.registerFunction("_widget_createVectorButton", [](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (!gCurrentWidgetContext || args.size() < 4) return choc::value::Value(-1);
+    registerFunc(ctx, "_widget_createVectorButton", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (!gCurrentWidgetContext || args.size() < 4) return c.number(-1);
 
-        float x = static_cast<float>(args[0]->getFloat64());
-        float y = static_cast<float>(args[1]->getFloat64());
-        float w = static_cast<float>(args[2]->getFloat64());
-        float h = static_cast<float>(args[3]->getFloat64());
+        float x = static_cast<float>(args[0].toNumber());
+        float y = static_cast<float>(args[1].toNumber());
+        float w = static_cast<float>(args[2].toNumber());
+        float h = static_cast<float>(args[3].toNumber());
         std::string label;
-        if (args.size() > 4 && args[4]->isString())
-            label = args[4]->getString();
+        if (args.size() > 4 && args[4].isString())
+            label = args[4].toString();
 
         Container* root = gCurrentWidgetContext->root();
         auto* button = root->createChild<VectorButton>(Rect(x, y, x + w, y + h), label);
@@ -9669,18 +9751,18 @@ void registerWidgetBindings(JsContext& js, WidgetContext& ctx)
             }
         });
 
-        return choc::value::Value(widgetId);
+        return c.number(widgetId);
     });
 
-    jsCtx.registerFunction("_widget_createVectorSwitch", [](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (!gCurrentWidgetContext || args.size() < 4) return choc::value::Value(-1);
+    registerFunc(ctx, "_widget_createVectorSwitch", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (!gCurrentWidgetContext || args.size() < 4) return c.number(-1);
 
-        float x = static_cast<float>(args[0]->getFloat64());
-        float y = static_cast<float>(args[1]->getFloat64());
-        float w = static_cast<float>(args[2]->getFloat64());
-        float h = static_cast<float>(args[3]->getFloat64());
-        int paramIdx = args.size() > 4 && args[4]->isInt() ? args[4]->getInt32() : ParameterWidget::kNoParameter;
-        int numStates = args.size() > 5 && args[5]->isInt() ? args[5]->getInt32() : 2;
+        float x = static_cast<float>(args[0].toNumber());
+        float y = static_cast<float>(args[1].toNumber());
+        float w = static_cast<float>(args[2].toNumber());
+        float h = static_cast<float>(args[3].toNumber());
+        int paramIdx = args.size() > 4 ? static_cast<int>(args[4].toNumber()) : ParameterWidget::kNoParameter;
+        int numStates = args.size() > 5 ? static_cast<int>(args[5].toNumber()) : 2;
 
         Container* root = gCurrentWidgetContext->root();
         auto* sw = root->createChild<VectorSwitch>(Rect(x, y, x + w, y + h), paramIdx, numStates);
@@ -9696,37 +9778,37 @@ void registerWidgetBindings(JsContext& js, WidgetContext& ctx)
             }
         });
 
-        return choc::value::Value(widgetId);
+        return c.number(widgetId);
     });
 
     // Context access
-    jsCtx.registerFunction("_widget_getRootId", []([[maybe_unused]] choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (!gCurrentWidgetContext) return choc::value::Value(-1);
+    registerFunc(ctx, "_widget_getRootId", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
+        if (!gCurrentWidgetContext) return c.number(-1);
         Container* root = gCurrentWidgetContext->root();
 
         // Check if root is already registered
         for (const auto& [id, widget] : gWidgetRegistry) {
-            if (widget == root) return choc::value::Value(id);
+            if (widget == root) return c.number(id);
         }
 
-        return choc::value::Value(registerWidget(root));
+        return c.number(registerWidget(root));
     });
 
-    jsCtx.registerFunction("_widget_getByTag", [getWidgetIdArg](choc::javascript::ArgumentList args) -> choc::value::Value {
-        if (!gCurrentWidgetContext || args.size() < 1)
-            return choc::value::Value(-1);
-        int tag = getWidgetIdArg(*args[0]);
-        if (tag < 0) return choc::value::Value(-1);
+    registerFunc(ctx, "_widget_getByTag", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (!gCurrentWidgetContext || args.empty())
+            return c.number(-1);
+        int tag = getWidgetIdArg(args[0]);
+        if (tag < 0) return c.number(-1);
 
         Widget* widget = gCurrentWidgetContext->widgetWithTag(tag);
-        if (!widget) return choc::value::Value(-1);
+        if (!widget) return c.number(-1);
 
         // Check if widget is already registered
         for (const auto& [id, w] : gWidgetRegistry) {
-            if (w == widget) return choc::value::Value(id);
+            if (w == widget) return c.number(id);
         }
 
-        return choc::value::Value(registerWidget(widget));
+        return c.number(registerWidget(widget));
     });
 
     // JavaScript wrapper API

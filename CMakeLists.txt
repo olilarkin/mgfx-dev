@@ -22,7 +22,7 @@ option(MGFX_ENABLE_IMGUI "Enable Dear ImGui integration" ON)
 option(SKIA_USE_GRAPHITE "Use Skia Graphite GPU backend with Dawn" ON)
 option(MGFX_ENABLE_SVG "Enable SVG support (requires libsvg.a from Skia)" ON)
 option(MGFX_ENABLE_SKPARAGRAPH "Enable SkParagraph rich text layout (requires SKIA_USE_GRAPHITE)" ON)
-option(MGFX_ENABLE_JS "Enable JavaScript support for scripting (uses QuickJS via CHOC)" ON)
+option(MGFX_ENABLE_JS "Enable JavaScript support for scripting (uses QuickJS via jsengine)" ON)
 option(MGFX_ENABLE_CAMERA "Enable camera capture support via SDL3" OFF)
 option(MGFX_ENABLE_SFX "Enable simple sound effects via SDL3 audio" ON)
 option(MGFX_ENABLE_PLAYER "Enable audio player with transport controls via SDL3 audio" ON)
@@ -100,11 +100,13 @@ endif()
 # When using Graphite, this creates the 'webgpu' interface target from Skia's bundled Dawn
 include(FetchSkia)
 
-# CHOC library (header-only, for QuickJS JavaScript support and other utilities)
+# jsengine library for JavaScript support (replaces CHOC's QuickJS wrapper)
 if(MGFX_ENABLE_JS)
-  # CHOC is header-only, just need include path
-  set(CHOC_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/modules/choc)
+  add_subdirectory(modules/jsengine)
 endif()
+
+# CHOC library (header-only, still used for JSON parsing and other utilities)
+set(CHOC_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/modules/choc)
 
 # cmark (CommonMark parser) for markdown support
 if(MGFX_ENABLE_MARKDOWN AND MGFX_ENABLE_SKPARAGRAPH)
@@ -494,7 +496,8 @@ if(MGFX_ENABLE_MARKDOWN AND MGFX_ENABLE_SKPARAGRAPH)
   target_link_libraries(mgfx PRIVATE cmark::cmark)
 endif()
 if(MGFX_ENABLE_JS)
-  target_include_directories(mgfx PRIVATE ${CHOC_INCLUDE_DIR})
+  target_link_libraries(mgfx PRIVATE jsengine)
+  target_include_directories(mgfx PRIVATE ${CHOC_INCLUDE_DIR})  # For JSON parsing
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_JS)
   # FileWatcher requires FSEvents which is macOS-only (not available on iOS/visionOS)
   if(APPLE AND NOT IOS AND NOT VISIONOS)
@@ -1138,6 +1141,14 @@ if(SKIA_USE_GRAPHITE)
           neon_plasma.sksl
           star_nest.sksl
           metaballs.sksl
+  )
+
+  # Embed JavaScript slides
+  mgfx_embed_resources(TARGET showcase_json_demo
+      BASE_DIR examples/js_canvas/scripts
+      RESOURCES
+          skia_logo.js
+          synth_pd84.js
   )
 endif()
 

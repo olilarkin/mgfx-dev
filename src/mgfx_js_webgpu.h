@@ -4,14 +4,14 @@
  * @file mgfx_js_webgpu.h
  * @brief WebGPU JavaScript bindings for MGFX
  *
- * Exposes WebGPU API to JavaScript via CHOC's QuickJS integration.
- * Uses ID-based registries (CHOC lacks setPrivateData) to track WebGPU objects.
+ * Exposes WebGPU API to JavaScript via jsengine (QuickJS-based).
+ * Uses ID-based registries to track WebGPU objects.
  */
 
 #include <webgpu/webgpu.h>
 #include <map>
 
-namespace choc::javascript {
+namespace jsengine {
 class Context;
 }
 
@@ -66,14 +66,14 @@ struct WebGPURegistry {
 };
 
 /**
- * Register WebGPU JavaScript bindings with the given CHOC context.
+ * Register WebGPU JavaScript bindings with the given jsengine context.
  *
- * @param jsContext The CHOC JavaScript context
+ * @param jsContext The jsengine context
  * @param window The MGFX window (provides device, queue, surface)
  * @param registry The per-context WebGPU object registry
  * @param resources Pointer to ResourceManager pointer (for image loading)
  */
-void registerWebGPUBindings(choc::javascript::Context& jsContext,
+void registerWebGPUBindings(jsengine::Context& jsContext,
                             Window* window,
                             WebGPURegistry& registry,
                             ResourceManager** resources = nullptr);
@@ -82,9 +82,9 @@ void registerWebGPUBindings(choc::javascript::Context& jsContext,
  * Inject the WebGPU JavaScript preamble.
  * Creates navigator.gpu, GPUDevice wrapper classes, etc.
  *
- * @param jsContext The CHOC JavaScript context
+ * @param jsContext The jsengine context
  */
-void injectWebGPUPreamble(choc::javascript::Context& jsContext);
+void injectWebGPUPreamble(jsengine::Context& jsContext);
 
 /**
  * Called before rendering to update the current surface texture.

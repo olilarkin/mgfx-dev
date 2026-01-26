@@ -313,15 +313,7 @@ struct JsContext::Impl {
     // Resource manager for image loading
     ResourceManager* resourceManager = nullptr;
 
-#ifdef MGFX_HAS_SKPARAGRAPH
-    // ParagraphBuilder storage (id -> builder)
-    std::map<int, std::unique_ptr<ParagraphBuilder>> paragraphBuilders;
-    int nextParagraphBuilderId = 1;
-
-    // Paragraph storage (id -> paragraph)
-    std::map<int, std::unique_ptr<Paragraph>> paragraphs;
-    int nextParagraphId = 1;
-#endif
+    // ParagraphBuilder and Paragraph now use private data on JS objects (no maps needed)
 
 #ifdef MGFX_HAS_CLAY
     // Clay UI state
@@ -1924,6 +1916,22 @@ struct JsContext::Impl {
     }
 #endif
 
+#ifdef MGFX_HAS_SKPARAGRAPH
+    // Helper to create a new ParagraphBuilder JS object with private data
+    jsengine::Value createParagraphBuilderObject(jsengine::Context& c, ParagraphBuilder* builder) {
+        auto obj = c.newInstance(paragraphBuilderClass);
+        obj.setPrivateData(builder);
+        return obj;
+    }
+
+    // Helper to create a new Paragraph JS object with private data
+    jsengine::Value createParagraphObject(jsengine::Context& c, Paragraph* paragraph) {
+        auto obj = c.newInstance(paragraphClass);
+        obj.setPrivateData(paragraph);
+        return obj;
+    }
+#endif
+
     // Helper to get Path2D* from first argument
     Path2D* getPath2D(std::span<const jsengine::Value> args) {
         if (args.empty()) return nullptr;
@@ -3205,24 +3213,20 @@ struct JsContext::Impl {
             // lineHeightMultiplier
             config.lineHeightMultiplier = getArg<float>(args, 4, 1.0f);
 
-            int id = nextParagraphBuilderId++;
-            paragraphBuilders[id] = std::make_unique<ParagraphBuilder>(config);
-            return c.number(id);
+            return createParagraphBuilderObject(c, new ParagraphBuilder(config));
         });
 
-        // Destroy a ParagraphBuilder
-        registerFunc(ctx, "_paragraphBuilder_destroy", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            paragraphBuilders.erase(id);
+        // Destroy a ParagraphBuilder - now a no-op, GC handles cleanup
+        registerFunc(ctx, "_paragraphBuilder_destroy", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             return c.undefined();
         });
 
         // Push a text style onto the style stack
-        // Args: id, fontFamily, fontSize, color, bold, italic, decoration, decorationColor,
+        // Args: native, fontFamily, fontSize, color, bold, italic, decoration, decorationColor,
         //       letterSpacing, wordSpacing, backgroundColor
         registerFunc(ctx, "_paragraphBuilder_pushStyle", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (!paragraphBuilders.count(id))
+            auto* builder = args.empty() ? nullptr : args[0].getPrivateData<ParagraphBuilder>();
+            if (!builder)
                 return c.undefined();
 
             TextStyleSpan style;
@@ -3247,154 +3251,139 @@ struct JsContext::Impl {
             style.wordSpacing = getArg<float>(args, 9, 0.0f);
             style.backgroundColor = parseColor(getArgStr(args, 10, "#00000000"), 0x00000000);
 
-            paragraphBuilders[id]->pushStyle(style);
+            builder->pushStyle(style);
             return c.undefined();
         });
 
         // Pop the top style from the stack
-        registerFunc(ctx, "_paragraphBuilder_pop", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paragraphBuilders.count(id)) {
-                paragraphBuilders[id]->pop();
+        registerFunc(ctx, "_paragraphBuilder_pop", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* builder = args.empty() ? nullptr : args[0].getPrivateData<ParagraphBuilder>()) {
+                builder->pop();
             }
             return c.undefined();
         });
 
         // Add text to the paragraph
-        registerFunc(ctx, "_paragraphBuilder_addText", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paragraphBuilders.count(id)) {
+        registerFunc(ctx, "_paragraphBuilder_addText", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* builder = args.empty() ? nullptr : args[0].getPrivateData<ParagraphBuilder>()) {
                 auto text = getArgStr(args, 1, "");
-                paragraphBuilders[id]->addText(text);
+                builder->addText(text);
             }
             return c.undefined();
         });
 
-        // Build the paragraph (returns paragraph ID)
+        // Build the paragraph (returns Paragraph object with private data)
         registerFunc(ctx, "_paragraphBuilder_build", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (!paragraphBuilders.count(id))
-                return c.number(-1);
+            auto* builder = args.empty() ? nullptr : args[0].getPrivateData<ParagraphBuilder>();
+            if (!builder)
+                return c.null();
 
-            auto paragraph = paragraphBuilders[id]->build();
+            auto paragraph = builder->build();
             if (!paragraph)
-                return c.number(-1);
+                return c.null();
 
-            int paragraphId = nextParagraphId++;
-            paragraphs[paragraphId] = std::move(paragraph);
-            return c.number(paragraphId);
+            return createParagraphObject(c, paragraph.release());
         });
 
         // Reset the builder for reuse
-        registerFunc(ctx, "_paragraphBuilder_reset", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paragraphBuilders.count(id)) {
-                paragraphBuilders[id]->reset();
+        registerFunc(ctx, "_paragraphBuilder_reset", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* builder = args.empty() ? nullptr : args[0].getPrivateData<ParagraphBuilder>()) {
+                builder->reset();
             }
             return c.undefined();
         });
 
         // === Paragraph ===
 
-        // Destroy a Paragraph
-        registerFunc(ctx, "_paragraph_destroy", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            paragraphs.erase(id);
+        // Destroy a Paragraph - now a no-op, GC handles cleanup
+        registerFunc(ctx, "_paragraph_destroy", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             return c.undefined();
         });
 
         // Layout the paragraph for a given width
-        registerFunc(ctx, "_paragraph_layout", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paragraphs.count(id)) {
+        registerFunc(ctx, "_paragraph_layout", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* paragraph = args.empty() ? nullptr : args[0].getPrivateData<Paragraph>()) {
                 auto width = getArg<float>(args, 1, 0.0f);
-                paragraphs[id]->layout(width);
+                paragraph->layout(width);
             }
             return c.undefined();
         });
 
         // Paint the paragraph at position (x, y)
         registerFunc(ctx, "_paragraph_paint", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paragraphs.count(id) && currentCanvas) {
+            auto* paragraph = args.empty() ? nullptr : args[0].getPrivateData<Paragraph>();
+            if (paragraph && currentCanvas) {
                 auto x = getArg<float>(args, 1, 0.0f);
                 auto y = getArg<float>(args, 2, 0.0f);
-                paragraphs[id]->paint(*currentCanvas, x, y);
+                paragraph->paint(*currentCanvas, x, y);
             }
             return c.undefined();
         });
 
         // Get paragraph height (after layout)
-        registerFunc(ctx, "_paragraph_getHeight", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paragraphs.count(id)) {
-                return c.number(paragraphs[id]->height());
+        registerFunc(ctx, "_paragraph_getHeight", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* paragraph = args.empty() ? nullptr : args[0].getPrivateData<Paragraph>()) {
+                return c.number(paragraph->height());
             }
             return c.number(0);
         });
 
         // Get paragraph width (after layout)
-        registerFunc(ctx, "_paragraph_getWidth", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paragraphs.count(id)) {
-                return c.number(paragraphs[id]->width());
+        registerFunc(ctx, "_paragraph_getWidth", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* paragraph = args.empty() ? nullptr : args[0].getPrivateData<Paragraph>()) {
+                return c.number(paragraph->width());
             }
             return c.number(0);
         });
 
         // Get min intrinsic width
-        registerFunc(ctx, "_paragraph_getMinIntrinsicWidth", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paragraphs.count(id)) {
-                return c.number(paragraphs[id]->minIntrinsicWidth());
+        registerFunc(ctx, "_paragraph_getMinIntrinsicWidth", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* paragraph = args.empty() ? nullptr : args[0].getPrivateData<Paragraph>()) {
+                return c.number(paragraph->minIntrinsicWidth());
             }
             return c.number(0);
         });
 
         // Get max intrinsic width
-        registerFunc(ctx, "_paragraph_getMaxIntrinsicWidth", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paragraphs.count(id)) {
-                return c.number(paragraphs[id]->maxIntrinsicWidth());
+        registerFunc(ctx, "_paragraph_getMaxIntrinsicWidth", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* paragraph = args.empty() ? nullptr : args[0].getPrivateData<Paragraph>()) {
+                return c.number(paragraph->maxIntrinsicWidth());
             }
             return c.number(0);
         });
 
         // Get longest line width
-        registerFunc(ctx, "_paragraph_getLongestLine", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paragraphs.count(id)) {
-                return c.number(paragraphs[id]->longestLine());
+        registerFunc(ctx, "_paragraph_getLongestLine", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* paragraph = args.empty() ? nullptr : args[0].getPrivateData<Paragraph>()) {
+                return c.number(paragraph->longestLine());
             }
             return c.number(0);
         });
 
         // Get alphabetic baseline
-        registerFunc(ctx, "_paragraph_getAlphabeticBaseline", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paragraphs.count(id)) {
-                return c.number(paragraphs[id]->alphabeticBaseline());
+        registerFunc(ctx, "_paragraph_getAlphabeticBaseline", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* paragraph = args.empty() ? nullptr : args[0].getPrivateData<Paragraph>()) {
+                return c.number(paragraph->alphabeticBaseline());
             }
             return c.number(0);
         });
 
         // Get line count
-        registerFunc(ctx, "_paragraph_getLineCount", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paragraphs.count(id)) {
-                return c.number(static_cast<int>(paragraphs[id]->lineCount()));
+        registerFunc(ctx, "_paragraph_getLineCount", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* paragraph = args.empty() ? nullptr : args[0].getPrivateData<Paragraph>()) {
+                return c.number(static_cast<int>(paragraph->lineCount()));
             }
             return c.number(0);
         });
 
         // Get line metrics (returns array of objects)
-        registerFunc(ctx, "_paragraph_getLineMetrics", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (!paragraphs.count(id)) {
+        registerFunc(ctx, "_paragraph_getLineMetrics", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* paragraph = args.empty() ? nullptr : args[0].getPrivateData<Paragraph>();
+            if (!paragraph) {
                 return c.array();
             }
 
-            auto metrics = paragraphs[id]->getLineMetrics();
+            auto metrics = paragraph->getLineMetrics();
             auto result = c.array();
             uint32_t idx = 0;
 
@@ -3413,12 +3402,12 @@ struct JsContext::Impl {
         });
 
         // Hit test - get character index at coordinate
-        registerFunc(ctx, "_paragraph_getGlyphPositionAtCoordinate", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paragraphs.count(id)) {
+        registerFunc(ctx, "_paragraph_getGlyphPositionAtCoordinate", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* paragraph = args.empty() ? nullptr : args[0].getPrivateData<Paragraph>();
+            if (paragraph) {
                 auto x = getArg<float>(args, 1, 0.0f);
                 auto y = getArg<float>(args, 2, 0.0f);
-                return c.number(static_cast<int>(paragraphs[id]->getGlyphPositionAtCoordinate(x, y)));
+                return c.number(static_cast<int>(paragraph->getGlyphPositionAtCoordinate(x, y)));
             }
             return c.number(0);
         });
@@ -7315,68 +7304,78 @@ class TextStyle {
 
 // Paragraph class - represents a built, immutable paragraph
 class Paragraph {
-    constructor(id) {
-        this._id = id;
+    constructor(native) {
+        this._native = native;
     }
 
     // Layout the paragraph for a given width
     layout(width) {
-        _paragraph_layout(this._id, width);
+        if (!this._native) return;
+        _paragraph_layout(this._native, width);
     }
 
     // Paint the paragraph at position (x, y)
     paint(x, y) {
-        _paragraph_paint(this._id, x, y);
+        if (!this._native) return;
+        _paragraph_paint(this._native, x, y);
     }
 
     // Get height after layout
     get height() {
-        return _paragraph_getHeight(this._id);
+        if (!this._native) return 0;
+        return _paragraph_getHeight(this._native);
     }
 
     // Get width (the constraint width passed to layout)
     get width() {
-        return _paragraph_getWidth(this._id);
+        if (!this._native) return 0;
+        return _paragraph_getWidth(this._native);
     }
 
     // Get the minimum width that would fit the content
     get minIntrinsicWidth() {
-        return _paragraph_getMinIntrinsicWidth(this._id);
+        if (!this._native) return 0;
+        return _paragraph_getMinIntrinsicWidth(this._native);
     }
 
     // Get the maximum width (if content had unlimited space)
     get maxIntrinsicWidth() {
-        return _paragraph_getMaxIntrinsicWidth(this._id);
+        if (!this._native) return 0;
+        return _paragraph_getMaxIntrinsicWidth(this._native);
     }
 
     // Get the width of the longest line
     get longestLine() {
-        return _paragraph_getLongestLine(this._id);
+        if (!this._native) return 0;
+        return _paragraph_getLongestLine(this._native);
     }
 
     // Get alphabetic baseline
     get alphabeticBaseline() {
-        return _paragraph_getAlphabeticBaseline(this._id);
+        if (!this._native) return 0;
+        return _paragraph_getAlphabeticBaseline(this._native);
     }
 
     // Get number of lines
     get lineCount() {
-        return _paragraph_getLineCount(this._id);
+        if (!this._native) return 0;
+        return _paragraph_getLineCount(this._native);
     }
 
     // Get metrics for each line
     getLineMetrics() {
-        return _paragraph_getLineMetrics(this._id);
+        if (!this._native) return [];
+        return _paragraph_getLineMetrics(this._native);
     }
 
     // Hit test - get character index at coordinate (relative to paragraph origin)
     getGlyphPositionAtCoordinate(x, y) {
-        return _paragraph_getGlyphPositionAtCoordinate(this._id, x, y);
+        if (!this._native) return 0;
+        return _paragraph_getGlyphPositionAtCoordinate(this._native, x, y);
     }
 
-    // Clean up native resources
+    // Clean up native resources (no-op, GC handles cleanup)
     dispose() {
-        _paragraph_destroy(this._id);
     }
 }
 
@@ -7398,7 +7397,7 @@ class ParagraphBuilder {
         const ellipsis = options.ellipsis ?? '';
         const lineHeight = options.lineHeight ?? 1.0;
 
-        this._id = _paragraphBuilder_create(textAlign, textDirection, maxLines, ellipsis, lineHeight);
+        this._native = _paragraphBuilder_create(textAlign, textDirection, maxLines, ellipsis, lineHeight);
     }
 
     /**
@@ -7406,9 +7405,10 @@ class ParagraphBuilder {
      * @param {TextStyle|Object} style - Style to apply to subsequent text
      */
     pushStyle(style) {
+        if (!this._native) return;
         const s = style instanceof TextStyle ? style : new TextStyle(style);
         _paragraphBuilder_pushStyle(
-            this._id,
+            this._native,
             s.fontFamily,
             s.fontSize,
             s.color,
@@ -7426,7 +7426,8 @@ class ParagraphBuilder {
      * Pop the top style from the stack
      */
     pop() {
-        _paragraphBuilder_pop(this._id);
+        if (!this._native) return;
+        _paragraphBuilder_pop(this._native);
     }
 
     /**
@@ -7434,7 +7435,8 @@ class ParagraphBuilder {
      * @param {string} text - Text to add
      */
     addText(text) {
-        _paragraphBuilder_addText(this._id, text);
+        if (!this._native) return;
+        _paragraphBuilder_addText(this._native, text);
     }
 
     /**
@@ -7442,25 +7444,28 @@ class ParagraphBuilder {
      * @returns {Paragraph} The built paragraph
      */
     build() {
-        const paragraphId = _paragraphBuilder_build(this._id);
-        if (paragraphId < 0) {
+        if (!this._native) {
+            throw new Error('ParagraphBuilder not initialized');
+        }
+        const native = _paragraphBuilder_build(this._native);
+        if (!native) {
             throw new Error('Failed to build paragraph');
         }
-        return new Paragraph(paragraphId);
+        return new Paragraph(native);
     }
 
     /**
      * Reset the builder for reuse
      */
     reset() {
-        _paragraphBuilder_reset(this._id);
+        if (!this._native) return;
+        _paragraphBuilder_reset(this._native);
     }
 
     /**
-     * Clean up native resources
+     * Clean up native resources (no-op, GC handles cleanup)
      */
     dispose() {
-        _paragraphBuilder_destroy(this._id);
     }
 
     /**

@@ -1,5 +1,7 @@
 #include "showcase_slides.h"
 
+#include <mgfx.h>
+
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkRect.h"
@@ -103,9 +105,16 @@ void JavaScriptSlide::onEnter(float globalTime) {
         }
     });
 
-    // Load the module
-    if (!jsCtx_->loadModule(config_.source)) {
-        std::fprintf(stderr, "Failed to load JS: %s\n", config_.source.c_str());
+    // Load the script - use executeScript for res:// paths since loadModule uses filesystem
+    std::string scriptCode = resources_.loadString(config_.source);
+    if (scriptCode.empty()) {
+        std::fprintf(stderr, "Failed to load JS source: %s\n", config_.source.c_str());
+        jsCtx_.reset();
+        return;
+    }
+
+    if (!jsCtx_->executeScript(scriptCode, config_.source)) {
+        std::fprintf(stderr, "Failed to execute JS: %s\n", config_.source.c_str());
         jsCtx_.reset();
         return;
     }
@@ -132,6 +141,14 @@ void JavaScriptSlide::render(SkCanvas* canvas, float localTime, float alpha,
         return;
     }
 
+    // Apply HiDPI scaling - JS draws in logical coordinates
+    float displayScale = window_->displayScale();
+    float actualRatio = static_cast<float>(window_->pixelWidth()) / window_->width();
+    float scale = (actualRatio > 1.01f) ? displayScale : 1.0f;
+
+    canvas->save();
+    canvas->scale(scale, scale);
+
     // Create Canvas2D wrapper
     Canvas2D canvas2d(canvas);
     jsCtx_->setCurrentCanvas(&canvas2d);
@@ -147,6 +164,7 @@ void JavaScriptSlide::render(SkCanvas* canvas, float localTime, float alpha,
     jsCtx_->processAnimationFrame(timestamp);
 
     jsCtx_->setCurrentCanvas(nullptr);
+    canvas->restore();
 }
 
 bool JavaScriptSlide::onEvent(const Event& event) {

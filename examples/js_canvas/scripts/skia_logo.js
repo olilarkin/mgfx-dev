@@ -104,8 +104,6 @@ function drawSkiaLogo(scale) {
     ctx.restore();
 }
 
-let animationTime = 0;
-
 function draw(timestamp) {
     const width = ctx.canvas.width;
     const height = ctx.canvas.height;
@@ -114,30 +112,19 @@ function draw(timestamp) {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, width, height);
 
-    // Calculate scale to fit logo in canvas with some padding
-    const scale = Math.min(width / 220, height / 140) * 0.8;
+    // Calculate scale to fill canvas (logo is ~550x310 at scale 1)
+    const scale = Math.min(width / 200, height / 120);
 
     // Center the logo
     const logoWidth = 550 * 0.363 * scale;
     const logoHeight = 310 * 0.363 * scale;
     const x = (width - logoWidth) / 2;
-    const y = (height - logoHeight) / 2 - 20;
+    const y = (height - logoHeight) / 2;
 
     ctx.save();
     ctx.translate(x, y);
     drawSkiaLogo(scale);
     ctx.restore();
-
-    // Animated circle
-    animationTime += 0.016;
-    const radius = 30 + 10 * Math.sin(animationTime * 2);
-    const cx = width / 2 + 150 * Math.cos(animationTime);
-    const cy = height - 60;
-
-    ctx.beginPath();
-    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(70, 130, 180, 0.8)';
-    ctx.fill();
 
     requestAnimationFrame(draw);
 }

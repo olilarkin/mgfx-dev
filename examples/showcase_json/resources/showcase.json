@@ -11,6 +11,12 @@
       "background": "#1a1a2e"
     },
     {
+      "id": "skia_logo",
+      "type": "javascript",
+      "script": "res://skia_logo.js",
+      "duration": 8.0
+    },
+    {
       "id": "plasma",
       "type": "shader",
       "shader": "res://neon_plasma.sksl",
@@ -31,6 +37,12 @@
       "content": "res://slides/features.md",
       "duration": 8.0,
       "background": "#1a1a2e"
+    },
+    {
+      "id": "synth_ui",
+      "type": "javascript",
+      "script": "res://synth_pd84.js",
+      "duration": 10.0
     },
     {
       "id": "star_nest",

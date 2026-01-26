@@ -23,6 +23,7 @@ option(SKIA_USE_GRAPHITE "Use Skia Graphite GPU backend with Dawn" ON)
 option(MGFX_ENABLE_SVG "Enable SVG support (requires libsvg.a from Skia)" ON)
 option(MGFX_ENABLE_SKPARAGRAPH "Enable SkParagraph rich text layout (requires SKIA_USE_GRAPHITE)" ON)
 option(MGFX_ENABLE_JS "Enable JavaScript support for scripting (uses QuickJS via jsengine)" ON)
+option(MGFX_ENABLE_JS_V8 "Enable V8 JavaScript engine backend (high-performance JIT)" OFF)
 option(MGFX_ENABLE_CAMERA "Enable camera capture support via SDL3" OFF)
 option(MGFX_ENABLE_SFX "Enable simple sound effects via SDL3 audio" ON)
 option(MGFX_ENABLE_PLAYER "Enable audio player with transport controls via SDL3 audio" ON)
@@ -102,6 +103,10 @@ include(FetchSkia)
 
 # jsengine library for JavaScript support (replaces CHOC's QuickJS wrapper)
 if(MGFX_ENABLE_JS)
+  # Pass V8 option to jsengine
+  if(MGFX_ENABLE_JS_V8)
+    set(JSENGINE_BACKEND_V8 ON CACHE BOOL "" FORCE)
+  endif()
   add_subdirectory(modules/jsengine)
 endif()
 

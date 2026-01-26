@@ -110,6 +110,17 @@
 
 namespace mgfx {
 
+// Static default engine type
+static JsEngineType g_defaultEngineType = JsEngineType::QuickJS;
+
+void JsContext::setDefaultEngineType(JsEngineType type) {
+    g_defaultEngineType = type;
+}
+
+JsEngineType JsContext::defaultEngineType() {
+    return g_defaultEngineType;
+}
+
 namespace {
 
 // Helper functions for extracting arguments from jsengine::Value with defaults
@@ -374,7 +385,22 @@ struct JsContext::Impl {
 
     void initContext()
     {
-        jsEngine = jsengine::createQuickJSEngine();
+        // Create engine based on default engine type setting
+        jsengine::EngineType engineType = jsengine::defaultEngineType();
+        if (g_defaultEngineType == JsEngineType::V8) {
+#ifdef JSENGINE_V8
+            engineType = jsengine::EngineType::V8;
+#else
+            log::warn("V8 engine requested but not available (JSENGINE_V8 not defined). Using default.");
+#endif
+        } else if (g_defaultEngineType == JsEngineType::QuickJS) {
+#ifdef JSENGINE_QUICKJS
+            engineType = jsengine::EngineType::QuickJS;
+#else
+            log::warn("QuickJS engine requested but not available (JSENGINE_QUICKJS not defined). Using default.");
+#endif
+        }
+        jsEngine = jsengine::createEngine(engineType);
         jsContext = jsEngine->createContext();
 
         // Register native classes with finalizers for automatic cleanup

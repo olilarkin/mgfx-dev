@@ -66,9 +66,15 @@ MGFX_API void registerWidgetBindings(JsContext& js, WidgetContext& ctx);
 // Callback types
 using JsErrorCallback = std::function<void(const std::string& message, const std::string& stack)>;
 
+/// JavaScript engine type for JsContext
+enum class JsEngineType {
+    QuickJS,  ///< Default: lightweight interpreter
+    V8        ///< High-performance JIT engine (requires JSENGINE_V8)
+};
+
 // JsContext - Per-window JavaScript execution context
 //
-// Each JsContext owns a QuickJS context, providing:
+// Each JsContext owns a JavaScript context, providing:
 // - ES Module loading
 // - Script execution
 // - Event dispatch
@@ -77,6 +83,13 @@ using JsErrorCallback = std::function<void(const std::string& message, const std
 // - Canvas2D API bindings
 class MGFX_API JsContext {
 public:
+    /// Set the default JavaScript engine type for new contexts
+    /// Call before creating JsContext instances
+    static void setDefaultEngineType(JsEngineType type);
+
+    /// Get the current default engine type
+    static JsEngineType defaultEngineType();
+
     /// Create JS context with a single window (legacy API)
     explicit JsContext(Window* window);
 

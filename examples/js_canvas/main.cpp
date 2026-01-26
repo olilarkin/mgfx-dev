@@ -140,11 +140,23 @@ int main(int argc, char* argv[]) {
 #else
     mgfx::ArgParser args("js_canvas_demo", "JavaScript canvas scripting");
 
+    // Add --engine flag for JavaScript engine selection
+    std::string engineName;
+    args.addString("engine", 'e', "JavaScript engine: quickjs (default), v8", &engineName);
+
     if (!args.parse(argc, argv)) {
         if (args.help()) {
             printJsCanvasUsage(argv[0]);
         }
         return args.help() ? 0 : 1;
+    }
+
+    // Set JavaScript engine type
+    if (engineName == "v8" || engineName == "V8") {
+        mgfx::JsContext::setDefaultEngineType(mgfx::JsEngineType::V8);
+        std::cout << "Using V8 JavaScript engine\n";
+    } else if (!engineName.empty() && engineName != "quickjs" && engineName != "QuickJS") {
+        std::cerr << "Unknown engine: " << engineName << ". Using QuickJS.\n";
     }
 
     // Get script path from positional args

@@ -348,9 +348,6 @@ struct JsContext::Impl {
     struct Offscreen3DInfo {
         std::unique_ptr<Offscreen3DTexture> texture;
         sk_sp<SkImage> currentImage;  // Cached SkImage from makeImage()
-        int colorViewId = -1;         // Registered view ID in WebGPURegistry
-        int depthViewId = -1;
-        int msaaViewId = -1;
     };
 #endif
 
@@ -4760,43 +4757,26 @@ struct JsContext::Impl {
 
                 auto* info = new Offscreen3DInfo();
                 info->texture = std::move(texture);
-
-                // Register texture views in WebGPU registry for JS access
-                // Color view (resolve target)
-                if (info->texture->textureView()) {
-                    info->colorViewId = webgpuRegistry.nextId++;
-                    webgpuRegistry.textureViews[info->colorViewId] = info->texture->textureView();
-                }
+                // Note: Texture views are now accessed directly via getColorView() etc.
+                // No need to register in WebGPU registry
 
                 return createOffscreen3DObject(c, info);
             });
 
-        // Destroy an offscreen 3D texture - cleans up webgpuRegistry entries
-        // Note: GC handles memory, but explicit destroy() cleans up registry
+        // Destroy an offscreen 3D texture
+        // Note: GC handles cleanup, but explicit destroy() allows early cleanup
         registerFunc(ctx, "_offscreen3d_destroy",
-            [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
                 auto* info = args.empty() ? nullptr : args[0].getPrivateData<Offscreen3DInfo>();
                 if (info) {
-                    // Remove views from registry (don't release - texture owns them)
-                    if (info->colorViewId >= 0) {
-                        webgpuRegistry.textureViews.erase(info->colorViewId);
-                        info->colorViewId = -1;
-                    }
-                    if (info->depthViewId >= 0) {
-                        webgpuRegistry.textureViews.erase(info->depthViewId);
-                        info->depthViewId = -1;
-                    }
-                    if (info->msaaViewId >= 0) {
-                        webgpuRegistry.textureViews.erase(info->msaaViewId);
-                        info->msaaViewId = -1;
-                    }
+                    info->texture.reset();  // Releases the underlying texture
                 }
                 return c.undefined();
             });
 
         // Resize an offscreen 3D texture
         registerFunc(ctx, "_offscreen3d_resize",
-            [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
                 auto* info = args.empty() ? nullptr : args[0].getPrivateData<Offscreen3DInfo>();
                 int width = getArg<int>(args, 1, 0);
                 int height = getArg<int>(args, 2, 0);
@@ -4805,31 +4785,11 @@ struct JsContext::Impl {
                     return c.boolean(false);
                 }
 
-                // Remove old views from registry before resize
-                if (info->colorViewId >= 0) {
-                    webgpuRegistry.textureViews.erase(info->colorViewId);
-                    info->colorViewId = -1;
-                }
-                if (info->depthViewId >= 0) {
-                    webgpuRegistry.textureViews.erase(info->depthViewId);
-                    info->depthViewId = -1;
-                }
-                if (info->msaaViewId >= 0) {
-                    webgpuRegistry.textureViews.erase(info->msaaViewId);
-                    info->msaaViewId = -1;
-                }
-
                 // Clear cached image
                 info->currentImage = nullptr;
 
-                // Resize
+                // Resize (texture handles view recreation internally)
                 bool success = info->texture->resize(width, height);
-
-                // Re-register views
-                if (success && info->texture->textureView()) {
-                    info->colorViewId = webgpuRegistry.nextId++;
-                    webgpuRegistry.textureViews[info->colorViewId] = info->texture->textureView();
-                }
 
                 return c.boolean(success);
             });
@@ -4862,24 +4822,27 @@ struct JsContext::Impl {
                 return c.number(1);
             });
 
-        // Get view IDs for WebGPU rendering
-        registerFunc(ctx, "_offscreen3d_getColorViewId",
+        // Get texture view objects for WebGPU rendering
+        // Returns a GPUTextureView object (not an ID)
+        // The view is borrowed from Offscreen3DTexture (ownsView=false)
+        registerFunc(ctx, "_offscreen3d_getColorView",
             [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
                 auto* info = args.empty() ? nullptr : args[0].getPrivateData<Offscreen3DInfo>();
-                if (info) {
-                    return c.number(info->colorViewId);
+                if (info && info->texture && info->texture->textureView()) {
+                    // Don't own the view - Offscreen3DTexture owns it
+                    return createGPUTextureViewObject(c, info->texture->textureView(), false);
                 }
-                return c.number(-1);
+                return c.null();
             });
 
         // Begin a render pass targeting the offscreen texture
         // This is a convenience method that sets up the render pass correctly
-        // Args: native, encoderId, clearR, clearG, clearB, clearA, loadOp, storeOp
-        // Returns: render pass ID
+        // Args: native, encoderNative, clearR, clearG, clearB, clearA, loadOp, storeOp
+        // Returns: GPURenderPassEncoder object with private data
         registerFunc(ctx, "_offscreen3d_beginRenderPass",
-            [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
                 auto* info = args.empty() ? nullptr : args[0].getPrivateData<Offscreen3DInfo>();
-                int encoderId = getArg<int>(args, 1, -1);
+                auto* encInfo = args.size() > 1 ? args[1].getPrivateData<GPUCommandEncoderInfo>() : nullptr;
                 double clearR = getArg<double>(args, 2, 0.0);
                 double clearG = getArg<double>(args, 3, 0.0);
                 double clearB = getArg<double>(args, 4, 0.0);
@@ -4889,13 +4852,12 @@ struct JsContext::Impl {
 
                 if (!info || !info->texture) {
                     log::error("[JS] offscreen3d_beginRenderPass: invalid offscreen");
-                    return c.number(-1);
+                    return c.null();
                 }
 
-                auto encIt = webgpuRegistry.commandEncoders.find(encoderId);
-                if (encIt == webgpuRegistry.commandEncoders.end()) {
+                if (!encInfo || !encInfo->encoder) {
                     log::error("[JS] offscreen3d_beginRenderPass: encoder not found");
-                    return c.number(-1);
+                    return c.null();
                 }
 
                 auto* tex = info->texture.get();
@@ -4917,9 +4879,9 @@ struct JsContext::Impl {
                 passDesc.colorAttachments = &colorAttachment;
 
                 WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(
-                    encIt->second, &passDesc);
+                    encInfo->encoder, &passDesc);
                 if (!pass) {
-                    return c.number(-1);
+                    return c.null();
                 }
 
                 // Set viewport to match texture size
@@ -4931,9 +4893,7 @@ struct JsContext::Impl {
                     static_cast<uint32_t>(tex->width()),
                     static_cast<uint32_t>(tex->height()));
 
-                int passId = webgpuRegistry.nextId++;
-                webgpuRegistry.renderPassEncoders[passId] = pass;
-                return c.number(passId);
+                return createGPURenderPassEncoderObject(c, pass);
             });
 
         // Update the cached SkImage from the texture

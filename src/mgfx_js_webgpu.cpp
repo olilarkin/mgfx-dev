@@ -238,85 +238,37 @@ WGPUStorageTextureAccess stringToStorageTextureAccess(const std::string& access)
     return WGPUStorageTextureAccess_WriteOnly;
 }
 
+// Class IDs for WebGPU objects (registered during registerWebGPUBindings)
+jsengine::ClassID gpuShaderModuleClassId = jsengine::InvalidClassID;
+jsengine::ClassID gpuTextureViewClassId = jsengine::InvalidClassID;
+jsengine::ClassID gpuSamplerClassId = jsengine::InvalidClassID;
+jsengine::ClassID gpuBufferClassId = jsengine::InvalidClassID;
+jsengine::ClassID gpuTextureClassId = jsengine::InvalidClassID;
+jsengine::ClassID gpuRenderPassEncoderClassId = jsengine::InvalidClassID;
+jsengine::ClassID gpuComputePassEncoderClassId = jsengine::InvalidClassID;
+jsengine::ClassID gpuCommandEncoderClassId = jsengine::InvalidClassID;
+jsengine::ClassID gpuCommandBufferClassId = jsengine::InvalidClassID;
+jsengine::ClassID gpuRenderPipelineClassId = jsengine::InvalidClassID;
+jsengine::ClassID gpuComputePipelineClassId = jsengine::InvalidClassID;
+jsengine::ClassID gpuBindGroupClassId = jsengine::InvalidClassID;
+jsengine::ClassID gpuBindGroupLayoutClassId = jsengine::InvalidClassID;
+jsengine::ClassID gpuPipelineLayoutClassId = jsengine::InvalidClassID;
+
+// Helper to resolve texture view from private data
+// Returns the actual WGPUTextureView, using currentSurfaceTextureView if info->view is nullptr
+WGPUTextureView resolveTextureView(GPUTextureViewInfo* info, WebGPURegistry& registry)
+{
+    if (!info) return nullptr;
+    // nullptr view means surface texture view
+    return info->view ? info->view : registry.currentSurfaceTextureView;
+}
+
 } // anonymous namespace
 
 void WebGPURegistry::cleanup()
 {
-    // Release shader modules
-    for (auto& [id, module] : shaderModules) {
-        if (module) wgpuShaderModuleRelease(module);
-    }
-    shaderModules.clear();
-
-    // Release render pipelines
-    for (auto& [id, pipeline] : renderPipelines) {
-        if (pipeline) wgpuRenderPipelineRelease(pipeline);
-    }
-    renderPipelines.clear();
-
-    // Release command encoders
-    for (auto& [id, encoder] : commandEncoders) {
-        if (encoder) wgpuCommandEncoderRelease(encoder);
-    }
-    commandEncoders.clear();
-
-    // Render pass encoders are released when end() is called
-
-    // Release texture views
-    for (auto& [id, view] : textureViews) {
-        if (view) wgpuTextureViewRelease(view);
-    }
-    textureViews.clear();
-
-    // Release command buffers
-    for (auto& [id, buffer] : commandBuffers) {
-        if (buffer) wgpuCommandBufferRelease(buffer);
-    }
-    commandBuffers.clear();
-
-    // Release buffers (Phase 2)
-    for (auto& [id, buffer] : buffers) {
-        if (buffer) wgpuBufferRelease(buffer);
-    }
-    buffers.clear();
-
-    // Release bind groups (Phase 2)
-    for (auto& [id, bg] : bindGroups) {
-        if (bg) wgpuBindGroupRelease(bg);
-    }
-    bindGroups.clear();
-
-    // Release bind group layouts (Phase 2)
-    for (auto& [id, layout] : bindGroupLayouts) {
-        if (layout) wgpuBindGroupLayoutRelease(layout);
-    }
-    bindGroupLayouts.clear();
-
-    // Release pipeline layouts (Phase 2)
-    for (auto& [id, layout] : pipelineLayouts) {
-        if (layout) wgpuPipelineLayoutRelease(layout);
-    }
-    pipelineLayouts.clear();
-
-    // Release textures (Phase 3)
-    for (auto& [id, tex] : textures) {
-        if (tex) wgpuTextureRelease(tex);
-    }
-    textures.clear();
-
-    // Release samplers (Phase 4)
-    for (auto& [id, sampler] : samplers) {
-        if (sampler) wgpuSamplerRelease(sampler);
-    }
-    samplers.clear();
-
-    // Release compute pipelines (Phase 6)
-    for (auto& [id, pipeline] : computePipelines) {
-        if (pipeline) wgpuComputePipelineRelease(pipeline);
-    }
-    computePipelines.clear();
-
-    // Compute pass encoders are released when end() is called
+    // Note: All WebGPU objects now use private data pattern with JS finalizers.
+    // Only surface state needs manual cleanup here.
 
     // Release current surface texture view
     if (currentSurfaceTextureView) {
@@ -324,8 +276,6 @@ void WebGPURegistry::cleanup()
         currentSurfaceTextureView = nullptr;
     }
     currentSurfaceTexture = nullptr;
-
-    nextId = 1;
 }
 
 void updateCurrentSurfaceTexture(WebGPURegistry& registry, WGPUSurface surface)
@@ -365,6 +315,122 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
                             ResourceManager** resources)
 {
     // ==========================================================================
+    // Register WebGPU classes with private data support
+    // ==========================================================================
+
+    gpuShaderModuleClassId = jsContext.registerClass("GPUShaderModule", [](void* data) {
+        auto* info = static_cast<GPUShaderModuleInfo*>(data);
+        if (info && info->module) {
+            wgpuShaderModuleRelease(info->module);
+        }
+        delete info;
+    });
+
+    gpuTextureViewClassId = jsContext.registerClass("GPUTextureView", [](void* data) {
+        auto* info = static_cast<GPUTextureViewInfo*>(data);
+        if (info) {
+            // Only release if we own the view (not borrowed from e.g., Offscreen3DTexture)
+            if (info->view && info->ownsView) {
+                wgpuTextureViewRelease(info->view);
+            }
+            delete info;
+        }
+    });
+
+    gpuSamplerClassId = jsContext.registerClass("GPUSampler", [](void* data) {
+        auto* info = static_cast<GPUSamplerInfo*>(data);
+        if (info && info->sampler) {
+            wgpuSamplerRelease(info->sampler);
+        }
+        delete info;
+    });
+
+    gpuBufferClassId = jsContext.registerClass("GPUBuffer", [](void* data) {
+        auto* info = static_cast<GPUBufferInfo*>(data);
+        if (info && info->buffer) {
+            wgpuBufferRelease(info->buffer);
+        }
+        delete info;
+    });
+
+    gpuTextureClassId = jsContext.registerClass("GPUTexture", [](void* data) {
+        auto* info = static_cast<GPUTextureInfo*>(data);
+        if (info && info->texture) {
+            wgpuTextureRelease(info->texture);
+        }
+        delete info;
+    });
+
+    gpuRenderPassEncoderClassId = jsContext.registerClass("GPURenderPassEncoder", [](void* data) {
+        auto* info = static_cast<GPURenderPassEncoderInfo*>(data);
+        // Note: encoder is released when end() is called, so we don't release here
+        // Just clean up the info struct
+        delete info;
+    });
+
+    gpuComputePassEncoderClassId = jsContext.registerClass("GPUComputePassEncoder", [](void* data) {
+        auto* info = static_cast<GPUComputePassEncoderInfo*>(data);
+        // Note: encoder is released when end() is called, so we don't release here
+        delete info;
+    });
+
+    gpuCommandEncoderClassId = jsContext.registerClass("GPUCommandEncoder", [](void* data) {
+        auto* info = static_cast<GPUCommandEncoderInfo*>(data);
+        if (info->encoder) {
+            wgpuCommandEncoderRelease(info->encoder);
+        }
+        delete info;
+    });
+
+    gpuCommandBufferClassId = jsContext.registerClass("GPUCommandBuffer", [](void* data) {
+        auto* info = static_cast<GPUCommandBufferInfo*>(data);
+        if (info->buffer) {
+            wgpuCommandBufferRelease(info->buffer);
+        }
+        delete info;
+    });
+
+    gpuRenderPipelineClassId = jsContext.registerClass("GPURenderPipeline", [](void* data) {
+        auto* info = static_cast<GPURenderPipelineInfo*>(data);
+        if (info->pipeline) {
+            wgpuRenderPipelineRelease(info->pipeline);
+        }
+        delete info;
+    });
+
+    gpuComputePipelineClassId = jsContext.registerClass("GPUComputePipeline", [](void* data) {
+        auto* info = static_cast<GPUComputePipelineInfo*>(data);
+        if (info->pipeline) {
+            wgpuComputePipelineRelease(info->pipeline);
+        }
+        delete info;
+    });
+
+    gpuBindGroupClassId = jsContext.registerClass("GPUBindGroup", [](void* data) {
+        auto* info = static_cast<GPUBindGroupInfo*>(data);
+        if (info->bindGroup) {
+            wgpuBindGroupRelease(info->bindGroup);
+        }
+        delete info;
+    });
+
+    gpuBindGroupLayoutClassId = jsContext.registerClass("GPUBindGroupLayout", [](void* data) {
+        auto* info = static_cast<GPUBindGroupLayoutInfo*>(data);
+        if (info->layout) {
+            wgpuBindGroupLayoutRelease(info->layout);
+        }
+        delete info;
+    });
+
+    gpuPipelineLayoutClassId = jsContext.registerClass("GPUPipelineLayout", [](void* data) {
+        auto* info = static_cast<GPUPipelineLayoutInfo*>(data);
+        if (info->layout) {
+            wgpuPipelineLayoutRelease(info->layout);
+        }
+        delete info;
+    });
+
+    // ==========================================================================
     // Native binding functions (prefixed with _gpu_)
     // These are called from the JavaScript preamble wrappers
     // ==========================================================================
@@ -383,19 +449,19 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
 
     // ---- Shader Module ----
 
-    // _device_createShaderModule(wgslCode) -> shader ID
+    // _device_createShaderModule(wgslCode) -> GPUShaderModule object (with private data)
     registerFunc(jsContext, "_device_createShaderModule",
-        [window, &registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            if (!window) return c.number(-1);
+        [window](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (!window) return c.null();
 
             auto code = getArgStr(args, 0, "");
             if (code.empty()) {
                 log::error("createShaderModule: empty shader code");
-                return c.number(-1);
+                return c.null();
             }
 
             WGPUDevice device = window->device();
-            if (!device) return c.number(-1);
+            if (!device) return c.null();
 
             // Create WGSL shader descriptor
             WGPUShaderSourceWGSL wgslSource{};
@@ -408,41 +474,39 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             WGPUShaderModule module = wgpuDeviceCreateShaderModule(device, &desc);
             if (!module) {
                 log::error("Failed to create shader module");
-                return c.number(-1);
+                return c.null();
             }
 
-            int id = registry.nextId++;
-            registry.shaderModules[id] = module;
-            return c.number(id);
+            // Create JS object with private data
+            auto* info = new GPUShaderModuleInfo();
+            info->module = module;
+            auto obj = c.newInstance(gpuShaderModuleClassId);
+            obj.setPrivateData(info);
+            return obj;
         });
 
     // ---- Render Pipeline ----
 
-    // _device_createRenderPipeline(vertexModuleId, vertexEntry, fragmentModuleId, fragmentEntry, format)
+    // _device_createRenderPipeline(vertexModule, vertexEntry, fragmentModule, fragmentEntry, format)
+    // vertexModule and fragmentModule are native GPUShaderModule objects with private data
     registerFunc(jsContext, "_device_createRenderPipeline",
-        [window, &registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            if (!window) return c.number(-1);
+        [window](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (!window) return c.null();
 
-            int vsId = getArg<int>(args, 0, -1);
+            // Extract shader modules from private data
+            auto* vsInfo = args.size() > 0 ? args[0].getPrivateData<GPUShaderModuleInfo>() : nullptr;
             auto vsEntry = getArgStr(args, 1, "main");
-            int fsId = getArg<int>(args, 2, -1);
+            auto* fsInfo = args.size() > 2 ? args[2].getPrivateData<GPUShaderModuleInfo>() : nullptr;
             auto fsEntry = getArgStr(args, 3, "main");
             auto formatStr = getArgStr(args, 4, "bgra8unorm");
 
-            if (vsId < 0 || fsId < 0) {
-                log::error("createRenderPipeline: invalid shader module IDs");
-                return c.number(-1);
-            }
-
-            auto vsIt = registry.shaderModules.find(vsId);
-            auto fsIt = registry.shaderModules.find(fsId);
-            if (vsIt == registry.shaderModules.end() || fsIt == registry.shaderModules.end()) {
-                log::error("createRenderPipeline: shader module not found");
-                return c.number(-1);
+            if (!vsInfo || !vsInfo->module || !fsInfo || !fsInfo->module) {
+                log::error("createRenderPipeline: invalid shader module");
+                return c.null();
             }
 
             WGPUDevice device = window->device();
-            if (!device) return c.number(-1);
+            if (!device) return c.null();
 
             WGPUTextureFormat format = stringToTextureFormat(formatStr);
 
@@ -450,7 +514,7 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             WGPURenderPipelineDescriptor pipelineDesc{};
 
             // Vertex state
-            pipelineDesc.vertex.module = vsIt->second;
+            pipelineDesc.vertex.module = vsInfo->module;
             pipelineDesc.vertex.entryPoint = {vsEntry.c_str(), vsEntry.size()};
 
             // Fragment state
@@ -459,7 +523,7 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             colorTarget.writeMask = WGPUColorWriteMask_All;
 
             WGPUFragmentState fragmentState{};
-            fragmentState.module = fsIt->second;
+            fragmentState.module = fsInfo->module;
             fragmentState.entryPoint = {fsEntry.c_str(), fsEntry.size()};
             fragmentState.targetCount = 1;
             fragmentState.targets = &colorTarget;
@@ -477,38 +541,45 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             WGPURenderPipeline pipeline = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
             if (!pipeline) {
                 log::error("Failed to create render pipeline");
-                return c.number(-1);
+                return c.null();
             }
 
-            int id = registry.nextId++;
-            registry.renderPipelines[id] = pipeline;
-            return c.number(id);
+            auto* info = new GPURenderPipelineInfo();
+            info->pipeline = pipeline;
+            auto obj = c.newInstance(gpuRenderPipelineClassId);
+            obj.setPrivateData(info);
+            return obj;
         });
 
     // ---- Command Encoder ----
 
-    // _device_createCommandEncoder() -> encoder ID
+    // _device_createCommandEncoder() -> GPUCommandEncoder object
     registerFunc(jsContext, "_device_createCommandEncoder",
-        [window, &registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
-            if (!window) return c.number(-1);
+        [window](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
+            if (!window) return c.null();
 
             WGPUDevice device = window->device();
-            if (!device) return c.number(-1);
+            if (!device) return c.null();
 
             WGPUCommandEncoderDescriptor desc{};
             WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device, &desc);
-            if (!encoder) return c.number(-1);
+            if (!encoder) return c.null();
 
-            int id = registry.nextId++;
-            registry.commandEncoders[id] = encoder;
-            return c.number(id);
+            auto* info = new GPUCommandEncoderInfo();
+            info->encoder = encoder;
+            auto obj = c.newInstance(gpuCommandEncoderClassId);
+            obj.setPrivateData(info);
+            return obj;
         });
 
-    // _encoder_beginRenderPass(encoderId, viewId, clearR, clearG, clearB, clearA, loadOp, storeOp)
+    // _encoder_beginRenderPass(encoderNative, viewObj, clearR, clearG, clearB, clearA, loadOp, storeOp)
+    // encoderNative is a GPUCommandEncoder object with private data
+    // viewObj is a GPUTextureView object with private data
+    // Returns GPURenderPassEncoder object with private data
     registerFunc(jsContext, "_encoder_beginRenderPass",
         [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int encoderId = getArg<int>(args, 0, -1);
-            int viewId = getArg<int>(args, 1, -1);
+            auto* encInfo = args.size() > 0 ? args[0].getPrivateData<GPUCommandEncoderInfo>() : nullptr;
+            auto* viewInfo = args.size() > 1 ? args[1].getPrivateData<GPUTextureViewInfo>() : nullptr;
             double clearR = getArg<double>(args, 2, 0.0);
             double clearG = getArg<double>(args, 3, 0.0);
             double clearB = getArg<double>(args, 4, 0.0);
@@ -516,27 +587,17 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             auto loadOpStr = getArgStr(args, 6, "clear");
             auto storeOpStr = getArgStr(args, 7, "store");
 
-            auto encIt = registry.commandEncoders.find(encoderId);
-            if (encIt == registry.commandEncoders.end()) {
+            if (!encInfo || !encInfo->encoder) {
                 log::error("beginRenderPass: encoder not found");
-                return c.number(-1);
+                return c.null();
             }
 
-            // Get texture view (could be surface or user-created)
-            WGPUTextureView view = nullptr;
-            if (viewId == 0) {
-                // Special ID 0 means current surface texture view
-                view = registry.currentSurfaceTextureView;
-            } else {
-                auto viewIt = registry.textureViews.find(viewId);
-                if (viewIt != registry.textureViews.end()) {
-                    view = viewIt->second;
-                }
-            }
+            // Get texture view from private data
+            WGPUTextureView view = resolveTextureView(viewInfo, registry);
 
             if (!view) {
                 log::error("beginRenderPass: texture view not found");
-                return c.number(-1);
+                return c.null();
             }
 
             // Create render pass descriptor
@@ -551,20 +612,26 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             passDesc.colorAttachmentCount = 1;
             passDesc.colorAttachments = &colorAttachment;
 
-            WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(encIt->second, &passDesc);
-            if (!pass) return c.number(-1);
+            WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(encInfo->encoder, &passDesc);
+            if (!pass) return c.null();
 
-            int id = registry.nextId++;
-            registry.renderPassEncoders[id] = pass;
-            return c.number(id);
+            // Create JS object with private data
+            auto* info = new GPURenderPassEncoderInfo();
+            info->encoder = pass;
+            auto obj = c.newInstance(gpuRenderPassEncoderClassId);
+            obj.setPrivateData(info);
+            return obj;
         });
 
-    // _encoder_beginRenderPassWithMSAA(encoderId, msaaViewId, resolveViewId, clearR, clearG, clearB, clearA, loadOp, storeOp)
+    // _encoder_beginRenderPassWithMSAA(encoderNative, msaaViewObj, resolveViewObj, clearR, clearG, clearB, clearA, loadOp, storeOp)
+    // encoderNative is a GPUCommandEncoder object with private data
+    // msaaViewObj and resolveViewObj are GPUTextureView objects with private data
+    // Returns GPURenderPassEncoder object with private data
     registerFunc(jsContext, "_encoder_beginRenderPassWithMSAA",
         [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int encoderId = getArg<int>(args, 0, -1);
-            int msaaViewId = getArg<int>(args, 1, -1);
-            int resolveViewId = getArg<int>(args, 2, -1);
+            auto* encInfo = args.size() > 0 ? args[0].getPrivateData<GPUCommandEncoderInfo>() : nullptr;
+            auto* msaaViewInfo = args.size() > 1 ? args[1].getPrivateData<GPUTextureViewInfo>() : nullptr;
+            auto* resolveViewInfo = args.size() > 2 ? args[2].getPrivateData<GPUTextureViewInfo>() : nullptr;
             double clearR = getArg<double>(args, 3, 0.0);
             double clearG = getArg<double>(args, 4, 0.0);
             double clearB = getArg<double>(args, 5, 0.0);
@@ -572,36 +639,23 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             auto loadOpStr = getArgStr(args, 7, "clear");
             auto storeOpStr = getArgStr(args, 8, "store");
 
-            auto encIt = registry.commandEncoders.find(encoderId);
-            if (encIt == registry.commandEncoders.end()) {
+            if (!encInfo || !encInfo->encoder) {
                 log::error("beginRenderPassWithMSAA: encoder not found");
-                return c.number(-1);
+                return c.null();
             }
 
-            // Get MSAA texture view
-            WGPUTextureView msaaView = nullptr;
-            auto msaaViewIt = registry.textureViews.find(msaaViewId);
-            if (msaaViewIt != registry.textureViews.end()) {
-                msaaView = msaaViewIt->second;
-            }
+            // Get MSAA texture view from private data
+            WGPUTextureView msaaView = resolveTextureView(msaaViewInfo, registry);
             if (!msaaView) {
                 log::error("beginRenderPassWithMSAA: MSAA view not found");
-                return c.number(-1);
+                return c.null();
             }
 
-            // Get resolve texture view
-            WGPUTextureView resolveView = nullptr;
-            if (resolveViewId == 0) {
-                resolveView = registry.currentSurfaceTextureView;
-            } else {
-                auto resolveViewIt = registry.textureViews.find(resolveViewId);
-                if (resolveViewIt != registry.textureViews.end()) {
-                    resolveView = resolveViewIt->second;
-                }
-            }
+            // Get resolve texture view from private data
+            WGPUTextureView resolveView = resolveTextureView(resolveViewInfo, registry);
             if (!resolveView) {
                 log::error("beginRenderPassWithMSAA: resolve view not found");
-                return c.number(-1);
+                return c.null();
             }
 
             // Create render pass descriptor with MSAA resolve
@@ -617,30 +671,35 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             passDesc.colorAttachmentCount = 1;
             passDesc.colorAttachments = &colorAttachment;
 
-            WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(encIt->second, &passDesc);
-            if (!pass) return c.number(-1);
+            WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(encInfo->encoder, &passDesc);
+            if (!pass) return c.null();
 
-            int id = registry.nextId++;
-            registry.renderPassEncoders[id] = pass;
-            return c.number(id);
+            // Create JS object with private data
+            auto* info = new GPURenderPassEncoderInfo();
+            info->encoder = pass;
+            auto obj = c.newInstance(gpuRenderPassEncoderClassId);
+            obj.setPrivateData(info);
+            return obj;
         });
 
-    // _encoder_beginRenderPassMRT(encoderId, colorAttachmentsJson) -> render pass ID
+    // _encoder_beginRenderPassMRT(encoderNative, colorAttachmentsJson, view0, view1, ...) -> GPURenderPassEncoder
+    // encoderNative is a GPUCommandEncoder object with private data
+    // View objects passed as additional args (arg2 onwards), JSON uses "viewIndex" to reference them
+    // Returns GPURenderPassEncoder object with private data
     registerFunc(jsContext, "_encoder_beginRenderPassMRT",
         [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int encoderId = getArg<int>(args, 0, -1);
+            auto* encInfo = args.size() > 0 ? args[0].getPrivateData<GPUCommandEncoderInfo>() : nullptr;
             auto attachmentsJson = getArgStr(args, 1, "[]");
 
-            auto encIt = registry.commandEncoders.find(encoderId);
-            if (encIt == registry.commandEncoders.end()) {
+            if (!encInfo || !encInfo->encoder) {
                 log::error("beginRenderPassMRT: encoder not found");
-                return c.number(-1);
+                return c.null();
             }
 
             auto attachmentsValue = choc::json::parse(attachmentsJson);
             if (!attachmentsValue.isArray() || attachmentsValue.size() == 0) {
                 log::error("beginRenderPassMRT: colorAttachments must be non-empty array");
-                return c.number(-1);
+                return c.null();
             }
 
             std::vector<WGPURenderPassColorAttachment> colorAttachments;
@@ -648,20 +707,17 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
                 auto att = attachmentsValue[i];
                 WGPURenderPassColorAttachment colorAttachment{};
 
-                // Get view ID
-                int viewId = static_cast<int>(att["viewId"].getWithDefault<int64_t>(-1));
-                if (viewId == 0) {
-                    colorAttachment.view = registry.currentSurfaceTextureView;
-                } else {
-                    auto viewIt = registry.textureViews.find(viewId);
-                    if (viewIt != registry.textureViews.end()) {
-                        colorAttachment.view = viewIt->second;
-                    }
+                // Get view from additional args (viewIndex maps to args[2 + viewIndex])
+                int viewIndex = static_cast<int>(att["viewIndex"].getWithDefault<int64_t>(i));  // default to index i
+                size_t argIndex = 2 + viewIndex;
+                if (argIndex < args.size()) {
+                    auto* viewInfo = args[argIndex].getPrivateData<GPUTextureViewInfo>();
+                    colorAttachment.view = resolveTextureView(viewInfo, registry);
                 }
 
                 if (!colorAttachment.view) {
                     log::error("beginRenderPassMRT: view not found for attachment {}", i);
-                    return c.number(-1);
+                    return c.null();
                 }
 
                 // Clear value
@@ -683,107 +739,112 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             passDesc.colorAttachmentCount = colorAttachments.size();
             passDesc.colorAttachments = colorAttachments.data();
 
-            WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(encIt->second, &passDesc);
-            if (!pass) return c.number(-1);
+            WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(encInfo->encoder, &passDesc);
+            if (!pass) return c.null();
 
-            int id = registry.nextId++;
-            registry.renderPassEncoders[id] = pass;
-            return c.number(id);
+            // Create JS object with private data
+            auto* info = new GPURenderPassEncoderInfo();
+            info->encoder = pass;
+            auto obj = c.newInstance(gpuRenderPassEncoderClassId);
+            obj.setPrivateData(info);
+            return obj;
         });
 
-    // _pass_setPipeline(passId, pipelineId)
+    // _pass_setPipeline(passNative, pipelineNative)
+    // passNative is a GPURenderPassEncoder object with private data
+    // pipelineNative is a GPURenderPipeline object with private data
     registerFunc(jsContext, "_pass_setPipeline",
-        [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int passId = getArg<int>(args, 0, -1);
-            int pipelineId = getArg<int>(args, 1, -1);
+        [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* passInfo = args.size() > 0 ? args[0].getPrivateData<GPURenderPassEncoderInfo>() : nullptr;
+            auto* pipeInfo = args.size() > 1 ? args[1].getPrivateData<GPURenderPipelineInfo>() : nullptr;
 
-            auto passIt = registry.renderPassEncoders.find(passId);
-            auto pipeIt = registry.renderPipelines.find(pipelineId);
-
-            if (passIt == registry.renderPassEncoders.end() ||
-                pipeIt == registry.renderPipelines.end()) {
+            if (!passInfo || !passInfo->encoder ||
+                !pipeInfo || !pipeInfo->pipeline) {
                 return c.undefined();
             }
 
-            wgpuRenderPassEncoderSetPipeline(passIt->second, pipeIt->second);
+            wgpuRenderPassEncoderSetPipeline(passInfo->encoder, pipeInfo->pipeline);
             return c.undefined();
         });
 
-    // _pass_draw(passId, vertexCount, instanceCount, firstVertex, firstInstance)
+    // _pass_draw(passNative, vertexCount, instanceCount, firstVertex, firstInstance)
     registerFunc(jsContext, "_pass_draw",
-        [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int passId = getArg<int>(args, 0, -1);
+        [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* passInfo = args.size() > 0 ? args[0].getPrivateData<GPURenderPassEncoderInfo>() : nullptr;
             int vertexCount = getArg<int>(args, 1, 3);
             int instanceCount = getArg<int>(args, 2, 1);
             int firstVertex = getArg<int>(args, 3, 0);
             int firstInstance = getArg<int>(args, 4, 0);
 
-            auto passIt = registry.renderPassEncoders.find(passId);
-            if (passIt == registry.renderPassEncoders.end()) {
+            if (!passInfo || !passInfo->encoder) {
                 return c.undefined();
             }
 
-            wgpuRenderPassEncoderDraw(passIt->second, vertexCount, instanceCount,
+            wgpuRenderPassEncoderDraw(passInfo->encoder, vertexCount, instanceCount,
                                        firstVertex, firstInstance);
             return c.undefined();
         });
 
-    // _pass_end(passId)
+    // _pass_end(passNative)
     registerFunc(jsContext, "_pass_end",
-        [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int passId = getArg<int>(args, 0, -1);
+        [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* passInfo = args.size() > 0 ? args[0].getPrivateData<GPURenderPassEncoderInfo>() : nullptr;
 
-            auto passIt = registry.renderPassEncoders.find(passId);
-            if (passIt == registry.renderPassEncoders.end()) {
+            if (!passInfo || !passInfo->encoder) {
                 return c.undefined();
             }
 
-            wgpuRenderPassEncoderEnd(passIt->second);
-            wgpuRenderPassEncoderRelease(passIt->second);
-            registry.renderPassEncoders.erase(passIt);
+            wgpuRenderPassEncoderEnd(passInfo->encoder);
+            wgpuRenderPassEncoderRelease(passInfo->encoder);
+            passInfo->encoder = nullptr;  // Prevent finalizer from double-releasing
             return c.undefined();
         });
 
-    // _encoder_finish(encoderId) -> command buffer ID
+    // _encoder_finish(encoderNative) -> GPUCommandBuffer object
+    // encoderNative is a GPUCommandEncoder object with private data
+    // Returns GPUCommandBuffer object with private data
     registerFunc(jsContext, "_encoder_finish",
-        [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int encoderId = getArg<int>(args, 0, -1);
+        [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* encInfo = args.size() > 0 ? args[0].getPrivateData<GPUCommandEncoderInfo>() : nullptr;
 
-            auto encIt = registry.commandEncoders.find(encoderId);
-            if (encIt == registry.commandEncoders.end()) {
-                return c.number(-1);
+            if (!encInfo || !encInfo->encoder) {
+                return c.null();
             }
 
             WGPUCommandBufferDescriptor desc{};
-            WGPUCommandBuffer cmdBuffer = wgpuCommandEncoderFinish(encIt->second, &desc);
+            WGPUCommandBuffer cmdBuffer = wgpuCommandEncoderFinish(encInfo->encoder, &desc);
 
-            // Release encoder after finish
-            wgpuCommandEncoderRelease(encIt->second);
-            registry.commandEncoders.erase(encIt);
+            // Release encoder after finish and mark as consumed
+            wgpuCommandEncoderRelease(encInfo->encoder);
+            encInfo->encoder = nullptr;  // Prevent finalizer from double-releasing
 
-            if (!cmdBuffer) return c.number(-1);
+            if (!cmdBuffer) return c.null();
 
-            int id = registry.nextId++;
-            registry.commandBuffers[id] = cmdBuffer;
-            return c.number(id);
+            auto* bufInfo = new GPUCommandBufferInfo();
+            bufInfo->buffer = cmdBuffer;
+            auto obj = c.newInstance(gpuCommandBufferClassId);
+            obj.setPrivateData(bufInfo);
+            return obj;
         });
 
     // ---- Queue ----
 
-    // _queue_submit(commandBufferIds...) - submits one or more command buffers
+    // _queue_submit(commandBufferNatives...) - submits one or more command buffers
+    // Each arg is a GPUCommandBuffer object with private data
     registerFunc(jsContext, "_queue_submit",
-        [window, &registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        [window](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (!window) return c.undefined();
 
             WGPUQueue queue = window->queue();
             if (!queue) return c.undefined();
 
             std::vector<WGPUCommandBuffer> buffers;
+            std::vector<GPUCommandBufferInfo*> infos;
             for (size_t i = 0; i < args.size(); ++i) {
-                int id = getArg<int>(args, i, -1);
-                auto it = registry.commandBuffers.find(id);
-                if (it != registry.commandBuffers.end() && it->second) {
-                    buffers.push_back(it->second);
+                auto* bufInfo = args[i].getPrivateData<GPUCommandBufferInfo>();
+                if (bufInfo && bufInfo->buffer) {
+                    buffers.push_back(bufInfo->buffer);
+                    infos.push_back(bufInfo);
                 }
             }
 
@@ -791,14 +852,10 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
                 wgpuQueueSubmit(queue, buffers.size(), buffers.data());
             }
 
-            // Release command buffers after submit
-            for (size_t i = 0; i < args.size(); ++i) {
-                int id = getArg<int>(args, i, -1);
-                auto it = registry.commandBuffers.find(id);
-                if (it != registry.commandBuffers.end()) {
-                    if (it->second) wgpuCommandBufferRelease(it->second);
-                    registry.commandBuffers.erase(it);
-                }
+            // Release command buffers after submit and mark as consumed
+            for (auto* info : infos) {
+                wgpuCommandBufferRelease(info->buffer);
+                info->buffer = nullptr;  // Prevent finalizer from double-releasing
             }
 
             return c.undefined();
@@ -826,7 +883,8 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             return c.number(0);
         });
 
-    // _texture_createView(textureId) -> view ID
+    // _texture_createView(textureId) -> GPUTextureView object with private data
+    // For surface texture (textureId == 0), returns an object with view = nullptr (marker for surface view)
     registerFunc(jsContext, "_texture_createView",
         [window, &registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             int textureId = getArg<int>(args, 0, -1);
@@ -839,7 +897,7 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             // TODO: Add support for user-created textures
 
             if (!texture) {
-                return c.number(-1);
+                return c.null();
             }
 
             // Create texture view
@@ -853,20 +911,28 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             viewDesc.aspect = WGPUTextureAspect_All;
 
             WGPUTextureView view = wgpuTextureCreateView(texture, &viewDesc);
-            if (!view) return c.number(-1);
+            if (!view) return c.null();
 
-            // For surface texture, store in special slot and return 0
+            // For surface texture, store in special slot and return object with nullptr marker
             if (textureId == 0) {
                 if (registry.currentSurfaceTextureView) {
                     wgpuTextureViewRelease(registry.currentSurfaceTextureView);
                 }
                 registry.currentSurfaceTextureView = view;
-                return c.number(0);
+                // Return object with nullptr to indicate "use currentSurfaceTextureView"
+                auto* info = new GPUTextureViewInfo();
+                info->view = nullptr;  // nullptr = surface texture view marker
+                auto obj = c.newInstance(gpuTextureViewClassId);
+                obj.setPrivateData(info);
+                return obj;
             }
 
-            int id = registry.nextId++;
-            registry.textureViews[id] = view;
-            return c.number(id);
+            // For user textures, return object with actual view
+            auto* info = new GPUTextureViewInfo();
+            info->view = view;
+            auto obj = c.newInstance(gpuTextureViewClassId);
+            obj.setPrivateData(info);
+            return obj;
         });
 
     // ---- Window dimensions ----
@@ -903,10 +969,10 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
 
     // ---- Buffers ----
 
-    // _device_createBuffer(size, usage, mappedAtCreation) -> buffer ID
+    // _device_createBuffer(size, usage, mappedAtCreation) -> GPUBuffer object (with private data)
     registerFunc(jsContext, "_device_createBuffer",
-        [window, &registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            if (!window) return c.number(-1);
+        [window](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (!window) return c.null();
 
             int64_t size = getArg<int64_t>(args,0, 0);
             int usage = getArg<int>(args, 1, 0);
@@ -914,11 +980,11 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
 
             if (size <= 0) {
                 log::error("createBuffer: invalid size");
-                return c.number(-1);
+                return c.null();
             }
 
             WGPUDevice device = window->device();
-            if (!device) return c.number(-1);
+            if (!device) return c.null();
 
             WGPUBufferDescriptor desc{};
             desc.size = static_cast<uint64_t>(size);
@@ -928,37 +994,39 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             WGPUBuffer buffer = wgpuDeviceCreateBuffer(device, &desc);
             if (!buffer) {
                 log::error("Failed to create buffer");
-                return c.number(-1);
+                return c.null();
             }
 
-            int id = registry.nextId++;
-            registry.buffers[id] = buffer;
-            return c.number(id);
+            // Create JS object with private data
+            auto* info = new GPUBufferInfo();
+            info->buffer = buffer;
+            info->size = static_cast<uint64_t>(size);
+            auto obj = c.newInstance(gpuBufferClassId);
+            obj.setPrivateData(info);
+            return obj;
         });
 
-    // _buffer_destroy(bufferId)
+    // _buffer_destroy(bufferNative) - releases the buffer
+    // Note: With private data pattern, destroy() sets buffer to null so finalizer won't double-release
     registerFunc(jsContext, "_buffer_destroy",
-        [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int bufferId = getArg<int>(args, 0, -1);
-            auto it = registry.buffers.find(bufferId);
-            if (it != registry.buffers.end()) {
-                if (it->second) wgpuBufferRelease(it->second);
-                registry.buffers.erase(it);
+        [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* info = args.size() > 0 ? args[0].getPrivateData<GPUBufferInfo>() : nullptr;
+            if (info && info->buffer) {
+                wgpuBufferRelease(info->buffer);
+                info->buffer = nullptr;  // Prevent finalizer from double-releasing
             }
             return c.undefined();
         });
 
-    // _queue_writeBuffer(bufferId, bufferOffset, dataPtr, dataSize)
-    // dataPtr is passed as a pointer from JS ArrayBuffer
+    // _queue_writeBuffer(bufferNative, bufferOffset, data)
     registerFunc(jsContext, "_queue_writeBuffer",
-        [window, &registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        [window](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (!window) return c.undefined();
 
-            int bufferId = getArg<int>(args, 0, -1);
-            int64_t bufferOffset = getArg<int64_t>(args,1, 0);
+            auto* bufInfo = args.size() > 0 ? args[0].getPrivateData<GPUBufferInfo>() : nullptr;
+            int64_t bufferOffset = getArg<int64_t>(args, 1, 0);
 
-            auto bufIt = registry.buffers.find(bufferId);
-            if (bufIt == registry.buffers.end()) {
+            if (!bufInfo || !bufInfo->buffer) {
                 log::error("writeBuffer: buffer not found");
                 return c.undefined();
             }
@@ -981,7 +1049,7 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
 
             WGPUQueue queue = window->queue();
             if (queue && !data.empty()) {
-                wgpuQueueWriteBuffer(queue, bufIt->second,
+                wgpuQueueWriteBuffer(queue, bufInfo->buffer,
                                      static_cast<uint64_t>(bufferOffset),
                                      data.data(), data.size());
             }
@@ -1058,37 +1126,32 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             WGPUBindGroupLayout layout = wgpuDeviceCreateBindGroupLayout(device, &desc);
             if (!layout) {
                 log::error("Failed to create bind group layout");
-                return c.number(-1);
+                return c.null();
             }
 
-            int id = registry.nextId++;
-            registry.bindGroupLayouts[id] = layout;
-            return c.number(id);
+            auto* info = new GPUBindGroupLayoutInfo();
+            info->layout = layout;
+            auto obj = c.newInstance(gpuBindGroupLayoutClassId);
+            obj.setPrivateData(info);
+            return obj;
         });
 
     // ---- Pipeline Layouts ----
 
-    // _device_createPipelineLayout(bindGroupLayoutIdsJson) -> layout ID
+    // _device_createPipelineLayout(bindGroupLayout0, bindGroupLayout1, ...) -> GPUPipelineLayout
+    // All args are native GPUBindGroupLayout objects
     registerFunc(jsContext, "_device_createPipelineLayout",
-        [window, &registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            if (!window) return c.number(-1);
+        [window](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (!window) return c.null();
 
-            auto idsJson = getArgStr(args, 0, "[]");
             WGPUDevice device = window->device();
-            if (!device) return c.number(-1);
-
-            auto idsValue = choc::json::parse(idsJson);
-            if (!idsValue.isArray()) {
-                log::error("createPipelineLayout: bindGroupLayouts must be an array");
-                return c.number(-1);
-            }
+            if (!device) return c.null();
 
             std::vector<WGPUBindGroupLayout> layouts;
-            for (uint32_t i = 0; i < idsValue.size(); ++i) {
-                int layoutId = static_cast<int>(idsValue[i].getWithDefault<int64_t>(0));
-                auto it = registry.bindGroupLayouts.find(layoutId);
-                if (it != registry.bindGroupLayouts.end()) {
-                    layouts.push_back(it->second);
+            for (size_t i = 0; i < args.size(); ++i) {
+                auto* layoutInfo = args[i].getPrivateData<GPUBindGroupLayoutInfo>();
+                if (layoutInfo && layoutInfo->layout) {
+                    layouts.push_back(layoutInfo->layout);
                 }
             }
 
@@ -1099,37 +1162,41 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             WGPUPipelineLayout layout = wgpuDeviceCreatePipelineLayout(device, &desc);
             if (!layout) {
                 log::error("Failed to create pipeline layout");
-                return c.number(-1);
+                return c.null();
             }
 
-            int id = registry.nextId++;
-            registry.pipelineLayouts[id] = layout;
-            return c.number(id);
+            auto* info = new GPUPipelineLayoutInfo();
+            info->layout = layout;
+            auto obj = c.newInstance(gpuPipelineLayoutClassId);
+            obj.setPrivateData(info);
+            return obj;
         });
 
     // ---- Bind Groups ----
 
-    // _device_createBindGroup(layoutId, entriesJson) -> bind group ID
+    // _device_createBindGroup(layoutNative, entriesJson, ...nativeObjects) -> GPUBindGroup
+    // layoutNative is a GPUBindGroupLayout object
+    // nativeObjects are passed as additional args (buffers, texture views, samplers)
+    // JSON entries reference them by index using bufferIndex, textureViewIndex, samplerIndex
     registerFunc(jsContext, "_device_createBindGroup",
         [window, &registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            if (!window) return c.number(-1);
+            if (!window) return c.null();
 
-            int layoutId = getArg<int>(args, 0, -1);
+            auto* layoutInfo = args.size() > 0 ? args[0].getPrivateData<GPUBindGroupLayoutInfo>() : nullptr;
             auto entriesJson = getArgStr(args, 1, "[]");
 
-            auto layoutIt = registry.bindGroupLayouts.find(layoutId);
-            if (layoutIt == registry.bindGroupLayouts.end()) {
+            if (!layoutInfo || !layoutInfo->layout) {
                 log::error("createBindGroup: layout not found");
-                return c.number(-1);
+                return c.null();
             }
 
             WGPUDevice device = window->device();
-            if (!device) return c.number(-1);
+            if (!device) return c.null();
 
             auto entriesValue = choc::json::parse(entriesJson);
             if (!entriesValue.isArray()) {
                 log::error("createBindGroup: entries must be an array");
-                return c.number(-1);
+                return c.null();
             }
 
             std::vector<WGPUBindGroupEntry> entries;
@@ -1138,32 +1205,41 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
                 WGPUBindGroupEntry entry{};
                 entry.binding = static_cast<uint32_t>(e["binding"].getWithDefault<int64_t>(0));
 
-                // Check for buffer binding
-                if (e.hasObjectMember("bufferId")) {
-                    int bufferId = static_cast<int>(e["bufferId"].getWithDefault<int64_t>(0));
-                    auto bufIt = registry.buffers.find(bufferId);
-                    if (bufIt != registry.buffers.end()) {
-                        entry.buffer = bufIt->second;
-                        entry.offset = static_cast<uint64_t>(e["offset"].getWithDefault<int64_t>(0));
-                        entry.size = static_cast<uint64_t>(e["size"].getWithDefault<int64_t>(0));
+                // Check for buffer binding (via index into additional args)
+                if (e.hasObjectMember("bufferIndex")) {
+                    int bufIndex = static_cast<int>(e["bufferIndex"].getWithDefault<int64_t>(-1));
+                    size_t argIndex = 2 + bufIndex;  // args[0]=layoutId, args[1]=entriesJson, args[2+]=objects
+                    if (bufIndex >= 0 && argIndex < args.size()) {
+                        auto* bufInfo = args[argIndex].getPrivateData<GPUBufferInfo>();
+                        if (bufInfo && bufInfo->buffer) {
+                            entry.buffer = bufInfo->buffer;
+                            entry.offset = static_cast<uint64_t>(e["offset"].getWithDefault<int64_t>(0));
+                            entry.size = static_cast<uint64_t>(e["size"].getWithDefault<int64_t>(0));
+                        }
                     }
                 }
 
-                // Check for texture view binding (Phase 4)
-                if (e.hasObjectMember("textureViewId")) {
-                    int viewId = static_cast<int>(e["textureViewId"].getWithDefault<int64_t>(-1));
-                    auto viewIt = registry.textureViews.find(viewId);
-                    if (viewIt != registry.textureViews.end()) {
-                        entry.textureView = viewIt->second;
+                // Check for texture view binding (via index into additional args)
+                if (e.hasObjectMember("textureViewIndex")) {
+                    int viewIndex = static_cast<int>(e["textureViewIndex"].getWithDefault<int64_t>(-1));
+                    size_t argIndex = 2 + viewIndex;  // args[0]=layoutId, args[1]=entriesJson, args[2+]=objects
+                    if (viewIndex >= 0 && argIndex < args.size()) {
+                        auto* viewInfo = args[argIndex].getPrivateData<GPUTextureViewInfo>();
+                        if (viewInfo) {
+                            entry.textureView = resolveTextureView(viewInfo, registry);
+                        }
                     }
                 }
 
-                // Check for sampler binding (Phase 4)
-                if (e.hasObjectMember("samplerId")) {
-                    int samplerId = static_cast<int>(e["samplerId"].getWithDefault<int64_t>(-1));
-                    auto sampIt = registry.samplers.find(samplerId);
-                    if (sampIt != registry.samplers.end()) {
-                        entry.sampler = sampIt->second;
+                // Check for sampler binding (via index into additional args)
+                if (e.hasObjectMember("samplerIndex")) {
+                    int sampIndex = static_cast<int>(e["samplerIndex"].getWithDefault<int64_t>(-1));
+                    size_t argIndex = 2 + sampIndex;  // args[0]=layoutId, args[1]=entriesJson, args[2+]=objects
+                    if (sampIndex >= 0 && argIndex < args.size()) {
+                        auto* sampInfo = args[argIndex].getPrivateData<GPUSamplerInfo>();
+                        if (sampInfo && sampInfo->sampler) {
+                            entry.sampler = sampInfo->sampler;
+                        }
                     }
                 }
 
@@ -1171,44 +1247,43 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             }
 
             WGPUBindGroupDescriptor desc{};
-            desc.layout = layoutIt->second;
+            desc.layout = layoutInfo->layout;
             desc.entryCount = entries.size();
             desc.entries = entries.data();
 
             WGPUBindGroup bindGroup = wgpuDeviceCreateBindGroup(device, &desc);
             if (!bindGroup) {
                 log::error("Failed to create bind group");
-                return c.number(-1);
+                return c.null();
             }
 
-            int id = registry.nextId++;
-            registry.bindGroups[id] = bindGroup;
-            return c.number(id);
+            auto* info = new GPUBindGroupInfo();
+            info->bindGroup = bindGroup;
+            auto obj = c.newInstance(gpuBindGroupClassId);
+            obj.setPrivateData(info);
+            return obj;
         });
 
     // ---- Render Pass Commands (Phase 2 additions) ----
 
-    // _pass_setVertexBuffer(passId, slot, bufferId, offset, size)
+    // _pass_setVertexBuffer(passNative, slot, bufferNative, offset, size)
     registerFunc(jsContext, "_pass_setVertexBuffer",
-        [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int passId = getArg<int>(args, 0, -1);
+        [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* passInfo = args.size() > 0 ? args[0].getPrivateData<GPURenderPassEncoderInfo>() : nullptr;
             int slot = getArg<int>(args, 1, 0);
-            int bufferId = getArg<int>(args, 2, -1);
-            int64_t offset = getArg<int64_t>(args,3, 0);
-            int64_t size = getArg<int64_t>(args,4, 0);  // 0 means whole buffer
+            auto* bufInfo = args.size() > 2 ? args[2].getPrivateData<GPUBufferInfo>() : nullptr;
+            int64_t offset = getArg<int64_t>(args, 3, 0);
+            int64_t size = getArg<int64_t>(args, 4, 0);  // 0 means whole buffer
 
-            auto passIt = registry.renderPassEncoders.find(passId);
-            auto bufIt = registry.buffers.find(bufferId);
-
-            if (passIt == registry.renderPassEncoders.end() ||
-                bufIt == registry.buffers.end()) {
+            if (!passInfo || !passInfo->encoder ||
+                !bufInfo || !bufInfo->buffer) {
                 return c.undefined();
             }
 
             wgpuRenderPassEncoderSetVertexBuffer(
-                passIt->second,
+                passInfo->encoder,
                 static_cast<uint32_t>(slot),
-                bufIt->second,
+                bufInfo->buffer,
                 static_cast<uint64_t>(offset),
                 size > 0 ? static_cast<uint64_t>(size) : WGPU_WHOLE_SIZE
             );
@@ -1216,20 +1291,17 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             return c.undefined();
         });
 
-    // _pass_setIndexBuffer(passId, bufferId, format, offset, size)
+    // _pass_setIndexBuffer(passNative, bufferNative, format, offset, size)
     registerFunc(jsContext, "_pass_setIndexBuffer",
-        [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int passId = getArg<int>(args, 0, -1);
-            int bufferId = getArg<int>(args, 1, -1);
+        [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* passInfo = args.size() > 0 ? args[0].getPrivateData<GPURenderPassEncoderInfo>() : nullptr;
+            auto* bufInfo = args.size() > 1 ? args[1].getPrivateData<GPUBufferInfo>() : nullptr;
             auto formatStr = getArgStr(args, 2, "uint16");
-            int64_t offset = getArg<int64_t>(args,3, 0);
-            int64_t size = getArg<int64_t>(args,4, 0);
+            int64_t offset = getArg<int64_t>(args, 3, 0);
+            int64_t size = getArg<int64_t>(args, 4, 0);
 
-            auto passIt = registry.renderPassEncoders.find(passId);
-            auto bufIt = registry.buffers.find(bufferId);
-
-            if (passIt == registry.renderPassEncoders.end() ||
-                bufIt == registry.buffers.end()) {
+            if (!passInfo || !passInfo->encoder ||
+                !bufInfo || !bufInfo->buffer) {
                 return c.undefined();
             }
 
@@ -1237,8 +1309,8 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             if (formatStr == "uint32") format = WGPUIndexFormat_Uint32;
 
             wgpuRenderPassEncoderSetIndexBuffer(
-                passIt->second,
-                bufIt->second,
+                passInfo->encoder,
+                bufInfo->buffer,
                 format,
                 static_cast<uint64_t>(offset),
                 size > 0 ? static_cast<uint64_t>(size) : WGPU_WHOLE_SIZE
@@ -1247,48 +1319,44 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             return c.undefined();
         });
 
-    // _pass_setBindGroup(passId, index, bindGroupId)
+    // _pass_setBindGroup(passNative, index, bindGroupNative)
     registerFunc(jsContext, "_pass_setBindGroup",
-        [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int passId = getArg<int>(args, 0, -1);
+        [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* passInfo = args.size() > 0 ? args[0].getPrivateData<GPURenderPassEncoderInfo>() : nullptr;
             int index = getArg<int>(args, 1, 0);
-            int bindGroupId = getArg<int>(args, 2, -1);
+            auto* bgInfo = args.size() > 2 ? args[2].getPrivateData<GPUBindGroupInfo>() : nullptr;
 
-            auto passIt = registry.renderPassEncoders.find(passId);
-            auto bgIt = registry.bindGroups.find(bindGroupId);
-
-            if (passIt == registry.renderPassEncoders.end() ||
-                bgIt == registry.bindGroups.end()) {
+            if (!passInfo || !passInfo->encoder ||
+                !bgInfo || !bgInfo->bindGroup) {
                 return c.undefined();
             }
 
             wgpuRenderPassEncoderSetBindGroup(
-                passIt->second,
+                passInfo->encoder,
                 static_cast<uint32_t>(index),
-                bgIt->second,
+                bgInfo->bindGroup,
                 0, nullptr  // No dynamic offsets for now
             );
 
             return c.undefined();
         });
 
-    // _pass_drawIndexed(passId, indexCount, instanceCount, firstIndex, baseVertex, firstInstance)
+    // _pass_drawIndexed(passNative, indexCount, instanceCount, firstIndex, baseVertex, firstInstance)
     registerFunc(jsContext, "_pass_drawIndexed",
-        [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int passId = getArg<int>(args, 0, -1);
+        [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* passInfo = args.size() > 0 ? args[0].getPrivateData<GPURenderPassEncoderInfo>() : nullptr;
             int indexCount = getArg<int>(args, 1, 0);
             int instanceCount = getArg<int>(args, 2, 1);
             int firstIndex = getArg<int>(args, 3, 0);
             int baseVertex = getArg<int>(args, 4, 0);
             int firstInstance = getArg<int>(args, 5, 0);
 
-            auto passIt = registry.renderPassEncoders.find(passId);
-            if (passIt == registry.renderPassEncoders.end()) {
+            if (!passInfo || !passInfo->encoder) {
                 return c.undefined();
             }
 
             wgpuRenderPassEncoderDrawIndexed(
-                passIt->second,
+                passInfo->encoder,
                 static_cast<uint32_t>(indexCount),
                 static_cast<uint32_t>(instanceCount),
                 static_cast<uint32_t>(firstIndex),
@@ -1299,45 +1367,43 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             return c.undefined();
         });
 
-    // _pass_setStencilReference(passId, reference)
+    // _pass_setStencilReference(passNative, reference)
     registerFunc(jsContext, "_pass_setStencilReference",
-        [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int passId = getArg<int>(args, 0, -1);
+        [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* passInfo = args.size() > 0 ? args[0].getPrivateData<GPURenderPassEncoderInfo>() : nullptr;
             uint32_t reference = static_cast<uint32_t>(getArg<int>(args, 1, 0));
 
-            auto it = registry.renderPassEncoders.find(passId);
-            if (it == registry.renderPassEncoders.end()) {
+            if (!passInfo || !passInfo->encoder) {
                 log::error("setStencilReference: render pass not found");
                 return c.undefined();
             }
 
-            wgpuRenderPassEncoderSetStencilReference(it->second, reference);
+            wgpuRenderPassEncoderSetStencilReference(passInfo->encoder, reference);
             return c.undefined();
         });
 
-    // _pass_setScissorRect(passId, x, y, width, height)
+    // _pass_setScissorRect(passNative, x, y, width, height)
     registerFunc(jsContext, "_pass_setScissorRect",
-        [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int passId = getArg<int>(args, 0, -1);
+        [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* passInfo = args.size() > 0 ? args[0].getPrivateData<GPURenderPassEncoderInfo>() : nullptr;
             uint32_t x = static_cast<uint32_t>(getArg<int>(args, 1, 0));
             uint32_t y = static_cast<uint32_t>(getArg<int>(args, 2, 0));
             uint32_t width = static_cast<uint32_t>(getArg<int>(args, 3, 0));
             uint32_t height = static_cast<uint32_t>(getArg<int>(args, 4, 0));
 
-            auto it = registry.renderPassEncoders.find(passId);
-            if (it == registry.renderPassEncoders.end()) {
+            if (!passInfo || !passInfo->encoder) {
                 log::error("setScissorRect: render pass not found");
                 return c.undefined();
             }
 
-            wgpuRenderPassEncoderSetScissorRect(it->second, x, y, width, height);
+            wgpuRenderPassEncoderSetScissorRect(passInfo->encoder, x, y, width, height);
             return c.undefined();
         });
 
-    // _pass_setViewport(passId, x, y, width, height, minDepth, maxDepth)
+    // _pass_setViewport(passNative, x, y, width, height, minDepth, maxDepth)
     registerFunc(jsContext, "_pass_setViewport",
-        [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int passId = getArg<int>(args, 0, -1);
+        [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* passInfo = args.size() > 0 ? args[0].getPrivateData<GPURenderPassEncoderInfo>() : nullptr;
             float x = getArg<double>(args, 1, 0.0);
             float y = getArg<double>(args, 2, 0.0);
             float width = getArg<double>(args, 3, 0.0);
@@ -1345,43 +1411,46 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             float minDepth = getArg<double>(args, 5, 0.0);
             float maxDepth = getArg<double>(args, 6, 1.0);
 
-            auto it = registry.renderPassEncoders.find(passId);
-            if (it == registry.renderPassEncoders.end()) {
+            if (!passInfo || !passInfo->encoder) {
                 log::error("setViewport: render pass not found");
                 return c.undefined();
             }
 
-            wgpuRenderPassEncoderSetViewport(it->second, x, y, width, height, minDepth, maxDepth);
+            wgpuRenderPassEncoderSetViewport(passInfo->encoder, x, y, width, height, minDepth, maxDepth);
             return c.undefined();
         });
 
     // ---- Pipeline with vertex buffers ----
 
-    // _device_createRenderPipelineWithBuffers(descJson) -> pipeline ID
-    // Supports vertex buffer layouts
+    // _device_createRenderPipelineWithBuffers(descJson, vertexModule, fragmentModule, pipelineLayoutNative?)
+    // vertexModule, fragmentModule: GPUShaderModule objects with private data
+    // pipelineLayoutNative: optional GPUPipelineLayout object with private data (null for auto layout)
+    // Returns GPURenderPipeline object with private data
     registerFunc(jsContext, "_device_createRenderPipelineWithBuffers",
-        [window, &registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            if (!window) return c.number(-1);
+        [window](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (!window) return c.null();
 
             auto descJson = getArgStr(args, 0, "{}");
+            // Extract shader modules from args 1 and 2 (native objects with private data)
+            auto* vsInfo = args.size() > 1 ? args[1].getPrivateData<GPUShaderModuleInfo>() : nullptr;
+            auto* fsInfo = args.size() > 2 ? args[2].getPrivateData<GPUShaderModuleInfo>() : nullptr;
+            // Optional pipeline layout from arg 3
+            auto* layoutInfo = args.size() > 3 ? args[3].getPrivateData<GPUPipelineLayoutInfo>() : nullptr;
+
+            if (!vsInfo || !vsInfo->module || !fsInfo || !fsInfo->module) {
+                log::error("createRenderPipelineWithBuffers: invalid shader module");
+                return c.null();
+            }
+
             WGPUDevice device = window->device();
-            if (!device) return c.number(-1);
+            if (!device) return c.null();
 
             auto desc = choc::json::parse(descJson);
 
-            // Get shader modules
-            int vsId = static_cast<int>(desc["vertexModuleId"].getWithDefault<int64_t>(0));
-            int fsId = static_cast<int>(desc["fragmentModuleId"].getWithDefault<int64_t>(0));
+            // Get entry points and format from JSON (shader modules no longer in JSON)
             auto vsEntry = desc["vertexEntry"].toString();
             auto fsEntry = desc["fragmentEntry"].toString();
             auto formatStr = desc["format"].toString();
-
-            auto vsIt = registry.shaderModules.find(vsId);
-            auto fsIt = registry.shaderModules.find(fsId);
-            if (vsIt == registry.shaderModules.end() || fsIt == registry.shaderModules.end()) {
-                log::error("createRenderPipelineWithBuffers: shader module not found");
-                return c.number(-1);
-            }
 
             WGPUTextureFormat format = stringToTextureFormat(formatStr);
 
@@ -1436,14 +1505,10 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
                 }
             }
 
-            // Pipeline layout
+            // Pipeline layout from native arg (nullptr means auto layout)
             WGPUPipelineLayout pipelineLayout = nullptr;
-            if (desc.hasObjectMember("layoutId")) {
-                int layoutId = static_cast<int>(desc["layoutId"].getWithDefault<int64_t>(0));
-                auto it = registry.pipelineLayouts.find(layoutId);
-                if (it != registry.pipelineLayouts.end()) {
-                    pipelineLayout = it->second;
-                }
+            if (layoutInfo && layoutInfo->layout) {
+                pipelineLayout = layoutInfo->layout;
             }
 
             // Create pipeline descriptor
@@ -1451,7 +1516,7 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             pipelineDesc.layout = pipelineLayout;  // nullptr means auto layout
 
             // Vertex state
-            pipelineDesc.vertex.module = vsIt->second;
+            pipelineDesc.vertex.module = vsInfo->module;
             pipelineDesc.vertex.entryPoint = {vsEntry.c_str(), vsEntry.size()};
             pipelineDesc.vertex.bufferCount = vertexBuffers.size();
             pipelineDesc.vertex.buffers = vertexBuffers.empty() ? nullptr : vertexBuffers.data();
@@ -1534,7 +1599,7 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             }
 
             WGPUFragmentState fragmentState{};
-            fragmentState.module = fsIt->second;
+            fragmentState.module = fsInfo->module;
             fragmentState.entryPoint = {fsEntry.c_str(), fsEntry.size()};
             fragmentState.targetCount = colorTargets.size();
             fragmentState.targets = colorTargets.data();
@@ -1660,35 +1725,39 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             WGPURenderPipeline pipeline = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
             if (!pipeline) {
                 log::error("Failed to create render pipeline with buffers");
-                return c.number(-1);
+                return c.null();
             }
 
-            int id = registry.nextId++;
-            registry.renderPipelines[id] = pipeline;
-            return c.number(id);
+            auto* pipeInfo = new GPURenderPipelineInfo();
+            pipeInfo->pipeline = pipeline;
+            auto obj = c.newInstance(gpuRenderPipelineClassId);
+            obj.setPrivateData(pipeInfo);
+            return obj;
         });
 
-    // _renderPipeline_getBindGroupLayout(pipelineId, groupIndex) -> bind group layout ID
+    // _renderPipeline_getBindGroupLayout(pipelineNative, groupIndex) -> GPUBindGroupLayout object
+    // pipelineNative is a GPURenderPipeline object with private data
     registerFunc(jsContext, "_renderPipeline_getBindGroupLayout",
-        [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int pipelineId = getArg<int>(args, 0, -1);
+        [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* pipeInfo = args.size() > 0 ? args[0].getPrivateData<GPURenderPipelineInfo>() : nullptr;
             int groupIndex = getArg<int>(args, 1, 0);
 
-            auto it = registry.renderPipelines.find(pipelineId);
-            if (it == registry.renderPipelines.end()) {
+            if (!pipeInfo || !pipeInfo->pipeline) {
                 log::error("getBindGroupLayout: render pipeline not found");
-                return c.number(-1);
+                return c.null();
             }
 
-            WGPUBindGroupLayout layout = wgpuRenderPipelineGetBindGroupLayout(it->second, groupIndex);
+            WGPUBindGroupLayout layout = wgpuRenderPipelineGetBindGroupLayout(pipeInfo->pipeline, groupIndex);
             if (!layout) {
                 log::error("getBindGroupLayout: failed to get layout for group {}", groupIndex);
-                return c.number(-1);
+                return c.null();
             }
 
-            int id = registry.nextId++;
-            registry.bindGroupLayouts[id] = layout;
-            return c.number(id);
+            auto* layoutInfo = new GPUBindGroupLayoutInfo();
+            layoutInfo->layout = layout;
+            auto obj = c.newInstance(gpuBindGroupLayoutClassId);
+            obj.setPrivateData(layoutInfo);
+            return obj;
         });
 
     // ==========================================================================
@@ -1705,8 +1774,8 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
     //   mipLevelCount: number of mip levels (default 1)
     //   dimension: "2d" (default), "3d", or "1d"
     registerFunc(jsContext, "_device_createTexture",
-        [window, &registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            if (!window) return c.number(-1);
+        [window](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (!window) return c.null();
 
             int width = getArg<int>(args, 0, 0);
             int height = getArg<int>(args, 1, 0);
@@ -1719,11 +1788,11 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
 
             if (width <= 0 || height <= 0 || depthOrArrayLayers <= 0) {
                 log::error("createTexture: invalid dimensions");
-                return c.number(-1);
+                return c.null();
             }
 
             WGPUDevice device = window->device();
-            if (!device) return c.number(-1);
+            if (!device) return c.null();
 
             WGPUTextureFormat format = stringToTextureFormat(formatStr);
 
@@ -1747,35 +1816,34 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             WGPUTexture texture = wgpuDeviceCreateTexture(device, &desc);
             if (!texture) {
                 log::error("Failed to create texture {}x{}x{} format={}", width, height, depthOrArrayLayers, formatStr);
-                return c.number(-1);
+                return c.null();
             }
 
-            int id = registry.nextId++;
-            registry.textures[id] = texture;
-            return c.number(id);
+            // Create JS object with private data
+            auto* info = new GPUTextureInfo();
+            info->texture = texture;
+            info->width = static_cast<uint32_t>(width);
+            info->height = static_cast<uint32_t>(height);
+            info->format = formatStr;
+            auto obj = c.newInstance(gpuTextureClassId);
+            obj.setPrivateData(info);
+            return obj;
         });
 
-    // _texture_destroy(textureId)
+    // _texture_destroy(textureNative) - releases the texture
     registerFunc(jsContext, "_texture_destroy",
-        [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int textureId = getArg<int>(args, 0, -1);
-            auto it = registry.textures.find(textureId);
-            if (it != registry.textures.end()) {
-                if (it->second) wgpuTextureRelease(it->second);
-                registry.textures.erase(it);
-            }
-            // Also remove any views for this texture
-            auto viewIt = registry.textureViews.find(textureId);
-            if (viewIt != registry.textureViews.end()) {
-                if (viewIt->second) wgpuTextureViewRelease(viewIt->second);
-                registry.textureViews.erase(viewIt);
+        [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* info = args.size() > 0 ? args[0].getPrivateData<GPUTextureInfo>() : nullptr;
+            if (info && info->texture) {
+                wgpuTextureRelease(info->texture);
+                info->texture = nullptr;  // Prevent finalizer from double-releasing
             }
             return c.undefined();
         });
 
-    // _texture_createViewForTexture(textureId, format, dimension, baseMipLevel, mipLevelCount, baseArrayLayer, arrayLayerCount, aspect) -> view ID
+    // _texture_createViewForTexture(textureNative, format, dimension, baseMipLevel, mipLevelCount, baseArrayLayer, arrayLayerCount, aspect) -> GPUTextureView
     // Parameters:
-    //   textureId: ID of texture to create view from
+    //   textureNative: GPUTexture object with private data
     //   format: format string (e.g., "rgba8unorm", "depth32float")
     //   dimension: "2d" (default), "cube", "2d-array", "3d", "cube-array"
     //   baseMipLevel: first mip level to include (default 0)
@@ -1784,8 +1852,8 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
     //   arrayLayerCount: number of array layers (default 1, use 0 for all remaining)
     //   aspect: "all" (default), "depth-only", "stencil-only"
     registerFunc(jsContext, "_texture_createViewForTexture",
-        [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int textureId = getArg<int>(args, 0, -1);
+        [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* texInfo = args.size() > 0 ? args[0].getPrivateData<GPUTextureInfo>() : nullptr;
             auto formatStr = getArgStr(args, 1, "");
             auto dimensionStr = getArgStr(args, 2, "2d");
             int baseMipLevel = getArg<int>(args, 3, 0);
@@ -1794,10 +1862,9 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             int arrayLayerCount = getArg<int>(args, 6, 1);
             auto aspectStr = getArgStr(args, 7, "all");
 
-            auto texIt = registry.textures.find(textureId);
-            if (texIt == registry.textures.end() || !texIt->second) {
+            if (!texInfo || !texInfo->texture) {
                 log::error("createViewForTexture: texture not found");
-                return c.number(-1);
+                return c.null();
             }
 
             // Parse view dimension
@@ -1820,30 +1887,35 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             viewDesc.arrayLayerCount = static_cast<uint32_t>(arrayLayerCount);
             viewDesc.aspect = aspect;
 
-            WGPUTextureView view = wgpuTextureCreateView(texIt->second, &viewDesc);
+            WGPUTextureView view = wgpuTextureCreateView(texInfo->texture, &viewDesc);
             if (!view) {
                 log::error("Failed to create texture view (dim={}, layers={}+{})",
                            dimensionStr, baseArrayLayer, arrayLayerCount);
-                return c.number(-1);
+                return c.null();
             }
 
-            int id = registry.nextId++;
-            registry.textureViews[id] = view;
-            return c.number(id);
+            // Return object with private data
+            auto* info = new GPUTextureViewInfo();
+            info->view = view;
+            auto obj = c.newInstance(gpuTextureViewClassId);
+            obj.setPrivateData(info);
+            return obj;
         });
 
-    // _encoder_beginRenderPassWithDepth(encoderId, colorViewId, clearR, clearG, clearB, clearA, loadOp, storeOp, depthViewId, depthClearValue)
+    // _encoder_beginRenderPassWithDepth(encoderNative, colorViewObj, clearR, clearG, clearB, clearA, loadOp, storeOp, depthViewObj, depthClearValue)
+    // encoderNative is a GPUCommandEncoder object with private data
+    // colorViewObj and depthViewObj are GPUTextureView objects with private data
     registerFunc(jsContext, "_encoder_beginRenderPassWithDepth",
         [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int encoderId = getArg<int>(args, 0, -1);
-            int colorViewId = getArg<int>(args, 1, -1);
+            auto* encInfo = args.size() > 0 ? args[0].getPrivateData<GPUCommandEncoderInfo>() : nullptr;
+            auto* colorViewInfo = args.size() > 1 ? args[1].getPrivateData<GPUTextureViewInfo>() : nullptr;
             double clearR = getArg<double>(args, 2, 0.0);
             double clearG = getArg<double>(args, 3, 0.0);
             double clearB = getArg<double>(args, 4, 0.0);
             double clearA = getArg<double>(args, 5, 1.0);
             auto loadOpStr = getArgStr(args, 6, "clear");
             auto storeOpStr = getArgStr(args, 7, "store");
-            int depthViewId = getArg<int>(args, 8, -1);
+            auto* depthViewInfo = args.size() > 8 ? args[8].getPrivateData<GPUTextureViewInfo>() : nullptr;
             double depthClearValue = getArg<double>(args, 9, 1.0);
             // Optional stencil parameters (args 10-13)
             auto depthLoadOpStr = getArgStr(args, 10, "clear");
@@ -1852,38 +1924,23 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             auto stencilStoreOpStr = getArgStr(args, 13, "store");
             int stencilClearValue = getArg<int>(args, 14, 0);
 
-            auto encIt = registry.commandEncoders.find(encoderId);
-            if (encIt == registry.commandEncoders.end()) {
+            if (!encInfo || !encInfo->encoder) {
                 log::error("beginRenderPassWithDepth: encoder not found");
-                return c.number(-1);
+                return c.null();
             }
 
-            // Get color texture view
-            WGPUTextureView colorView = nullptr;
-            if (colorViewId == 0) {
-                colorView = registry.currentSurfaceTextureView;
-            } else {
-                auto viewIt = registry.textureViews.find(colorViewId);
-                if (viewIt != registry.textureViews.end()) {
-                    colorView = viewIt->second;
-                }
-            }
-
+            // Get color texture view from private data
+            WGPUTextureView colorView = resolveTextureView(colorViewInfo, registry);
             if (!colorView) {
                 log::error("beginRenderPassWithDepth: color view not found");
-                return c.number(-1);
+                return c.null();
             }
 
-            // Get depth texture view
-            WGPUTextureView depthView = nullptr;
-            auto depthViewIt = registry.textureViews.find(depthViewId);
-            if (depthViewIt != registry.textureViews.end()) {
-                depthView = depthViewIt->second;
-            }
-
+            // Get depth texture view from private data
+            WGPUTextureView depthView = resolveTextureView(depthViewInfo, registry);
             if (!depthView) {
                 log::error("beginRenderPassWithDepth: depth view not found");
-                return c.number(-1);
+                return c.null();
             }
 
             // Color attachment
@@ -1909,26 +1966,29 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             passDesc.colorAttachments = &colorAttachment;
             passDesc.depthStencilAttachment = &depthAttachment;
 
-            WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(encIt->second, &passDesc);
-            if (!pass) return c.number(-1);
+            WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(encInfo->encoder, &passDesc);
+            if (!pass) return c.null();
 
-            int id = registry.nextId++;
-            registry.renderPassEncoders[id] = pass;
-            return c.number(id);
+            // Create JS object with private data
+            auto* info = new GPURenderPassEncoderInfo();
+            info->encoder = pass;
+            auto obj = c.newInstance(gpuRenderPassEncoderClassId);
+            obj.setPrivateData(info);
+            return obj;
         });
 
     // ==========================================================================
     // Phase 4: Samplers and Texture Data
     // ==========================================================================
 
-    // _device_createSampler(descJson) -> sampler ID
+    // _device_createSampler(descJson) -> GPUSampler object (with private data)
     registerFunc(jsContext, "_device_createSampler",
-        [window, &registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            if (!window) return c.number(-1);
+        [window](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (!window) return c.null();
 
             auto descJson = getArgStr(args, 0, "{}");
             WGPUDevice device = window->device();
-            if (!device) return c.number(-1);
+            if (!device) return c.null();
 
             auto desc = choc::json::parse(descJson);
 
@@ -1946,29 +2006,31 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             WGPUSampler sampler = wgpuDeviceCreateSampler(device, &samplerDesc);
             if (!sampler) {
                 log::error("Failed to create sampler");
-                return c.number(-1);
+                return c.null();
             }
 
-            int id = registry.nextId++;
-            registry.samplers[id] = sampler;
-            return c.number(id);
+            // Create JS object with private data
+            auto* info = new GPUSamplerInfo();
+            info->sampler = sampler;
+            auto obj = c.newInstance(gpuSamplerClassId);
+            obj.setPrivateData(info);
+            return obj;
         });
 
-    // _sampler_destroy(samplerId)
+    // _sampler_destroy(samplerNative) - releases the sampler
     registerFunc(jsContext, "_sampler_destroy",
-        [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int samplerId = getArg<int>(args, 0, -1);
-            auto it = registry.samplers.find(samplerId);
-            if (it != registry.samplers.end()) {
-                if (it->second) wgpuSamplerRelease(it->second);
-                registry.samplers.erase(it);
+        [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* info = args.size() > 0 ? args[0].getPrivateData<GPUSamplerInfo>() : nullptr;
+            if (info && info->sampler) {
+                wgpuSamplerRelease(info->sampler);
+                info->sampler = nullptr;  // Prevent finalizer from double-releasing
             }
             return c.undefined();
         });
 
-    // _queue_writeTexture(textureId, data, bytesPerRow, width, height, mipLevel, originX, originY, arrayLayer, depthOrArrayLayers)
+    // _queue_writeTexture(textureNative, data, bytesPerRow, width, height, mipLevel, originX, originY, arrayLayer, depthOrArrayLayers)
     // Parameters:
-    //   textureId: ID of destination texture
+    //   textureNative: GPUTexture object with private data
     //   data: array of bytes to write
     //   bytesPerRow: bytes per row in the source data
     //   width, height: size of the region to write
@@ -1977,13 +2039,12 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
     //   arrayLayer: destination array layer / cube face / depth slice (default 0)
     //   depthOrArrayLayers: number of array layers to write (default 1)
     registerFunc(jsContext, "_queue_writeTexture",
-        [window, &registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        [window](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (!window) return c.undefined();
 
-            int textureId = getArg<int>(args, 0, -1);
+            auto* texInfo = args.size() > 0 ? args[0].getPrivateData<GPUTextureInfo>() : nullptr;
 
-            auto texIt = registry.textures.find(textureId);
-            if (texIt == registry.textures.end()) {
+            if (!texInfo || !texInfo->texture) {
                 log::error("writeTexture: texture not found");
                 return c.undefined();
             }
@@ -2019,7 +2080,7 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             }
 
             WGPUTexelCopyTextureInfo destination{};
-            destination.texture = texIt->second;
+            destination.texture = texInfo->texture;
             destination.mipLevel = static_cast<uint32_t>(mipLevel);
             destination.origin = {
                 static_cast<uint32_t>(originX),
@@ -2115,18 +2176,17 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
     // Phase 7: Buffer Mapping (read back compute results)
     // ==========================================================================
 
-    // _buffer_mapAsync(bufferId, mode, offset, size) -> bool (success)
+    // _buffer_mapAsync(bufferNative, mode, offset, size) -> bool (success)
     registerFunc(jsContext, "_buffer_mapAsync",
-        [window, &registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        [window](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (!window) return c.boolean(false);
 
-            int bufferId = getArg<int>(args, 0, -1);
+            auto* bufInfo = args.size() > 0 ? args[0].getPrivateData<GPUBufferInfo>() : nullptr;
             int mode = getArg<int>(args, 1, 0);
-            int64_t offset = getArg<int64_t>(args,2, 0);
-            int64_t size = getArg<int64_t>(args,3, 0);
+            int64_t offset = getArg<int64_t>(args, 2, 0);
+            int64_t size = getArg<int64_t>(args, 3, 0);
 
-            auto bufIt = registry.buffers.find(bufferId);
-            if (bufIt == registry.buffers.end()) {
+            if (!bufInfo || !bufInfo->buffer) {
                 log::error("mapAsync: buffer not found");
                 return c.boolean(false);
             }
@@ -2145,7 +2205,7 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             callbackInfo.userdata2 = nullptr;
 
             WGPUFuture future = wgpuBufferMapAsync(
-                bufIt->second,
+                bufInfo->buffer,
                 static_cast<WGPUMapMode>(mode),
                 static_cast<size_t>(offset),
                 static_cast<size_t>(size),
@@ -2167,21 +2227,20 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             return c.boolean(success);
         });
 
-    // _buffer_getMappedRange(bufferId, offset, size) -> array of bytes
+    // _buffer_getMappedRange(bufferNative, offset, size) -> array of bytes
     registerFunc(jsContext, "_buffer_getMappedRange",
-        [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int bufferId = getArg<int>(args, 0, -1);
-            int64_t offset = getArg<int64_t>(args,1, 0);
-            int64_t size = getArg<int64_t>(args,2, 0);
+        [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* bufInfo = args.size() > 0 ? args[0].getPrivateData<GPUBufferInfo>() : nullptr;
+            int64_t offset = getArg<int64_t>(args, 1, 0);
+            int64_t size = getArg<int64_t>(args, 2, 0);
 
-            auto bufIt = registry.buffers.find(bufferId);
-            if (bufIt == registry.buffers.end()) {
+            if (!bufInfo || !bufInfo->buffer) {
                 log::error("getMappedRange: buffer not found");
                 return c.undefined();
             }
 
             const void* data = wgpuBufferGetConstMappedRange(
-                bufIt->second,
+                bufInfo->buffer,
                 static_cast<size_t>(offset),
                 static_cast<size_t>(size)
             );
@@ -2200,43 +2259,39 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             return arr;
         });
 
-    // _buffer_unmap(bufferId)
+    // _buffer_unmap(bufferNative)
     registerFunc(jsContext, "_buffer_unmap",
-        [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int bufferId = getArg<int>(args, 0, -1);
+        [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* bufInfo = args.size() > 0 ? args[0].getPrivateData<GPUBufferInfo>() : nullptr;
 
-            auto bufIt = registry.buffers.find(bufferId);
-            if (bufIt != registry.buffers.end()) {
-                wgpuBufferUnmap(bufIt->second);
+            if (bufInfo && bufInfo->buffer) {
+                wgpuBufferUnmap(bufInfo->buffer);
             }
             return c.undefined();
         });
 
-    // _encoder_copyBufferToBuffer(encoderId, srcBufferId, srcOffset, dstBufferId, dstOffset, size)
+    // _encoder_copyBufferToBuffer(encoderNative, srcBufferNative, srcOffset, dstBufferNative, dstOffset, size)
+    // encoderNative is a GPUCommandEncoder object with private data
     registerFunc(jsContext, "_encoder_copyBufferToBuffer",
-        [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int encoderId = getArg<int>(args, 0, -1);
-            int srcBufferId = getArg<int>(args, 1, -1);
-            int64_t srcOffset = getArg<int64_t>(args,2, 0);
-            int dstBufferId = getArg<int>(args, 3, -1);
-            int64_t dstOffset = getArg<int64_t>(args,4, 0);
-            int64_t size = getArg<int64_t>(args,5, 0);
+        [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* encInfo = args.size() > 0 ? args[0].getPrivateData<GPUCommandEncoderInfo>() : nullptr;
+            auto* srcBufInfo = args.size() > 1 ? args[1].getPrivateData<GPUBufferInfo>() : nullptr;
+            int64_t srcOffset = getArg<int64_t>(args, 2, 0);
+            auto* dstBufInfo = args.size() > 3 ? args[3].getPrivateData<GPUBufferInfo>() : nullptr;
+            int64_t dstOffset = getArg<int64_t>(args, 4, 0);
+            int64_t size = getArg<int64_t>(args, 5, 0);
 
-            auto encIt = registry.commandEncoders.find(encoderId);
-            auto srcIt = registry.buffers.find(srcBufferId);
-            auto dstIt = registry.buffers.find(dstBufferId);
-
-            if (encIt == registry.commandEncoders.end() ||
-                srcIt == registry.buffers.end() ||
-                dstIt == registry.buffers.end()) {
+            if (!encInfo || !encInfo->encoder ||
+                !srcBufInfo || !srcBufInfo->buffer ||
+                !dstBufInfo || !dstBufInfo->buffer) {
                 log::error("copyBufferToBuffer: invalid encoder or buffer");
                 return c.undefined();
             }
 
             wgpuCommandEncoderCopyBufferToBuffer(
-                encIt->second,
-                srcIt->second, static_cast<uint64_t>(srcOffset),
-                dstIt->second, static_cast<uint64_t>(dstOffset),
+                encInfo->encoder,
+                srcBufInfo->buffer, static_cast<uint64_t>(srcOffset),
+                dstBufInfo->buffer, static_cast<uint64_t>(dstOffset),
                 static_cast<uint64_t>(size)
             );
 
@@ -2247,156 +2302,157 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
     // Phase 6: Compute Shaders
     // ==========================================================================
 
-    // _device_createComputePipeline(shaderModuleId, entryPoint, layoutId) -> pipeline ID
+    // _device_createComputePipeline(shaderModule, entryPoint, pipelineLayoutNative?) -> GPUComputePipeline object
+    // shaderModule is a native GPUShaderModule object with private data
+    // pipelineLayoutNative is optional GPUPipelineLayout object with private data (null for auto layout)
     registerFunc(jsContext, "_device_createComputePipeline",
-        [window, &registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            if (!window) return c.number(-1);
+        [window](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (!window) return c.null();
 
-            int shaderModuleId = getArg<int>(args, 0, -1);
+            // Extract shader module from private data
+            auto* shaderInfo = args.size() > 0 ? args[0].getPrivateData<GPUShaderModuleInfo>() : nullptr;
             auto entryPoint = getArgStr(args, 1, "main");
-            int layoutId = getArg<int>(args, 2, 0);  // 0 = auto layout
+            // Optional pipeline layout from arg 2
+            auto* layoutInfo = args.size() > 2 ? args[2].getPrivateData<GPUPipelineLayoutInfo>() : nullptr;
 
-            auto shaderIt = registry.shaderModules.find(shaderModuleId);
-            if (shaderIt == registry.shaderModules.end()) {
-                log::error("createComputePipeline: shader module not found");
-                return c.number(-1);
+            if (!shaderInfo || !shaderInfo->module) {
+                log::error("createComputePipeline: invalid shader module");
+                return c.null();
             }
 
             WGPUDevice device = window->device();
-            if (!device) return c.number(-1);
+            if (!device) return c.null();
 
             WGPUComputePipelineDescriptor desc{};
-            desc.compute.module = shaderIt->second;
+            desc.compute.module = shaderInfo->module;
             desc.compute.entryPoint = {entryPoint.c_str(), entryPoint.size()};
 
-            if (layoutId > 0) {
-                auto layoutIt = registry.pipelineLayouts.find(layoutId);
-                if (layoutIt != registry.pipelineLayouts.end()) {
-                    desc.layout = layoutIt->second;
-                }
+            if (layoutInfo && layoutInfo->layout) {
+                desc.layout = layoutInfo->layout;
             }
 
             WGPUComputePipeline pipeline = wgpuDeviceCreateComputePipeline(device, &desc);
             if (!pipeline) {
                 log::error("Failed to create compute pipeline");
-                return c.number(-1);
+                return c.null();
             }
 
-            int id = registry.nextId++;
-            registry.computePipelines[id] = pipeline;
-            return c.number(id);
+            auto* pipeInfo = new GPUComputePipelineInfo();
+            pipeInfo->pipeline = pipeline;
+            auto obj = c.newInstance(gpuComputePipelineClassId);
+            obj.setPrivateData(pipeInfo);
+            return obj;
         });
 
-    // _computePipeline_getBindGroupLayout(pipelineId, groupIndex) -> bind group layout ID
+    // _computePipeline_getBindGroupLayout(pipelineNative, groupIndex) -> GPUBindGroupLayout object
+    // pipelineNative is a GPUComputePipeline object with private data
     registerFunc(jsContext, "_computePipeline_getBindGroupLayout",
-        [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int pipelineId = getArg<int>(args, 0, -1);
+        [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* pipeInfo = args.size() > 0 ? args[0].getPrivateData<GPUComputePipelineInfo>() : nullptr;
             int groupIndex = getArg<int>(args, 1, 0);
 
-            auto it = registry.computePipelines.find(pipelineId);
-            if (it == registry.computePipelines.end()) {
+            if (!pipeInfo || !pipeInfo->pipeline) {
                 log::error("getBindGroupLayout: compute pipeline not found");
-                return c.number(-1);
+                return c.null();
             }
 
-            WGPUBindGroupLayout layout = wgpuComputePipelineGetBindGroupLayout(it->second, groupIndex);
+            WGPUBindGroupLayout layout = wgpuComputePipelineGetBindGroupLayout(pipeInfo->pipeline, groupIndex);
             if (!layout) {
                 log::error("getBindGroupLayout: failed to get layout for group {}", groupIndex);
-                return c.number(-1);
+                return c.null();
             }
 
-            int id = registry.nextId++;
-            registry.bindGroupLayouts[id] = layout;
-            return c.number(id);
+            auto* layoutInfo = new GPUBindGroupLayoutInfo();
+            layoutInfo->layout = layout;
+            auto obj = c.newInstance(gpuBindGroupLayoutClassId);
+            obj.setPrivateData(layoutInfo);
+            return obj;
         });
 
-    // _encoder_beginComputePass(encoderId) -> compute pass ID
+    // _encoder_beginComputePass(encoderNative) -> GPUComputePassEncoder object
+    // encoderNative is a GPUCommandEncoder object with private data
     registerFunc(jsContext, "_encoder_beginComputePass",
-        [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int encoderId = getArg<int>(args, 0, -1);
+        [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* encInfo = args.size() > 0 ? args[0].getPrivateData<GPUCommandEncoderInfo>() : nullptr;
 
-            auto encIt = registry.commandEncoders.find(encoderId);
-            if (encIt == registry.commandEncoders.end()) {
+            if (!encInfo || !encInfo->encoder) {
                 log::error("beginComputePass: encoder not found");
-                return c.number(-1);
+                return c.null();
             }
 
             WGPUComputePassDescriptor desc{};
-            WGPUComputePassEncoder pass = wgpuCommandEncoderBeginComputePass(encIt->second, &desc);
-            if (!pass) return c.number(-1);
+            WGPUComputePassEncoder pass = wgpuCommandEncoderBeginComputePass(encInfo->encoder, &desc);
+            if (!pass) return c.null();
 
-            int id = registry.nextId++;
-            registry.computePassEncoders[id] = pass;
-            return c.number(id);
+            // Create JS object with private data
+            auto* info = new GPUComputePassEncoderInfo();
+            info->encoder = pass;
+            auto obj = c.newInstance(gpuComputePassEncoderClassId);
+            obj.setPrivateData(info);
+            return obj;
         });
 
-    // _computePass_setPipeline(passId, pipelineId)
+    // _computePass_setPipeline(passNative, pipelineNative)
+    // passNative is a GPUComputePassEncoder object with private data
+    // pipelineNative is a GPUComputePipeline object with private data
     registerFunc(jsContext, "_computePass_setPipeline",
-        [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int passId = getArg<int>(args, 0, -1);
-            int pipelineId = getArg<int>(args, 1, -1);
+        [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* passInfo = args.size() > 0 ? args[0].getPrivateData<GPUComputePassEncoderInfo>() : nullptr;
+            auto* pipeInfo = args.size() > 1 ? args[1].getPrivateData<GPUComputePipelineInfo>() : nullptr;
 
-            auto passIt = registry.computePassEncoders.find(passId);
-            auto pipeIt = registry.computePipelines.find(pipelineId);
-
-            if (passIt == registry.computePassEncoders.end() ||
-                pipeIt == registry.computePipelines.end()) {
+            if (!passInfo || !passInfo->encoder ||
+                !pipeInfo || !pipeInfo->pipeline) {
                 return c.undefined();
             }
 
-            wgpuComputePassEncoderSetPipeline(passIt->second, pipeIt->second);
+            wgpuComputePassEncoderSetPipeline(passInfo->encoder, pipeInfo->pipeline);
             return c.undefined();
         });
 
-    // _computePass_setBindGroup(passId, index, bindGroupId)
+    // _computePass_setBindGroup(passNative, index, bindGroupNative)
     registerFunc(jsContext, "_computePass_setBindGroup",
-        [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int passId = getArg<int>(args, 0, -1);
+        [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* passInfo = args.size() > 0 ? args[0].getPrivateData<GPUComputePassEncoderInfo>() : nullptr;
             int index = getArg<int>(args, 1, 0);
-            int bindGroupId = getArg<int>(args, 2, -1);
+            auto* bgInfo = args.size() > 2 ? args[2].getPrivateData<GPUBindGroupInfo>() : nullptr;
 
-            auto passIt = registry.computePassEncoders.find(passId);
-            auto bgIt = registry.bindGroups.find(bindGroupId);
-
-            if (passIt == registry.computePassEncoders.end() ||
-                bgIt == registry.bindGroups.end()) {
+            if (!passInfo || !passInfo->encoder ||
+                !bgInfo || !bgInfo->bindGroup) {
                 return c.undefined();
             }
 
-            wgpuComputePassEncoderSetBindGroup(passIt->second, index, bgIt->second, 0, nullptr);
+            wgpuComputePassEncoderSetBindGroup(passInfo->encoder, index, bgInfo->bindGroup, 0, nullptr);
             return c.undefined();
         });
 
-    // _computePass_dispatchWorkgroups(passId, x, y, z)
+    // _computePass_dispatchWorkgroups(passNative, x, y, z)
     registerFunc(jsContext, "_computePass_dispatchWorkgroups",
-        [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int passId = getArg<int>(args, 0, -1);
+        [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* passInfo = args.size() > 0 ? args[0].getPrivateData<GPUComputePassEncoderInfo>() : nullptr;
             int x = getArg<int>(args, 1, 1);
             int y = getArg<int>(args, 2, 1);
             int z = getArg<int>(args, 3, 1);
 
-            auto passIt = registry.computePassEncoders.find(passId);
-            if (passIt == registry.computePassEncoders.end()) {
+            if (!passInfo || !passInfo->encoder) {
                 return c.undefined();
             }
 
-            wgpuComputePassEncoderDispatchWorkgroups(passIt->second, x, y, z);
+            wgpuComputePassEncoderDispatchWorkgroups(passInfo->encoder, x, y, z);
             return c.undefined();
         });
 
-    // _computePass_end(passId)
+    // _computePass_end(passNative)
     registerFunc(jsContext, "_computePass_end",
-        [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int passId = getArg<int>(args, 0, -1);
+        [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* passInfo = args.size() > 0 ? args[0].getPrivateData<GPUComputePassEncoderInfo>() : nullptr;
 
-            auto passIt = registry.computePassEncoders.find(passId);
-            if (passIt == registry.computePassEncoders.end()) {
+            if (!passInfo || !passInfo->encoder) {
                 return c.undefined();
             }
 
-            wgpuComputePassEncoderEnd(passIt->second);
-            wgpuComputePassEncoderRelease(passIt->second);
-            registry.computePassEncoders.erase(passIt);
+            wgpuComputePassEncoderEnd(passInfo->encoder);
+            wgpuComputePassEncoderRelease(passInfo->encoder);
+            passInfo->encoder = nullptr;  // Prevent finalizer from double-releasing
             return c.undefined();
         });
 }
@@ -2452,14 +2508,14 @@ const GPUColorWrite = {
 // ==========================================================================
 
 class GPUTextureView {
-    constructor(id) {
-        this._id = id;
+    constructor(native) {
+        this._native = native;
     }
 }
 
 class GPUTexture {
-    constructor(id, width, height, format, isSurface = false) {
-        this._id = id;
+    constructor(native, width, height, format, isSurface = false) {
+        this._native = native;
         this.width = width;
         this.height = height;
         this.format = format;
@@ -2471,10 +2527,11 @@ class GPUTexture {
     }
     createView(descriptor = {}) {
         if (this._isSurface) {
-            // Surface texture uses special view creation
-            const viewId = _texture_createView(this._id);
-            return new GPUTextureView(viewId);
+            // Surface texture uses special view creation (ID-based for surface)
+            const native = _texture_createView(0);  // 0 = surface texture marker
+            return new GPUTextureView(native);
         } else {
+            if (!this._native) return null;
             // User-created texture with full descriptor support
             // Parameters: format, dimension, baseMipLevel, mipLevelCount, baseArrayLayer, arrayLayerCount, aspect
             const format = descriptor.format || this.format;
@@ -2485,32 +2542,37 @@ class GPUTexture {
             const arrayLayerCount = descriptor.arrayLayerCount !== undefined ? descriptor.arrayLayerCount : 1;
             const aspect = descriptor.aspect || 'all';
 
-            const viewId = _texture_createViewForTexture(
-                this._id, format, dimension, baseMipLevel, mipLevelCount,
+            const native = _texture_createViewForTexture(
+                this._native, format, dimension, baseMipLevel, mipLevelCount,
                 baseArrayLayer, arrayLayerCount, aspect
             );
-            return new GPUTextureView(viewId);
+            return new GPUTextureView(native);
         }
     }
     destroy() {
-        if (!this._isSurface) {
-            _texture_destroy(this._id);
+        if (!this._isSurface && this._native) {
+            _texture_destroy(this._native);
+            this._native = null;
         }
     }
 }
 
 class GPUBuffer {
-    constructor(id, size) {
-        this._id = id;
+    constructor(native, size) {
+        this._native = native;
         this.size = size;
         this._mappedRanges = [];
     }
     destroy() {
-        _buffer_destroy(this._id);
+        if (this._native) {
+            _buffer_destroy(this._native);
+            this._native = null;
+        }
     }
     async mapAsync(mode, offset = 0, size) {
+        if (!this._native) throw new Error('Buffer destroyed');
         const actualSize = size !== undefined ? size : this.size - offset;
-        const success = _buffer_mapAsync(this._id, mode, offset, actualSize);
+        const success = _buffer_mapAsync(this._native, mode, offset, actualSize);
         if (!success) {
             throw new Error('Failed to map buffer');
         }
@@ -2518,9 +2580,10 @@ class GPUBuffer {
         this._mapSize = actualSize;
     }
     getMappedRange(offset = 0, size) {
+        if (!this._native) throw new Error('Buffer destroyed');
         const actualOffset = this._mapOffset + offset;
         const actualSize = size !== undefined ? size : this._mapSize - offset;
-        const bytes = _buffer_getMappedRange(this._id, actualOffset, actualSize);
+        const bytes = _buffer_getMappedRange(this._native, actualOffset, actualSize);
         if (!bytes) {
             throw new Error('Failed to get mapped range');
         }
@@ -2534,7 +2597,9 @@ class GPUBuffer {
         return arrayBuffer;
     }
     unmap() {
-        _buffer_unmap(this._id);
+        if (this._native) {
+            _buffer_unmap(this._native);
+        }
         this._mappedRanges = [];
         this._mapOffset = undefined;
         this._mapSize = undefined;
@@ -2542,120 +2607,141 @@ class GPUBuffer {
 }
 
 class GPUBindGroupLayout {
-    constructor(id) {
-        this._id = id;
+    constructor(native) {
+        this._native = native;
     }
 }
 
 class GPUBindGroup {
-    constructor(id) {
-        this._id = id;
+    constructor(native) {
+        this._native = native;
     }
 }
 
 class GPUSampler {
-    constructor(id) {
-        this._id = id;
+    constructor(native) {
+        this._native = native;
     }
     destroy() {
-        _sampler_destroy(this._id);
+        if (this._native) {
+            _sampler_destroy(this._native);
+            this._native = null;
+        }
     }
 }
 
 class GPUComputePipeline {
-    constructor(id) {
-        this._id = id;
+    constructor(native) {
+        this._native = native;
     }
     getBindGroupLayout(index) {
-        const layoutId = _computePipeline_getBindGroupLayout(this._id, index);
-        return new GPUBindGroupLayout(layoutId);
+        if (!this._native) return null;
+        const native = _computePipeline_getBindGroupLayout(this._native, index);
+        return new GPUBindGroupLayout(native);
     }
 }
 
 class GPUComputePassEncoder {
-    constructor(id) {
-        this._id = id;
+    constructor(native) {
+        this._native = native;
     }
     setPipeline(pipeline) {
-        _computePass_setPipeline(this._id, pipeline._id);
+        if (!this._native || !pipeline._native) return;
+        _computePass_setPipeline(this._native, pipeline._native);
     }
     setBindGroup(index, bindGroup, dynamicOffsets) {
-        _computePass_setBindGroup(this._id, index, bindGroup._id);
+        if (!this._native || !bindGroup._native) return;
+        _computePass_setBindGroup(this._native, index, bindGroup._native);
     }
     dispatchWorkgroups(x, y = 1, z = 1) {
-        _computePass_dispatchWorkgroups(this._id, x, y, z);
+        if (!this._native) return;
+        _computePass_dispatchWorkgroups(this._native, x, y, z);
     }
     end() {
-        _computePass_end(this._id);
+        if (!this._native) return;
+        _computePass_end(this._native);
     }
 }
 
 class GPUPipelineLayout {
-    constructor(id) {
-        this._id = id;
+    constructor(native) {
+        this._native = native;
     }
 }
 
 class GPURenderPassEncoder {
-    constructor(id) {
-        this._id = id;
+    constructor(native) {
+        this._native = native;
     }
     setPipeline(pipeline) {
-        _pass_setPipeline(this._id, pipeline._id);
+        if (!this._native || !pipeline._native) return;
+        _pass_setPipeline(this._native, pipeline._native);
     }
     setVertexBuffer(slot, buffer, offset = 0, size) {
-        _pass_setVertexBuffer(this._id, slot, buffer._id, offset, size || buffer.size);
+        if (!this._native || !buffer._native) return;
+        _pass_setVertexBuffer(this._native, slot, buffer._native, offset, size || buffer.size);
     }
     setIndexBuffer(buffer, format, offset = 0, size) {
-        _pass_setIndexBuffer(this._id, buffer._id, format, offset, size || buffer.size);
+        if (!this._native || !buffer._native) return;
+        _pass_setIndexBuffer(this._native, buffer._native, format, offset, size || buffer.size);
     }
     setBindGroup(index, bindGroup, dynamicOffsets) {
-        _pass_setBindGroup(this._id, index, bindGroup._id);
+        if (!this._native || !bindGroup._native) return;
+        _pass_setBindGroup(this._native, index, bindGroup._native);
     }
     draw(vertexCount, instanceCount = 1, firstVertex = 0, firstInstance = 0) {
-        _pass_draw(this._id, vertexCount, instanceCount, firstVertex, firstInstance);
+        if (!this._native) return;
+        _pass_draw(this._native, vertexCount, instanceCount, firstVertex, firstInstance);
     }
     drawIndexed(indexCount, instanceCount = 1, firstIndex = 0, baseVertex = 0, firstInstance = 0) {
-        _pass_drawIndexed(this._id, indexCount, instanceCount, firstIndex, baseVertex, firstInstance);
+        if (!this._native) return;
+        _pass_drawIndexed(this._native, indexCount, instanceCount, firstIndex, baseVertex, firstInstance);
     }
     setStencilReference(reference) {
-        _pass_setStencilReference(this._id, reference);
+        if (!this._native) return;
+        _pass_setStencilReference(this._native, reference);
     }
     setScissorRect(x, y, width, height) {
-        _pass_setScissorRect(this._id, x, y, width, height);
+        if (!this._native) return;
+        _pass_setScissorRect(this._native, x, y, width, height);
     }
     setViewport(x, y, width, height, minDepth = 0, maxDepth = 1) {
-        _pass_setViewport(this._id, x, y, width, height, minDepth, maxDepth);
+        if (!this._native) return;
+        _pass_setViewport(this._native, x, y, width, height, minDepth, maxDepth);
     }
     end() {
-        _pass_end(this._id);
+        if (!this._native) return;
+        _pass_end(this._native);
     }
 }
 
 class GPUCommandBuffer {
-    constructor(id) {
-        this._id = id;
+    constructor(native) {
+        this._native = native;
     }
 }
 
 class GPUCommandEncoder {
-    constructor(id) {
-        this._id = id;
+    constructor(native) {
+        this._native = native;
     }
     beginRenderPass(descriptor) {
+        if (!this._native) return null;
         // Check for multiple render targets
         if (descriptor.colorAttachments.length > 1) {
-            const attachments = descriptor.colorAttachments.map(att => {
+            // Collect views as separate args and build JSON with viewIndex
+            const views = descriptor.colorAttachments.map(att => att.view._native);
+            const attachments = descriptor.colorAttachments.map((att, i) => {
                 const cv = att.clearValue || { r: 0, g: 0, b: 0, a: 1 };
                 return {
-                    viewId: att.view._id,
+                    viewIndex: i,
                     clearR: cv.r, clearG: cv.g, clearB: cv.b, clearA: cv.a,
                     loadOp: att.loadOp || 'clear',
                     storeOp: att.storeOp || 'store'
                 };
             });
-            const passId = _encoder_beginRenderPassMRT(this._id, JSON.stringify(attachments));
-            return new GPURenderPassEncoder(passId);
+            const passNative = _encoder_beginRenderPassMRT(this._native, JSON.stringify(attachments), ...views);
+            return new GPURenderPassEncoder(passNative);
         }
 
         const colorAtt = descriptor.colorAttachments[0];
@@ -2667,14 +2753,14 @@ class GPUCommandEncoder {
         // Check for MSAA resolve target
         const resolveTarget = colorAtt.resolveTarget;
         if (resolveTarget) {
-            const passId = _encoder_beginRenderPassWithMSAA(
-                this._id,
-                view._id,
-                resolveTarget._id,
+            const passNative = _encoder_beginRenderPassWithMSAA(
+                this._native,
+                view._native,
+                resolveTarget._native,
                 clearValue.r, clearValue.g, clearValue.b, clearValue.a,
                 loadOp, storeOp
             );
-            return new GPURenderPassEncoder(passId);
+            return new GPURenderPassEncoder(passNative);
         }
 
         // Check for depth/stencil attachment
@@ -2686,66 +2772,71 @@ class GPUCommandEncoder {
             const stencilLoadOp = depthAtt.stencilLoadOp || 'undefined';
             const stencilStoreOp = depthAtt.stencilStoreOp || 'undefined';
             const stencilClearValue = depthAtt.stencilClearValue !== undefined ? depthAtt.stencilClearValue : 0;
-            const passId = _encoder_beginRenderPassWithDepth(
-                this._id,
-                view._id,
+            const passNative = _encoder_beginRenderPassWithDepth(
+                this._native,
+                view._native,
                 clearValue.r, clearValue.g, clearValue.b, clearValue.a,
                 loadOp, storeOp,
-                depthAtt.view._id,
+                depthAtt.view._native,
                 depthClearValue,
                 depthLoadOp, depthStoreOp,
                 stencilLoadOp, stencilStoreOp,
                 stencilClearValue
             );
-            return new GPURenderPassEncoder(passId);
+            return new GPURenderPassEncoder(passNative);
         }
 
-        const passId = _encoder_beginRenderPass(
-            this._id,
-            view._id,
+        const passNative = _encoder_beginRenderPass(
+            this._native,
+            view._native,
             clearValue.r, clearValue.g, clearValue.b, clearValue.a,
             loadOp, storeOp
         );
-        return new GPURenderPassEncoder(passId);
+        return new GPURenderPassEncoder(passNative);
     }
     beginComputePass(descriptor) {
-        const passId = _encoder_beginComputePass(this._id);
-        return new GPUComputePassEncoder(passId);
+        if (!this._native) return null;
+        const passNative = _encoder_beginComputePass(this._native);
+        return new GPUComputePassEncoder(passNative);
     }
     copyBufferToBuffer(source, sourceOffset, destination, destinationOffset, size) {
+        if (!this._native || !source._native || !destination._native) return;
         _encoder_copyBufferToBuffer(
-            this._id,
-            source._id, sourceOffset,
-            destination._id, destinationOffset,
+            this._native,
+            source._native, sourceOffset,
+            destination._native, destinationOffset,
             size
         );
     }
     finish() {
-        const cmdBufId = _encoder_finish(this._id);
-        return new GPUCommandBuffer(cmdBufId);
+        if (!this._native) return null;
+        const cmdBufNative = _encoder_finish(this._native);
+        this._native = null;  // Encoder is consumed after finish
+        return new GPUCommandBuffer(cmdBufNative);
     }
 }
 
 class GPURenderPipeline {
-    constructor(id) {
-        this._id = id;
+    constructor(native) {
+        this._native = native;
     }
     getBindGroupLayout(index) {
-        const layoutId = _renderPipeline_getBindGroupLayout(this._id, index);
-        return new GPUBindGroupLayout(layoutId);
+        if (!this._native) return null;
+        const native = _renderPipeline_getBindGroupLayout(this._native, index);
+        return new GPUBindGroupLayout(native);
     }
 }
 
 class GPUShaderModule {
-    constructor(id) {
-        this._id = id;
+    constructor(native) {
+        this._native = native;
     }
 }
 
 class GPUQueue {
     submit(commandBuffers) {
-        const ids = commandBuffers.map(buf => buf._id);
-        _queue_submit(...ids);
+        const natives = commandBuffers.map(buf => buf._native).filter(n => n);
+        _queue_submit(...natives);
     }
     writeBuffer(buffer, bufferOffset, data, dataOffset = 0, size) {
         // Convert TypedArray to byte array for native function
@@ -2769,7 +2860,8 @@ class GPUQueue {
             bytes = bytes.slice(dataOffset, dataOffset + actualSize);
         }
 
-        _queue_writeBuffer(buffer._id, bufferOffset, bytes);
+        if (!buffer._native) return;
+        _queue_writeBuffer(buffer._native, bufferOffset, bytes);
     }
     writeTexture(destination, data, dataLayout, size) {
         // Convert TypedArray to byte array for native function
@@ -2797,8 +2889,9 @@ class GPUQueue {
         const originY = origin.y || origin[1] || 0;
         const arrayLayer = origin.z || origin[2] || 0;  // z = array layer for 2d-array/cube textures
 
+        if (!destination.texture._native) return;
         _queue_writeTexture(
-            destination.texture._id, bytes, bytesPerRow, width, height, mipLevel,
+            destination.texture._native, bytes, bytesPerRow, width, height, mipLevel,
             originX, originY, arrayLayer, depthOrArrayLayers
         );
     }
@@ -2809,8 +2902,8 @@ class GPUDevice {
         this.queue = new GPUQueue();
     }
     createShaderModule(descriptor) {
-        const id = _device_createShaderModule(descriptor.code);
-        return new GPUShaderModule(id);
+        const native = _device_createShaderModule(descriptor.code);
+        return new GPUShaderModule(native);
     }
     createRenderPipeline(descriptor) {
         const vertex = descriptor.vertex;
@@ -2821,21 +2914,19 @@ class GPUDevice {
         const hasVertexBuffers = vertex.buffers && vertex.buffers.length > 0;
         const hasDepthStencil = descriptor.depthStencil;
         const hasCullMode = descriptor.primitive?.cullMode;
-        const hasLayout = descriptor.layout && descriptor.layout._id;
+        const hasLayout = descriptor.layout && descriptor.layout._native;
         const hasBlend = fragment?.targets?.[0]?.blend;
         const hasMultisample = descriptor.multisample;
         const hasMRT = fragment?.targets?.length > 1;
 
         if (hasVertexBuffers || hasDepthStencil || hasCullMode || hasLayout || hasBlend || hasMultisample || hasMRT) {
             const pipelineConfig = {
-                vertexModuleId: vertex.module._id,
+                // Note: shader modules and layout passed as separate args, not in JSON
                 vertexEntry: vertex.entryPoint || 'main',
                 vertexBuffers: vertex.buffers || [],
-                fragmentModuleId: fragment.module._id,
                 fragmentEntry: fragment.entryPoint || 'main',
                 format: format,
                 topology: descriptor.primitive?.topology || 'triangle-list',
-                layoutId: descriptor.layout?._id,
                 cullMode: descriptor.primitive?.cullMode || 'none'
             };
 
@@ -2871,29 +2962,34 @@ class GPUDevice {
                 pipelineConfig.targets = fragment.targets;
             }
 
-            const id = _device_createRenderPipelineWithBuffers(JSON.stringify(pipelineConfig));
-            return new GPURenderPipeline(id);
+            // Pass shader modules and optional layout as separate args after JSON config
+            const native = _device_createRenderPipelineWithBuffers(
+                JSON.stringify(pipelineConfig),
+                vertex.module._native,
+                fragment.module._native,
+                descriptor.layout?._native || null
+            );
+            return new GPURenderPipeline(native);
         }
 
         // Simple pipeline without vertex buffers
-        const id = _device_createRenderPipeline(
-            vertex.module._id,
+        const native = _device_createRenderPipeline(
+            vertex.module._native,
             vertex.entryPoint || 'main',
-            fragment.module._id,
+            fragment.module._native,
             fragment.entryPoint || 'main',
             format
         );
-        return new GPURenderPipeline(id);
+        return new GPURenderPipeline(native);
     }
     createComputePipeline(descriptor) {
         const compute = descriptor.compute;
-        const layoutId = descriptor.layout?._id || 0;
-        const id = _device_createComputePipeline(
-            compute.module._id,
+        const native = _device_createComputePipeline(
+            compute.module._native,
             compute.entryPoint || 'main',
-            layoutId
+            descriptor.layout?._native || null
         );
-        return new GPUComputePipeline(id);
+        return new GPUComputePipeline(native);
     }
     createTexture(descriptor) {
         const sampleCount = descriptor.sampleCount || 1;
@@ -2904,7 +3000,7 @@ class GPUDevice {
         const mipLevelCount = descriptor.mipLevelCount || 1;
         const dimension = descriptor.dimension || '2d';
 
-        const id = _device_createTexture(
+        const native = _device_createTexture(
             width,
             height,
             descriptor.format,
@@ -2914,7 +3010,8 @@ class GPUDevice {
             mipLevelCount,
             dimension
         );
-        const tex = new GPUTexture(id, width, height, descriptor.format, false);
+        if (!native) return null;
+        const tex = new GPUTexture(native, width, height, descriptor.format, false);
         tex.sampleCount = sampleCount;
         tex.depthOrArrayLayers = depthOrArrayLayers;
         tex.mipLevelCount = mipLevelCount;
@@ -2922,16 +3019,17 @@ class GPUDevice {
         return tex;
     }
     createCommandEncoder(descriptor) {
-        const id = _device_createCommandEncoder();
-        return new GPUCommandEncoder(id);
+        const native = _device_createCommandEncoder();
+        return new GPUCommandEncoder(native);
     }
     createBuffer(descriptor) {
-        const id = _device_createBuffer(
+        const native = _device_createBuffer(
             descriptor.size,
             descriptor.usage,
             descriptor.mappedAtCreation || false
         );
-        return new GPUBuffer(id, descriptor.size);
+        if (!native) return null;
+        return new GPUBuffer(native, descriptor.size);
     }
     createBindGroupLayout(descriptor) {
         const entries = descriptor.entries.map(e => {
@@ -2945,8 +3043,8 @@ class GPUDevice {
             if (e.storageTexture) entry.storageTexture = e.storageTexture;
             return entry;
         });
-        const id = _device_createBindGroupLayout(JSON.stringify(entries));
-        return new GPUBindGroupLayout(id);
+        const native = _device_createBindGroupLayout(JSON.stringify(entries));
+        return new GPUBindGroupLayout(native);
     }
     createSampler(descriptor = {}) {
         const desc = {
@@ -2960,38 +3058,48 @@ class GPUDevice {
             lodMaxClamp: descriptor.lodMaxClamp || 32,
             maxAnisotropy: descriptor.maxAnisotropy || 1
         };
-        const id = _device_createSampler(JSON.stringify(desc));
-        return new GPUSampler(id);
+        const native = _device_createSampler(JSON.stringify(desc));
+        if (!native) return null;
+        return new GPUSampler(native);
     }
     createPipelineLayout(descriptor) {
-        const layoutIds = descriptor.bindGroupLayouts.map(l => l._id);
-        const id = _device_createPipelineLayout(JSON.stringify(layoutIds));
-        return new GPUPipelineLayout(id);
+        // Pass native bind group layouts as separate args
+        const layoutNatives = descriptor.bindGroupLayouts.map(l => l._native).filter(n => n);
+        const native = _device_createPipelineLayout(...layoutNatives);
+        return new GPUPipelineLayout(native);
     }
     createBindGroup(descriptor) {
+        // Collect native objects as separate args (passed after JSON)
+        // All native objects share a single array with indices referencing them
+        const nativeObjects = [];
         const entries = descriptor.entries.map(e => {
             const entry = { binding: e.binding };
             const res = e.resource;
 
             // Buffer resource: { buffer, offset?, size? }
             if (res.buffer) {
-                entry.bufferId = res.buffer._id;
+                if (!res.buffer._native) return entry;  // Buffer destroyed
+                entry.bufferIndex = nativeObjects.length;
+                nativeObjects.push(res.buffer._native);
                 entry.offset = res.offset || 0;
                 entry.size = res.size || res.buffer.size;
             }
             // Texture view resource
             else if (res instanceof GPUTextureView) {
-                entry.textureViewId = res._id;
+                entry.textureViewIndex = nativeObjects.length;
+                nativeObjects.push(res._native);
             }
             // Sampler resource
             else if (res instanceof GPUSampler) {
-                entry.samplerId = res._id;
+                if (!res._native) return entry;  // Sampler destroyed
+                entry.samplerIndex = nativeObjects.length;
+                nativeObjects.push(res._native);
             }
 
             return entry;
         });
-        const id = _device_createBindGroup(descriptor.layout._id, JSON.stringify(entries));
-        return new GPUBindGroup(id);
+        const native = _device_createBindGroup(descriptor.layout._native, JSON.stringify(entries), ...nativeObjects);
+        return new GPUBindGroup(native);
     }
     // Phase 5: Create texture directly from image file
     createTextureFromImage(path, options = {}) {
@@ -3076,28 +3184,28 @@ class Offscreen3DTexture {
     // Get color texture view for WebGPU rendering
     getColorView() {
         if (!this._native) return null;
-        const viewId = _offscreen3d_getColorViewId(this._native);
-        if (viewId < 0) return null;
-        return new GPUTextureView(viewId);
+        const native = _offscreen3d_getColorView(this._native);
+        if (!native) return null;
+        return new GPUTextureView(native);
     }
 
     // Begin a render pass targeting this offscreen texture
     // Returns a GPURenderPassEncoder
     beginRenderPass(encoder, options = {}) {
-        if (!this._native) return null;
+        if (!this._native || !encoder._native) return null;
         const clearColor = options.clearColor || [0, 0, 0, 1];
         const loadOp = options.loadOp || 'clear';
         const storeOp = options.storeOp || 'store';
 
-        const passId = _offscreen3d_beginRenderPass(
+        const passNative = _offscreen3d_beginRenderPass(
             this._native,
-            encoder._id,
+            encoder._native,
             clearColor[0], clearColor[1], clearColor[2], clearColor[3],
             loadOp, storeOp
         );
 
-        if (passId < 0) return null;
-        return new GPURenderPassEncoder(passId);
+        if (!passNative) return null;
+        return new GPURenderPassEncoder(passNative);
     }
 
     // Resize the texture
@@ -3182,6 +3290,31 @@ canvas.getContext = function(type) {
     } catch (const std::exception& e) {
         log::error("Failed to inject WebGPU preamble: {}", e.what());
     }
+}
+
+jsengine::Value createGPUTextureViewObject(jsengine::Context& c, WGPUTextureView view, bool ownsView)
+{
+    if (!view) return c.null();
+
+    auto* info = new GPUTextureViewInfo();
+    info->view = view;
+    info->ownsView = ownsView;
+
+    auto obj = c.newInstance(gpuTextureViewClassId);
+    obj.setPrivateData(info);
+    return obj;
+}
+
+jsengine::Value createGPURenderPassEncoderObject(jsengine::Context& c, WGPURenderPassEncoder encoder)
+{
+    if (!encoder) return c.null();
+
+    auto* info = new GPURenderPassEncoderInfo();
+    info->encoder = encoder;
+
+    auto obj = c.newInstance(gpuRenderPassEncoderClassId);
+    obj.setPrivateData(info);
+    return obj;
 }
 
 } // namespace mgfx

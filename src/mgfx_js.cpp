@@ -331,10 +331,8 @@ struct JsContext::Impl {
 
 
 #ifdef MGFX_HAS_SFX
-    // Sound effects engine and loaded sounds
+    // Sound effects engine
     std::unique_ptr<SfxEngine> sfxEngine;
-    std::map<int, std::unique_ptr<SoundEffect>> sounds;
-    int nextSoundId = 1;
 #endif
 
 #ifdef MGFX_HAS_GRAPHITE
@@ -1913,6 +1911,15 @@ struct JsContext::Impl {
     jsengine::Value createCameraObject(jsengine::Context& c, CameraInfo* info) {
         auto obj = c.newInstance(cameraClass);
         obj.setPrivateData(info);
+        return obj;
+    }
+#endif
+
+#ifdef MGFX_HAS_SFX
+    // Helper to create a new SoundEffect JS object with private data
+    jsengine::Value createSoundObject(jsengine::Context& c, SoundEffect* sfx) {
+        auto obj = c.newInstance(soundClass);
+        obj.setPrivateData(sfx);
         return obj;
     }
 #endif
@@ -3857,17 +3864,17 @@ struct JsContext::Impl {
             return c.boolean(sfxEngine && sfxEngine->isValid());
         });
 
-        // Load a WAV file and return its ID
+        // Load a WAV file - returns JS object with private data
         // Supports res:// paths (via ResourceManager) and filesystem paths
         registerFunc(ctx, "_sfx_load", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             auto path = getArgStr(args, 0, "");
-            if (path.empty()) return c.number(-1);
+            if (path.empty()) return c.undefined();
 
             // Ensure engine is initialized
             if (!sfxEngine) {
                 sfxEngine = std::make_unique<SfxEngine>();
             }
-            if (!sfxEngine->isValid()) return c.number(-1);
+            if (!sfxEngine->isValid()) return c.undefined();
 
             std::unique_ptr<SoundEffect> sfx;
 
@@ -3884,38 +3891,36 @@ struct JsContext::Impl {
             }
 
             if (!sfx || !sfx->isValid()) {
-                return c.number(-1);
+                return c.undefined();
             }
 
-            int id = nextSoundId++;
-            sounds[id] = std::move(sfx);
-            return c.number(id);
+            return createSoundObject(c, sfx.release());
         });
 
-        // Play a sound by ID
+        // Play a sound
         registerFunc(ctx, "_sfx_play", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
+            auto* sfx = args.empty() ? nullptr : args[0].getPrivateData<SoundEffect>();
             auto volume = getArg<double>(args, 1, 1.0);
-            if (sfxEngine && sounds.count(id)) {
-                sfxEngine->play(sounds[id].get(), static_cast<float>(volume));
+            if (sfxEngine && sfx) {
+                sfxEngine->play(sfx, static_cast<float>(volume));
             }
             return c.undefined();
         });
 
         // Check if a sound is valid
-        registerFunc(ctx, "_sfx_isValid", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (sounds.count(id) && sounds[id]) {
-                return c.boolean(sounds[id]->isValid());
+        registerFunc(ctx, "_sfx_isValid", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* sfx = args.empty() ? nullptr : args[0].getPrivateData<SoundEffect>();
+            if (sfx) {
+                return c.boolean(sfx->isValid());
             }
             return c.boolean(false);
         });
 
         // Get sound duration
-        registerFunc(ctx, "_sfx_duration", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (sounds.count(id) && sounds[id]) {
-                return c.number(sounds[id]->duration());
+        registerFunc(ctx, "_sfx_duration", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* sfx = args.empty() ? nullptr : args[0].getPrivateData<SoundEffect>();
+            if (sfx) {
+                return c.number(sfx->duration());
             }
             return c.number(0);
         });
@@ -3945,10 +3950,8 @@ struct JsContext::Impl {
             return c.undefined();
         });
 
-        // Unload a sound
-        registerFunc(ctx, "_sfx_unload", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            sounds.erase(id);
+        // Unload a sound - now a no-op, GC handles cleanup via finalizer
+        registerFunc(ctx, "_sfx_unload", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             return c.undefined();
         });
 
@@ -6391,7 +6394,7 @@ class CameraCapture {
 // NOTE: Requires MGFX_HAS_SFX=ON
 class Audio {
     constructor() {
-        this._id = -1;
+        this._native = null;
     }
 
     // Load a WAV file and return an Audio object
@@ -6403,8 +6406,8 @@ class Audio {
             return new Audio();
         }
         const audio = new Audio();
-        audio._id = _sfx_load(path);
-        if (audio._id < 0) {
+        audio._native = _sfx_load(path);
+        if (!audio._native) {
             console.log('Audio: Failed to load ' + path);
         }
         return audio;
@@ -6412,29 +6415,26 @@ class Audio {
 
     // Check if sound loaded successfully
     get isValid() {
-        return this._id >= 0 && (typeof _sfx_isValid === 'function') && _sfx_isValid(this._id);
+        return this._native && (typeof _sfx_isValid === 'function') && _sfx_isValid(this._native);
     }
 
     // Get duration in seconds
     get duration() {
-        if (this._id < 0 || typeof _sfx_duration !== 'function') return 0;
-        return _sfx_duration(this._id);
+        if (!this._native || typeof _sfx_duration !== 'function') return 0;
+        return _sfx_duration(this._native);
     }
 
     // Play the sound (fire-and-forget)
     // volume: 0.0 to 1.0 (default 1.0)
     play(volume = 1.0) {
-        if (this._id >= 0 && typeof _sfx_play === 'function') {
-            _sfx_play(this._id, volume);
+        if (this._native && typeof _sfx_play === 'function') {
+            _sfx_play(this._native, volume);
         }
     }
 
-    // Unload the sound to free memory
+    // Unload - now a no-op, GC handles cleanup
     unload() {
-        if (this._id >= 0 && typeof _sfx_unload === 'function') {
-            _sfx_unload(this._id);
-            this._id = -1;
-        }
+        this._native = null;
     }
 
     // Set master volume for all sounds (0.0 to 1.0)

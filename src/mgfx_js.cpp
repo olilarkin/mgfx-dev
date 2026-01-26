@@ -250,18 +250,36 @@ struct JsContext::Impl {
     // Event listeners (type -> list of callback function names)
     std::map<std::string, std::vector<std::string>> eventListeners;
 
-    // Path2D storage (id -> path)
-    std::map<int, Path2D> paths;
-    int nextPathId = 1;
+    // Class IDs for native objects with private data
+    jsengine::ClassID path2dClass = jsengine::InvalidClassID;
+    jsengine::ClassID gradientClass = jsengine::InvalidClassID;
+    jsengine::ClassID imageClass = jsengine::InvalidClassID;
+    jsengine::ClassID patternClass = jsengine::InvalidClassID;
+    jsengine::ClassID shaderClass = jsengine::InvalidClassID;
+    jsengine::ClassID popupMenuClass = jsengine::InvalidClassID;
+#ifdef MGFX_HAS_SVG
+    jsengine::ClassID svgClass = jsengine::InvalidClassID;
+#endif
+#ifdef MGFX_HAS_SKPARAGRAPH
+    jsengine::ClassID paragraphBuilderClass = jsengine::InvalidClassID;
+    jsengine::ClassID paragraphClass = jsengine::InvalidClassID;
+#endif
+    jsengine::ClassID textInputClass = jsengine::InvalidClassID;
+#ifdef MGFX_HAS_CAMERA
+    jsengine::ClassID cameraClass = jsengine::InvalidClassID;
+#endif
+#ifdef MGFX_HAS_SFX
+    jsengine::ClassID soundClass = jsengine::InvalidClassID;
+#endif
+    jsengine::ClassID frameCaptureClass = jsengine::InvalidClassID;
+    jsengine::ClassID offscreen3DClass = jsengine::InvalidClassID;
 
-    // Gradient storage (id -> gradient info)
+    // Gradient info (stored as private data on JS objects)
     struct GradientInfo {
         bool isLinear;
         float x0, y0, x1, y1, r0, r1;
         std::vector<std::pair<float, std::string>> stops;
     };
-    std::map<int, GradientInfo> gradients;
-    int nextGradientId = 1;
 
     // RuntimeShader storage (id -> shader and uniforms)
     struct ShaderInfo {
@@ -296,16 +314,12 @@ struct JsContext::Impl {
         int height = 0;
         bool complete = false;
     };
-    std::map<int, ImageInfo> images;
-    int nextImageId = 1;
 
-    // Pattern storage (id -> pattern info)
+    // Pattern info (stored as private data on JS objects)
     struct PatternInfo {
-        int imageId;
+        ImageInfo* image = nullptr;  // Reference to image (not owned)
         std::string repeat;
     };
-    std::map<int, PatternInfo> patterns;
-    int nextPatternId = 1;
 
     // Resource manager for image loading
     ResourceManager* resourceManager = nullptr;
@@ -402,6 +416,59 @@ struct JsContext::Impl {
     {
         jsEngine = jsengine::createQuickJSEngine();
         jsContext = jsEngine->createContext();
+
+        // Register native classes with finalizers for automatic cleanup
+        path2dClass = jsContext->registerClass("Path2D", [](void* data) {
+            delete static_cast<Path2D*>(data);
+        });
+        gradientClass = jsContext->registerClass("Gradient", [](void* data) {
+            delete static_cast<GradientInfo*>(data);
+        });
+        imageClass = jsContext->registerClass("Image", [](void* data) {
+            delete static_cast<ImageInfo*>(data);
+        });
+        patternClass = jsContext->registerClass("Pattern", [](void* data) {
+            delete static_cast<PatternInfo*>(data);
+        });
+        shaderClass = jsContext->registerClass("Shader", [](void* data) {
+            delete static_cast<ShaderInfo*>(data);
+        });
+        popupMenuClass = jsContext->registerClass("PopupMenu", [](void* data) {
+            delete static_cast<dialogs::PopupMenu*>(data);
+        });
+#ifdef MGFX_HAS_SVG
+        svgClass = jsContext->registerClass("SVGDocument", [](void* data) {
+            delete static_cast<SVGDocument*>(data);
+        });
+#endif
+#ifdef MGFX_HAS_SKPARAGRAPH
+        paragraphBuilderClass = jsContext->registerClass("ParagraphBuilder", [](void* data) {
+            delete static_cast<ParagraphBuilder*>(data);
+        });
+        paragraphClass = jsContext->registerClass("Paragraph", [](void* data) {
+            delete static_cast<Paragraph*>(data);
+        });
+#endif
+        textInputClass = jsContext->registerClass("TextInput", [](void* data) {
+            delete static_cast<TextInput*>(data);
+        });
+#ifdef MGFX_HAS_CAMERA
+        cameraClass = jsContext->registerClass("Camera", [](void* data) {
+            delete static_cast<CameraInfo*>(data);
+        });
+#endif
+#ifdef MGFX_HAS_SFX
+        soundClass = jsContext->registerClass("SoundEffect", [](void* data) {
+            delete static_cast<SoundEffect*>(data);
+        });
+#endif
+        frameCaptureClass = jsContext->registerClass("FrameCapture", [](void* data) {
+            delete static_cast<FrameCaptureInfo*>(data);
+        });
+        offscreen3DClass = jsContext->registerClass("Offscreen3D", [](void* data) {
+            delete static_cast<Offscreen3DInfo*>(data);
+        });
+
         registerBindings();
         setupFontEnumerationBindings();
         setupTextInputBindings();
@@ -810,9 +877,8 @@ struct JsContext::Impl {
         // Fill and stroke
         registerFunc(ctx, "_canvas_fill", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
-                auto pathId = getArg<int>(args, 0, -1);
-                if (pathId >= 0 && paths.count(pathId)) {
-                    currentCanvas->fill(paths[pathId]);
+                if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                    currentCanvas->fill(*path);
                 } else {
                     currentCanvas->fill();
                 }
@@ -822,9 +888,8 @@ struct JsContext::Impl {
 
         registerFunc(ctx, "_canvas_stroke", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
-                auto pathId = getArg<int>(args, 0, -1);
-                if (pathId >= 0 && paths.count(pathId)) {
-                    currentCanvas->stroke(paths[pathId]);
+                if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                    currentCanvas->stroke(*path);
                 } else {
                     currentCanvas->stroke();
                 }
@@ -834,9 +899,8 @@ struct JsContext::Impl {
 
         registerFunc(ctx, "_canvas_clip", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (currentCanvas) {
-                auto pathId = getArg<int>(args, 0, -1);
-                if (pathId >= 0 && paths.count(pathId)) {
-                    currentCanvas->clip(paths[pathId]);
+                if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                    currentCanvas->clip(*path);
                 } else {
                     currentCanvas->clip();
                 }
@@ -884,13 +948,11 @@ struct JsContext::Impl {
                     auto color = getArgStr(args, 1, "#000000");
                     currentCanvas->setFillStyle(color.c_str());
                 } else if (styleType == "gradient") {
-                    auto gradId = getArg<int>(args, 1, -1);
-                    if (gradients.count(gradId)) {
-                        auto& g = gradients[gradId];
-                        CanvasGradient grad = g.isLinear
-                            ? currentCanvas->createLinearGradient(g.x0, g.y0, g.x1, g.y1)
-                            : currentCanvas->createRadialGradient(g.x0, g.y0, g.r0, g.x1, g.y1, g.r1);
-                        for (auto& stop : g.stops) {
+                    if (auto* g = args.size() > 1 ? args[1].getPrivateData<GradientInfo>() : nullptr) {
+                        CanvasGradient grad = g->isLinear
+                            ? currentCanvas->createLinearGradient(g->x0, g->y0, g->x1, g->y1)
+                            : currentCanvas->createRadialGradient(g->x0, g->y0, g->r0, g->x1, g->y1, g->r1);
+                        for (auto& stop : g->stops) {
                             grad.addColorStop(stop.first, stop.second.c_str());
                         }
                         currentCanvas->setFillStyle(grad);
@@ -907,13 +969,11 @@ struct JsContext::Impl {
                     auto color = getArgStr(args, 1, "#000000");
                     currentCanvas->setStrokeStyle(color.c_str());
                 } else if (styleType == "gradient") {
-                    auto gradId = getArg<int>(args, 1, -1);
-                    if (gradients.count(gradId)) {
-                        auto& g = gradients[gradId];
-                        CanvasGradient grad = g.isLinear
-                            ? currentCanvas->createLinearGradient(g.x0, g.y0, g.x1, g.y1)
-                            : currentCanvas->createRadialGradient(g.x0, g.y0, g.r0, g.x1, g.y1, g.r1);
-                        for (auto& stop : g.stops) {
+                    if (auto* g = args.size() > 1 ? args[1].getPrivateData<GradientInfo>() : nullptr) {
+                        CanvasGradient grad = g->isLinear
+                            ? currentCanvas->createLinearGradient(g->x0, g->y0, g->x1, g->y1)
+                            : currentCanvas->createRadialGradient(g->x0, g->y0, g->r0, g->x1, g->y1, g->r1);
+                        for (auto& stop : g->stops) {
                             grad.addColorStop(stop.first, stop.second.c_str());
                         }
                         currentCanvas->setStrokeStyle(grad);
@@ -926,21 +986,17 @@ struct JsContext::Impl {
         // Fill/stroke current path with a shader
         registerFunc(ctx, "_canvas_fillWithShader", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             int shaderId = getArg<int>(args, 0, -1);
-            int pathId = getArg<int>(args, 1, -1);
+            auto* path = args.size() > 1 ? args[1].getPrivateData<Path2D>() : nullptr;
 
             if (currentCanvas && shaders.count(shaderId)) {
                 auto& info = shaders[shaderId];
                 if (info.shader.isValid()) {
                     auto skShader = info.shader.makeShader(info.uniforms);
-                    if (skShader) {
+                    if (skShader && path) {
                         SkPaint paint;
                         paint.setShader(skShader);
                         paint.setAntiAlias(true);
-
-                        if (pathId >= 0 && paths.count(pathId)) {
-                            currentCanvas->skCanvas()->drawPath(*paths[pathId].skPath(), paint);
-                        }
-                        // Note: To fill current path, JS should use Path2D
+                        currentCanvas->skCanvas()->drawPath(*path->skPath(), paint);
                     }
                 }
             }
@@ -949,23 +1005,20 @@ struct JsContext::Impl {
 
         registerFunc(ctx, "_canvas_strokeWithShader", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             int shaderId = getArg<int>(args, 0, -1);
-            int pathId = getArg<int>(args, 1, -1);
+            auto* path = args.size() > 1 ? args[1].getPrivateData<Path2D>() : nullptr;
             float lineWidth = getArg<float>(args, 2, 1.0f);
 
             if (currentCanvas && shaders.count(shaderId)) {
                 auto& info = shaders[shaderId];
                 if (info.shader.isValid()) {
                     auto skShader = info.shader.makeShader(info.uniforms);
-                    if (skShader) {
+                    if (skShader && path) {
                         SkPaint paint;
                         paint.setShader(skShader);
                         paint.setStyle(SkPaint::kStroke_Style);
                         paint.setStrokeWidth(lineWidth);
                         paint.setAntiAlias(true);
-
-                        if (pathId >= 0 && paths.count(pathId)) {
-                            currentCanvas->skCanvas()->drawPath(*paths[pathId].skPath(), paint);
-                        }
+                        currentCanvas->skCanvas()->drawPath(*path->skPath(), paint);
                     }
                 }
             }
@@ -1824,46 +1877,87 @@ struct JsContext::Impl {
         });
     }
 
+    // Helper to create a new Path2D JS object with private data
+    jsengine::Value createPath2DObject(jsengine::Context& c, Path2D* path) {
+        auto obj = c.newInstance(path2dClass);
+        obj.setPrivateData(path);
+        return obj;
+    }
+
+    // Helper to create a new Gradient JS object with private data
+    jsengine::Value createGradientObject(jsengine::Context& c, GradientInfo* gradient) {
+        auto obj = c.newInstance(gradientClass);
+        obj.setPrivateData(gradient);
+        return obj;
+    }
+
+    // Helper to create a new Image JS object with private data
+    jsengine::Value createImageObject(jsengine::Context& c, ImageInfo* image) {
+        auto obj = c.newInstance(imageClass);
+        obj.setPrivateData(image);
+        return obj;
+    }
+
+    // Helper to create a new Pattern JS object with private data
+    jsengine::Value createPatternObject(jsengine::Context& c, PatternInfo* pattern) {
+        auto obj = c.newInstance(patternClass);
+        obj.setPrivateData(pattern);
+        return obj;
+    }
+
+    // Helper to create a new Shader JS object with private data
+    jsengine::Value createShaderObject(jsengine::Context& c, ShaderInfo* shader) {
+        auto obj = c.newInstance(shaderClass);
+        obj.setPrivateData(shader);
+        return obj;
+    }
+
+    // Helper to create a new PopupMenu JS object with private data
+    jsengine::Value createPopupMenuObject(jsengine::Context& c, dialogs::PopupMenu* menu) {
+        auto obj = c.newInstance(popupMenuClass);
+        obj.setPrivateData(menu);
+        return obj;
+    }
+
+    // Helper to get Path2D* from first argument
+    Path2D* getPath2D(std::span<const jsengine::Value> args) {
+        if (args.empty()) return nullptr;
+        return args[0].getPrivateData<Path2D>();
+    }
+
     void registerPath2DBindings()
     {
         auto& ctx = *jsContext;
+
+        // Create a new Path2D - returns JS object with private data
         registerFunc(ctx, "_path2d_create", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int id = nextPathId++;
             auto svgPath = getArgStr(args, 0, "");
-            if (! svgPath.empty()) {
-                paths[id] = Path2D(svgPath.c_str());
-            } else {
-                paths[id] = Path2D();
-            }
-            return c.number(id);
+            Path2D* path = svgPath.empty() ? new Path2D() : new Path2D(svgPath.c_str());
+            return createPath2DObject(c, path);
         });
 
-        registerFunc(ctx, "_path2d_destroy", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            paths.erase(id);
+        // Destroy is now a no-op - GC handles cleanup via finalizer
+        registerFunc(ctx, "_path2d_destroy", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             return c.undefined();
         });
 
-        registerFunc(ctx, "_path2d_moveTo", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
-                paths[id].moveTo(getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f));
+        registerFunc(ctx, "_path2d_moveTo", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                path->moveTo(getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f));
             }
             return c.undefined();
         });
 
-        registerFunc(ctx, "_path2d_lineTo", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
-                paths[id].lineTo(getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f));
+        registerFunc(ctx, "_path2d_lineTo", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                path->lineTo(getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f));
             }
             return c.undefined();
         });
 
-        registerFunc(ctx, "_path2d_arc", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
-                paths[id].arc(
+        registerFunc(ctx, "_path2d_arc", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                path->arc(
                     getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f),
                     getArg<float>(args, 3, 0.0f),
                     getArg<float>(args, 4, 0.0f), getArg<float>(args, 5, 0.0f),
@@ -1872,10 +1966,9 @@ struct JsContext::Impl {
             return c.undefined();
         });
 
-        registerFunc(ctx, "_path2d_arcTo", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
-                paths[id].arcTo(
+        registerFunc(ctx, "_path2d_arcTo", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                path->arcTo(
                     getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f),
                     getArg<float>(args, 3, 0.0f), getArg<float>(args, 4, 0.0f),
                     getArg<float>(args, 5, 0.0f));
@@ -1883,10 +1976,9 @@ struct JsContext::Impl {
             return c.undefined();
         });
 
-        registerFunc(ctx, "_path2d_bezierCurveTo", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
-                paths[id].bezierCurveTo(
+        registerFunc(ctx, "_path2d_bezierCurveTo", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                path->bezierCurveTo(
                     getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f),
                     getArg<float>(args, 3, 0.0f), getArg<float>(args, 4, 0.0f),
                     getArg<float>(args, 5, 0.0f), getArg<float>(args, 6, 0.0f));
@@ -1894,30 +1986,27 @@ struct JsContext::Impl {
             return c.undefined();
         });
 
-        registerFunc(ctx, "_path2d_quadraticCurveTo", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
-                paths[id].quadraticCurveTo(
+        registerFunc(ctx, "_path2d_quadraticCurveTo", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                path->quadraticCurveTo(
                     getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f),
                     getArg<float>(args, 3, 0.0f), getArg<float>(args, 4, 0.0f));
             }
             return c.undefined();
         });
 
-        registerFunc(ctx, "_path2d_rect", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
-                paths[id].rect(
+        registerFunc(ctx, "_path2d_rect", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                path->rect(
                     getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f),
                     getArg<float>(args, 3, 0.0f), getArg<float>(args, 4, 0.0f));
             }
             return c.undefined();
         });
 
-        registerFunc(ctx, "_path2d_roundRect", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
-                paths[id].roundRect(
+        registerFunc(ctx, "_path2d_roundRect", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                path->roundRect(
                     getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f),
                     getArg<float>(args, 3, 0.0f), getArg<float>(args, 4, 0.0f),
                     getArg<float>(args, 5, 0.0f));
@@ -1925,10 +2014,9 @@ struct JsContext::Impl {
             return c.undefined();
         });
 
-        registerFunc(ctx, "_path2d_ellipse", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
-                paths[id].ellipse(
+        registerFunc(ctx, "_path2d_ellipse", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                path->ellipse(
                     getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f),
                     getArg<float>(args, 3, 0.0f), getArg<float>(args, 4, 0.0f),
                     getArg<float>(args, 5, 0.0f),
@@ -1938,28 +2026,26 @@ struct JsContext::Impl {
             return c.undefined();
         });
 
-        registerFunc(ctx, "_path2d_closePath", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
-                paths[id].closePath();
+        registerFunc(ctx, "_path2d_closePath", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                path->closePath();
             }
             return c.undefined();
         });
 
-        registerFunc(ctx, "_path2d_addPath", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            auto otherId = getArg<int>(args, 1, -1);
-            if (paths.count(id) && paths.count(otherId)) {
-                paths[id].addPath(paths[otherId]);
+        registerFunc(ctx, "_path2d_addPath", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>();
+            auto* other = args.size() < 2 ? nullptr : args[1].getPrivateData<Path2D>();
+            if (path && other) {
+                path->addPath(*other);
             }
             return c.undefined();
         });
 
         // === Conic curves ===
-        registerFunc(ctx, "_path2d_conicTo", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
-                paths[id].conicTo(
+        registerFunc(ctx, "_path2d_conicTo", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                path->conicTo(
                     getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f),
                     getArg<float>(args, 3, 0.0f), getArg<float>(args, 4, 0.0f),
                     getArg<float>(args, 5, 1.0f));
@@ -1968,36 +2054,32 @@ struct JsContext::Impl {
         });
 
         // === Relative path commands ===
-        registerFunc(ctx, "_path2d_rMoveTo", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
-                paths[id].rMoveTo(getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f));
+        registerFunc(ctx, "_path2d_rMoveTo", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                path->rMoveTo(getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f));
             }
             return c.undefined();
         });
 
-        registerFunc(ctx, "_path2d_rLineTo", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
-                paths[id].rLineTo(getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f));
+        registerFunc(ctx, "_path2d_rLineTo", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                path->rLineTo(getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f));
             }
             return c.undefined();
         });
 
-        registerFunc(ctx, "_path2d_rQuadraticCurveTo", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
-                paths[id].rQuadraticCurveTo(
+        registerFunc(ctx, "_path2d_rQuadraticCurveTo", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                path->rQuadraticCurveTo(
                     getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f),
                     getArg<float>(args, 3, 0.0f), getArg<float>(args, 4, 0.0f));
             }
             return c.undefined();
         });
 
-        registerFunc(ctx, "_path2d_rBezierCurveTo", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
-                paths[id].rBezierCurveTo(
+        registerFunc(ctx, "_path2d_rBezierCurveTo", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                path->rBezierCurveTo(
                     getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f),
                     getArg<float>(args, 3, 0.0f), getArg<float>(args, 4, 0.0f),
                     getArg<float>(args, 5, 0.0f), getArg<float>(args, 6, 0.0f));
@@ -2005,10 +2087,9 @@ struct JsContext::Impl {
             return c.undefined();
         });
 
-        registerFunc(ctx, "_path2d_rConicTo", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
-                paths[id].rConicTo(
+        registerFunc(ctx, "_path2d_rConicTo", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                path->rConicTo(
                     getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f),
                     getArg<float>(args, 3, 0.0f), getArg<float>(args, 4, 0.0f),
                     getArg<float>(args, 5, 1.0f));
@@ -2017,30 +2098,27 @@ struct JsContext::Impl {
         });
 
         // === Add primitives ===
-        registerFunc(ctx, "_path2d_addCircle", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
-                paths[id].addCircle(
+        registerFunc(ctx, "_path2d_addCircle", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                path->addCircle(
                     getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f),
                     getArg<float>(args, 3, 0.0f));
             }
             return c.undefined();
         });
 
-        registerFunc(ctx, "_path2d_addOval", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
-                paths[id].addOval(
+        registerFunc(ctx, "_path2d_addOval", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                path->addOval(
                     getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f),
                     getArg<float>(args, 3, 0.0f), getArg<float>(args, 4, 0.0f));
             }
             return c.undefined();
         });
 
-        registerFunc(ctx, "_path2d_addArc", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
-                paths[id].addArc(
+        registerFunc(ctx, "_path2d_addArc", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                path->addArc(
                     getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f),
                     getArg<float>(args, 3, 0.0f), getArg<float>(args, 4, 0.0f),
                     getArg<float>(args, 5, 0.0f), getArg<float>(args, 6, 0.0f));
@@ -2048,9 +2126,8 @@ struct JsContext::Impl {
             return c.undefined();
         });
 
-        registerFunc(ctx, "_path2d_addPolygon", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
+        registerFunc(ctx, "_path2d_addPolygon", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
                 std::vector<float> points;
                 if (args.size() > 1 && args[1].isArray()) {
                     auto arr = args[1];
@@ -2061,25 +2138,23 @@ struct JsContext::Impl {
                 }
                 bool close = getArg<bool>(args, 2, true);
                 if (points.size() >= 4) {
-                    paths[id].addPolygon(points, close);
+                    path->addPolygon(points, close);
                 }
             }
             return c.undefined();
         });
 
         // === Path queries ===
-        registerFunc(ctx, "_path2d_isEmpty", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
-                return c.boolean(paths[id].isEmpty());
+        registerFunc(ctx, "_path2d_isEmpty", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                return c.boolean(path->isEmpty());
             }
             return c.boolean(true);
         });
 
-        registerFunc(ctx, "_path2d_getBounds", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
-                auto bounds = paths[id].getBounds();
+        registerFunc(ctx, "_path2d_getBounds", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                auto bounds = path->getBounds();
                 auto result = c.object();
                 result.setProperty("left", c.number(bounds.left));
                 result.setProperty("top", c.number(bounds.top));
@@ -2092,10 +2167,9 @@ struct JsContext::Impl {
             return c.undefined();
         });
 
-        registerFunc(ctx, "_path2d_getTightBounds", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
-                auto bounds = paths[id].getTightBounds();
+        registerFunc(ctx, "_path2d_getTightBounds", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                auto bounds = path->getTightBounds();
                 auto result = c.object();
                 result.setProperty("left", c.number(bounds.left));
                 result.setProperty("top", c.number(bounds.top));
@@ -2108,11 +2182,10 @@ struct JsContext::Impl {
             return c.undefined();
         });
 
-        registerFunc(ctx, "_path2d_getLastPoint", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
+        registerFunc(ctx, "_path2d_getLastPoint", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
                 float x, y;
-                if (paths[id].getLastPoint(x, y)) {
+                if (path->getLastPoint(x, y)) {
                     auto result = c.object();
                     result.setProperty("x", c.number(x));
                     result.setProperty("y", c.number(y));
@@ -2122,36 +2195,32 @@ struct JsContext::Impl {
             return c.undefined();
         });
 
-        registerFunc(ctx, "_path2d_countPoints", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
-                return c.number(paths[id].countPoints());
+        registerFunc(ctx, "_path2d_countPoints", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                return c.number(path->countPoints());
             }
             return c.number(0);
         });
 
-        registerFunc(ctx, "_path2d_countVerbs", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
-                return c.number(paths[id].countVerbs());
+        registerFunc(ctx, "_path2d_countVerbs", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                return c.number(path->countVerbs());
             }
             return c.number(0);
         });
 
-        registerFunc(ctx, "_path2d_contains", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
-                return c.boolean(paths[id].contains(
+        registerFunc(ctx, "_path2d_contains", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                return c.boolean(path->contains(
                     getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f)));
             }
             return c.boolean(false);
         });
 
         // === Fill type ===
-        registerFunc(ctx, "_path2d_getFillType", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
-                auto fillType = paths[id].getFillType();
+        registerFunc(ctx, "_path2d_getFillType", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                auto fillType = path->getFillType();
                 switch (fillType) {
                     case PathFillType::Winding: return c.string("nonzero");
                     case PathFillType::EvenOdd: return c.string("evenodd");
@@ -2162,31 +2231,28 @@ struct JsContext::Impl {
             return c.string("nonzero");
         });
 
-        registerFunc(ctx, "_path2d_setFillType", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
+        registerFunc(ctx, "_path2d_setFillType", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
                 auto fillType = getArgStr(args, 1, "nonzero");
                 PathFillType ft = PathFillType::Winding;
                 if (fillType == "evenodd") ft = PathFillType::EvenOdd;
                 else if (fillType == "inverse-nonzero") ft = PathFillType::InverseWinding;
                 else if (fillType == "inverse-evenodd") ft = PathFillType::InverseEvenOdd;
-                paths[id].setFillType(ft);
+                path->setFillType(ft);
             }
             return c.undefined();
         });
 
         // === Path modifications ===
-        registerFunc(ctx, "_path2d_reset", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
-                paths[id].reset();
+        registerFunc(ctx, "_path2d_reset", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                path->reset();
             }
             return c.undefined();
         });
 
-        registerFunc(ctx, "_path2d_transform", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
+        registerFunc(ctx, "_path2d_transform", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
                 TransformMatrix matrix;
                 matrix.a = getArg<float>(args, 1, 1.0f);
                 matrix.b = getArg<float>(args, 2, 0.0f);
@@ -2194,100 +2260,88 @@ struct JsContext::Impl {
                 matrix.d = getArg<float>(args, 4, 1.0f);
                 matrix.e = getArg<float>(args, 5, 0.0f);
                 matrix.f = getArg<float>(args, 6, 0.0f);
-                paths[id].transform(matrix);
+                path->transform(matrix);
             }
             return c.undefined();
         });
 
-        registerFunc(ctx, "_path2d_offset", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
-                paths[id].offset(getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f));
+        registerFunc(ctx, "_path2d_offset", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                path->offset(getArg<float>(args, 1, 0.0f), getArg<float>(args, 2, 0.0f));
             }
             return c.undefined();
         });
 
-        registerFunc(ctx, "_path2d_reverse", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
-                paths[id].reverse();
+        registerFunc(ctx, "_path2d_reverse", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                path->reverse();
             }
             return c.undefined();
         });
 
         // === Boolean operations ===
-        registerFunc(ctx, "_path2d_op", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            auto otherId = getArg<int>(args, 1, -1);
+        registerFunc(ctx, "_path2d_op", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>();
+            auto* other = args.size() < 2 ? nullptr : args[1].getPrivateData<Path2D>();
             auto opName = getArgStr(args, 2, "union");
-            if (paths.count(id) && paths.count(otherId)) {
+            if (path && other) {
                 PathOp op = PathOp::Union;
                 if (opName == "difference") op = PathOp::Difference;
                 else if (opName == "intersect") op = PathOp::Intersect;
                 else if (opName == "xor") op = PathOp::XOR;
                 else if (opName == "reverseDifference") op = PathOp::ReverseDifference;
-                return c.boolean(paths[id].op(paths[otherId], op));
+                return c.boolean(path->op(*other, op));
             }
             return c.boolean(false);
         });
 
         registerFunc(ctx, "_path2d_unite", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id1 = getArg<int>(args, 0, -1);
-            auto id2 = getArg<int>(args, 1, -1);
-            if (paths.count(id1) && paths.count(id2)) {
-                int newId = nextPathId++;
-                paths[newId] = Path2D::unite(paths[id1], paths[id2]);
-                return c.number(newId);
+            auto* path1 = args.empty() ? nullptr : args[0].getPrivateData<Path2D>();
+            auto* path2 = args.size() < 2 ? nullptr : args[1].getPrivateData<Path2D>();
+            if (path1 && path2) {
+                return createPath2DObject(c, new Path2D(Path2D::unite(*path1, *path2)));
             }
-            return c.number(-1);
+            return c.undefined();
         });
 
         registerFunc(ctx, "_path2d_intersect", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id1 = getArg<int>(args, 0, -1);
-            auto id2 = getArg<int>(args, 1, -1);
-            if (paths.count(id1) && paths.count(id2)) {
-                int newId = nextPathId++;
-                paths[newId] = Path2D::intersect(paths[id1], paths[id2]);
-                return c.number(newId);
+            auto* path1 = args.empty() ? nullptr : args[0].getPrivateData<Path2D>();
+            auto* path2 = args.size() < 2 ? nullptr : args[1].getPrivateData<Path2D>();
+            if (path1 && path2) {
+                return createPath2DObject(c, new Path2D(Path2D::intersect(*path1, *path2)));
             }
-            return c.number(-1);
+            return c.undefined();
         });
 
         registerFunc(ctx, "_path2d_subtract", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id1 = getArg<int>(args, 0, -1);
-            auto id2 = getArg<int>(args, 1, -1);
-            if (paths.count(id1) && paths.count(id2)) {
-                int newId = nextPathId++;
-                paths[newId] = Path2D::subtract(paths[id1], paths[id2]);
-                return c.number(newId);
+            auto* path1 = args.empty() ? nullptr : args[0].getPrivateData<Path2D>();
+            auto* path2 = args.size() < 2 ? nullptr : args[1].getPrivateData<Path2D>();
+            if (path1 && path2) {
+                return createPath2DObject(c, new Path2D(Path2D::subtract(*path1, *path2)));
             }
-            return c.number(-1);
+            return c.undefined();
         });
 
         registerFunc(ctx, "_path2d_exclude", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id1 = getArg<int>(args, 0, -1);
-            auto id2 = getArg<int>(args, 1, -1);
-            if (paths.count(id1) && paths.count(id2)) {
-                int newId = nextPathId++;
-                paths[newId] = Path2D::exclude(paths[id1], paths[id2]);
-                return c.number(newId);
+            auto* path1 = args.empty() ? nullptr : args[0].getPrivateData<Path2D>();
+            auto* path2 = args.size() < 2 ? nullptr : args[1].getPrivateData<Path2D>();
+            if (path1 && path2) {
+                return createPath2DObject(c, new Path2D(Path2D::exclude(*path1, *path2)));
             }
-            return c.number(-1);
+            return c.undefined();
         });
 
         // === Path simplification ===
-        registerFunc(ctx, "_path2d_simplify", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
-                return c.boolean(paths[id].simplify());
+        registerFunc(ctx, "_path2d_simplify", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                return c.boolean(path->simplify());
             }
             return c.boolean(false);
         });
 
         // === Stroke to fill ===
         registerFunc(ctx, "_path2d_strokeToFill", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
                 float strokeWidth = getArg<float>(args, 1, 1.0f);
                 auto capStr = getArgStr(args, 2, "butt");
                 auto joinStr = getArgStr(args, 3, "miter");
@@ -2301,27 +2355,23 @@ struct JsContext::Impl {
                 if (joinStr == "round") join = LineJoin::Round;
                 else if (joinStr == "bevel") join = LineJoin::Bevel;
 
-                int newId = nextPathId++;
-                paths[newId] = paths[id].strokeToFill(strokeWidth, cap, join, miterLimit);
-                return c.number(newId);
+                return createPath2DObject(c, new Path2D(path->strokeToFill(strokeWidth, cap, join, miterLimit)));
             }
-            return c.number(-1);
+            return c.undefined();
         });
 
         // === Export ===
-        registerFunc(ctx, "_path2d_toSVGString", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
-                return c.string(paths[id].toSVGString());
+        registerFunc(ctx, "_path2d_toSVGString", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                return c.string(path->toSVGString());
             }
             return c.string("");
         });
 
         // === Raw data access ===
-        registerFunc(ctx, "_path2d_getPoints", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (paths.count(id)) {
-                auto points = paths[id].getPoints();
+        registerFunc(ctx, "_path2d_getPoints", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* path = args.empty() ? nullptr : args[0].getPrivateData<Path2D>()) {
+                auto points = path->getPoints();
                 auto result = c.array();
                 uint32_t idx = 0;
                 for (const auto& [x, y] : points) {
@@ -2340,38 +2390,33 @@ struct JsContext::Impl {
     {
         auto& ctx = *jsContext;
         registerFunc(ctx, "_gradient_createLinear", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int id = nextGradientId++;
-            GradientInfo info;
-            info.isLinear = true;
-            info.x0 = getArg<float>(args, 0, 0.0f);
-            info.y0 = getArg<float>(args, 1, 0.0f);
-            info.x1 = getArg<float>(args, 2, 0.0f);
-            info.y1 = getArg<float>(args, 3, 0.0f);
-            info.r0 = 0;
-            info.r1 = 0;
-            gradients[id] = info;
-            return c.number(id);
+            auto* info = new GradientInfo();
+            info->isLinear = true;
+            info->x0 = getArg<float>(args, 0, 0.0f);
+            info->y0 = getArg<float>(args, 1, 0.0f);
+            info->x1 = getArg<float>(args, 2, 0.0f);
+            info->y1 = getArg<float>(args, 3, 0.0f);
+            info->r0 = 0;
+            info->r1 = 0;
+            return createGradientObject(c, info);
         });
 
         registerFunc(ctx, "_gradient_createRadial", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int id = nextGradientId++;
-            GradientInfo info;
-            info.isLinear = false;
-            info.x0 = getArg<float>(args, 0, 0.0f);
-            info.y0 = getArg<float>(args, 1, 0.0f);
-            info.r0 = getArg<float>(args, 2, 0.0f);
-            info.x1 = getArg<float>(args, 3, 0.0f);
-            info.y1 = getArg<float>(args, 4, 0.0f);
-            info.r1 = getArg<float>(args, 5, 0.0f);
-            gradients[id] = info;
-            return c.number(id);
+            auto* info = new GradientInfo();
+            info->isLinear = false;
+            info->x0 = getArg<float>(args, 0, 0.0f);
+            info->y0 = getArg<float>(args, 1, 0.0f);
+            info->r0 = getArg<float>(args, 2, 0.0f);
+            info->x1 = getArg<float>(args, 3, 0.0f);
+            info->y1 = getArg<float>(args, 4, 0.0f);
+            info->r1 = getArg<float>(args, 5, 0.0f);
+            return createGradientObject(c, info);
         });
 
-        registerFunc(ctx, "_gradient_addColorStop", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (gradients.count(id)) {
+        registerFunc(ctx, "_gradient_addColorStop", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* g = args.empty() ? nullptr : args[0].getPrivateData<GradientInfo>()) {
                 auto color = getArgStr(args, 2, "#000000");
-                gradients[id].stops.push_back({
+                g->stops.push_back({
                     getArg<float>(args, 1, 0.0f),
                     color
                 });
@@ -2379,9 +2424,8 @@ struct JsContext::Impl {
             return c.undefined();
         });
 
-        registerFunc(ctx, "_gradient_destroy", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            gradients.erase(id);
+        // Destroy is now a no-op - GC handles cleanup via finalizer
+        registerFunc(ctx, "_gradient_destroy", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             return c.undefined();
         });
     }
@@ -2946,33 +2990,30 @@ struct JsContext::Impl {
     void registerImageBindings()
     {
         auto& ctx = *jsContext;
-        // Create an image object and return its ID
+        // Create an image object and return it
         registerFunc(ctx, "_image_create", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
-            int id = nextImageId++;
-            images[id] = ImageInfo();
-            return c.number(id);
+            return createImageObject(c, new ImageInfo());
         });
 
         // Set image source (path) and trigger loading
         registerFunc(ctx, "_image_setSrc", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (! images.count(id)) return c.undefined();
+            auto* info = args.empty() ? nullptr : args[0].getPrivateData<ImageInfo>();
+            if (!info) return c.undefined();
 
             auto path = getArgStr(args, 1, "");
             if (path.empty()) return c.undefined();
 
-            auto& info = images[id];
-            info.path = path;
-            info.complete = false;
-            info.image = nullptr;
+            info->path = path;
+            info->complete = false;
+            info->image = nullptr;
 
             // Try to load the image
             if (resourceManager) {
-                info.image = resourceManager->loadImage(path);
-                if (info.image) {
-                    info.width = info.image->width();
-                    info.height = info.image->height();
-                    info.complete = true;
+                info->image = resourceManager->loadImage(path);
+                if (info->image) {
+                    info->width = info->image->width();
+                    info->height = info->image->height();
+                    info->complete = true;
                 }
             }
 
@@ -2980,68 +3021,59 @@ struct JsContext::Impl {
         });
 
         // Get image width
-        registerFunc(ctx, "_image_getWidth", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (images.count(id)) {
-                return c.number(images[id].width);
+        registerFunc(ctx, "_image_getWidth", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* info = args.empty() ? nullptr : args[0].getPrivateData<ImageInfo>()) {
+                return c.number(info->width);
             }
             return c.number(0);
         });
 
         // Get image height
-        registerFunc(ctx, "_image_getHeight", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (images.count(id)) {
-                return c.number(images[id].height);
+        registerFunc(ctx, "_image_getHeight", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* info = args.empty() ? nullptr : args[0].getPrivateData<ImageInfo>()) {
+                return c.number(info->height);
             }
             return c.number(0);
         });
 
         // Get image naturalWidth
-        registerFunc(ctx, "_image_getNaturalWidth", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (images.count(id)) {
-                return c.number(images[id].width);
+        registerFunc(ctx, "_image_getNaturalWidth", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* info = args.empty() ? nullptr : args[0].getPrivateData<ImageInfo>()) {
+                return c.number(info->width);
             }
             return c.number(0);
         });
 
         // Get image naturalHeight
-        registerFunc(ctx, "_image_getNaturalHeight", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (images.count(id)) {
-                return c.number(images[id].height);
+        registerFunc(ctx, "_image_getNaturalHeight", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* info = args.empty() ? nullptr : args[0].getPrivateData<ImageInfo>()) {
+                return c.number(info->height);
             }
             return c.number(0);
         });
 
         // Get image complete status
-        registerFunc(ctx, "_image_isComplete", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (images.count(id)) {
-                return c.boolean(images[id].complete);
+        registerFunc(ctx, "_image_isComplete", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (auto* info = args.empty() ? nullptr : args[0].getPrivateData<ImageInfo>()) {
+                return c.boolean(info->complete);
             }
             return c.boolean(false);
         });
 
-        // Destroy image
-        registerFunc(ctx, "_image_destroy", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            images.erase(id);
+        // Destroy image - no-op, GC handles cleanup via finalizer
+        registerFunc(ctx, "_image_destroy", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             return c.undefined();
         });
 
-        // Draw image - basic: drawImage(imgId, dx, dy)
+        // Draw image - basic: drawImage(imgObj, dx, dy)
         registerFunc(ctx, "_canvas_drawImage", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            if (! currentCanvas) return c.undefined();
+            if (!currentCanvas) return c.undefined();
 
-            auto imageId = getArg<int>(args, 0, -1);
-            if (! images.count(imageId) || ! images[imageId].image) {
-                return c.undefined();
-            }
+            auto* info = args.empty() ? nullptr : args[0].getPrivateData<ImageInfo>();
+            if (!info || !info->image) return c.undefined();
 
             auto numArgs = args.size();
-            auto* img = images[imageId].image.get();
+            auto* img = info->image.get();
 
             if (numArgs == 3) {
                 // drawImage(img, dx, dy)
@@ -3071,42 +3103,37 @@ struct JsContext::Impl {
             return c.undefined();
         });
 
-        // Create pattern - returns pattern ID
+        // Create pattern - returns pattern object
         registerFunc(ctx, "_canvas_createPattern", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto imageId = getArg<int>(args, 0, -1);
+            auto* imgInfo = args.empty() ? nullptr : args[0].getPrivateData<ImageInfo>();
             auto repeatStr = getArgStr(args, 1, "repeat");
 
-            if (! images.count(imageId) || ! images[imageId].image) {
-                return c.number(-1);
+            if (!imgInfo || !imgInfo->image) {
+                return c.undefined();
             }
 
-            int id = nextPatternId++;
-            PatternInfo patternInfo;
-            patternInfo.imageId = imageId;
-            patternInfo.repeat = repeatStr;
-            patterns[id] = patternInfo;
+            auto* patternInfo = new PatternInfo();
+            patternInfo->image = imgInfo;  // Store reference to image
+            patternInfo->repeat = repeatStr;
 
-            return c.number(id);
+            return createPatternObject(c, patternInfo);
         });
 
         // Set fill style to pattern
         registerFunc(ctx, "_canvas_setFillStylePattern", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            if (! currentCanvas) return c.undefined();
+            if (!currentCanvas) return c.undefined();
 
-            auto patternId = getArg<int>(args, 0, -1);
-            if (! patterns.count(patternId)) return c.undefined();
-
-            auto& patInfo = patterns[patternId];
-            if (! images.count(patInfo.imageId) || ! images[patInfo.imageId].image) {
+            auto* patInfo = args.empty() ? nullptr : args[0].getPrivateData<PatternInfo>();
+            if (!patInfo || !patInfo->image || !patInfo->image->image) {
                 return c.undefined();
             }
 
             PatternRepeat repeat = PatternRepeat::Repeat;
-            if (patInfo.repeat == "repeat-x") repeat = PatternRepeat::RepeatX;
-            else if (patInfo.repeat == "repeat-y") repeat = PatternRepeat::RepeatY;
-            else if (patInfo.repeat == "no-repeat") repeat = PatternRepeat::NoRepeat;
+            if (patInfo->repeat == "repeat-x") repeat = PatternRepeat::RepeatX;
+            else if (patInfo->repeat == "repeat-y") repeat = PatternRepeat::RepeatY;
+            else if (patInfo->repeat == "no-repeat") repeat = PatternRepeat::NoRepeat;
 
-            auto pattern = currentCanvas->createPattern(images[patInfo.imageId].image.get(), repeat);
+            auto pattern = currentCanvas->createPattern(patInfo->image->image.get(), repeat);
             currentCanvas->setFillStyle(pattern);
 
             return c.undefined();
@@ -3114,31 +3141,26 @@ struct JsContext::Impl {
 
         // Set stroke style to pattern
         registerFunc(ctx, "_canvas_setStrokeStylePattern", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            if (! currentCanvas) return c.undefined();
+            if (!currentCanvas) return c.undefined();
 
-            auto patternId = getArg<int>(args, 0, -1);
-            if (! patterns.count(patternId)) return c.undefined();
-
-            auto& patInfo = patterns[patternId];
-            if (! images.count(patInfo.imageId) || ! images[patInfo.imageId].image) {
+            auto* patInfo = args.empty() ? nullptr : args[0].getPrivateData<PatternInfo>();
+            if (!patInfo || !patInfo->image || !patInfo->image->image) {
                 return c.undefined();
             }
 
             PatternRepeat repeat = PatternRepeat::Repeat;
-            if (patInfo.repeat == "repeat-x") repeat = PatternRepeat::RepeatX;
-            else if (patInfo.repeat == "repeat-y") repeat = PatternRepeat::RepeatY;
-            else if (patInfo.repeat == "no-repeat") repeat = PatternRepeat::NoRepeat;
+            if (patInfo->repeat == "repeat-x") repeat = PatternRepeat::RepeatX;
+            else if (patInfo->repeat == "repeat-y") repeat = PatternRepeat::RepeatY;
+            else if (patInfo->repeat == "no-repeat") repeat = PatternRepeat::NoRepeat;
 
-            auto pattern = currentCanvas->createPattern(images[patInfo.imageId].image.get(), repeat);
+            auto pattern = currentCanvas->createPattern(patInfo->image->image.get(), repeat);
             currentCanvas->setStrokeStyle(pattern);
 
             return c.undefined();
         });
 
-        // Destroy pattern
-        registerFunc(ctx, "_pattern_destroy", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            patterns.erase(id);
+        // Destroy pattern - no-op, GC handles cleanup via finalizer
+        registerFunc(ctx, "_pattern_destroy", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             return c.undefined();
         });
     }

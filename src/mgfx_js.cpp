@@ -329,17 +329,6 @@ struct JsContext::Impl {
     std::unique_ptr<ClayRenderer> clayRenderer;
 #endif
 
-#ifdef MGFX_HAS_CAMERA
-    // Camera storage (id -> camera info)
-    struct CameraInfo {
-        std::unique_ptr<Camera> camera;
-        sk_sp<SkImage> currentFrame;  // Cached SkImage of current frame
-        int width = 0;
-        int height = 0;
-    };
-    std::map<int, CameraInfo> cameras;
-    int nextCameraId = 1;
-#endif
 
 #ifdef MGFX_HAS_SFX
     // Sound effects engine and loaded sounds
@@ -1910,6 +1899,23 @@ struct JsContext::Impl {
         obj.setPrivateData(input);
         return obj;
     }
+
+#ifdef MGFX_HAS_CAMERA
+    // Camera storage struct now used as private data
+    struct CameraInfo {
+        std::unique_ptr<Camera> camera;
+        sk_sp<SkImage> currentFrame;
+        int width = 0;
+        int height = 0;
+    };
+
+    // Helper to create a new Camera JS object with private data
+    jsengine::Value createCameraObject(jsengine::Context& c, CameraInfo* info) {
+        auto obj = c.newInstance(cameraClass);
+        obj.setPrivateData(info);
+        return obj;
+    }
+#endif
 
     // Helper to get Path2D* from first argument
     Path2D* getPath2D(std::span<const jsengine::Value> args) {
@@ -3629,72 +3635,68 @@ struct JsContext::Impl {
         auto& ctx = *jsContext;
         // Enumerate available cameras
         registerFunc(ctx, "_camera_enumerate", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
-            auto cameras = Camera::enumerate();
+            auto cameraList = Camera::enumerate();
             auto result = c.array();
-            for (const auto& cam : cameras) {
+            uint32_t idx = 0;
+            for (const auto& cam : cameraList) {
                 auto camObj = c.object();
-                camObj.setProperty("id", static_cast<int64_t>(cam.id));
-                camObj.setProperty("name", cam.name);
+                camObj.setProperty("id", c.number(static_cast<double>(cam.id)));
+                camObj.setProperty("name", c.string(cam.name));
                 result.setProperty(idx++, camObj);
             }
             return result;
         });
 
-        // Create a camera object and return its ID
+        // Create a camera object - returns JS object with private data
         registerFunc(ctx, "_camera_create", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
-            int id = nextCameraId++;
-            cameras[id] = CameraInfo();
-            cameras[id].camera = std::make_unique<Camera>();
-            return c.number(id);
+            auto* info = new CameraInfo();
+            info->camera = std::make_unique<Camera>();
+            return createCameraObject(c, info);
         });
 
         // Open camera by device ID
-        registerFunc(ctx, "_camera_open", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            auto deviceId = args.get<int64_t>(1, 0);
-            if (!cameras.count(id) || !cameras[id].camera) {
+        registerFunc(ctx, "_camera_open", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* info = args.empty() ? nullptr : args[0].getPrivateData<CameraInfo>();
+            if (!info || !info->camera) {
                 return c.boolean(false);
             }
-            return c.boolean(cameras[id].camera->open(static_cast<SDL_CameraID>(deviceId)));
+            auto deviceId = getArg<int64_t>(args, 1, 0);
+            return c.boolean(info->camera->open(static_cast<SDL_CameraID>(deviceId)));
         });
 
         // Close camera
-        registerFunc(ctx, "_camera_close", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (cameras.count(id) && cameras[id].camera) {
-                cameras[id].camera->close();
-                cameras[id].currentFrame = nullptr;
-                cameras[id].width = 0;
-                cameras[id].height = 0;
+        registerFunc(ctx, "_camera_close", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* info = args.empty() ? nullptr : args[0].getPrivateData<CameraInfo>();
+            if (info && info->camera) {
+                info->camera->close();
+                info->currentFrame = nullptr;
+                info->width = 0;
+                info->height = 0;
             }
             return c.undefined();
         });
 
-        // Destroy camera
-        registerFunc(ctx, "_camera_destroy", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            cameras.erase(id);
+        // Destroy is now a no-op - GC handles cleanup via finalizer
+        registerFunc(ctx, "_camera_destroy", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             return c.undefined();
         });
 
         // Check if camera permission is approved
-        registerFunc(ctx, "_camera_isApproved", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (!cameras.count(id) || !cameras[id].camera) {
+        registerFunc(ctx, "_camera_isApproved", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* info = args.empty() ? nullptr : args[0].getPrivateData<CameraInfo>();
+            if (!info || !info->camera) {
                 return c.boolean(false);
             }
-            return choc::value::createBool(
-                cameras[id].camera->permissionState() == Camera::PermissionState::Approved
-            );
+            return c.boolean(info->camera->permissionState() == Camera::PermissionState::Approved);
         });
 
         // Get camera permission state
-        registerFunc(ctx, "_camera_permissionState", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (!cameras.count(id) || !cameras[id].camera) {
+        registerFunc(ctx, "_camera_permissionState", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* info = args.empty() ? nullptr : args[0].getPrivateData<CameraInfo>();
+            if (!info || !info->camera) {
                 return c.string("denied");
             }
-            switch (cameras[id].camera->permissionState()) {
+            switch (info->camera->permissionState()) {
                 case Camera::PermissionState::Pending: return c.string("pending");
                 case Camera::PermissionState::Approved: return c.string("approved");
                 case Camera::PermissionState::Denied:
@@ -3703,19 +3705,19 @@ struct JsContext::Impl {
         });
 
         // Get camera width
-        registerFunc(ctx, "_camera_getWidth", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (cameras.count(id)) {
-                return c.number(cameras[id].width);
+        registerFunc(ctx, "_camera_getWidth", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* info = args.empty() ? nullptr : args[0].getPrivateData<CameraInfo>();
+            if (info) {
+                return c.number(info->width);
             }
             return c.number(0);
         });
 
         // Get camera height
-        registerFunc(ctx, "_camera_getHeight", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (cameras.count(id)) {
-                return c.number(cameras[id].height);
+        registerFunc(ctx, "_camera_getHeight", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* info = args.empty() ? nullptr : args[0].getPrivateData<CameraInfo>();
+            if (info) {
+                return c.number(info->height);
             }
             return c.number(0);
         });
@@ -3723,15 +3725,13 @@ struct JsContext::Impl {
         // Update camera frame - acquires frame and converts to SkImage
         // Returns true if we have valid frame data to draw (even if not new)
         registerFunc(ctx, "_camera_updateFrame", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto id = getArg<int>(args, 0, -1);
-            if (!cameras.count(id) || !cameras[id].camera) {
+            auto* info = args.empty() ? nullptr : args[0].getPrivateData<CameraInfo>();
+            if (!info || !info->camera) {
                 return c.boolean(false);
             }
 
-            auto& info = cameras[id];
-
             // Check permission
-            if (info.camera->permissionState() != Camera::PermissionState::Approved) {
+            if (info->camera->permissionState() != Camera::PermissionState::Approved) {
                 return c.boolean(false);
             }
 
@@ -3743,10 +3743,10 @@ struct JsContext::Impl {
             }
 
             // Try to update WebGPU texture from camera (may fail if no new frame)
-            info.camera->updateTexture(device, queue);
+            info->camera->updateTexture(device, queue);
 
             // Check if we have a valid texture (from this or previous frame)
-            WGPUTexture tex = info.camera->texture();
+            WGPUTexture tex = info->camera->texture();
             if (!tex) {
                 return c.boolean(false);
             }
@@ -3763,7 +3763,7 @@ struct JsContext::Impl {
                 return c.boolean(false);
             }
 
-            info.currentFrame = SkImages::WrapTexture(
+            info->currentFrame = SkImages::WrapTexture(
                 recorder->recorder(),
                 backendTex,
                 kBGRA_8888_SkColorType,
@@ -3771,22 +3771,22 @@ struct JsContext::Impl {
                 SkColorSpace::MakeSRGB()
             );
 
-            info.width = info.camera->width();
-            info.height = info.camera->height();
+            info->width = info->camera->width();
+            info->height = info->camera->height();
 
-            return c.boolean(info.currentFrame != nullptr);
+            return c.boolean(info->currentFrame != nullptr);
         });
 
         // Draw camera frame - draws to current canvas
         registerFunc(ctx, "_camera_drawImage", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (!currentCanvas) return c.undefined();
 
-            auto cameraId = getArg<int>(args, 0, -1);
-            if (!cameras.count(cameraId) || !cameras[cameraId].currentFrame) {
+            auto* info = args.empty() ? nullptr : args[0].getPrivateData<CameraInfo>();
+            if (!info || !info->currentFrame) {
                 return c.undefined();
             }
 
-            auto* img = cameras[cameraId].currentFrame.get();
+            auto* img = info->currentFrame.get();
             auto numArgs = args.size();
 
             if (numArgs == 3) {
@@ -3820,15 +3820,13 @@ struct JsContext::Impl {
         // Get camera frame as shader for use with RuntimeShader
         // The shader is scaled so that 0-1 normalized coordinates map to the full image
         registerFunc(ctx, "_camera_makeShader", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto cameraId = getArg<int>(args, 0, -1);
-            if (!cameras.count(cameraId) || !cameras[cameraId].currentFrame) {
+            auto* info = args.empty() ? nullptr : args[0].getPrivateData<CameraInfo>();
+            if (!info || !info->currentFrame) {
                 return c.number(-1);
             }
 
-            auto& info = cameras[cameraId];
-
             // Create shader from the camera image (samples at pixel coordinates)
-            auto imgShader = info.currentFrame->makeShader(
+            auto imgShader = info->currentFrame->makeShader(
                 SkTileMode::kClamp,
                 SkTileMode::kClamp,
                 SkSamplingOptions(SkFilterMode::kLinear)
@@ -6306,7 +6304,7 @@ class CameraCapture {
         if (typeof _camera_create !== 'function') {
             throw new Error('Camera support not available. Ensure MGFX_HAS_CAMERA=ON');
         }
-        this._id = _camera_create();
+        this._native = _camera_create();
     }
 
     // Enumerate available cameras - returns array of {id, name}
@@ -6319,43 +6317,50 @@ class CameraCapture {
 
     // Open camera by device ID (0 = default camera)
     open(deviceId = 0) {
-        return _camera_open(this._id, deviceId);
+        if (!this._native) return false;
+        return _camera_open(this._native, deviceId);
     }
 
     // Close the camera
     close() {
-        _camera_close(this._id);
+        if (!this._native) return;
+        _camera_close(this._native);
     }
 
-    // Destroy the camera (cleanup resources)
+    // Destroy - now a no-op, GC handles cleanup
     destroy() {
-        _camera_destroy(this._id);
+        this._native = null;
     }
 
     // Check if camera permission is approved
     get isApproved() {
-        return _camera_isApproved(this._id);
+        if (!this._native) return false;
+        return _camera_isApproved(this._native);
     }
 
     // Get permission state: 'pending', 'approved', or 'denied'
     get permissionState() {
-        return _camera_permissionState(this._id);
+        if (!this._native) return 'denied';
+        return _camera_permissionState(this._native);
     }
 
     // Get current frame width (0 if no frame yet)
     get width() {
-        return _camera_getWidth(this._id);
+        if (!this._native) return 0;
+        return _camera_getWidth(this._native);
     }
 
     // Get current frame height (0 if no frame yet)
     get height() {
-        return _camera_getHeight(this._id);
+        if (!this._native) return 0;
+        return _camera_getHeight(this._native);
     }
 
     // Update frame from camera - returns true if new frame available
     // Must be called each frame before drawing
     updateFrame() {
-        return _camera_updateFrame(this._id);
+        if (!this._native) return false;
+        return _camera_updateFrame(this._native);
     }
 
     // Draw camera frame to canvas
@@ -6364,19 +6369,21 @@ class CameraCapture {
     //   draw(dx, dy, dWidth, dHeight)
     //   draw(sx, sy, sWidth, sHeight, dx, dy, dWidth, dHeight)
     draw(dx, dy, dw, dh, sx, sy, sw, sh) {
+        if (!this._native) return;
         if (arguments.length === 2) {
-            _camera_drawImage(this._id, dx, dy);
+            _camera_drawImage(this._native, dx, dy);
         } else if (arguments.length === 4) {
-            _camera_drawImage(this._id, dx, dy, dw, dh);
+            _camera_drawImage(this._native, dx, dy, dw, dh);
         } else if (arguments.length === 8) {
-            _camera_drawImage(this._id, dx, dy, dw, dh, sx, sy, sw, sh);
+            _camera_drawImage(this._native, dx, dy, dw, dh, sx, sy, sw, sh);
         }
     }
 
     // Get camera frame as shader for use with RuntimeShader
     // Returns shader ID or -1 on failure
     makeShader() {
-        return _camera_makeShader(this._id);
+        if (!this._native) return -1;
+        return _camera_makeShader(this._native);
     }
 }
 

@@ -102,6 +102,7 @@ WGPULoadOp stringToLoadOp(const std::string& op)
 {
     if (op == "clear") return WGPULoadOp_Clear;
     if (op == "load") return WGPULoadOp_Load;
+    if (op == "undefined") return WGPULoadOp_Undefined;
     return WGPULoadOp_Clear;
 }
 
@@ -109,6 +110,7 @@ WGPUStoreOp stringToStoreOp(const std::string& op)
 {
     if (op == "store") return WGPUStoreOp_Store;
     if (op == "discard") return WGPUStoreOp_Discard;
+    if (op == "undefined") return WGPUStoreOp_Undefined;
     return WGPUStoreOp_Store;
 }
 
@@ -2681,8 +2683,8 @@ class GPUCommandEncoder {
             const depthClearValue = depthAtt.depthClearValue !== undefined ? depthAtt.depthClearValue : 1.0;
             const depthLoadOp = depthAtt.depthLoadOp || 'clear';
             const depthStoreOp = depthAtt.depthStoreOp || 'store';
-            const stencilLoadOp = depthAtt.stencilLoadOp || 'clear';
-            const stencilStoreOp = depthAtt.stencilStoreOp || 'store';
+            const stencilLoadOp = depthAtt.stencilLoadOp || 'undefined';
+            const stencilStoreOp = depthAtt.stencilStoreOp || 'undefined';
             const stencilClearValue = depthAtt.stencilClearValue !== undefined ? depthAtt.stencilClearValue : 0;
             const passId = _encoder_beginRenderPassWithDepth(
                 this._id,
@@ -3062,18 +3064,19 @@ class GPUCanvasContext {
 // Offscreen3DTexture - Render WebGPU 3D content and draw to Canvas 2D
 // ==========================================================================
 class Offscreen3DTexture {
-    constructor(id) {
-        this._id = id;
+    constructor(native) {
+        this._native = native;
     }
 
     // Dimensions
-    get width() { return _offscreen3d_getWidth(this._id); }
-    get height() { return _offscreen3d_getHeight(this._id); }
-    get sampleCount() { return _offscreen3d_getSampleCount(this._id); }
+    get width() { return this._native ? _offscreen3d_getWidth(this._native) : 0; }
+    get height() { return this._native ? _offscreen3d_getHeight(this._native) : 0; }
+    get sampleCount() { return this._native ? _offscreen3d_getSampleCount(this._native) : 1; }
 
     // Get color texture view for WebGPU rendering
     getColorView() {
-        const viewId = _offscreen3d_getColorViewId(this._id);
+        if (!this._native) return null;
+        const viewId = _offscreen3d_getColorViewId(this._native);
         if (viewId < 0) return null;
         return new GPUTextureView(viewId);
     }
@@ -3081,12 +3084,13 @@ class Offscreen3DTexture {
     // Begin a render pass targeting this offscreen texture
     // Returns a GPURenderPassEncoder
     beginRenderPass(encoder, options = {}) {
+        if (!this._native) return null;
         const clearColor = options.clearColor || [0, 0, 0, 1];
         const loadOp = options.loadOp || 'clear';
         const storeOp = options.storeOp || 'store';
 
         const passId = _offscreen3d_beginRenderPass(
-            this._id,
+            this._native,
             encoder._id,
             clearColor[0], clearColor[1], clearColor[2], clearColor[3],
             loadOp, storeOp
@@ -3098,13 +3102,15 @@ class Offscreen3DTexture {
 
     // Resize the texture
     resize(width, height) {
-        return _offscreen3d_resize(this._id, width, height);
+        if (!this._native) return false;
+        return _offscreen3d_resize(this._native, width, height);
     }
 
     // Update internal SkImage for drawing to canvas
     // Must be called after WebGPU rendering and before drawImage
     updateImage() {
-        return _offscreen3d_updateImage(this._id);
+        if (!this._native) return false;
+        return _offscreen3d_updateImage(this._native);
     }
 
     // Draw to canvas (must call updateImage() first after rendering)
@@ -3113,12 +3119,15 @@ class Offscreen3DTexture {
     //   draw(ctx, dx, dy, dWidth, dHeight)
     //   draw(ctx, sx, sy, sWidth, sHeight, dx, dy, dWidth, dHeight)
     draw(ctx, ...args) {
-        _offscreen3d_drawImage(this._id, ...args);
+        if (!this._native) return;
+        _offscreen3d_drawImage(this._native, ...args);
     }
 
     // Cleanup
     destroy() {
-        _offscreen3d_destroy(this._id);
+        if (!this._native) return;
+        _offscreen3d_destroy(this._native);
+        this._native = null;
     }
 }
 
@@ -3128,9 +3137,9 @@ function createOffscreen3DTexture(width, height, options = {}) {
     const sampleCount = options.sampleCount || 1;
     const depth = options.depth !== false;  // Default true
 
-    const id = _offscreen3d_create(width, height, format, sampleCount, depth);
-    if (id < 0) return null;
-    return new Offscreen3DTexture(id);
+    const native = _offscreen3d_create(width, height, format, sampleCount, depth);
+    if (!native) return null;
+    return new Offscreen3DTexture(native);
 }
 
 // ==========================================================================

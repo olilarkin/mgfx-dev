@@ -6981,7 +6981,7 @@ class CanvasRenderingContext2D {
         if (typeof Offscreen3DTexture !== 'undefined' && image instanceof Offscreen3DTexture) {
             // Update the SkImage wrapper before drawing
             image.updateImage();
-            _offscreen3d_drawImage(image._id, ...args);
+            _offscreen3d_drawImage(image._native, ...args);
             return;
         }
 

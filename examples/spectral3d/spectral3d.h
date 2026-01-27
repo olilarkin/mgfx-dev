@@ -7,6 +7,17 @@
 #include "spectral_history.h"
 #include "bars3d.h"
 #include "waterfall.h"
+#include "bars3d_history.h"
+#include "wireframe_mesh.h"
+#include "unknown_pleasures.h"
+#include "circular_spectrum.h"
+#include "oscilloscope3d.h"
+#include "sphere_deform.h"
+#include "tunnel.h"
+#include "particle_fountain.h"
+#include "terrain_flythrough.h"
+#include "frequency_rings.h"
+#include "aurora.h"
 #include "../wgpu_demo/orbit_controls.h"
 
 #include <webgpu/webgpu.h>
@@ -45,17 +56,38 @@
 //
 // A 3D spectral analysis demo with multiple visualization modes:
 // - 3D Bars: Instanced cubes showing current spectrum
+// - 3D Bars (History): Grid of bars showing spectrum over time
 // - Waterfall: Scrolling 3D surface showing spectrum over time
+// - Wireframe Mesh: Green wireframe surface
+// - Unknown Pleasures: Joy Division album cover style stacked lines
 //
 // Uses the same proven audio pipeline as the spectrogram demo with
 // orbit camera controls for 3D navigation.
 //
 // ============================================================================
 
+// Visualization modes (only one shown at a time)
+enum class VisualizationMode {
+    Bars3D,
+    Bars3DHistory,
+    Waterfall,
+    WireframeMesh,
+    UnknownPleasures,
+    CircularSpectrum,
+    Oscilloscope3D,
+    SphereDeform,
+    Tunnel,
+    ParticleFountain,
+    TerrainFlythrough,
+    FrequencyRings,
+    Aurora,
+    COUNT
+};
+
 class Spectral3D {
 public:
-    // Spectral history configuration
-    static constexpr size_t kNumBins = 256;      // Frequency bins to display
+    // Spectral history configuration - use full FFT resolution
+    static constexpr size_t kNumBins = 512;      // Full frequency bins (no dropping)
     static constexpr size_t kHistorySize = 128;  // Historical frames
     static constexpr int kAudioRingSize = 32768;
     static constexpr int kSampleRate = 44100;
@@ -88,18 +120,87 @@ public:
         bars_->initialize(ctx_.device(), ctx_.queue(),
                          WGPUTextureFormat_BGRA8Unorm,
                          WGPUTextureFormat_Depth24Plus, 4);
-        bars_->setPosition(glm::vec3(0.0f, 0.0f, 0.0f));  // Center front
+        bars_->setPosition(glm::vec3(0.0f, 0.0f, 0.0f));
+
+        bars3dHistory_ = std::make_unique<Bars3DHistoryVisualizer>();
+        bars3dHistory_->initialize(ctx_.device(), ctx_.queue(),
+                                   WGPUTextureFormat_BGRA8Unorm,
+                                   WGPUTextureFormat_Depth24Plus, 4);
+        bars3dHistory_->setPosition(glm::vec3(0.0f, 0.0f, -2.0f));
 
         waterfall_ = std::make_unique<WaterfallVisualizer>();
         waterfall_->initialize(ctx_.device(), ctx_.queue(),
                               WGPUTextureFormat_BGRA8Unorm,
                               WGPUTextureFormat_Depth24Plus, 4);
-        waterfall_->setPosition(glm::vec3(0.0f, 0.0f, -5.0f));  // Behind bars
+        waterfall_->setPosition(glm::vec3(0.0f, 0.0f, 0.0f));
 
-        // Configure camera to see both visualizers
+        wireframeMesh_ = std::make_unique<WireframeMeshVisualizer>();
+        wireframeMesh_->initialize(ctx_.device(), ctx_.queue(),
+                                   WGPUTextureFormat_BGRA8Unorm,
+                                   WGPUTextureFormat_Depth24Plus, 4);
+        wireframeMesh_->setPosition(glm::vec3(0.0f, 0.0f, 0.0f));
+
+        unknownPleasures_ = std::make_unique<UnknownPleasuresVisualizer>();
+        unknownPleasures_->initialize(ctx_.device(), ctx_.queue(),
+                                      WGPUTextureFormat_BGRA8Unorm,
+                                      WGPUTextureFormat_Depth24Plus, 4);
+        unknownPleasures_->setPosition(glm::vec3(0.0f, 0.0f, 0.0f));
+
+        circularSpectrum_ = std::make_unique<CircularSpectrumVisualizer>();
+        circularSpectrum_->initialize(ctx_.device(), ctx_.queue(),
+                                      WGPUTextureFormat_BGRA8Unorm,
+                                      WGPUTextureFormat_Depth24Plus, 4);
+        circularSpectrum_->setPosition(glm::vec3(0.0f, 0.0f, 0.0f));
+        circularSpectrum_->setScale(glm::vec3(2.0f));
+
+        oscilloscope3d_ = std::make_unique<Oscilloscope3DVisualizer>();
+        oscilloscope3d_->initialize(ctx_.device(), ctx_.queue(),
+                                    WGPUTextureFormat_BGRA8Unorm,
+                                    WGPUTextureFormat_Depth24Plus, 4);
+        oscilloscope3d_->setPosition(glm::vec3(0.0f, 0.0f, 0.0f));
+
+        sphereDeform_ = std::make_unique<SphereDeformVisualizer>();
+        sphereDeform_->initialize(ctx_.device(), ctx_.queue(),
+                                  WGPUTextureFormat_BGRA8Unorm,
+                                  WGPUTextureFormat_Depth24Plus, 4);
+        sphereDeform_->setPosition(glm::vec3(0.0f, 0.0f, 0.0f));
+
+        tunnel_ = std::make_unique<TunnelVisualizer>();
+        tunnel_->initialize(ctx_.device(), ctx_.queue(),
+                           WGPUTextureFormat_BGRA8Unorm,
+                           WGPUTextureFormat_Depth24Plus, 4);
+        tunnel_->setPosition(glm::vec3(0.0f, 0.0f, 0.0f));
+
+        particleFountain_ = std::make_unique<ParticleFountainVisualizer>();
+        particleFountain_->initialize(ctx_.device(), ctx_.queue(),
+                                      WGPUTextureFormat_BGRA8Unorm,
+                                      WGPUTextureFormat_Depth24Plus, 4);
+        particleFountain_->setPosition(glm::vec3(0.0f, 0.0f, 0.0f));
+        particleFountain_->setScale(glm::vec3(2.0f));
+
+        terrainFlythrough_ = std::make_unique<TerrainFlythroughVisualizer>();
+        terrainFlythrough_->initialize(ctx_.device(), ctx_.queue(),
+                                       WGPUTextureFormat_BGRA8Unorm,
+                                       WGPUTextureFormat_Depth24Plus, 4);
+        terrainFlythrough_->setPosition(glm::vec3(0.0f, 0.0f, 0.0f));
+
+        frequencyRings_ = std::make_unique<FrequencyRingsVisualizer>();
+        frequencyRings_->initialize(ctx_.device(), ctx_.queue(),
+                                    WGPUTextureFormat_BGRA8Unorm,
+                                    WGPUTextureFormat_Depth24Plus, 4);
+        frequencyRings_->setPosition(glm::vec3(0.0f, 0.0f, 0.0f));
+        frequencyRings_->setScale(glm::vec3(1.5f));
+
+        aurora_ = std::make_unique<AuroraVisualizer>();
+        aurora_->initialize(ctx_.device(), ctx_.queue(),
+                           WGPUTextureFormat_BGRA8Unorm,
+                           WGPUTextureFormat_Depth24Plus, 4);
+        aurora_->setPosition(glm::vec3(0.0f, 0.0f, -2.0f));
+
+        // Configure camera
         camera_.setTarget(glm::vec3(0.0f, 0.5f, 0.0f));
-        camera_.setDistance(12.0f);
-        camera_.setPitch(0.5f);
+        camera_.setDistance(8.0f);
+        camera_.setPitch(0.4f);
         camera_.setYaw(0.0f);
         camera_.setDistanceLimits(2.0f, 50.0f);
 
@@ -117,6 +218,77 @@ public:
     }
 
     const char* name() const { return "Spectral 3D"; }
+
+    void setVisualizationMode(VisualizationMode mode) {
+        vizMode_ = mode;
+        // Adjust camera for specific modes
+        switch (mode) {
+            case VisualizationMode::UnknownPleasures:
+                // Front-facing view for Unknown Pleasures (like the album cover)
+                camera_.setTarget(glm::vec3(0.0f, 1.2f, 0.0f));
+                camera_.setDistance(5.0f);
+                camera_.setPitch(0.0f);
+                camera_.setYaw(0.0f);
+                break;
+            case VisualizationMode::CircularSpectrum:
+                // Top-down view for circular spectrum
+                camera_.setTarget(glm::vec3(0.0f, 0.0f, 0.0f));
+                camera_.setDistance(4.0f);
+                camera_.setPitch(1.2f);  // Looking down
+                camera_.setYaw(0.0f);
+                break;
+            case VisualizationMode::FrequencyRings:
+                // Angled view for rings
+                camera_.setTarget(glm::vec3(0.0f, 0.5f, 0.0f));
+                camera_.setDistance(5.0f);
+                camera_.setPitch(0.8f);
+                camera_.setYaw(0.0f);
+                break;
+            case VisualizationMode::SphereDeform:
+                // Close view for sphere
+                camera_.setTarget(glm::vec3(0.0f, 0.0f, 0.0f));
+                camera_.setDistance(4.0f);
+                camera_.setPitch(0.3f);
+                camera_.setYaw(0.0f);
+                break;
+            case VisualizationMode::Tunnel:
+                // Looking down the tunnel from outside
+                camera_.setTarget(glm::vec3(0.0f, 0.0f, -5.0f));
+                camera_.setDistance(3.0f);
+                camera_.setPitch(0.0f);
+                camera_.setYaw(0.0f);
+                break;
+            case VisualizationMode::ParticleFountain:
+                // Side view for particles - closer
+                camera_.setTarget(glm::vec3(0.0f, 1.0f, 0.0f));
+                camera_.setDistance(5.0f);
+                camera_.setPitch(0.3f);
+                camera_.setYaw(0.0f);
+                break;
+            case VisualizationMode::TerrainFlythrough:
+                // Top-down view for terrain
+                camera_.setTarget(glm::vec3(0.0f, 0.0f, 0.0f));
+                camera_.setDistance(15.0f);
+                camera_.setPitch(1.0f);  // Looking mostly down
+                camera_.setYaw(0.0f);
+                break;
+            case VisualizationMode::Aurora:
+                // View aurora from in front
+                camera_.setTarget(glm::vec3(0.0f, 1.5f, 0.0f));
+                camera_.setDistance(10.0f);
+                camera_.setPitch(0.3f);
+                camera_.setYaw(0.0f);
+                break;
+            default:
+                // Default 3D view for other modes
+                camera_.setTarget(glm::vec3(0.0f, 0.5f, 0.0f));
+                camera_.setDistance(8.0f);
+                camera_.setPitch(0.4f);
+                camera_.setYaw(0.0f);
+                break;
+        }
+    }
+    VisualizationMode visualizationMode() const { return vizMode_; }
 
     const char* description() const {
         return "3D spectral analysis with multiple visualizations:\n"
@@ -146,9 +318,50 @@ public:
             if (!processFFT()) break;
         }
 
-        // Update visualizers with spectral history
-        bars_->update(history_, deltaTime);
-        waterfall_->updateFromHistory(history_, deltaTime);
+        // Update only the active visualizer
+        switch (vizMode_) {
+            case VisualizationMode::Bars3D:
+                bars_->update(history_, deltaTime);
+                break;
+            case VisualizationMode::Bars3DHistory:
+                bars3dHistory_->updateFromHistory(history_, deltaTime);
+                break;
+            case VisualizationMode::Waterfall:
+                waterfall_->updateFromHistory(history_, deltaTime);
+                break;
+            case VisualizationMode::WireframeMesh:
+                wireframeMesh_->updateFromHistory(history_, deltaTime);
+                break;
+            case VisualizationMode::UnknownPleasures:
+                unknownPleasures_->updateFromHistory(history_, deltaTime);
+                break;
+            case VisualizationMode::CircularSpectrum:
+                circularSpectrum_->updateFromHistory(history_, deltaTime);
+                break;
+            case VisualizationMode::Oscilloscope3D:
+                oscilloscope3d_->updateFromHistory(history_, deltaTime);
+                break;
+            case VisualizationMode::SphereDeform:
+                sphereDeform_->updateFromHistory(history_, deltaTime);
+                break;
+            case VisualizationMode::Tunnel:
+                tunnel_->updateFromHistory(history_, deltaTime);
+                break;
+            case VisualizationMode::ParticleFountain:
+                particleFountain_->updateFromHistory(history_, deltaTime);
+                break;
+            case VisualizationMode::TerrainFlythrough:
+                terrainFlythrough_->updateFromHistory(history_, deltaTime);
+                break;
+            case VisualizationMode::FrequencyRings:
+                frequencyRings_->updateFromHistory(history_, deltaTime);
+                break;
+            case VisualizationMode::Aurora:
+                aurora_->updateFromHistory(history_, deltaTime);
+                break;
+            case VisualizationMode::COUNT:
+                break;
+        }
     }
 
     void onRender(WGPURenderPassEncoder /*encoder*/) {
@@ -164,21 +377,71 @@ public:
         glm::mat4 viewProj = camera_.getViewProjectionMatrix(aspect, 45.0f, 0.1f, 100.0f);
         glm::vec3 cameraPos = camera_.getPosition();
 
+        // Choose background color based on mode
+        float bgR = 0.05f, bgG = 0.05f, bgB = 0.08f;
+        if (vizMode_ == VisualizationMode::UnknownPleasures) {
+            // Black background for Unknown Pleasures style
+            bgR = bgG = bgB = 0.0f;
+        }
+
         // Render to offscreen texture
         offscreen_->render(
             [this, &viewProj, &cameraPos](WGPURenderPassEncoder pass, int /*width*/, int /*height*/) {
-                // Render floor grid
-                renderFloorGrid(pass, viewProj);
-
-                // Render visualizers
-                if (bars_->isVisible()) {
-                    bars_->render(pass, viewProj, cameraPos);
+                // Render floor grid (except for modes that don't need it)
+                bool showFloor = (vizMode_ != VisualizationMode::UnknownPleasures &&
+                                  vizMode_ != VisualizationMode::Tunnel &&
+                                  vizMode_ != VisualizationMode::Aurora &&
+                                  vizMode_ != VisualizationMode::TerrainFlythrough);
+                if (showFloor) {
+                    renderFloorGrid(pass, viewProj);
                 }
-                if (waterfall_->isVisible()) {
-                    waterfall_->render(pass, viewProj, cameraPos);
+
+                // Render only the active visualizer
+                switch (vizMode_) {
+                    case VisualizationMode::Bars3D:
+                        bars_->render(pass, viewProj, cameraPos);
+                        break;
+                    case VisualizationMode::Bars3DHistory:
+                        bars3dHistory_->render(pass, viewProj, cameraPos);
+                        break;
+                    case VisualizationMode::Waterfall:
+                        waterfall_->render(pass, viewProj, cameraPos);
+                        break;
+                    case VisualizationMode::WireframeMesh:
+                        wireframeMesh_->render(pass, viewProj, cameraPos);
+                        break;
+                    case VisualizationMode::UnknownPleasures:
+                        unknownPleasures_->render(pass, viewProj, cameraPos);
+                        break;
+                    case VisualizationMode::CircularSpectrum:
+                        circularSpectrum_->render(pass, viewProj, cameraPos);
+                        break;
+                    case VisualizationMode::Oscilloscope3D:
+                        oscilloscope3d_->render(pass, viewProj, cameraPos);
+                        break;
+                    case VisualizationMode::SphereDeform:
+                        sphereDeform_->render(pass, viewProj, cameraPos);
+                        break;
+                    case VisualizationMode::Tunnel:
+                        tunnel_->render(pass, viewProj, cameraPos);
+                        break;
+                    case VisualizationMode::ParticleFountain:
+                        particleFountain_->render(pass, viewProj, cameraPos);
+                        break;
+                    case VisualizationMode::TerrainFlythrough:
+                        terrainFlythrough_->render(pass, viewProj, cameraPos);
+                        break;
+                    case VisualizationMode::FrequencyRings:
+                        frequencyRings_->render(pass, viewProj, cameraPos);
+                        break;
+                    case VisualizationMode::Aurora:
+                        aurora_->render(pass, viewProj, cameraPos);
+                        break;
+                    case VisualizationMode::COUNT:
+                        break;
                 }
             },
-            0.05f, 0.05f, 0.08f, 1.0f  // Dark background
+            bgR, bgG, bgB, 1.0f
         );
     }
 
@@ -299,24 +562,86 @@ public:
             ImGui::SliderFloat("dB Ceiling", &dbCeiling_, -60.0f, 20.0f);
         }
 
-        // Visualizers
-        if (ImGui::CollapsingHeader("Visualizers", ImGuiTreeNodeFlags_DefaultOpen)) {
-            bool barsVisible = bars_->isVisible();
-            if (ImGui::Checkbox("3D Bars", &barsVisible)) {
-                bars_->setVisible(barsVisible);
-            }
-            if (barsVisible && ImGui::TreeNode("Bars Settings")) {
-                bars_->onImGui();
-                ImGui::TreePop();
+        // Visualization Mode Selector
+        if (ImGui::CollapsingHeader("Visualization", ImGuiTreeNodeFlags_DefaultOpen)) {
+            const char* modeNames[] = {
+                "3D Bars (Current)",
+                "3D Bars (History)",
+                "Waterfall Surface",
+                "Wireframe Mesh",
+                "Unknown Pleasures",
+                "Circular Spectrum",
+                "Oscilloscope 3D",
+                "Sphere Deform",
+                "Tunnel",
+                "Particle Fountain",
+                "Terrain Flythrough",
+                "Frequency Rings",
+                "Aurora Borealis"
+            };
+            int modeIdx = static_cast<int>(vizMode_);
+            if (ImGui::Combo("Mode", &modeIdx, modeNames, static_cast<int>(VisualizationMode::COUNT))) {
+                setVisualizationMode(static_cast<VisualizationMode>(modeIdx));
             }
 
-            bool waterfallVisible = waterfall_->isVisible();
-            if (ImGui::Checkbox("Waterfall", &waterfallVisible)) {
-                waterfall_->setVisible(waterfallVisible);
-            }
-            if (waterfallVisible && ImGui::TreeNode("Waterfall Settings")) {
-                waterfall_->onImGui();
-                ImGui::TreePop();
+            ImGui::Separator();
+
+            // Show settings for active visualizer
+            switch (vizMode_) {
+                case VisualizationMode::Bars3D:
+                    ImGui::Text("Current spectrum as 3D bars");
+                    bars_->onImGui();
+                    break;
+                case VisualizationMode::Bars3DHistory:
+                    ImGui::Text("3D grid showing spectrum history");
+                    bars3dHistory_->onImGui();
+                    break;
+                case VisualizationMode::Waterfall:
+                    ImGui::Text("Scrolling 3D surface");
+                    waterfall_->onImGui();
+                    break;
+                case VisualizationMode::WireframeMesh:
+                    ImGui::Text("Wireframe mesh surface");
+                    wireframeMesh_->onImGui();
+                    break;
+                case VisualizationMode::UnknownPleasures:
+                    ImGui::Text("Joy Division album cover style");
+                    unknownPleasures_->onImGui();
+                    break;
+                case VisualizationMode::CircularSpectrum:
+                    ImGui::Text("Circular spectrum bars");
+                    circularSpectrum_->onImGui();
+                    break;
+                case VisualizationMode::Oscilloscope3D:
+                    ImGui::Text("3D waveform ribbon");
+                    oscilloscope3d_->onImGui();
+                    break;
+                case VisualizationMode::SphereDeform:
+                    ImGui::Text("Deforming sphere");
+                    sphereDeform_->onImGui();
+                    break;
+                case VisualizationMode::Tunnel:
+                    ImGui::Text("Fly through spectrum tunnel");
+                    tunnel_->onImGui();
+                    break;
+                case VisualizationMode::ParticleFountain:
+                    ImGui::Text("Particles driven by audio");
+                    particleFountain_->onImGui();
+                    break;
+                case VisualizationMode::TerrainFlythrough:
+                    ImGui::Text("Infinite terrain from spectrum");
+                    terrainFlythrough_->onImGui();
+                    break;
+                case VisualizationMode::FrequencyRings:
+                    ImGui::Text("Concentric pulsing rings");
+                    frequencyRings_->onImGui();
+                    break;
+                case VisualizationMode::Aurora:
+                    ImGui::Text("Aurora borealis curtains");
+                    aurora_->onImGui();
+                    break;
+                case VisualizationMode::COUNT:
+                    break;
             }
         }
 
@@ -408,14 +733,10 @@ private:
             magnitudes_[static_cast<size_t>(i)] = normalized;
         }
 
-        // Push to history (downsample if needed)
-        std::array<float, kNumBins> historyFrame{};
-        size_t srcBins = static_cast<size_t>(numBins);
-        for (size_t i = 0; i < kNumBins; i++) {
-            size_t srcIdx = (i * srcBins) / kNumBins;
-            historyFrame[i] = magnitudes_[srcIdx];
-        }
-        history_.pushFrame(historyFrame.data(), kNumBins);
+        // Push full resolution to history (no downsampling)
+        // Use all available bins up to kNumBins
+        size_t binsToUse = std::min(static_cast<size_t>(numBins), kNumBins);
+        history_.pushFrame(magnitudes_.data(), binsToUse);
 
         return true;
     }
@@ -833,9 +1154,23 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
     // Offscreen rendering
     std::unique_ptr<mgfx::Offscreen3DTexture> offscreen_;
 
+    // Visualization mode
+    VisualizationMode vizMode_ = VisualizationMode::Bars3DHistory;
+
     // Visualizers
     std::unique_ptr<Bars3DVisualizer> bars_;
+    std::unique_ptr<Bars3DHistoryVisualizer> bars3dHistory_;
     std::unique_ptr<WaterfallVisualizer> waterfall_;
+    std::unique_ptr<WireframeMeshVisualizer> wireframeMesh_;
+    std::unique_ptr<UnknownPleasuresVisualizer> unknownPleasures_;
+    std::unique_ptr<CircularSpectrumVisualizer> circularSpectrum_;
+    std::unique_ptr<Oscilloscope3DVisualizer> oscilloscope3d_;
+    std::unique_ptr<SphereDeformVisualizer> sphereDeform_;
+    std::unique_ptr<TunnelVisualizer> tunnel_;
+    std::unique_ptr<ParticleFountainVisualizer> particleFountain_;
+    std::unique_ptr<TerrainFlythroughVisualizer> terrainFlythrough_;
+    std::unique_ptr<FrequencyRingsVisualizer> frequencyRings_;
+    std::unique_ptr<AuroraVisualizer> aurora_;
 
     // Spectral history
     History history_;

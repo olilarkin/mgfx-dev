@@ -10,6 +10,8 @@
 int main(int argc, char* argv[]) {
     // Parse command line
     mgfx::ArgParser args("spectral3d_demo", "3D Spectral Audio Visualizer");
+    int vizMode = 1;  // Default to Bars3DHistory
+    args.addInt("mode", 'm', "Visualization mode (0=Bars3D, 1=Bars3DHistory, 2=Waterfall, 3=WireframeMesh, 4=UnknownPleasures, 5=CircularSpectrum, 6=Oscilloscope3D, 7=SphereDeform, 8=Tunnel, 9=ParticleFountain, 10=TerrainFlythrough, 11=FrequencyRings, 12=Aurora)", &vizMode);
     if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
 
     // Window config
@@ -31,6 +33,11 @@ int main(int argc, char* argv[]) {
 
     // Create spectral 3D demo
     Spectral3D spectral3d(*ctx);
+
+    // Set visualization mode from command line
+    if (vizMode >= 0 && vizMode < static_cast<int>(VisualizationMode::COUNT)) {
+        spectral3d.setVisualizationMode(static_cast<VisualizationMode>(vizMode));
+    }
 
     // Track time for delta calculation
     auto lastTime = std::chrono::high_resolution_clock::now();

@@ -1407,6 +1407,24 @@ if(MGFX_ENABLE_PLAYER AND MGFX_ENABLE_IMGUI)
   target_copy_mgfx_binaries(spectrogram_demo)
 endif()
 
+# Spectral 3D demo (requires AudioPlayer for audio, ImGui for controls)
+if(MGFX_ENABLE_PLAYER AND MGFX_ENABLE_IMGUI)
+  add_executable(spectral3d_demo
+      examples/spectral3d/main.cpp
+  )
+  target_link_libraries(spectral3d_demo PRIVATE
+      mgfx example_common glm::glm signalsmith-linear)
+  target_include_directories(spectral3d_demo PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/examples/spectral3d
+      ${CMAKE_CURRENT_SOURCE_DIR}/examples/wgpu_demo
+  )
+  set_target_properties(spectral3d_demo PROPERTIES CXX_STANDARD 20)
+  target_treat_all_warnings_as_errors(spectral3d_demo)
+  target_copy_webgpu_binaries(spectral3d_demo)
+  target_copy_sdl3_binaries(spectral3d_demo)
+  target_copy_mgfx_binaries(spectral3d_demo)
+endif()
+
 # WebGPU Audio Synthesis demo (requires ImGui for controls, SFX for SDL audio)
 if(MGFX_ENABLE_SFX AND MGFX_ENABLE_IMGUI)
   add_executable(wgpu_synth

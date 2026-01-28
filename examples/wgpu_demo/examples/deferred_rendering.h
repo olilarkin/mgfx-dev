@@ -56,11 +56,11 @@ public:
         orbitControls_.setTarget(glm::vec3(0.0f, 0.0f, 0.0f));
 
         generateSSAOKernel();
-        createGeometry();
+        createGeometry();  // Create uniform buffers always
         createShadowResources();
         createShadowPipeline();
         createGBufferResources();
-        createGBufferPipeline();
+        createGBufferPipeline();  // Creates materialBindGroupLayout_
         createLightCullingPipeline();  // Must be after G-buffer resources (needs tile buffer)
         createLightCullingBindGroup(); // Must be after G-buffer resources (needs depth texture)
         createSSAOResources();
@@ -73,9 +73,14 @@ public:
         createBlitPipeline();  // Must be before createTAAResources (TAA needs blitBindGroupLayout_)
         createTAAResources();
         createBloomResources();
+        createLightOrbPipeline();
+
+        // Flag to load embedded Sponza on first render (after all init is complete)
+        pendingEmbeddedLoad_ = true;
     }
 
     ~DeferredRenderingExample() override {
+        releaseLightOrbResources();
         releaseBlitResources();
         releaseLightingResources();
         releaseTiledLightingResources();
@@ -111,6 +116,20 @@ public:
 
     void onUpdate(float dt) override {
         time_ += dt;
+
+        // Load embedded Sponza on first update (deferred to ensure all init is complete)
+        if (pendingEmbeddedLoad_) {
+            pendingEmbeddedLoad_ = false;
+            loadEmbeddedSponza();
+        }
+
+        // Initialize fireflies after model is loaded (need model bounds)
+        if (!firefliesInitialized_ && hasLoadedModel_) {
+            initFireflies();
+        }
+
+        // Update day/night cycle
+        updateDayNightCycle(dt);
 
         // Check for window resize
         uint32_t w = static_cast<uint32_t>(window_->pixelWidth());
@@ -157,13 +176,15 @@ public:
         glm::mat4 invProj = glm::inverse(jitteredProj);
         glm::mat4 invView = glm::inverse(view);
 
-        // Animated directional light
-        float lightAngle = time_ * 0.3f;
-        glm::vec3 lightDir = glm::normalize(glm::vec3(
-            std::cos(lightAngle) * 0.5f,
-            -1.0f,
-            std::sin(lightAngle) * 0.5f
-        ));
+        // Sun direction based on time of day
+        // Sun angle: 6am = sunrise (0), noon = peak (π/2), 6pm = sunset (π), midnight = nadir (3π/2)
+        float sunAngle = (timeOfDay_ - 6.0f) / 24.0f * 2.0f * 3.14159f;
+        float sunY = std::sin(sunAngle);
+        float sunX = std::cos(sunAngle);
+
+        // Light direction pointing toward the sun (inverted for shadow direction)
+        // Add slight tilt on Z axis for more interesting shadows
+        glm::vec3 lightDir = glm::normalize(glm::vec3(sunX, -std::max(sunY, -0.1f), 0.2f));
 
         // Compute cascade matrices
         computeCascadeMatrices(view, proj, lightDir);
@@ -242,6 +263,9 @@ public:
         // Lighting pass (with shadows and SSAO)
         renderLightingPass();
 
+        // Forward pass for light orbs (additive, after lighting)
+        renderLightOrbs();
+
         // SSR pass (after lighting, reads lighting output)
         renderSSRPass(view, jitteredProj);
 
@@ -304,6 +328,15 @@ public:
             }
         }
         ImGui::Separator();
+        ImGui::Text("Day/Night Cycle:");
+        ImGui::SliderFloat("Time of Day", &timeOfDay_, 0.0f, 24.0f, "%.1f hr");
+        ImGui::SliderFloat("Cycle Speed", &cycleSpeed_, 0.0f, 10.0f, "%.1f");
+        // Display current state
+        float sunAngle = (timeOfDay_ - 6.0f) / 24.0f * 2.0f * 3.14159f;
+        float sunY = std::sin(sunAngle);
+        bool isNight = sunY < 0.1f;
+        ImGui::Text("Status: %s  Fireflies: %s", isNight ? "Night" : "Day", (isNight && firefliesInitialized_) ? "Active" : "Hidden");
+        ImGui::Separator();
         ImGui::Text("Camera:");
         if (ImGui::Checkbox("WASD Mode", &fpsCameraEnabled_)) {
             if (fpsCameraEnabled_) {
@@ -354,15 +387,18 @@ public:
         ImGui::SliderFloat("Bloom Threshold", &bloomThreshold_, 0.0f, 2.0f);
         ImGui::SliderFloat("Bloom Intensity", &bloomIntensity_, 0.0f, 2.0f);
         ImGui::Separator();
+        ImGui::Text("Lighting:");
         ImGui::Checkbox("Tiled Lighting", &tiledLightingEnabled_);
         if (tiledLightingEnabled_) {
             ImGui::SliderInt("Tiled Lights", &numTiledLights_, 0, kMaxTotalLights);
             ImGui::Text("Tiles: %ux%u", numTilesX_, numTilesY_);
-        } else {
-            ImGui::SliderInt("Point Lights", &numPointLights_, 0, kMaxPointLights);
         }
+        ImGui::Text("Firefly Lights: %d (auto)", numPointLights_);
         ImGui::SliderFloat("Ambient", &ambientStrength_, 0.0f, 0.5f);
         ImGui::SliderFloat("Sun Intensity", &sunIntensity_, 0.0f, 3.0f);
+        ImGui::Separator();
+        ImGui::Text("Visualization:");
+        ImGui::Checkbox("Show Light Orbs", &showLightOrbs_);
 #endif
     }
 
@@ -394,14 +430,14 @@ public:
                     break;
                 }
                 case mgfx::Event::Type::MouseButtonDown:
-                    if (event.button.button == 3) { fpsMouseLook_ = true; return true; }
+                    if (event.button.button == 1 || event.button.button == 3) { fpsMouseLook_ = true; return true; }
                     break;
                 case mgfx::Event::Type::MouseButtonUp:
-                    if (event.button.button == 3) { fpsMouseLook_ = false; return true; }
+                    if (event.button.button == 1 || event.button.button == 3) { fpsMouseLook_ = false; return true; }
                     break;
                 case mgfx::Event::Type::MouseMotion:
-                    // Always look with mouse in WASD mode (or hold right-click)
-                    if (fpsMouseLook_ || !ImGui::GetIO().WantCaptureMouse) {
+                    // Right-click and drag to look around
+                    if (fpsMouseLook_) {
                         fpsYaw_ -= event.motion.xrel * fpsLookSensitivity_;
                         fpsPitch_ -= event.motion.yrel * fpsLookSensitivity_;
                         fpsPitch_ = std::clamp(fpsPitch_, -1.5f, 1.5f);
@@ -426,7 +462,7 @@ private:
     mgfx::Window* window_;
 
     // First-person camera
-    bool fpsCameraEnabled_ = false;
+    bool fpsCameraEnabled_ = true;
     glm::vec3 fpsPosition_ = glm::vec3(0.0f, 2.0f, 5.0f);
     float fpsYaw_ = 0.0f;    // Horizontal angle (radians)
     float fpsPitch_ = 0.0f;  // Vertical angle (radians)
@@ -475,6 +511,22 @@ private:
     float bloomThreshold_ = 5.0f;    // Brightness threshold for bloom extraction (HDR scenes need higher)
     float bloomIntensity_ = 0.05f;   // Bloom contribution to final image
     static constexpr int kBloomMipLevels = 5;  // Number of downsample levels
+
+    // Day/night cycle
+    float timeOfDay_ = 12.0f;        // 0-24 hours, start at noon
+    float cycleSpeed_ = 1.0f;        // Hours per real-time minute
+
+    // Firefly system
+    struct Firefly {
+        glm::vec3 basePos;
+        glm::vec3 color;
+        glm::vec3 phase;      // Random phase offset per axis
+        glm::vec3 speed;      // Animation speed per axis
+        glm::vec3 amplitude;  // Movement range per axis
+    };
+    std::vector<Firefly> fireflies_;
+    float fireflyTime_ = 0.0f;
+    bool firefliesInitialized_ = false;
 
     // Camera parameters
     float nearPlane_ = 0.1f;
@@ -546,6 +598,7 @@ private:
 
     // G-Buffer pass
     WGPURenderPipeline gBufferPipeline_ = nullptr;
+    WGPURenderPipeline gBufferPipelineDoubleSided_ = nullptr;  // For double-sided materials (no backface culling)
     WGPUBindGroup gBufferBindGroup_ = nullptr;
     WGPUBindGroupLayout gBufferBindGroupLayout_ = nullptr;
 
@@ -560,6 +613,12 @@ private:
     WGPUBindGroupLayout blitBindGroupLayout_ = nullptr;
     WGPUBuffer blitUniformBuffer_ = nullptr;
     WGPUSampler blitSampler_ = nullptr;
+
+    // Light orb visualization (forward pass with additive blending)
+    WGPURenderPipeline lightOrbPipeline_ = nullptr;
+    WGPUBindGroup lightOrbBindGroup_ = nullptr;
+    WGPUBindGroupLayout lightOrbBindGroupLayout_ = nullptr;
+    bool showLightOrbs_ = true;
 
     // SSAO kernel and noise
     std::vector<glm::vec4> ssaoKernel_;
@@ -655,6 +714,7 @@ private:
     std::string modelPath_;
     std::string modelDir_;
     bool hasLoadedModel_ = false;
+    bool pendingEmbeddedLoad_ = false;
     WGPUBuffer indexBuffer_ = nullptr;
     size_t indexCount_ = 0;
     bool useIndexBuffer_ = false;
@@ -675,6 +735,7 @@ private:
         uint32_t indexCount;
         int32_t baseVertex;
         WGPUBindGroup materialBindGroup;  // Per-primitive material bind group
+        bool doubleSided = false;         // Whether to disable backface culling
     };
 
     std::vector<Primitive> primitives_;
@@ -777,6 +838,7 @@ private:
         if (gBufferBindGroupLayout_) { wgpuBindGroupLayoutRelease(gBufferBindGroupLayout_); gBufferBindGroupLayout_ = nullptr; }
         if (materialBindGroupLayout_) { wgpuBindGroupLayoutRelease(materialBindGroupLayout_); materialBindGroupLayout_ = nullptr; }
         if (gBufferPipeline_) { wgpuRenderPipelineRelease(gBufferPipeline_); gBufferPipeline_ = nullptr; }
+        if (gBufferPipelineDoubleSided_) { wgpuRenderPipelineRelease(gBufferPipelineDoubleSided_); gBufferPipelineDoubleSided_ = nullptr; }
     }
 
     void releaseLightingResources() {
@@ -827,6 +889,56 @@ private:
         taaFirstFrame_ = true;  // Reset TAA history on resize
     }
 
+    float rand01() {
+        static std::mt19937 gen(42);  // Fixed seed for reproducibility
+        static std::uniform_real_distribution<float> dist(0.0f, 1.0f);
+        return dist(gen);
+    }
+
+    void initFireflies() {
+        const glm::vec3 colors[] = {
+            {1.0f, 0.9f, 0.5f}, {0.5f, 1.0f, 0.8f}, {1.0f, 0.5f, 0.8f},
+            {0.8f, 0.6f, 1.0f}, {0.5f, 0.8f, 1.0f}, {1.0f, 0.7f, 0.4f},
+            {0.6f, 1.0f, 0.6f}, {1.0f, 0.4f, 0.4f}
+        };
+
+        fireflies_.clear();
+
+        // Scale firefly distribution based on model size
+        float modelExtent = glm::length(modelMax_ - modelMin_);
+        float spreadX = modelExtent > 0 ? modelExtent * 0.3f : 10.0f;
+        float spreadZ = modelExtent > 0 ? modelExtent * 0.15f : 5.0f;
+        // Put fireflies at eye level (around 170 units in Sponza scale)
+        float baseHeight = modelExtent > 0 ? modelMin_.y + 100.0f : 1.5f;
+        float heightRange = modelExtent > 0 ? 200.0f : 3.0f;  // 100-300 height range
+
+        for (int i = 0; i < 10; i++) {
+            Firefly f;
+            // Random position in scene
+            f.basePos = glm::vec3(
+                modelCenter_.x + (rand01() - 0.5f) * spreadX,
+                baseHeight + rand01() * heightRange,
+                modelCenter_.z + (rand01() - 0.5f) * spreadZ
+            );
+            f.color = colors[i % 8];
+            f.phase = glm::vec3(rand01(), rand01(), rand01()) * 6.28f;
+            f.speed = glm::vec3(0.08f + rand01() * 0.12f, 0.06f + rand01() * 0.08f, 0.08f + rand01() * 0.12f);
+            f.amplitude = glm::vec3(1.5f + rand01() * 2.0f, 0.5f + rand01() * 1.0f, 1.5f + rand01() * 2.0f);
+            fireflies_.push_back(f);
+        }
+        firefliesInitialized_ = true;
+    }
+
+    void updateDayNightCycle(float dt) {
+        // Advance time (1 hour per 10 seconds at cycleSpeed_=1)
+        timeOfDay_ += dt * cycleSpeed_ / 10.0f;
+        if (timeOfDay_ >= 24.0f) timeOfDay_ -= 24.0f;
+        if (timeOfDay_ < 0.0f) timeOfDay_ += 24.0f;
+
+        // Update firefly animation time
+        fireflyTime_ += dt;
+    }
+
     void updateLights() {
         struct PointLight {
             float position[4];
@@ -849,7 +961,22 @@ private:
             int tiledLightingEnabled;
         } lightData;
 
-        lightData.numLights = numPointLights_;
+        // Calculate day/night factor based on time of day
+        // Sun angle: 6am = sunrise (0), noon = peak (π/2), 6pm = sunset (π), midnight = nadir (3π/2)
+        float sunAngle = (timeOfDay_ - 6.0f) / 24.0f * 2.0f * 3.14159f;
+        float sunY = std::sin(sunAngle);
+
+        // Fireflies only visible at night (when sun is below horizon)
+        bool isNight = sunY < 0.1f;
+        float nightFactor = isNight ? std::clamp(1.0f - (sunY + 0.2f) / 0.3f, 0.0f, 1.0f) : 0.0f;
+
+        // Determine number of visible lights
+        int numVisibleLights = 0;
+        if (firefliesInitialized_ && isNight) {
+            numVisibleLights = std::min(static_cast<int>(fireflies_.size()), kMaxPointLights);
+        }
+
+        lightData.numLights = numVisibleLights;
         lightData.ambient = ambientStrength_;
         lightData.visualization = visualization_;
         lightData.shadowsEnabled = shadowsEnabled_ ? 1 : 0;
@@ -862,20 +989,46 @@ private:
         lightData.iblSpecularIntensity = iblSpecularIntensity_;
         lightData.tiledLightingEnabled = tiledLightingEnabled_ ? 1 : 0;
 
-        for (int i = 0; i < kMaxPointLights; ++i) {
-            float angle = time_ * 0.5f + (2.0f * 3.14159f * i) / static_cast<float>(kMaxPointLights);
-            float radius = 3.0f;
-            lightData.lights[i].position[0] = std::cos(angle) * radius;
-            lightData.lights[i].position[1] = 1.5f + std::sin(time_ + i) * 0.5f;
-            lightData.lights[i].position[2] = std::sin(angle) * radius;
-            lightData.lights[i].position[3] = 1.0f;
+        // Update firefly positions and colors
+        if (firefliesInitialized_) {
+            for (int i = 0; i < static_cast<int>(fireflies_.size()) && i < kMaxPointLights; ++i) {
+                const auto& f = fireflies_[i];
 
-            float hue = static_cast<float>(i) / static_cast<float>(kMaxPointLights);
-            lightData.lights[i].color[0] = std::abs(std::sin(hue * 6.28f));
-            lightData.lights[i].color[1] = std::abs(std::sin((hue + 0.33f) * 6.28f));
-            lightData.lights[i].color[2] = std::abs(std::sin((hue + 0.66f) * 6.28f));
-            lightData.lights[i].color[3] = 5.0f;
+                // Animate position using sine waves
+                glm::vec3 offset(
+                    std::sin(fireflyTime_ * f.speed.x + f.phase.x) * f.amplitude.x,
+                    std::sin(fireflyTime_ * f.speed.y + f.phase.y) * f.amplitude.y,
+                    std::sin(fireflyTime_ * f.speed.z + f.phase.z) * f.amplitude.z
+                );
+                glm::vec3 pos = f.basePos + offset;
+
+                lightData.lights[i].position[0] = pos.x;
+                lightData.lights[i].position[1] = pos.y;
+                lightData.lights[i].position[2] = pos.z;
+                lightData.lights[i].position[3] = 1.0f;
+
+                // Color with night intensity
+                lightData.lights[i].color[0] = f.color.r * nightFactor;
+                lightData.lights[i].color[1] = f.color.g * nightFactor;
+                lightData.lights[i].color[2] = f.color.b * nightFactor;
+                lightData.lights[i].color[3] = 8.0f * nightFactor;  // Intensity
+            }
         }
+
+        // Fill remaining lights with zeros
+        for (int i = static_cast<int>(fireflies_.size()); i < kMaxPointLights; ++i) {
+            lightData.lights[i].position[0] = 0.0f;
+            lightData.lights[i].position[1] = 0.0f;
+            lightData.lights[i].position[2] = 0.0f;
+            lightData.lights[i].position[3] = 1.0f;
+            lightData.lights[i].color[0] = 0.0f;
+            lightData.lights[i].color[1] = 0.0f;
+            lightData.lights[i].color[2] = 0.0f;
+            lightData.lights[i].color[3] = 0.0f;
+        }
+
+        // Update numPointLights_ for light orb rendering
+        numPointLights_ = numVisibleLights;
 
         wgpuQueueWriteBuffer(ctx_.queue(), lightBuffer_, 0, &lightData, sizeof(lightData));
 
@@ -3399,7 +3552,6 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
             if (mat->pbr_metallic_roughness.base_color_texture.texture) {
                 cgltf_texture* tex = mat->pbr_metallic_roughness.base_color_texture.texture;
                 if (tex->image && tex->image->uri) {
-                    // Use relative path - ResourceManager base path is already set to model dir
                     CachedTexture* cached = getOrLoadTexture(tex->image->uri);
                     if (cached) albedoView = cached->view;
                 }
@@ -3489,11 +3641,14 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
             return &it->second;
         }
 
+        printf("  Loading texture: %s\n", path.c_str());
         CachedTexture tex;
         if (loadTextureWithFallback(path, &tex.texture, &tex.view)) {
+            printf("  -> Loaded successfully\n");
             textureCache_[path] = tex;
             return &textureCache_[path];
         }
+        printf("  -> FAILED to load\n");
         return nullptr;
     }
 
@@ -3539,6 +3694,7 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
             uint32_t indexCount;
             int32_t baseVertex;
             const cgltf_material* material;
+            bool doubleSided;
         };
         std::vector<PrimitiveInfo> primitiveInfos;
 
@@ -3626,7 +3782,8 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
 
                 // Store primitive info
                 uint32_t indexCount = static_cast<uint32_t>(indices.size()) - firstIndex;
-                primitiveInfos.push_back({firstIndex, indexCount, static_cast<int32_t>(baseVertex), prim.material});
+                bool doubleSided = prim.material && prim.material->double_sided;
+                primitiveInfos.push_back({firstIndex, indexCount, static_cast<int32_t>(baseVertex), prim.material, doubleSided});
             }
         }
 
@@ -3638,6 +3795,7 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
             p.indexCount = info.indexCount;
             p.baseVertex = info.baseVertex;
             p.materialBindGroup = createMaterialBindGroupForMaterial(info.material);
+            p.doubleSided = info.doubleSided;
             primitives_.push_back(p);
         }
         printf("Loaded %zu textures into cache\n", textureCache_.size());
@@ -3731,6 +3889,249 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
         orbitControls_.setDistance(extent * 0.5f);
         orbitControls_.setPitch(0.3f);  // Slight downward angle
         orbitControls_.setYaw(0.5f);    // Angled view
+
+        // Initialize FPS camera at eye level in the scene
+        float eyeHeight = extent * 0.05f;  // ~5% of model height as eye level
+        fpsPosition_ = glm::vec3(modelCenter_.x, modelMin_.y + eyeHeight, modelCenter_.z);
+        fpsYaw_ = 0.0f;
+        fpsPitch_ = 0.0f;
+
+        // Adjust near/far planes for large models
+        nearPlane_ = extent * 0.001f;
+        farPlane_ = extent * 10.0f;
+
+        return true;
+    }
+
+    // Load Sponza from embedded resources
+    bool loadEmbeddedSponza() {
+        WGPUDevice device = ctx_.device();
+
+        cgltf_options options = {};
+        cgltf_data* data = nullptr;
+        cgltf_result result;
+
+        // Try to load Sponza from embedded resources
+        gltfData_ = resources_.loadData("res://Sponza/Sponza.gltf");
+        if (!gltfData_) {
+            return false;
+        }
+
+        result = cgltf_parse(&options, gltfData_->data(), gltfData_->size(), &data);
+        if (result != cgltf_result_success) {
+            return false;
+        }
+
+        // Load the .bin buffer from embedded resources
+        binData_ = resources_.loadData("res://Sponza/Sponza.bin");
+        if (!binData_ || data->buffers_count == 0) {
+            cgltf_free(data);
+            return false;
+        }
+
+        // Point cgltf to our embedded buffer data
+        data->buffers[0].data = const_cast<void*>(binData_->data());
+        data->buffers[0].data_free_method = cgltf_data_free_method_none;
+
+        // Set ResourceManager base path for texture loading
+        resources_.setBasePath("res://Sponza/");
+        printf("loadEmbeddedSponza: base path set to 'res://Sponza/', loading model...\n");
+
+        // Clear existing primitives and textures
+        releaseModelTextures();
+
+        // Extract vertices and indices
+        std::vector<float> vertices;
+        std::vector<uint32_t> indices;
+
+        struct PrimitiveInfo {
+            uint32_t firstIndex;
+            uint32_t indexCount;
+            int32_t baseVertex;
+            const cgltf_material* material;
+        };
+        std::vector<PrimitiveInfo> primitiveInfos;
+
+        modelMin_ = glm::vec3(FLT_MAX);
+        modelMax_ = glm::vec3(-FLT_MAX);
+
+        for (size_t mi = 0; mi < data->meshes_count; mi++) {
+            const cgltf_mesh& mesh = data->meshes[mi];
+
+            for (size_t pi = 0; pi < mesh.primitives_count; pi++) {
+                const cgltf_primitive& prim = mesh.primitives[pi];
+                if (prim.type != cgltf_primitive_type_triangles) continue;
+
+                const cgltf_accessor* posAccessor = nullptr;
+                const cgltf_accessor* normAccessor = nullptr;
+                const cgltf_accessor* uvAccessor = nullptr;
+                const cgltf_accessor* tangentAccessor = nullptr;
+
+                for (size_t ai = 0; ai < prim.attributes_count; ai++) {
+                    const cgltf_attribute& attr = prim.attributes[ai];
+                    if (attr.type == cgltf_attribute_type_position) {
+                        posAccessor = attr.data;
+                    } else if (attr.type == cgltf_attribute_type_normal) {
+                        normAccessor = attr.data;
+                    } else if (attr.type == cgltf_attribute_type_texcoord && uvAccessor == nullptr) {
+                        uvAccessor = attr.data;
+                    } else if (attr.type == cgltf_attribute_type_tangent) {
+                        tangentAccessor = attr.data;
+                    }
+                }
+
+                if (!posAccessor) continue;
+
+                size_t baseVertex = vertices.size() / 11;
+                uint32_t firstIndex = static_cast<uint32_t>(indices.size());
+
+                for (size_t vi = 0; vi < posAccessor->count; vi++) {
+                    float pos[3] = {0, 0, 0};
+                    float norm[3] = {0, 1, 0};
+                    float uv[2] = {0, 0};
+                    float tangent[4] = {1, 0, 0, 1};
+
+                    cgltf_accessor_read_float(posAccessor, vi, pos, 3);
+                    if (normAccessor) cgltf_accessor_read_float(normAccessor, vi, norm, 3);
+                    if (uvAccessor) cgltf_accessor_read_float(uvAccessor, vi, uv, 2);
+                    if (tangentAccessor) cgltf_accessor_read_float(tangentAccessor, vi, tangent, 4);
+
+                    modelMin_ = glm::min(modelMin_, glm::vec3(pos[0], pos[1], pos[2]));
+                    modelMax_ = glm::max(modelMax_, glm::vec3(pos[0], pos[1], pos[2]));
+
+                    vertices.push_back(pos[0]);
+                    vertices.push_back(pos[1]);
+                    vertices.push_back(pos[2]);
+                    vertices.push_back(norm[0]);
+                    vertices.push_back(norm[1]);
+                    vertices.push_back(norm[2]);
+                    vertices.push_back(uv[0]);
+                    vertices.push_back(uv[1]);
+                    vertices.push_back(tangent[0]);
+                    vertices.push_back(tangent[1]);
+                    vertices.push_back(tangent[2]);
+                }
+
+                if (prim.indices) {
+                    for (size_t ii = 0; ii < prim.indices->count; ii++) {
+                        size_t idx = cgltf_accessor_read_index(prim.indices, ii);
+                        indices.push_back(static_cast<uint32_t>(baseVertex + idx));
+                    }
+                } else {
+                    for (size_t vi = 0; vi < posAccessor->count; vi++) {
+                        indices.push_back(static_cast<uint32_t>(baseVertex + vi));
+                    }
+                }
+
+                uint32_t indexCount = static_cast<uint32_t>(indices.size()) - firstIndex;
+                primitiveInfos.push_back({firstIndex, indexCount, static_cast<int32_t>(baseVertex), prim.material});
+            }
+        }
+
+        printf("Extracted %zu vertices, %zu indices from embedded Sponza\n", vertices.size() / 11, indices.size());
+        printf("Bounds: (%.2f, %.2f, %.2f) to (%.2f, %.2f, %.2f)\n",
+               modelMin_.x, modelMin_.y, modelMin_.z, modelMax_.x, modelMax_.y, modelMax_.z);
+        printf("Creating %zu material bind groups...\n", primitiveInfos.size());
+
+        // Create material bind groups
+        for (const auto& info : primitiveInfos) {
+            Primitive p;
+            p.firstIndex = info.firstIndex;
+            p.indexCount = info.indexCount;
+            p.baseVertex = info.baseVertex;
+            p.materialBindGroup = createMaterialBindGroupForMaterial(info.material);
+            primitives_.push_back(p);
+        }
+        printf("Loaded %zu textures into cache\n", textureCache_.size());
+        hasModelTextures_ = true;
+
+        cgltf_free(data);
+
+        if (vertices.empty() || indices.empty()) {
+            return false;
+        }
+
+        // Calculate tangents if needed
+        bool needsTangents = false;
+        for (size_t i = 8; i < vertices.size(); i += 11) {
+            float tx = vertices[i], ty = vertices[i+1], tz = vertices[i+2];
+            if (tx == 1.0f && ty == 0.0f && tz == 0.0f) {
+                needsTangents = true;
+                break;
+            }
+        }
+
+        if (needsTangents) {
+            std::vector<glm::vec3> tangents(vertices.size() / 11, glm::vec3(0));
+            std::vector<int> tangentCounts(vertices.size() / 11, 0);
+
+            for (size_t i = 0; i < indices.size(); i += 3) {
+                uint32_t i0 = indices[i], i1 = indices[i+1], i2 = indices[i+2];
+
+                glm::vec3 p0(vertices[i0*11+0], vertices[i0*11+1], vertices[i0*11+2]);
+                glm::vec3 p1(vertices[i1*11+0], vertices[i1*11+1], vertices[i1*11+2]);
+                glm::vec3 p2(vertices[i2*11+0], vertices[i2*11+1], vertices[i2*11+2]);
+
+                glm::vec2 uv0(vertices[i0*11+6], vertices[i0*11+7]);
+                glm::vec2 uv1(vertices[i1*11+6], vertices[i1*11+7]);
+                glm::vec2 uv2(vertices[i2*11+6], vertices[i2*11+7]);
+
+                glm::vec3 t = calculateTangent(p0, p1, p2, uv0, uv1, uv2);
+                tangents[i0] += t; tangentCounts[i0]++;
+                tangents[i1] += t; tangentCounts[i1]++;
+                tangents[i2] += t; tangentCounts[i2]++;
+            }
+
+            for (size_t i = 0; i < tangents.size(); i++) {
+                if (tangentCounts[i] > 0) {
+                    glm::vec3 t = glm::normalize(tangents[i]);
+                    vertices[i*11+8] = t.x;
+                    vertices[i*11+9] = t.y;
+                    vertices[i*11+10] = t.z;
+                }
+            }
+        }
+
+        modelCenter_ = (modelMin_ + modelMax_) * 0.5f;
+        float extent = glm::length(modelMax_ - modelMin_);
+        modelScale_ = 5.0f / extent;
+
+        // Release old buffers
+        if (vertexBuffer_) wgpuBufferRelease(vertexBuffer_);
+        if (indexBuffer_) wgpuBufferRelease(indexBuffer_);
+
+        // Create vertex buffer
+        WGPUBufferDescriptor vbDesc = {};
+        vbDesc.size = vertices.size() * sizeof(float);
+        vbDesc.usage = WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst;
+        vertexBuffer_ = wgpuDeviceCreateBuffer(device, &vbDesc);
+        wgpuQueueWriteBuffer(ctx_.queue(), vertexBuffer_, 0, vertices.data(), vbDesc.size);
+
+        // Create index buffer
+        WGPUBufferDescriptor ibDesc = {};
+        ibDesc.size = indices.size() * sizeof(uint32_t);
+        ibDesc.usage = WGPUBufferUsage_Index | WGPUBufferUsage_CopyDst;
+        indexBuffer_ = wgpuDeviceCreateBuffer(device, &ibDesc);
+        wgpuQueueWriteBuffer(ctx_.queue(), indexBuffer_, 0, indices.data(), ibDesc.size);
+
+        // Uniform buffers are already created by createGeometry()
+
+        totalVertices_ = vertices.size() / 11;
+        indexCount_ = indices.size();
+        useIndexBuffer_ = true;
+        hasLoadedModel_ = true;
+
+        // Adjust camera to fit model - match loadGltfModel settings
+        orbitControls_.setTarget(modelCenter_);
+        orbitControls_.setDistance(extent * 0.5f);
+        orbitControls_.setPitch(0.3f);  // Slight downward angle
+        orbitControls_.setYaw(0.5f);    // Angled view
+
+        // Initialize FPS camera at eye level in the scene
+        float eyeHeight = 170.0f;  // Approximate human eye height in Sponza's scale
+        fpsPosition_ = glm::vec3(modelCenter_.x, modelMin_.y + eyeHeight, modelCenter_.z);
+        fpsYaw_ = 1.57f;  // Look along X axis (down the length of the atrium)
+        fpsPitch_ = 0.0f;
 
         // Adjust near/far planes for large models
         nearPlane_ = extent * 0.001f;
@@ -4137,6 +4538,12 @@ fn fs_main(in: VertexOutput) -> GBufferOutput {
 
     // Sample textures
     let albedoSample = textureSample(albedoTex, texSampler, in.uv);
+
+    // Alpha masking - discard transparent pixels (for foliage/plants)
+    if (albedoSample.a < 0.5) {
+        discard;
+    }
+
     let normalSample = textureSample(normalTex, texSampler, in.uv);
     let mrSample = textureSample(metallicRoughnessTex, texSampler, in.uv);
 
@@ -4281,6 +4688,10 @@ fn fs_main(in: VertexOutput) -> GBufferOutput {
         pipelineDesc.multisample.mask = ~0u;
 
         gBufferPipeline_ = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
+
+        // Create double-sided pipeline variant (for foliage/plants)
+        pipelineDesc.primitive.cullMode = WGPUCullMode_None;
+        gBufferPipelineDoubleSided_ = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
 
         // Create default textures (used for primitives without certain texture maps)
         createSinglePixelTexture(180, 180, 180, 255, &defaultAlbedo_.texture, &defaultAlbedo_.view);
@@ -4781,7 +5192,22 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
 
     // Render skybox for background pixels
     if (depth >= 1.0) {
-        return vec4f(skyColor, 1.0);
+        var finalSky = skyColor;
+
+        // Add sun disk
+        let sunDir = -uniforms.lightDir.xyz;  // lightDir points toward light, sun is opposite
+        let cosAngle = dot(skyRay, sunDir);
+        let sunAngularRadius = 0.03;  // ~1.7 degrees
+        let sunCosAngle = cos(sunAngularRadius);
+        if (cosAngle >= sunCosAngle && sunDir.y > -0.05) {
+            // Limb darkening effect
+            let t = (1.0 - cosAngle) / (1.0 - sunCosAngle);
+            let limbDarkening = sqrt(1.0 - t * t);
+            let sunColor = vec3f(1.0, 0.95, 0.8) * 50.0 * limbDarkening;  // Bright white-yellow
+            finalSky += sunColor;
+        }
+
+        return vec4f(finalSky, 1.0);
     }
 
     // Get view space Z for cascade selection
@@ -5242,6 +5668,208 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
         wgpuShaderModuleRelease(shaderModule);
     }
 
+    void createLightOrbPipeline() {
+        WGPUDevice device = ctx_.device();
+
+        const char* shaderCode = R"(
+            struct Uniforms {
+                mvp: mat4x4f,
+                view: mat4x4f,
+                invProj: mat4x4f,
+                invView: mat4x4f,
+                camPos: vec4f,
+                lightDir: vec4f,
+            };
+            @group(0) @binding(0) var<uniform> uniforms: Uniforms;
+
+            struct LightData {
+                position: vec4f,
+                color: vec4f,
+            };
+            struct Lights {
+                lights: array<LightData, 16>,
+                numLights: i32,
+            };
+            @group(0) @binding(1) var<uniform> lightData: Lights;
+
+            struct VertexOutput {
+                @builtin(position) position: vec4f,
+                @location(0) color: vec3f,
+                @location(1) uv: vec2f,
+            };
+
+            @vertex
+            fn vs_main(@builtin(vertex_index) vertexIndex: u32, @builtin(instance_index) instanceIndex: u32) -> VertexOutput {
+                // Billboard quad vertices
+                var quadPositions = array<vec2f, 6>(
+                    vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0),
+                    vec2f(-1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, 1.0)
+                );
+
+                let lightPos = lightData.lights[instanceIndex].position.xyz;
+                let lightColor = lightData.lights[instanceIndex].color;
+                // Scale orb size - visible at Sponza scale distances
+                let camPos = uniforms.camPos.xyz;
+                let dist = length(lightPos - camPos);
+                let size = max(dist * 0.015, 1.5);  // Smaller orbs for firefly look
+
+                // Billboard: use camera right/up vectors
+                let right = vec3f(uniforms.view[0][0], uniforms.view[1][0], uniforms.view[2][0]);
+                let up = vec3f(uniforms.view[0][1], uniforms.view[1][1], uniforms.view[2][1]);
+
+                let offset = quadPositions[vertexIndex];
+                let worldPos = lightPos + right * offset.x * size + up * offset.y * size;
+
+                var output: VertexOutput;
+                output.position = uniforms.mvp * vec4f(worldPos, 1.0);
+                // Pass color without intensity multiplication - handle in fragment
+                output.color = lightColor.rgb;
+                output.uv = offset * 0.5 + 0.5;
+                return output;
+            }
+
+            @fragment
+            fn fs_main(input: VertexOutput) -> @location(0) vec4f {
+                // Distance from center (0-0.5 range, 0 = center)
+                let dist = length(input.uv - vec2f(0.5));
+
+                // Bright core with soft colored glow
+                // Core: small bright center
+                let core = exp(-dist * dist * 80.0);  // Sharp bright center
+                // Glow: soft outer halo
+                let glow = exp(-dist * dist * 8.0);   // Soft falloff
+
+                // Combine: white-ish core + colored glow
+                let coreColor = vec3f(1.0, 0.95, 0.9);  // Warm white core
+                let glowColor = input.color;            // Firefly color for glow
+
+                let finalColor = coreColor * core * 0.8 + glowColor * glow * 0.6;
+                let alpha = max(core, glow * 0.5);
+
+                // Soft edge fade
+                let edgeFade = 1.0 - smoothstep(0.4, 0.5, dist);
+
+                return vec4f(finalColor * edgeFade, alpha * edgeFade);
+            }
+        )";
+
+        WGPUShaderSourceWGSL wgslSource = {};
+        wgslSource.chain.sType = WGPUSType_ShaderSourceWGSL;
+        wgslSource.code = toStringView(shaderCode);
+
+        WGPUShaderModuleDescriptor shaderDesc = {};
+        shaderDesc.nextInChain = &wgslSource.chain;
+        WGPUShaderModule shaderModule = wgpuDeviceCreateShaderModule(device, &shaderDesc);
+
+        // Bind group layout - reuse uniform and light buffers
+        WGPUBindGroupLayoutEntry layoutEntries[2] = {};
+        layoutEntries[0].binding = 0;
+        layoutEntries[0].visibility = WGPUShaderStage_Vertex;
+        layoutEntries[0].buffer.type = WGPUBufferBindingType_Uniform;
+
+        layoutEntries[1].binding = 1;
+        layoutEntries[1].visibility = WGPUShaderStage_Vertex;
+        layoutEntries[1].buffer.type = WGPUBufferBindingType_Uniform;
+
+        WGPUBindGroupLayoutDescriptor layoutDesc = {};
+        layoutDesc.entryCount = 2;
+        layoutDesc.entries = layoutEntries;
+        lightOrbBindGroupLayout_ = wgpuDeviceCreateBindGroupLayout(device, &layoutDesc);
+
+        // Pipeline layout
+        WGPUPipelineLayoutDescriptor pipelineLayoutDesc = {};
+        pipelineLayoutDesc.bindGroupLayoutCount = 1;
+        pipelineLayoutDesc.bindGroupLayouts = &lightOrbBindGroupLayout_;
+        WGPUPipelineLayout pipelineLayout = wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc);
+
+        // Blend state for additive blending
+        WGPUBlendState blendState = {};
+        blendState.color.srcFactor = WGPUBlendFactor_One;
+        blendState.color.dstFactor = WGPUBlendFactor_One;
+        blendState.color.operation = WGPUBlendOperation_Add;
+        blendState.alpha.srcFactor = WGPUBlendFactor_One;
+        blendState.alpha.dstFactor = WGPUBlendFactor_One;
+        blendState.alpha.operation = WGPUBlendOperation_Add;
+
+        WGPUColorTargetState colorTarget = {};
+        colorTarget.format = WGPUTextureFormat_RGBA8Unorm;  // Match outputTexture_ format
+        colorTarget.blend = &blendState;
+        colorTarget.writeMask = WGPUColorWriteMask_All;
+
+        WGPUFragmentState fragmentState = {};
+        fragmentState.module = shaderModule;
+        fragmentState.entryPoint = toStringView("fs_main");
+        fragmentState.targetCount = 1;
+        fragmentState.targets = &colorTarget;
+
+        WGPURenderPipelineDescriptor pipelineDesc = {};
+        pipelineDesc.layout = pipelineLayout;
+        pipelineDesc.vertex.module = shaderModule;
+        pipelineDesc.vertex.entryPoint = toStringView("vs_main");
+        pipelineDesc.fragment = &fragmentState;
+        pipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+        pipelineDesc.primitive.cullMode = WGPUCullMode_None;
+        pipelineDesc.multisample.count = 1;
+        pipelineDesc.multisample.mask = ~0u;
+
+        lightOrbPipeline_ = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
+
+        // Create bind group
+        WGPUBindGroupEntry bindEntries[2] = {};
+        bindEntries[0].binding = 0;
+        bindEntries[0].buffer = uniformBuffer_;
+        bindEntries[0].size = 512;
+
+        bindEntries[1].binding = 1;
+        bindEntries[1].buffer = lightBuffer_;
+        bindEntries[1].size = sizeof(float) * (kMaxPointLights * 8 + 12);
+
+        WGPUBindGroupDescriptor bindGroupDesc = {};
+        bindGroupDesc.layout = lightOrbBindGroupLayout_;
+        bindGroupDesc.entryCount = 2;
+        bindGroupDesc.entries = bindEntries;
+        lightOrbBindGroup_ = wgpuDeviceCreateBindGroup(device, &bindGroupDesc);
+
+        wgpuPipelineLayoutRelease(pipelineLayout);
+        wgpuShaderModuleRelease(shaderModule);
+    }
+
+    void releaseLightOrbResources() {
+        if (lightOrbPipeline_) { wgpuRenderPipelineRelease(lightOrbPipeline_); lightOrbPipeline_ = nullptr; }
+        if (lightOrbBindGroup_) { wgpuBindGroupRelease(lightOrbBindGroup_); lightOrbBindGroup_ = nullptr; }
+        if (lightOrbBindGroupLayout_) { wgpuBindGroupLayoutRelease(lightOrbBindGroupLayout_); lightOrbBindGroupLayout_ = nullptr; }
+    }
+
+    void renderLightOrbs() {
+        if (!showLightOrbs_ || numPointLights_ <= 0) return;
+
+        WGPUDevice device = ctx_.device();
+        WGPUCommandEncoder commandEncoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
+
+        WGPURenderPassColorAttachment colorAttachment = {};
+        colorAttachment.view = outputTextureView_;
+        colorAttachment.loadOp = WGPULoadOp_Load;  // Don't clear, add to existing
+        colorAttachment.storeOp = WGPUStoreOp_Store;
+        colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+
+        WGPURenderPassDescriptor passDesc = {};
+        passDesc.colorAttachmentCount = 1;
+        passDesc.colorAttachments = &colorAttachment;
+
+        WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(commandEncoder, &passDesc);
+        wgpuRenderPassEncoderSetPipeline(pass, lightOrbPipeline_);
+        wgpuRenderPassEncoderSetBindGroup(pass, 0, lightOrbBindGroup_, 0, nullptr);
+        // 6 vertices per quad, one instance per light
+        wgpuRenderPassEncoderDraw(pass, 6, static_cast<uint32_t>(numPointLights_), 0, 0);
+        wgpuRenderPassEncoderEnd(pass);
+        wgpuRenderPassEncoderRelease(pass);
+
+        WGPUCommandBuffer commands = wgpuCommandEncoderFinish(commandEncoder, nullptr);
+        wgpuQueueSubmit(ctx_.queue(), 1, &commands);
+        wgpuCommandBufferRelease(commands);
+        wgpuCommandEncoderRelease(commandEncoder);
+    }
+
     void renderGBufferPass() {
         WGPUDevice device = ctx_.device();
         WGPUCommandEncoder commandEncoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
@@ -5280,7 +5908,6 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
         passDesc.depthStencilAttachment = &depthAttachment;
 
         WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(commandEncoder, &passDesc);
-        wgpuRenderPassEncoderSetPipeline(pass, gBufferPipeline_);
         wgpuRenderPassEncoderSetBindGroup(pass, 0, gBufferBindGroup_, 0, nullptr);  // Per-frame uniforms
         wgpuRenderPassEncoderSetVertexBuffer(pass, 0, vertexBuffer_, 0, totalVertices_ * kVertexStride);
 
@@ -5289,12 +5916,20 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
 
             // Draw each primitive with its material bind group
             // Note: baseVertex is already baked into indices, so pass 0
+            WGPURenderPipeline lastPipeline = nullptr;
             for (const auto& prim : primitives_) {
+                // Select pipeline based on double-sided flag
+                WGPURenderPipeline pipeline = prim.doubleSided ? gBufferPipelineDoubleSided_ : gBufferPipeline_;
+                if (pipeline != lastPipeline) {
+                    wgpuRenderPassEncoderSetPipeline(pass, pipeline);
+                    lastPipeline = pipeline;
+                }
                 wgpuRenderPassEncoderSetBindGroup(pass, 1, prim.materialBindGroup, 0, nullptr);
                 wgpuRenderPassEncoderDrawIndexed(pass, prim.indexCount, 1, prim.firstIndex, 0, 0);
             }
         } else {
             // Non-indexed draw (built-in geometry uses first primitive's material)
+            wgpuRenderPassEncoderSetPipeline(pass, gBufferPipeline_);
             if (!primitives_.empty()) {
                 wgpuRenderPassEncoderSetBindGroup(pass, 1, primitives_[0].materialBindGroup, 0, nullptr);
             }

@@ -104,6 +104,11 @@ include(FetchSkia)
 
 # jsengine library for JavaScript support (replaces CHOC's QuickJS wrapper)
 if(MGFX_ENABLE_JS)
+  # Disable jsengine tests for iOS/visionOS (can't run cross-compiled tests)
+  if(IOS OR VISIONOS)
+    set(JSENGINE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+  endif()
+
   # Pass backend options to jsengine (V8 > JSC > QuickJS priority)
   if(MGFX_ENABLE_JS_V8)
     set(JSENGINE_BACKEND_V8 ON CACHE BOOL "" FORCE)
@@ -435,7 +440,7 @@ if(MGFX_ENABLE_WEBVIEW)
     src/mgfx_webview_subview.h
     src/mgfx_webview_subview.cpp
   )
-  if(APPLE)
+  if(APPLE AND NOT IOS AND NOT VISIONOS)
     list(APPEND MGFX_SOURCES
       src/mgfx_webview_mac.h
       src/mgfx_webview_mac.mm

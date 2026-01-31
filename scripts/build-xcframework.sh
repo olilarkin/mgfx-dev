@@ -229,11 +229,8 @@ for config in "${PLATFORMS[@]}"; do
     fi
     log_info "Using Skia libraries from: $SKIA_PLATFORM_DIR"
 
-    # Add Skia libraries (Dawn only for macOS - iOS/visionOS use Metal directly)
-    SKIA_LIBS="libskia.a libskshaper.a libskparagraph.a libskunicode_core.a libskunicode_icu.a libsvg.a libsksg.a"
-    if [ "$IS_IOS" = false ] && [ "$IS_VISIONOS" = false ]; then
-        SKIA_LIBS="$SKIA_LIBS libdawn_combined.a"
-    fi
+    # Add Skia libraries (Dawn is needed for Graphite on all platforms)
+    SKIA_LIBS="libskia.a libskshaper.a libskparagraph.a libskunicode_core.a libskunicode_icu.a libsvg.a libsksg.a libdawn_combined.a"
     for lib in $SKIA_LIBS; do
         if [ -f "$SKIA_PLATFORM_DIR/$lib" ]; then
             LIBS_TO_MERGE+=("$SKIA_PLATFORM_DIR/$lib")
@@ -250,15 +247,46 @@ for config in "${PLATFORMS[@]}"; do
 
     log_info "Merged library size (before strip): $(du -h "$SLICE_DIR/lib/libmgfx.a" | cut -f1)"
 
-    # Extract target architecture only (macOS universal -> arm64 only when --arm64 flag used)
-    # iOS/visionOS libraries are already single-arch, skip lipo for them
-    if [ "$IS_IOS" = false ] && [ "$IS_VISIONOS" = false ]; then
-        if [[ "$SLICE_NAME" == *"arm64"* ]] && [[ "$SLICE_NAME" != *"x86_64"* ]]; then
-            log_info "Extracting arm64 only from universal library..."
-            lipo -thin arm64 "$SLICE_DIR/lib/libmgfx.a" -output "$SLICE_DIR/lib/libmgfx_arm64.a"
-            mv "$SLICE_DIR/lib/libmgfx_arm64.a" "$SLICE_DIR/lib/libmgfx.a"
-            log_info "Library size (after lipo thin): $(du -h "$SLICE_DIR/lib/libmgfx.a" | cut -f1)"
+    # Extract target architecture only to avoid "binaries with multiple platforms" error
+    # Check if the library is a fat binary and extract arm64 if needed
+    ARCHS=$(lipo -archs "$SLICE_DIR/lib/libmgfx.a" 2>/dev/null || echo "")
+    if [[ "$ARCHS" == *" "* ]]; then
+        # Fat binary detected - extract arm64 only
+        log_info "Fat binary detected ($ARCHS), extracting arm64 only..."
+        lipo -thin arm64 "$SLICE_DIR/lib/libmgfx.a" -output "$SLICE_DIR/lib/libmgfx_arm64.a"
+        mv "$SLICE_DIR/lib/libmgfx_arm64.a" "$SLICE_DIR/lib/libmgfx.a"
+        log_info "Library size (after lipo thin): $(du -h "$SLICE_DIR/lib/libmgfx.a" | cut -f1)"
+    fi
+
+    # Fix platform tags for visionOS builds (prebuilt Skia libs may have IOS platform)
+    if [ "$IS_VISIONOS" = true ]; then
+        # Determine target platform: visionos for device, visionossim for simulator
+        if [[ "$SLICE_NAME" == *"simulator"* ]]; then
+            VISIONOS_PLATFORM="visionossim"
+        else
+            VISIONOS_PLATFORM="visionos"
         fi
+        log_info "Fixing platform tags for visionOS (IOS -> $VISIONOS_PLATFORM)..."
+        TEMP_AR_DIR=$(mktemp -d)
+        pushd "$TEMP_AR_DIR" > /dev/null
+
+        # Extract all object files
+        ar -x "$SLICE_DIR/lib/libmgfx.a"
+
+        # Fix platform tag on each object file that has IOS platform
+        for obj in *.o; do
+            if vtool -show "$obj" 2>/dev/null | grep -q "platform IOS"; then
+                vtool -set-build-version "$VISIONOS_PLATFORM" 1.0 1.0 -replace -output "$obj.fixed" "$obj" 2>/dev/null && mv "$obj.fixed" "$obj"
+            fi
+        done
+
+        # Recreate the archive
+        rm -f "$SLICE_DIR/lib/libmgfx.a"
+        ar -rcs "$SLICE_DIR/lib/libmgfx.a" *.o
+
+        popd > /dev/null
+        rm -rf "$TEMP_AR_DIR"
+        log_info "Platform tags fixed for visionOS"
     fi
 
     # Strip debug symbols to reduce size

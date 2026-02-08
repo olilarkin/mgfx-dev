@@ -23,6 +23,7 @@
 #include "mgfx_widget_context.h"
 #include "mgfx_controls.h"
 #include "mgfx_controls_vector.h"
+#include "mgfx_controls_meters.h"
 
 #include "include/core/SkBitmap.h"
 #include "include/core/SkCanvas.h"
@@ -9585,6 +9586,30 @@ void registerWidgetBindings(JsContext& js, WidgetContext& widgetCtx)
             result.setProperty("bgColor", c.number(static_cast<double>(s.bgColor)));
             result.setProperty("frameColor", c.number(static_cast<double>(s.frameColor)));
             result.setProperty("roundness", c.number(s.roundness));
+        } else if (auto* scope = dynamic_cast<VectorScope*>(widget)) {
+            const auto& s = scope->style();
+            result.setProperty("fgColor", c.number(static_cast<double>(s.fgColor)));
+            result.setProperty("bgColor", c.number(static_cast<double>(s.bgColor)));
+            result.setProperty("frameColor", c.number(static_cast<double>(s.frameColor)));
+            result.setProperty("roundness", c.number(s.roundness));
+        } else if (auto* spectrum = dynamic_cast<VectorSpectrum*>(widget)) {
+            const auto& s = spectrum->style();
+            result.setProperty("fgColor", c.number(static_cast<double>(s.fgColor)));
+            result.setProperty("bgColor", c.number(static_cast<double>(s.bgColor)));
+            result.setProperty("frameColor", c.number(static_cast<double>(s.frameColor)));
+            result.setProperty("roundness", c.number(s.roundness));
+        } else if (auto* ledMeter = dynamic_cast<VectorLEDMeter*>(widget)) {
+            const auto& s = ledMeter->style();
+            result.setProperty("fgColor", c.number(static_cast<double>(s.fgColor)));
+            result.setProperty("bgColor", c.number(static_cast<double>(s.bgColor)));
+            result.setProperty("frameColor", c.number(static_cast<double>(s.frameColor)));
+            result.setProperty("roundness", c.number(s.roundness));
+        } else if (auto* display = dynamic_cast<VectorDisplay*>(widget)) {
+            const auto& s = display->style();
+            result.setProperty("fgColor", c.number(static_cast<double>(s.fgColor)));
+            result.setProperty("bgColor", c.number(static_cast<double>(s.bgColor)));
+            result.setProperty("frameColor", c.number(static_cast<double>(s.frameColor)));
+            result.setProperty("roundness", c.number(s.roundness));
         }
 
         return result;
@@ -9609,6 +9634,14 @@ void registerWidgetBindings(JsContext& js, WidgetContext& widgetCtx)
             style = button->style();
         } else if (auto* sw = dynamic_cast<VectorSwitch*>(widget)) {
             style = sw->style();
+        } else if (auto* scope = dynamic_cast<VectorScope*>(widget)) {
+            style = scope->style();
+        } else if (auto* spectrum = dynamic_cast<VectorSpectrum*>(widget)) {
+            style = spectrum->style();
+        } else if (auto* ledMeter = dynamic_cast<VectorLEDMeter*>(widget)) {
+            style = ledMeter->style();
+        } else if (auto* display = dynamic_cast<VectorDisplay*>(widget)) {
+            style = display->style();
         }
 
         // Helper to get uint32 color from JS value
@@ -9639,6 +9672,14 @@ void registerWidgetBindings(JsContext& js, WidgetContext& widgetCtx)
             button->setStyle(style);
         } else if (auto* sw = dynamic_cast<VectorSwitch*>(widget)) {
             sw->setStyle(style);
+        } else if (auto* scope = dynamic_cast<VectorScope*>(widget)) {
+            scope->setStyle(style);
+        } else if (auto* spectrum = dynamic_cast<VectorSpectrum*>(widget)) {
+            spectrum->setStyle(style);
+        } else if (auto* ledMeter = dynamic_cast<VectorLEDMeter*>(widget)) {
+            ledMeter->setStyle(style);
+        } else if (auto* display = dynamic_cast<VectorDisplay*>(widget)) {
+            display->setStyle(style);
         }
 
         return c.undefined();
@@ -9765,6 +9806,240 @@ void registerWidgetBindings(JsContext& js, WidgetContext& widgetCtx)
         return c.number(widgetId);
     });
 
+    // ─────────────────────────────────────────────────────────────────────────
+    // Meter / Visualization Widget Creation
+    // ─────────────────────────────────────────────────────────────────────────
+
+    registerFunc(ctx, "_widget_createVectorScope", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (!gCurrentWidgetContext || args.size() < 4) return c.number(-1);
+        float x = static_cast<float>(args[0].toNumber());
+        float y = static_cast<float>(args[1].toNumber());
+        float w = static_cast<float>(args[2].toNumber());
+        float h = static_cast<float>(args[3].toNumber());
+        size_t bufferSize = args.size() > 4 ? static_cast<size_t>(args[4].toNumber()) : 1024;
+        Container* root = gCurrentWidgetContext->root();
+        auto* scope = root->createChild<VectorScope>(Rect(x, y, x + w, y + h), bufferSize);
+        return c.number(registerWidget(scope));
+    });
+
+    registerFunc(ctx, "_widget_createVectorSpectrum", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (!gCurrentWidgetContext || args.size() < 4) return c.number(-1);
+        float x = static_cast<float>(args[0].toNumber());
+        float y = static_cast<float>(args[1].toNumber());
+        float w = static_cast<float>(args[2].toNumber());
+        float h = static_cast<float>(args[3].toNumber());
+        size_t numBins = args.size() > 4 ? static_cast<size_t>(args[4].toNumber()) : 256;
+        Container* root = gCurrentWidgetContext->root();
+        auto* spectrum = root->createChild<VectorSpectrum>(Rect(x, y, x + w, y + h), numBins);
+        return c.number(registerWidget(spectrum));
+    });
+
+    registerFunc(ctx, "_widget_createVectorLEDMeter", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (!gCurrentWidgetContext || args.size() < 4) return c.number(-1);
+        float x = static_cast<float>(args[0].toNumber());
+        float y = static_cast<float>(args[1].toNumber());
+        float w = static_cast<float>(args[2].toNumber());
+        float h = static_cast<float>(args[3].toNumber());
+        int numSegments = args.size() > 4 ? static_cast<int>(args[4].toNumber()) : 12;
+        Container* root = gCurrentWidgetContext->root();
+        auto* meter = root->createChild<VectorLEDMeter>(Rect(x, y, x + w, y + h), numSegments);
+        return c.number(registerWidget(meter));
+    });
+
+    registerFunc(ctx, "_widget_createVectorDisplay", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (!gCurrentWidgetContext || args.size() < 4) return c.number(-1);
+        float x = static_cast<float>(args[0].toNumber());
+        float y = static_cast<float>(args[1].toNumber());
+        float w = static_cast<float>(args[2].toNumber());
+        float h = static_cast<float>(args[3].toNumber());
+        size_t historySize = args.size() > 4 ? static_cast<size_t>(args[4].toNumber()) : 256;
+        Container* root = gCurrentWidgetContext->root();
+        auto* display = root->createChild<VectorDisplay>(Rect(x, y, x + w, y + h), historySize);
+        return c.number(registerWidget(display));
+    });
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Meter / Visualization Data Feeding
+    // ─────────────────────────────────────────────────────────────────────────
+
+    registerFunc(ctx, "_widget_scopePushSamples", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 2) return c.undefined();
+        int id = getWidgetIdArg(args[0]);
+        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        auto* scope = dynamic_cast<VectorScope*>(widget);
+        if (!scope) return c.undefined();
+        size_t byteSize = 0;
+        void* data = args[1].getArrayBufferData(&byteSize);
+        if (data && byteSize > 0) {
+            scope->pushSamples(static_cast<const float*>(data), byteSize / sizeof(float));
+        }
+        return c.undefined();
+    });
+
+    registerFunc(ctx, "_widget_scopePushSamplesStereo", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 3) return c.undefined();
+        int id = getWidgetIdArg(args[0]);
+        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        auto* scope = dynamic_cast<VectorScope*>(widget);
+        if (!scope) return c.undefined();
+        size_t leftSize = 0, rightSize = 0;
+        void* leftData = args[1].getArrayBufferData(&leftSize);
+        void* rightData = args[2].getArrayBufferData(&rightSize);
+        if (leftData && rightData && leftSize > 0 && rightSize > 0) {
+            size_t count = std::min(leftSize, rightSize) / sizeof(float);
+            scope->pushSamplesStereo(static_cast<const float*>(leftData),
+                                     static_cast<const float*>(rightData), count);
+        }
+        return c.undefined();
+    });
+
+    registerFunc(ctx, "_widget_spectrumSetData", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 2) return c.undefined();
+        int id = getWidgetIdArg(args[0]);
+        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        auto* spectrum = dynamic_cast<VectorSpectrum*>(widget);
+        if (!spectrum) return c.undefined();
+        size_t byteSize = 0;
+        void* data = args[1].getArrayBufferData(&byteSize);
+        if (data && byteSize > 0) {
+            spectrum->setSpectrum(static_cast<const float*>(data), byteSize / sizeof(float));
+        }
+        return c.undefined();
+    });
+
+    registerFunc(ctx, "_widget_meterSetValue", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 2) return c.undefined();
+        int id = getWidgetIdArg(args[0]);
+        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        if (auto* meter = dynamic_cast<VectorLEDMeter*>(widget)) {
+            meter->setValueFromAudio(args[1].toNumber());
+        } else if (auto* vmeter = dynamic_cast<VectorMeter*>(widget)) {
+            vmeter->setValueFromAudio(args[1].toNumber());
+        }
+        return c.undefined();
+    });
+
+    registerFunc(ctx, "_widget_displayPushValue", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 2) return c.undefined();
+        int id = getWidgetIdArg(args[0]);
+        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        auto* display = dynamic_cast<VectorDisplay*>(widget);
+        if (display) display->pushValue(args[1].toNumber());
+        return c.undefined();
+    });
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Meter / Visualization Configuration
+    // ─────────────────────────────────────────────────────────────────────────
+
+    // VectorScope configuration
+    registerFunc(ctx, "_widget_scopeSetShowGrid", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 2) return c.undefined();
+        int id = getWidgetIdArg(args[0]);
+        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        if (auto* scope = dynamic_cast<VectorScope*>(widget)) scope->setShowGrid(args[1].toBoolean());
+        return c.undefined();
+    });
+
+    registerFunc(ctx, "_widget_scopeSetLineColor", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 2) return c.undefined();
+        int id = getWidgetIdArg(args[0]);
+        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        if (auto* scope = dynamic_cast<VectorScope*>(widget)) scope->setLineColor(static_cast<uint32_t>(args[1].toNumber()));
+        return c.undefined();
+    });
+
+    registerFunc(ctx, "_widget_scopeSetMode", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 2) return c.undefined();
+        int id = getWidgetIdArg(args[0]);
+        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        if (auto* scope = dynamic_cast<VectorScope*>(widget)) scope->setMode(static_cast<VectorScope::Mode>(static_cast<int>(args[1].toNumber())));
+        return c.undefined();
+    });
+
+    // VectorSpectrum configuration
+    registerFunc(ctx, "_widget_spectrumSetFreqScale", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 2) return c.undefined();
+        int id = getWidgetIdArg(args[0]);
+        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        if (auto* spectrum = dynamic_cast<VectorSpectrum*>(widget)) spectrum->setFrequencyScale(static_cast<VectorSpectrum::Scale>(static_cast<int>(args[1].toNumber())));
+        return c.undefined();
+    });
+
+    registerFunc(ctx, "_widget_spectrumSetRangeDB", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 3) return c.undefined();
+        int id = getWidgetIdArg(args[0]);
+        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        if (auto* spectrum = dynamic_cast<VectorSpectrum*>(widget)) spectrum->setRangeDB(static_cast<float>(args[1].toNumber()), static_cast<float>(args[2].toNumber()));
+        return c.undefined();
+    });
+
+    registerFunc(ctx, "_widget_spectrumSetPeakHold", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 2) return c.undefined();
+        int id = getWidgetIdArg(args[0]);
+        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        if (auto* spectrum = dynamic_cast<VectorSpectrum*>(widget)) spectrum->setPeakHoldEnabled(args[1].toBoolean());
+        return c.undefined();
+    });
+
+    registerFunc(ctx, "_widget_spectrumSetDisplayStyle", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 2) return c.undefined();
+        int id = getWidgetIdArg(args[0]);
+        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        if (auto* spectrum = dynamic_cast<VectorSpectrum*>(widget)) spectrum->setDisplayStyle(static_cast<VectorSpectrum::DisplayStyle>(static_cast<int>(args[1].toNumber())));
+        return c.undefined();
+    });
+
+    registerFunc(ctx, "_widget_spectrumSetGradient", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 3) return c.undefined();
+        int id = getWidgetIdArg(args[0]);
+        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        if (auto* spectrum = dynamic_cast<VectorSpectrum*>(widget)) spectrum->setGradient(static_cast<uint32_t>(args[1].toNumber()), static_cast<uint32_t>(args[2].toNumber()));
+        return c.undefined();
+    });
+
+    // MeterBase configuration (shared by VectorMeter, VectorLEDMeter, VectorPeakAvgMeter)
+    registerFunc(ctx, "_widget_meterSetRange", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 3) return c.undefined();
+        int id = getWidgetIdArg(args[0]);
+        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        if (auto* meter = dynamic_cast<MeterBase*>(widget)) meter->setRange(args[1].toNumber(), args[2].toNumber());
+        return c.undefined();
+    });
+
+    registerFunc(ctx, "_widget_meterSetDirection", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 2) return c.undefined();
+        int id = getWidgetIdArg(args[0]);
+        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        if (auto* meter = dynamic_cast<MeterBase*>(widget)) meter->setDirection(static_cast<MeterBase::Direction>(static_cast<int>(args[1].toNumber())));
+        return c.undefined();
+    });
+
+    registerFunc(ctx, "_widget_ledMeterSetThresholds", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 3) return c.undefined();
+        int id = getWidgetIdArg(args[0]);
+        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        if (auto* meter = dynamic_cast<VectorLEDMeter*>(widget)) meter->setThresholds(args[1].toNumber(), args[2].toNumber());
+        return c.undefined();
+    });
+
+    // VectorDisplay configuration
+    registerFunc(ctx, "_widget_displaySetRange", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 3) return c.undefined();
+        int id = getWidgetIdArg(args[0]);
+        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        if (auto* display = dynamic_cast<VectorDisplay*>(widget)) display->setRange(args[1].toNumber(), args[2].toNumber());
+        return c.undefined();
+    });
+
+    registerFunc(ctx, "_widget_displaySetFilled", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 2) return c.undefined();
+        int id = getWidgetIdArg(args[0]);
+        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        if (auto* display = dynamic_cast<VectorDisplay*>(widget)) display->setFilled(args[1].toBoolean());
+        return c.undefined();
+    });
+
     // Context access
     registerFunc(ctx, "_widget_getRootId", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
         if (!gCurrentWidgetContext) return c.number(-1);
@@ -9857,6 +10132,37 @@ class MgfxWidget {
     get onValueChange() { return this._onValueChangeFn; }
 }
 
+// Visualization widget wrappers
+class MgfxScope extends MgfxWidget {
+    pushSamples(data) { _widget_scopePushSamples(this._id, data); }
+    pushSamplesStereo(l, r) { _widget_scopePushSamplesStereo(this._id, l, r); }
+    set showGrid(b) { _widget_scopeSetShowGrid(this._id, b); }
+    set lineColor(c) { _widget_scopeSetLineColor(this._id, c); }
+    set mode(m) { _widget_scopeSetMode(this._id, m); }
+}
+
+class MgfxSpectrum extends MgfxWidget {
+    setData(data) { _widget_spectrumSetData(this._id, data); }
+    set frequencyScale(s) { _widget_spectrumSetFreqScale(this._id, s); }
+    setRangeDB(min, max) { _widget_spectrumSetRangeDB(this._id, min, max); }
+    set peakHold(b) { _widget_spectrumSetPeakHold(this._id, b); }
+    set displayStyle(s) { _widget_spectrumSetDisplayStyle(this._id, s); }
+    setGradient(low, high) { _widget_spectrumSetGradient(this._id, low, high); }
+}
+
+class MgfxMeter extends MgfxWidget {
+    setValue(dB) { _widget_meterSetValue(this._id, dB); }
+    setRange(min, max) { _widget_meterSetRange(this._id, min, max); }
+    set direction(d) { _widget_meterSetDirection(this._id, d); }
+    setThresholds(mid, high) { _widget_ledMeterSetThresholds(this._id, mid, high); }
+}
+
+class MgfxDisplay extends MgfxWidget {
+    pushValue(v) { _widget_displayPushValue(this._id, v); }
+    setRange(min, max) { _widget_displaySetRange(this._id, min, max); }
+    set filled(b) { _widget_displaySetFilled(this._id, b); }
+}
+
 // Container wrapper with widget creation methods
 class MgfxContainer extends MgfxWidget {
     createKnob(opts = {}) {
@@ -9894,6 +10200,42 @@ class MgfxContainer extends MgfxWidget {
             opts.numStates || 2
         );
         return new MgfxWidget(id);
+    }
+
+    createScope(opts = {}) {
+        const id = _widget_createVectorScope(
+            opts.x || 0, opts.y || 0,
+            opts.w || opts.width || 200, opts.h || opts.height || 150,
+            opts.bufferSize || 1024
+        );
+        return new MgfxScope(id);
+    }
+
+    createSpectrum(opts = {}) {
+        const id = _widget_createVectorSpectrum(
+            opts.x || 0, opts.y || 0,
+            opts.w || opts.width || 200, opts.h || opts.height || 150,
+            opts.numBins || 256
+        );
+        return new MgfxSpectrum(id);
+    }
+
+    createLEDMeter(opts = {}) {
+        const id = _widget_createVectorLEDMeter(
+            opts.x || 0, opts.y || 0,
+            opts.w || opts.width || 30, opts.h || opts.height || 200,
+            opts.numSegments || 12
+        );
+        return new MgfxMeter(id);
+    }
+
+    createDisplay(opts = {}) {
+        const id = _widget_createVectorDisplay(
+            opts.x || 0, opts.y || 0,
+            opts.w || opts.width || 200, opts.h || opts.height || 100,
+            opts.historySize || 256
+        );
+        return new MgfxDisplay(id);
     }
 }
 

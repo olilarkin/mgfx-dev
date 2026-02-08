@@ -251,32 +251,18 @@ public:
         }
     }
 
-    /// Apply window function to samples.
-    void applyWindow(float* samples, WindowType type) const {
-        switch (type) {
-            case WindowType::Rectangular:
-                break;
-            case WindowType::Hann:
-                for (size_t i = 0; i < FFTSize; ++i) {
-                    float w = 0.5f * (1.0f - std::cos(2.0f * static_cast<float>(M_PI) * i / (FFTSize - 1)));
-                    samples[i] *= w;
-                }
-                break;
-            case WindowType::Hamming:
-                for (size_t i = 0; i < FFTSize; ++i) {
-                    float w = 0.54f - 0.46f * std::cos(2.0f * static_cast<float>(M_PI) * i / (FFTSize - 1));
-                    samples[i] *= w;
-                }
-                break;
-            case WindowType::BlackmanHarris:
-                for (size_t i = 0; i < FFTSize; ++i) {
-                    float n = static_cast<float>(i) / (FFTSize - 1);
-                    float w = 0.35875f - 0.48829f * std::cos(2.0f * static_cast<float>(M_PI) * n)
-                            + 0.14128f * std::cos(4.0f * static_cast<float>(M_PI) * n)
-                            - 0.01168f * std::cos(6.0f * static_cast<float>(M_PI) * n);
-                    samples[i] *= w;
-                }
-                break;
+    /// Apply window function to samples using precomputed coefficients.
+    void applyWindow(float* samples, WindowType type) {
+        if (type == WindowType::Rectangular) return;
+
+        // Recompute coefficients only when window type changes
+        if (type != mCachedWindowType) {
+            computeWindow(mWindow.data(), FFTSize, type);
+            mCachedWindowType = type;
+        }
+
+        for (size_t i = 0; i < FFTSize; ++i) {
+            samples[i] *= mWindow[i];
         }
     }
 
@@ -340,6 +326,8 @@ private:
     std::array<size_t, FFTSize> mBitReverse;
     std::array<float, FFTSize> mReal;
     std::array<float, FFTSize> mImag;
+    std::array<float, FFTSize> mWindow{};
+    WindowType mCachedWindowType = WindowType::Rectangular;  // no-op default
 };
 
 // ─────────────────────────────────────────────────────────────────────────────

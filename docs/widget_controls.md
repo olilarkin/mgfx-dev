@@ -577,14 +577,18 @@ meter->setValueFromAudio(peakDB);
 double v = meter->value();
 ```
 
-For buffer-based controls (VectorScope, VectorSpectrum), data is protected by mutex:
+Buffer-based controls (VectorScope, VectorSpectrum, VectorDisplay) use mutex internally
+and must be called from the **UI thread only**:
 
 ```cpp
-// Audio thread
-scope->pushSamples(buffer, count);       // Acquires lock briefly
-spectrum->setSpectrum(mags, n); // Acquires lock briefly
+// UI thread only - NOT safe from audio thread (uses mutex)
+scope->pushSamples(buffer, count);
+spectrum->setSpectrum(mags, n);
+display->pushValue(dbLevel);
 
-// UI thread - draw() acquires lock to read buffer
+// Use a Sender to transfer data from the audio thread first:
+// Audio thread: sender.processBlockInterleaved(samples, frames, channels);
+// UI thread:    sender.process([&](auto& data) { scope->pushSamples(...); });
 ```
 
 ---

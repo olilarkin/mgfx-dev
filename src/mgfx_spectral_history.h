@@ -61,6 +61,7 @@ public:
         }
 
         writeIndex_.store(next, std::memory_order_release);
+        frameCount_.fetch_add(1, std::memory_order_relaxed);
     }
 
     /// Get the current (most recent) frame index.

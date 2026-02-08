@@ -9281,80 +9281,48 @@ void registerAudioBridgeBindings(JsContext& js, AudioDataBridge& bridge, const c
         return c.number(static_cast<int32_t>(it->second->frameCounter()));
     });
 
-    // Register getter for FFT data (returns array of floats)
+    // Register getter for FFT data (returns Float32Array via bulk copy)
     registerFunc(ctx, (prefix + "getFFT").c_str(), [name](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         auto it = bridges.find(name);
         if (it == bridges.end()) return c.undefined();
 
-        int channel = 0;
-        if (!args.empty())
-            channel = static_cast<int>(args[0].toNumber());
-
+        int channel = args.empty() ? 0 : static_cast<int>(args[0].toNumber());
         auto* bridgePtr = it->second;
-        if (channel < 0 || static_cast<size_t>(channel) >= bridgePtr->numChannels())
-            return c.undefined();
 
-        // Get read buffer and extract FFT data
-        const auto* buffer = bridgePtr->readBuffer();
-        const auto* header = static_cast<const AudioDataHeader*>(buffer);
-        const auto* base = static_cast<const uint8_t*>(buffer);
-        const float* fftData = reinterpret_cast<const float*>(base + header->fftOffset) +
-                               (channel * header->fftSize);
+        size_t count = 0;
+        const float* data = bridgePtr->readFFTPtr(static_cast<size_t>(channel), count);
+        if (!data || count == 0) return c.undefined();
 
-        // Create array of floats
-        auto result = c.array();
-        for (uint32_t i = 0; i < header->fftSize; ++i)
-            result.setProperty(i, c.number(fftData[i]));
-        return result;
+        return c.newArrayBuffer(data, count * sizeof(float));
     });
 
-    // Register getter for waveform data (returns array of floats)
+    // Register getter for waveform data (returns Float32Array via bulk copy)
     registerFunc(ctx, (prefix + "getWaveform").c_str(), [name](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         auto it = bridges.find(name);
         if (it == bridges.end()) return c.undefined();
 
-        int channel = 0;
-        if (!args.empty())
-            channel = static_cast<int>(args[0].toNumber());
-
+        int channel = args.empty() ? 0 : static_cast<int>(args[0].toNumber());
         auto* bridgePtr = it->second;
-        if (channel < 0 || static_cast<size_t>(channel) >= bridgePtr->numChannels())
-            return c.undefined();
 
-        // Get read buffer and extract waveform data
-        const auto* buffer = bridgePtr->readBuffer();
-        const auto* header = static_cast<const AudioDataHeader*>(buffer);
-        const auto* base = static_cast<const uint8_t*>(buffer);
-        const float* waveData = reinterpret_cast<const float*>(base + header->waveformOffset) +
-                                (channel * header->waveformSize);
+        size_t count = 0;
+        const float* data = bridgePtr->readWaveformPtr(static_cast<size_t>(channel), count);
+        if (!data || count == 0) return c.undefined();
 
-        // Create array of floats
-        auto result = c.array();
-        for (uint32_t i = 0; i < header->waveformSize; ++i)
-            result.setProperty(i, c.number(waveData[i]));
-        return result;
+        return c.newArrayBuffer(data, count * sizeof(float));
     });
 
-    // Register getter for custom data (returns array of floats)
+    // Register getter for custom data (returns Float32Array via bulk copy)
     registerFunc(ctx, (prefix + "getCustomData").c_str(), [name](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
         auto it = bridges.find(name);
         if (it == bridges.end()) return c.undefined();
 
         auto* bridgePtr = it->second;
-        if (bridgePtr->customDataSize() == 0)
-            return c.undefined();
 
-        // Get read buffer and extract custom data
-        const auto* buffer = bridgePtr->readBuffer();
-        const auto* header = static_cast<const AudioDataHeader*>(buffer);
-        const auto* base = static_cast<const uint8_t*>(buffer);
-        const float* customData = reinterpret_cast<const float*>(base + header->customOffset);
+        size_t count = 0;
+        const float* data = bridgePtr->readCustomPtr(count);
+        if (!data || count == 0) return c.undefined();
 
-        // Create array of floats
-        auto result = c.array();
-        for (uint32_t i = 0; i < header->customDataSize; ++i)
-            result.setProperty(i, c.number(customData[i]));
-        return result;
+        return c.newArrayBuffer(data, count * sizeof(float));
     });
 
     // Create JavaScript wrapper object
@@ -9378,15 +9346,18 @@ void registerAudioBridgeBindings(JsContext& js, AudioDataBridge& bridge, const c
             },
 
             getFFT(channel = 0) {
-                return )" + prefix + R"(getFFT(channel);
+                const buf = )" + prefix + R"(getFFT(channel);
+                return buf ? new Float32Array(buf) : null;
             },
 
             getWaveform(channel = 0) {
-                return )" + prefix + R"(getWaveform(channel);
+                const buf = )" + prefix + R"(getWaveform(channel);
+                return buf ? new Float32Array(buf) : null;
             },
 
             getCustomData() {
-                return )" + prefix + R"(getCustomData();
+                const buf = )" + prefix + R"(getCustomData();
+                return buf ? new Float32Array(buf) : null;
             }
         };
     )";

@@ -204,28 +204,12 @@ int main(int argc, char* argv[]) {
     };
     updateVisibility();
 
-    // Set up audio callback to feed senders
+    // Set up audio callback to feed senders (zero-allocation, real-time safe)
     player.setSampleCallback([](const float* samples, size_t frameCount, int channels) {
-        // Convert interleaved samples to channel pointers
-        std::array<std::vector<float>, kMaxChannels> channelData;
-        std::array<const float*, kMaxChannels> channelPtrs;
-
-        int chans = std::min(channels, static_cast<int>(kMaxChannels));
-        for (int ch = 0; ch < chans; ++ch) {
-            channelData[ch].resize(frameCount);
-            for (size_t i = 0; i < frameCount; ++i) {
-                channelData[ch][i] = samples[i * channels + ch];
-            }
-            channelPtrs[ch] = channelData[ch].data();
-        }
-
-        // Feed the senders (lock-free, audio-thread safe)
-        spectrumSender.processBlock(channelPtrs.data(), static_cast<int>(frameCount),
-                                     mgfx::Widget::kNoTag, chans);
-        bufferSender.processBlock(channelPtrs.data(), static_cast<int>(frameCount),
-                                   mgfx::Widget::kNoTag, chans);
-        peakSender.processBlock(channelPtrs.data(), static_cast<int>(frameCount),
-                                 mgfx::Widget::kNoTag, chans);
+        auto nFrames = static_cast<int>(frameCount);
+        spectrumSender.processBlockInterleaved(samples, nFrames, channels);
+        bufferSender.processBlockInterleaved(samples, nFrames, channels);
+        peakSender.processBlockInterleaved(samples, nFrames, channels);
     });
 
     // ImGui state
@@ -378,7 +362,7 @@ int main(int argc, char* argv[]) {
                 float mag = sum / data.channelCount;
                 avgMagnitudes[i] = linearToDb(mag);
             }
-            spectrum->setSpectrumFromAudio(avgMagnitudes.data(), avgMagnitudes.size());
+            spectrum->setSpectrum(avgMagnitudes.data(), avgMagnitudes.size());
         });
 
         // Waveform data

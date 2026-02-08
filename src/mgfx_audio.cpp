@@ -1,17 +1,17 @@
 // MGFX Audio Data Bridge Implementation
 //
-// Double-buffered shared memory for lock-free audio→JS communication.
+// Double-buffered shared memory for lock-free audio data sharing.
 
 #include "mgfx_audio.h"
-
-#ifdef MGFX_HAS_JS
-
-#include "mgfx_js.h"
 
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
+
+#ifdef MGFX_HAS_JS
+#include "mgfx_js.h"
+#endif
 
 // Platform-specific aligned allocation
 #if defined(_MSC_VER)
@@ -36,15 +36,20 @@ struct AudioDataBridge::Impl {
     void* buffers[2] = {nullptr, nullptr};
     size_t bufferSize = 0;
 
-    // Atomic index: 0 or 1, indicates which buffer JS should read
+    // Atomic index: 0 or 1, indicates which buffer readers should see
     std::atomic<int> readIndex{0};
 
     // Frame counter for change detection
     std::atomic<uint32_t> frameCounter{0};
 
+    // Last frame counter seen by hasNewData()
+    uint32_t lastSeenFrame = 0;
+
+#ifdef MGFX_HAS_JS
     // JS binding state
     JsContext* boundContext = nullptr;
     std::string boundName;
+#endif
 
     Impl(const AudioBridgeConfig& cfg)
         : config(cfg)
@@ -97,7 +102,6 @@ struct AudioDataBridge::Impl {
 
     void* getWriteBuffer()
     {
-        // Write to the buffer that JS is NOT reading
         return buffers[1 - readIndex.load(std::memory_order_acquire)];
     }
 
@@ -108,25 +112,48 @@ struct AudioDataBridge::Impl {
 
     float* getFFTPtr(void* buffer, size_t channel)
     {
-        auto* header = static_cast<AudioDataHeader*>(buffer);
         auto* base = static_cast<uint8_t*>(buffer);
+        auto* header = static_cast<AudioDataHeader*>(buffer);
         return reinterpret_cast<float*>(base + header->fftOffset) +
+               (channel * config.fftSize);
+    }
+
+    const float* getFFTPtrConst(const void* buffer, size_t channel) const
+    {
+        auto* base = static_cast<const uint8_t*>(buffer);
+        auto* header = static_cast<const AudioDataHeader*>(buffer);
+        return reinterpret_cast<const float*>(base + header->fftOffset) +
                (channel * config.fftSize);
     }
 
     float* getWaveformPtr(void* buffer, size_t channel)
     {
-        auto* header = static_cast<AudioDataHeader*>(buffer);
         auto* base = static_cast<uint8_t*>(buffer);
+        auto* header = static_cast<AudioDataHeader*>(buffer);
         return reinterpret_cast<float*>(base + header->waveformOffset) +
+               (channel * config.waveformSize);
+    }
+
+    const float* getWaveformPtrConst(const void* buffer, size_t channel) const
+    {
+        auto* base = static_cast<const uint8_t*>(buffer);
+        auto* header = static_cast<const AudioDataHeader*>(buffer);
+        return reinterpret_cast<const float*>(base + header->waveformOffset) +
                (channel * config.waveformSize);
     }
 
     float* getCustomPtr(void* buffer)
     {
-        auto* header = static_cast<AudioDataHeader*>(buffer);
         auto* base = static_cast<uint8_t*>(buffer);
+        auto* header = static_cast<AudioDataHeader*>(buffer);
         return reinterpret_cast<float*>(base + header->customOffset);
+    }
+
+    const float* getCustomPtrConst(const void* buffer) const
+    {
+        auto* base = static_cast<const uint8_t*>(buffer);
+        auto* header = static_cast<const AudioDataHeader*>(buffer);
+        return reinterpret_cast<const float*>(base + header->customOffset);
     }
 };
 
@@ -141,7 +168,9 @@ AudioDataBridge::AudioDataBridge(const AudioBridgeConfig& config)
 
 AudioDataBridge::~AudioDataBridge()
 {
+#ifdef MGFX_HAS_JS
     unbindFromJS();
+#endif
 }
 
 AudioDataBridge::AudioDataBridge(AudioDataBridge&&) noexcept = default;
@@ -183,8 +212,8 @@ void AudioDataBridge::writeCustom(const float* data, size_t count, size_t offset
 void AudioDataBridge::swapBuffers()
 {
     // Update frame counter in the write buffer
-    auto* writeBuffer = impl_->getWriteBuffer();
-    auto* header = static_cast<AudioDataHeader*>(writeBuffer);
+    auto* wb = impl_->getWriteBuffer();
+    auto* header = static_cast<AudioDataHeader*>(wb);
     uint32_t newCounter = impl_->frameCounter.fetch_add(1, std::memory_order_relaxed) + 1;
     header->frameCounter = newCounter;
 
@@ -195,6 +224,80 @@ void AudioDataBridge::swapBuffers()
     int oldReadIndex = impl_->readIndex.load(std::memory_order_relaxed);
     impl_->readIndex.store(1 - oldReadIndex, std::memory_order_release);
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// C++ Read API
+// ─────────────────────────────────────────────────────────────────────────────
+
+bool AudioDataBridge::hasNewData()
+{
+    uint32_t current = impl_->frameCounter.load(std::memory_order_acquire);
+    if (current != impl_->lastSeenFrame) {
+        impl_->lastSeenFrame = current;
+        return true;
+    }
+    return false;
+}
+
+#if __cplusplus >= 202002L
+std::span<const float> AudioDataBridge::readFFT(size_t channel) const
+{
+    if (channel >= impl_->config.numChannels)
+        return {};
+    return {impl_->getFFTPtrConst(impl_->getReadBuffer(), channel),
+            impl_->config.fftSize};
+}
+
+std::span<const float> AudioDataBridge::readWaveform(size_t channel) const
+{
+    if (channel >= impl_->config.numChannels)
+        return {};
+    return {impl_->getWaveformPtrConst(impl_->getReadBuffer(), channel),
+            impl_->config.waveformSize};
+}
+
+std::span<const float> AudioDataBridge::readCustom() const
+{
+    if (impl_->config.customDataSize == 0)
+        return {};
+    return {impl_->getCustomPtrConst(impl_->getReadBuffer()),
+            impl_->config.customDataSize};
+}
+#endif
+
+const float* AudioDataBridge::readFFTPtr(size_t channel, size_t& outSize) const
+{
+    if (channel >= impl_->config.numChannels) {
+        outSize = 0;
+        return nullptr;
+    }
+    outSize = impl_->config.fftSize;
+    return impl_->getFFTPtrConst(impl_->getReadBuffer(), channel);
+}
+
+const float* AudioDataBridge::readWaveformPtr(size_t channel, size_t& outSize) const
+{
+    if (channel >= impl_->config.numChannels) {
+        outSize = 0;
+        return nullptr;
+    }
+    outSize = impl_->config.waveformSize;
+    return impl_->getWaveformPtrConst(impl_->getReadBuffer(), channel);
+}
+
+const float* AudioDataBridge::readCustomPtr(size_t& outSize) const
+{
+    if (impl_->config.customDataSize == 0) {
+        outSize = 0;
+        return nullptr;
+    }
+    outSize = impl_->config.customDataSize;
+    return impl_->getCustomPtrConst(impl_->getReadBuffer());
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Configuration Queries
+// ─────────────────────────────────────────────────────────────────────────────
 
 size_t AudioDataBridge::fftSize() const { return impl_->config.fftSize; }
 size_t AudioDataBridge::waveformSize() const { return impl_->config.waveformSize; }
@@ -221,6 +324,12 @@ size_t AudioDataBridge::bufferSize() const
     return impl_->bufferSize;
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// JavaScript Integration (conditional)
+// ─────────────────────────────────────────────────────────────────────────────
+
+#ifdef MGFX_HAS_JS
+
 bool AudioDataBridge::isBound() const
 {
     return impl_->boundContext != nullptr;
@@ -232,15 +341,7 @@ void AudioDataBridge::unbindFromJS()
     impl_->boundName.clear();
 }
 
-// Note: bindToJS implementation requires access to JsContext internals,
-// so it's implemented in mgfx_js.cpp via a friend function pattern
-// or we need to add it here with forward declarations.
-
-// For now, we'll implement a minimal version that works with the
-// existing CHOC API without needing SharedArrayBuffer extensions.
-// The JS side will poll the data via registered functions.
-
-// Forward declaration - must be at namespace scope (not inside function)
+// Forward declaration - implemented in mgfx_js.cpp
 void registerAudioBridgeBindings(JsContext& js, AudioDataBridge& bridge, const char* name);
 
 void AudioDataBridge::bindToJS(JsContext& js, const char* name)
@@ -248,10 +349,9 @@ void AudioDataBridge::bindToJS(JsContext& js, const char* name)
     impl_->boundContext = &js;
     impl_->boundName = name;
 
-    // The actual binding is done through registerAudioBridge in mgfx_js.cpp
     registerAudioBridgeBindings(js, *this, name);
 }
 
-} // namespace mgfx
-
 #endif // MGFX_HAS_JS
+
+} // namespace mgfx

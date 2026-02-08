@@ -30,16 +30,13 @@
 //   });
 
 #include "mgfx_widget.h"
+#include "mgfx_window_function.h"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
 #include <functional>
-
-#ifndef M_PI
-#define M_PI 3.14159265358979323846
-#endif
 
 namespace mgfx {
 
@@ -142,7 +139,7 @@ public:
     using Data = PeakData<MaxChannels>;
 
     /// Process a block of audio samples (audio thread).
-    /// @param inputs Array of channel pointers
+    /// @param inputs Array of channel pointers (deinterleaved)
     /// @param nFrames Number of frames in the block
     /// @param tag Widget tag to receive the data
     /// @param nChans Number of channels to process
@@ -162,6 +159,32 @@ public:
             const float* in = inputs[ch];
             for (int i = 0; i < nFrames; ++i) {
                 float abs = std::fabs(in[i]);
+                if (abs > peak) peak = abs;
+            }
+            data.peaks[ch] = peak;
+        }
+
+        mSender.push(data);
+    }
+
+    /// Process interleaved audio samples (audio thread).
+    /// @param interleavedSamples Interleaved sample data (L R L R ...)
+    /// @param nFrames Number of frames
+    /// @param nChans Number of interleaved channels
+    /// @param tag Widget tag to receive the data
+    /// @note Lock-free, real-time safe. No allocation.
+    void processBlockInterleaved(const float* interleavedSamples, int nFrames,
+                                 int nChans, Widget::Tag tag = Widget::kNoTag)
+    {
+        Data data;
+        data.targetTag = tag;
+        data.channelCount = std::min(nChans, static_cast<int>(MaxChannels));
+        data.channelOffset = 0;
+
+        for (int ch = 0; ch < data.channelCount; ++ch) {
+            float peak = 0.f;
+            for (int i = 0; i < nFrames; ++i) {
+                float abs = std::fabs(interleavedSamples[i * nChans + ch]);
                 if (abs > peak) peak = abs;
             }
             data.peaks[ch] = peak;
@@ -202,14 +225,6 @@ private:
 // ─────────────────────────────────────────────────────────────────────────────
 // FFT Utilities
 // ─────────────────────────────────────────────────────────────────────────────
-
-/// Window function types for FFT.
-enum class WindowType {
-    Rectangular,
-    Hann,
-    Hamming,
-    BlackmanHarris
-};
 
 /// Simple radix-2 FFT for spectrum analysis.
 template<size_t FFTSize>
@@ -364,7 +379,7 @@ public:
     void setWindowType(WindowType type) { mWindowType = type; }
 
     /// Process a block of audio samples (audio thread).
-    /// @param inputs Array of channel pointers
+    /// @param inputs Array of channel pointers (deinterleaved)
     /// @param nFrames Number of frames in the block
     /// @param tag Widget tag to receive the data
     /// @param nChans Number of channels to process
@@ -383,20 +398,30 @@ public:
 
             // When buffer is full, compute FFT
             if (mWritePos == 0) {
-                Data data;
-                data.targetTag = tag;
-                data.channelCount = chans;
+                computeAndSend(chans, tag);
+            }
+        }
+    }
 
-                for (int ch = 0; ch < chans; ++ch) {
-                    std::array<float, FFTSize> windowed;
-                    std::copy(mInputBuffer[ch].begin(), mInputBuffer[ch].end(),
-                              windowed.begin());
-                    mFFT.applyWindow(windowed.data(), mWindowType);
-                    mFFT.computeMagnitudes(windowed.data(),
-                                           data.magnitudes[ch].data());
-                }
+    /// Process interleaved audio samples (audio thread).
+    /// @param interleavedSamples Interleaved sample data (L R L R ...)
+    /// @param nFrames Number of frames
+    /// @param nChans Number of interleaved channels
+    /// @param tag Widget tag to receive the data
+    /// @note Lock-free, real-time safe. No allocation.
+    void processBlockInterleaved(const float* interleavedSamples, int nFrames,
+                                 int nChans, Widget::Tag tag = Widget::kNoTag)
+    {
+        int chans = std::min(nChans, static_cast<int>(MaxChannels));
 
-                mSender.push(data);
+        for (int i = 0; i < nFrames; ++i) {
+            for (int ch = 0; ch < chans; ++ch) {
+                mInputBuffer[ch][mWritePos] = interleavedSamples[i * nChans + ch];
+            }
+            mWritePos = (mWritePos + 1) % FFTSize;
+
+            if (mWritePos == 0) {
+                computeAndSend(chans, tag);
             }
         }
     }
@@ -424,6 +449,23 @@ public:
     bool hasData() const { return mSender.hasData(); }
 
 private:
+    void computeAndSend(int chans, Widget::Tag tag) {
+        Data data;
+        data.targetTag = tag;
+        data.channelCount = chans;
+
+        for (int ch = 0; ch < chans; ++ch) {
+            std::array<float, FFTSize> windowed;
+            std::copy(mInputBuffer[ch].begin(), mInputBuffer[ch].end(),
+                      windowed.begin());
+            mFFT.applyWindow(windowed.data(), mWindowType);
+            mFFT.computeMagnitudes(windowed.data(),
+                                   data.magnitudes[ch].data());
+        }
+
+        mSender.push(data);
+    }
+
     SimpleFFT<FFTSize> mFFT;
     std::array<std::array<float, FFTSize>, MaxChannels> mInputBuffer;
     size_t mWritePos;
@@ -462,7 +504,7 @@ public:
     }
 
     /// Process a block of audio samples (audio thread).
-    /// @param inputs Array of channel pointers
+    /// @param inputs Array of channel pointers (deinterleaved)
     /// @param nFrames Number of frames in the block
     /// @param tag Widget tag to receive the data
     /// @param nChans Number of channels to process
@@ -480,17 +522,30 @@ public:
             mWritePos++;
 
             if (mWritePos >= BufferSize) {
-                Data data;
-                data.targetTag = tag;
-                data.channelCount = chans;
+                flushAndSend(chans, tag);
+            }
+        }
+    }
 
-                for (int ch = 0; ch < chans; ++ch) {
-                    std::copy(mBuffer[ch].begin(), mBuffer[ch].end(),
-                              data.samples[ch].begin());
-                }
+    /// Process interleaved audio samples (audio thread).
+    /// @param interleavedSamples Interleaved sample data (L R L R ...)
+    /// @param nFrames Number of frames
+    /// @param nChans Number of interleaved channels
+    /// @param tag Widget tag to receive the data
+    /// @note Lock-free, real-time safe. No allocation.
+    void processBlockInterleaved(const float* interleavedSamples, int nFrames,
+                                 int nChans, Widget::Tag tag = Widget::kNoTag)
+    {
+        int chans = std::min(nChans, static_cast<int>(MaxChannels));
 
-                mSender.push(data);
-                mWritePos = 0;
+        for (int i = 0; i < nFrames; ++i) {
+            for (int ch = 0; ch < chans; ++ch) {
+                mBuffer[ch][mWritePos] = interleavedSamples[i * nChans + ch];
+            }
+            mWritePos++;
+
+            if (mWritePos >= BufferSize) {
+                flushAndSend(chans, tag);
             }
         }
     }
@@ -518,6 +573,20 @@ public:
     bool hasData() const { return mSender.hasData(); }
 
 private:
+    void flushAndSend(int chans, Widget::Tag tag) {
+        Data data;
+        data.targetTag = tag;
+        data.channelCount = chans;
+
+        for (int ch = 0; ch < chans; ++ch) {
+            std::copy(mBuffer[ch].begin(), mBuffer[ch].end(),
+                      data.samples[ch].begin());
+        }
+
+        mSender.push(data);
+        mWritePos = 0;
+    }
+
     std::array<std::array<float, BufferSize>, MaxChannels> mBuffer;
     size_t mWritePos;
     Sender<Data, QueueSize> mSender;

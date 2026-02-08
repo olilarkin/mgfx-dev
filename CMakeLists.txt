@@ -239,6 +239,8 @@ set(MGFX_SOURCES
   src/mgfx_controls_svg.cpp
   src/mgfx_anim.h
   src/mgfx_sender.h
+  src/mgfx_window_function.h
+  src/mgfx_spectral_history.h
   # Node editor
   src/mgfx_node_graph.h
   src/mgfx_node_graph.cpp
@@ -384,8 +386,6 @@ if(MGFX_ENABLE_JS)
     src/mgfx_js.cpp
     src/mgfx_js_webgpu.h
     src/mgfx_js_webgpu.cpp
-    src/mgfx_audio.h
-    src/mgfx_audio.cpp
   )
 endif()
 
@@ -394,6 +394,14 @@ if(MGFX_ENABLE_CAMERA)
   list(APPEND MGFX_SOURCES
     src/mgfx_camera.h
     src/mgfx_camera.cpp
+  )
+endif()
+
+# Audio data bridge (available for any audio visualization, JS bindings conditional)
+if(MGFX_ENABLE_SFX OR MGFX_ENABLE_PLAYER OR MGFX_ENABLE_JS)
+  list(APPEND MGFX_SOURCES
+    src/mgfx_audio.h
+    src/mgfx_audio.cpp
   )
 endif()
 

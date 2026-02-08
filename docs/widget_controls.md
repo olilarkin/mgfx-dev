@@ -290,7 +290,7 @@ spectrum->setPeakHoldDecayRate(12.f);  // dB per second
 spectrum->setGradient(0xFF2ECC71, 0xFFE74C3C);  // Low to high frequency
 
 // Update from audio (thread-safe)
-spectrum->setSpectrumFromAudio(magnitudesDB, numBins);
+spectrum->setSpectrum(magnitudesDB, numBins);
 ```
 
 ### VectorDisplay
@@ -582,7 +582,7 @@ For buffer-based controls (VectorScope, VectorSpectrum), data is protected by mu
 ```cpp
 // Audio thread
 scope->pushSamples(buffer, count);       // Acquires lock briefly
-spectrum->setSpectrumFromAudio(mags, n); // Acquires lock briefly
+spectrum->setSpectrum(mags, n); // Acquires lock briefly
 
 // UI thread - draw() acquires lock to read buffer
 ```

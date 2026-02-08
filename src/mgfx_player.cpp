@@ -8,7 +8,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <mutex>
+#include <memory>
 #include <vector>
 
 namespace mgfx {
@@ -36,9 +36,14 @@ struct AudioPlayer::Impl {
     std::atomic<bool> looping{false};
     std::atomic<float> volume{1.0f};
 
-    // Callback
-    SampleCallback sampleCallback;
-    std::mutex callbackMutex;
+    // Callback - lock-free via atomic shared_ptr swap
+    // Audio thread reads via atomic_load, UI thread writes via atomic_store
+    std::shared_ptr<SampleCallback> activeCallback;
+
+    // Pre-allocated audio buffers (sized once at init, reused every callback)
+    static constexpr size_t kMaxFramesPerCallback = 4096;
+    std::vector<float> outputBuffer;
+    std::vector<float> callbackBuffer;
 
     // Error tracking
     std::string error;
@@ -80,6 +85,10 @@ struct AudioPlayer::Impl {
             cleanup();
             return;
         }
+
+        // Pre-allocate audio buffers to avoid allocation on audio thread
+        outputBuffer.resize(kMaxFramesPerCallback * static_cast<size_t>(deviceSpec.channels));
+        callbackBuffer.resize(kMaxFramesPerCallback * 2);  // Max 2 source channels
 
         SDL_Log("AudioPlayer: Opened audio device (freq=%d, channels=%d, format=F32)",
                 deviceSpec.freq, deviceSpec.channels);
@@ -215,16 +224,14 @@ struct AudioPlayer::Impl {
         impl->fillAudioBuffer(stream, additionalAmount);
     }
 
-    void fillAudioBuffer(SDL_AudioStream* /*stream*/, int additionalAmount) {
+    void fillAudioBuffer(SDL_AudioStream* audioStream, int additionalAmount) {
         if (!playing.load() || samples.empty()) {
             return;  // Not playing or no data
         }
 
         int bytesNeeded = additionalAmount;
-        int framesNeeded = bytesNeeded / (sizeof(float) * deviceSpec.channels);
-
-        // Temporary buffer for output (device channels, e.g., stereo)
-        std::vector<float> outputBuffer(static_cast<size_t>(framesNeeded * deviceSpec.channels));
+        int framesNeeded = bytesNeeded / static_cast<int>(sizeof(float) * deviceSpec.channels);
+        framesNeeded = std::min(framesNeeded, static_cast<int>(kMaxFramesPerCallback));
 
         size_t pos = playPosition.load();
         size_t totalFrames = samples.size() / sourceChannels;
@@ -247,7 +254,7 @@ struct AudioPlayer::Impl {
             float left = samples[srcIdx] * vol;
             float right = (sourceChannels > 1) ? samples[srcIdx + 1] * vol : left;
 
-            // Write to output buffer (always stereo for device)
+            // Write to pre-allocated output buffer (always stereo for device)
             size_t outIdx = static_cast<size_t>(framesWritten) * deviceSpec.channels;
             outputBuffer[outIdx] = left;
             if (deviceSpec.channels > 1) {
@@ -260,28 +267,25 @@ struct AudioPlayer::Impl {
 
         playPosition.store(pos);
 
-        // Send to callback if set (for visualization)
-        {
-            std::lock_guard<std::mutex> lock(callbackMutex);
-            if (sampleCallback && framesWritten > 0) {
-                // Convert to source-like format for callback (interleaved, source channels)
-                std::vector<float> callbackBuffer(static_cast<size_t>(framesWritten * sourceChannels));
-                for (int i = 0; i < framesWritten; ++i) {
-                    size_t outIdx = static_cast<size_t>(i) * deviceSpec.channels;
-                    size_t cbIdx = static_cast<size_t>(i) * sourceChannels;
-                    callbackBuffer[cbIdx] = outputBuffer[outIdx];
-                    if (sourceChannels > 1) {
-                        callbackBuffer[cbIdx + 1] = (deviceSpec.channels > 1)
-                            ? outputBuffer[outIdx + 1] : outputBuffer[outIdx];
-                    }
+        // Send to callback if set (for visualization) - lock-free read
+        auto cb = std::atomic_load(&activeCallback);
+        if (cb && *cb && framesWritten > 0) {
+            // Reformat into pre-allocated callback buffer (interleaved, source channels)
+            for (int i = 0; i < framesWritten; ++i) {
+                size_t outIdx = static_cast<size_t>(i) * deviceSpec.channels;
+                size_t cbIdx = static_cast<size_t>(i) * sourceChannels;
+                callbackBuffer[cbIdx] = outputBuffer[outIdx];
+                if (sourceChannels > 1) {
+                    callbackBuffer[cbIdx + 1] = (deviceSpec.channels > 1)
+                        ? outputBuffer[outIdx + 1] : outputBuffer[outIdx];
                 }
-                sampleCallback(callbackBuffer.data(), static_cast<size_t>(framesWritten), sourceChannels);
             }
+            (*cb)(callbackBuffer.data(), static_cast<size_t>(framesWritten), sourceChannels);
         }
 
         // Put data into stream for playback
         if (framesWritten > 0) {
-            SDL_PutAudioStreamData(stream, outputBuffer.data(),
+            SDL_PutAudioStreamData(audioStream, outputBuffer.data(),
                                    framesWritten * static_cast<int>(sizeof(float)) * deviceSpec.channels);
         }
     }
@@ -391,8 +395,8 @@ int AudioPlayer::sampleRate() const {
 
 void AudioPlayer::setSampleCallback(SampleCallback cb) {
     if (!impl_) return;
-    std::lock_guard<std::mutex> lock(impl_->callbackMutex);
-    impl_->sampleCallback = std::move(cb);
+    auto newCb = std::make_shared<SampleCallback>(std::move(cb));
+    std::atomic_store(&impl_->activeCallback, newCb);
 }
 
 std::string AudioPlayer::lastError() const {

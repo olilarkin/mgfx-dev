@@ -166,13 +166,16 @@ public:
     ~VectorScope() override;
 
     // ─────────────────────────────────────────────────────────────────────────
-    // Data Input
+    // Data Input (call from UI thread only - uses mutex internally)
     // ─────────────────────────────────────────────────────────────────────────
 
-    /// Push mono samples (thread-safe)
+    /// Push mono samples.
+    /// @note NOT audio-thread-safe (uses mutex). Use a BufferSender to transfer
+    ///       data from the audio thread, then call this from UI thread.
     void pushSamples(const float* samples, size_t count);
 
-    /// Push stereo samples (thread-safe)
+    /// Push stereo samples.
+    /// @note NOT audio-thread-safe (uses mutex).
     void pushSamplesStereo(const float* left, const float* right, size_t count);
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -211,7 +214,8 @@ public:
     explicit VectorDisplay(const Rect& bounds, size_t historySize = 256);
     ~VectorDisplay() override;
 
-    /// Push a new value (thread-safe)
+    /// Push a new value.
+    /// @note NOT audio-thread-safe (uses mutex). Call from UI thread only.
     void pushValue(double value);
 
     /// Range configuration
@@ -291,14 +295,13 @@ public:
     ~VectorSpectrum() override;
 
     // ─────────────────────────────────────────────────────────────────────────
-    // Data Input
+    // Data Input (call from UI thread only - uses mutex internally)
     // ─────────────────────────────────────────────────────────────────────────
 
-    /// Set spectrum magnitudes (in dB)
+    /// Set spectrum magnitudes (in dB).
+    /// @note NOT audio-thread-safe (uses mutex). Use a Sender or AudioDataBridge
+    ///       to transfer data from the audio thread, then call this from UI thread.
     void setSpectrum(const float* magnitudes, size_t count);
-
-    /// Thread-safe spectrum update
-    void setSpectrumFromAudio(const float* magnitudes, size_t count);
 
     // ─────────────────────────────────────────────────────────────────────────
     // Configuration

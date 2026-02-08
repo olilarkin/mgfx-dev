@@ -2,33 +2,28 @@
 
 // MGFX Audio Data Bridge
 //
-// Provides lock-free sharing of audio data between C++ DSP threads and
-// JavaScript visualization code. Uses double-buffering with SharedArrayBuffer
-// for zero-copy access from JavaScript.
+// Provides lock-free sharing of audio data between C++ audio threads and
+// consumers (C++ visualization, JavaScript, etc.) via double-buffering.
 //
 // Usage (C++ side - audio thread):
 //   mgfx::AudioDataBridge bridge({.fftSize = 1024, .waveformSize = 512});
-//   bridge.bindToJS(jsContext);
 //
 //   // In audio callback (real-time safe):
 //   bridge.writeFFT(fftMagnitudes, 1024, 0);      // Left channel
 //   bridge.writeFFT(fftMagnitudes, 1024, 1);      // Right channel
 //   bridge.writeWaveform(samples, 512, 0);
-//   bridge.swapBuffers();  // Make data visible to JS
+//   bridge.swapBuffers();  // Make data visible to readers
 //
-// Usage (JavaScript side):
-//   // audioData is automatically exposed
-//   function render() {
-//       if (audioData.hasNewData()) {
-//           const fftL = audioData.getFFT(0);    // Float32Array view
-//           const fftR = audioData.getFFT(1);
-//           const wave = audioData.getWaveform(0);
-//           drawSpectrum(fftL);
-//       }
-//       requestAnimationFrame(render);
+// Usage (C++ side - UI thread):
+//   if (bridge.hasNewData()) {
+//       auto fft = bridge.readFFT(0);    // std::span<const float>
+//       auto wave = bridge.readWaveform(0);
+//       drawSpectrum(fft.data(), fft.size());
 //   }
-
-#ifdef MGFX_HAS_JS
+//
+// Usage (JavaScript side - requires MGFX_HAS_JS):
+//   bridge.bindToJS(jsContext);
+//   // In JS: audioData.getFFT(0), audioData.getWaveform(0), etc.
 
 #include "mgfx_types.h"
 
@@ -37,10 +32,15 @@
 #include <cstdint>
 #include <memory>
 
+#if __cplusplus >= 202002L
+#include <span>
+#endif
+
 namespace mgfx {
 
-// Forward declarations
+#ifdef MGFX_HAS_JS
 class JsContext;
+#endif
 
 /// Configuration for audio data bridge
 struct AudioBridgeConfig {
@@ -50,7 +50,7 @@ struct AudioBridgeConfig {
     size_t customDataSize = 0;       ///< Extra user-defined data floats
 };
 
-/// Header structure at the start of each buffer (readable from JS)
+/// Header structure at the start of each buffer
 struct AudioDataHeader {
     uint32_t fftSize;           ///< FFT bin count
     uint32_t waveformSize;      ///< Waveform sample count
@@ -62,12 +62,13 @@ struct AudioDataHeader {
     uint32_t customOffset;      ///< Byte offset to custom data
 };
 
-/// Bridges audio data from C++ DSP thread to JavaScript visualization.
+/// Double-buffered bridge for lock-free audio data sharing.
 ///
 /// Thread-safety:
 /// - write*() and swapBuffers() are lock-free and safe to call from audio thread
+/// - read*() and hasNewData() are safe to call from UI thread
 /// - bindToJS() must be called from UI thread before starting audio
-/// - Uses double-buffering: audio writes to back buffer, JS reads from front
+/// - Uses double-buffering: audio writes to back buffer, readers see front buffer
 class MGFX_API AudioDataBridge {
 public:
     /// Create a bridge with the specified configuration.
@@ -108,10 +109,51 @@ public:
     /// @note Call from audio thread. Lock-free.
     void writeCustom(const float* data, size_t count, size_t offset = 0);
 
-    /// Swap front and back buffers, making current writes visible to JS.
+    /// Swap front and back buffers, making current writes visible to readers.
     /// Call once per audio block after all writes are complete.
     /// @note Lock-free. Uses memory fence for visibility.
     void swapBuffers();
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // C++ Read API (UI thread)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// Check if new data is available since last call.
+    /// @return true if frameCounter has changed since last check.
+    bool hasNewData();
+
+#if __cplusplus >= 202002L
+    /// Read FFT magnitude data for a channel (UI thread).
+    /// @param channel Channel index (0 = left, 1 = right, etc.)
+    /// @return span of magnitude floats, or empty span if channel is invalid
+    std::span<const float> readFFT(size_t channel = 0) const;
+
+    /// Read waveform data for a channel (UI thread).
+    /// @param channel Channel index
+    /// @return span of sample floats, or empty span if channel is invalid
+    std::span<const float> readWaveform(size_t channel = 0) const;
+
+    /// Read custom data (UI thread).
+    /// @return span of custom data floats, or empty span if no custom data
+    std::span<const float> readCustom() const;
+#endif
+
+    /// Read FFT data as raw pointer + size (UI thread).
+    /// @param channel Channel index
+    /// @param[out] outSize Number of floats available
+    /// @return Pointer to FFT data, or nullptr if channel is invalid
+    const float* readFFTPtr(size_t channel, size_t& outSize) const;
+
+    /// Read waveform data as raw pointer + size (UI thread).
+    /// @param channel Channel index
+    /// @param[out] outSize Number of floats available
+    /// @return Pointer to waveform data, or nullptr if channel is invalid
+    const float* readWaveformPtr(size_t channel, size_t& outSize) const;
+
+    /// Read custom data as raw pointer + size (UI thread).
+    /// @param[out] outSize Number of floats available
+    /// @return Pointer to custom data, or nullptr if no custom data
+    const float* readCustomPtr(size_t& outSize) const;
 
     // ─────────────────────────────────────────────────────────────────────────
     // Configuration Queries
@@ -126,9 +168,10 @@ public:
     uint32_t frameCounter() const;
 
     // ─────────────────────────────────────────────────────────────────────────
-    // JavaScript Integration (UI thread only)
+    // JavaScript Integration (UI thread only, requires MGFX_HAS_JS)
     // ─────────────────────────────────────────────────────────────────────────
 
+#ifdef MGFX_HAS_JS
     /// Bind this bridge to a JavaScript context.
     /// Exposes the audio data as a global object with the specified name.
     /// @param js The JsContext to bind to
@@ -141,12 +184,13 @@ public:
 
     /// Check if bound to a JavaScript context
     bool isBound() const;
+#endif
 
     // ─────────────────────────────────────────────────────────────────────────
     // Direct Buffer Access (for advanced use cases)
     // ─────────────────────────────────────────────────────────────────────────
 
-    /// Get pointer to the read buffer (front buffer visible to JS).
+    /// Get pointer to the read buffer (front buffer).
     /// @note The buffer layout is: [Header][FFT ch0][FFT ch1]...[Wave ch0][Wave ch1]...[Custom]
     const void* readBuffer() const;
 
@@ -162,5 +206,3 @@ private:
 };
 
 } // namespace mgfx
-
-#endif // MGFX_HAS_JS

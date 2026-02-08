@@ -4,6 +4,7 @@
 #include "mgfx_offscreen3d.h"
 #include "mgfx_dialogs.h"
 #include "mgfx_player.h"
+#include "mgfx_window_function.h"
 #include "spectral_history.h"
 #include "bars3d.h"
 #include "waterfall.h"
@@ -674,27 +675,8 @@ private:
     }
 
     void computeWindow() {
-        int n = fftSize_;
-        for (int i = 0; i < n; i++) {
-            float x = static_cast<float>(i) / static_cast<float>(n - 1);
-            switch (windowType_) {
-                case 0: // Rectangular
-                    windowFunc_[static_cast<size_t>(i)] = 1.0f;
-                    break;
-                case 1: // Hann
-                    windowFunc_[static_cast<size_t>(i)] = 0.5f * (1.0f - std::cos(2.0f * static_cast<float>(M_PI) * x));
-                    break;
-                case 2: // Hamming
-                    windowFunc_[static_cast<size_t>(i)] = 0.54f - 0.46f * std::cos(2.0f * static_cast<float>(M_PI) * x);
-                    break;
-                case 3: // Blackman-Harris
-                    windowFunc_[static_cast<size_t>(i)] = 0.35875f
-                        - 0.48829f * std::cos(2.0f * static_cast<float>(M_PI) * x)
-                        + 0.14128f * std::cos(4.0f * static_cast<float>(M_PI) * x)
-                        - 0.01168f * std::cos(6.0f * static_cast<float>(M_PI) * x);
-                    break;
-            }
-        }
+        mgfx::computeWindow(windowFunc_.data(), static_cast<size_t>(fftSize_),
+                            static_cast<mgfx::WindowType>(windowType_));
     }
 
     bool processFFT() {

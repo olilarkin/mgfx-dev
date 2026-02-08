@@ -689,11 +689,6 @@ void VectorSpectrum::setSpectrum(const float* magnitudes, size_t count)
     }
 }
 
-void VectorSpectrum::setSpectrumFromAudio(const float* magnitudes, size_t count)
-{
-    setSpectrum(magnitudes, count);
-}
-
 void VectorSpectrum::setRangeDB(float minDB, float maxDB)
 {
     mMinDB = minDB;

@@ -13,6 +13,10 @@
 #include <SDL3/SDL_video.h>
 #include <imgui.h>
 
+#ifdef MGFX_HAS_RTSAN
+#include <rtsan_standalone/rtsan_standalone.h>
+#endif
+
 #include <array>
 #include <cmath>
 #include <filesystem>
@@ -33,6 +37,9 @@ static float linearToDb(float linear) {
 }
 
 int main(int argc, char* argv[]) {
+#ifdef MGFX_HAS_RTSAN
+    __rtsan::Initialize();
+#endif
     // Parse command line
     std::string audioPath;
     mgfx::ArgParser args("audio_visualizer", "Audio Visualization Demo");

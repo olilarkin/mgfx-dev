@@ -5,6 +5,7 @@
 #include "mgfx_bloom.h"
 #include "mgfx_dialogs.h"
 #include "mgfx_player.h"
+#include "mgfx_rtsan.h"
 #include <webgpu/webgpu.h>
 #include <SDL3/SDL_audio.h>
 #include <SDL3/SDL_log.h>
@@ -638,6 +639,7 @@ private:
     std::atomic<double> audioOutputPhaseL_{0.0};
     std::atomic<double> audioOutputPhaseR_{0.0};
     std::atomic<double> audioOutputModPhase_{0.0};
+    std::array<float, 8192> audioOutputBuffer_{};  // Pre-allocated for audio callback
 
     // ─────────────────────────────────────────────────────────────────────────
     // Phosphor Settings
@@ -1121,6 +1123,7 @@ private:
 
     static void SDLCALL audioOutputCallback(void* userdata, SDL_AudioStream* stream,
                                              int additional_amount, int /*total_amount*/) {
+        mgfx::ScopedRealtimeCheck rtsanCheck;
         auto* self = static_cast<Oscilloscope*>(userdata);
         if (additional_amount <= 0 || !self->audioOutputEnabled_) return;
 
@@ -1129,7 +1132,8 @@ private:
 
         constexpr int sampleRate = 44100;
         int frameCount = additional_amount / (2 * sizeof(float)); // stereo float32
-        std::vector<float> buffer(frameCount * 2);
+        frameCount = std::min(frameCount, static_cast<int>(self->audioOutputBuffer_.size() / 2));
+        auto& buffer = self->audioOutputBuffer_;
 
         double phaseL = self->audioOutputPhaseL_.load(std::memory_order_relaxed);
         double phaseR = self->audioOutputPhaseR_.load(std::memory_order_relaxed);
@@ -1212,7 +1216,10 @@ private:
         self->audioOutputPhaseR_.store(phaseR, std::memory_order_relaxed);
         self->audioOutputModPhase_.store(modPhase, std::memory_order_relaxed);
 
-        SDL_PutAudioStreamData(stream, buffer.data(), static_cast<int>(buffer.size() * sizeof(float)));
+        {
+            mgfx::ScopedRealtimeDisable suppress;
+            SDL_PutAudioStreamData(stream, buffer.data(), frameCount * 2 * static_cast<int>(sizeof(float)));
+        }
     }
 
     // ─────────────────────────────────────────────────────────────────────────

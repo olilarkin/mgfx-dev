@@ -3,7 +3,14 @@
 #include <chrono>
 #include <memory>
 
+#ifdef MGFX_HAS_RTSAN
+#include <rtsan_standalone/rtsan_standalone.h>
+#endif
+
 int main(int argc, char* argv[]) {
+#ifdef MGFX_HAS_RTSAN
+    __rtsan::Initialize();
+#endif
     mgfx::ArgParser args("wgpu_synth", "GPU Autoharp - Chord-based string instrument with WebGPU compute");
 
     if (!args.parse(argc, argv)) {

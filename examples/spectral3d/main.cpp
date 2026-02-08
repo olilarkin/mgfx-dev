@@ -7,7 +7,14 @@
 #include "include/core/SkCanvas.h"
 #include "include/core/SkImage.h"
 
+#ifdef MGFX_HAS_RTSAN
+#include <rtsan_standalone/rtsan_standalone.h>
+#endif
+
 int main(int argc, char* argv[]) {
+#ifdef MGFX_HAS_RTSAN
+    __rtsan::Initialize();
+#endif
     // Parse command line
     mgfx::ArgParser args("spectral3d_demo", "3D Spectral Audio Visualizer");
     int vizMode = 1;  // Default to Bars3DHistory

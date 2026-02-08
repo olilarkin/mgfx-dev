@@ -32,6 +32,7 @@ option(MGFX_ENABLE_MARKDOWN "Enable Markdown rendering support (requires SkParag
 option(MGFX_BUILD_EXAMPLES "Build example applications" ON)
 option(MGFX_ENABLE_TRACING "Enable Perfetto tracing for performance profiling" OFF)
 option(MGFX_ENABLE_WEBVIEW "Enable WebView support (WKWebView on macOS, WebView2 on Windows)" ON)
+option(MGFX_ENABLE_RTSAN "Enable RealtimeSanitizer for audio thread safety checking" OFF)
 
 # On Windows, use static runtime to match Skia prebuilt libraries (/MT, /MTd)
 if(WIN32)
@@ -147,6 +148,17 @@ if(MGFX_ENABLE_TRACING)
   if(UNIX AND NOT APPLE)
     target_link_libraries(perfetto PUBLIC pthread)
   endif()
+endif()
+
+# RTSan standalone library for real-time safety checking (optional)
+if(MGFX_ENABLE_RTSAN)
+  FetchContent_Declare(
+    rtsan
+    GIT_REPOSITORY https://github.com/izzyreal/rtsan-libs-cmake.git
+    GIT_TAG main
+    GIT_SHALLOW TRUE
+  )
+  FetchContent_MakeAvailable(rtsan)
 endif()
 
 # The sdl3webgpu target
@@ -543,6 +555,13 @@ endif()
 if(MGFX_ENABLE_TRACING)
   target_compile_definitions(mgfx PUBLIC MGFX_ENABLE_TRACING)
   target_link_libraries(mgfx PUBLIC perfetto)
+endif()
+if(MGFX_ENABLE_RTSAN)
+  target_compile_definitions(mgfx PUBLIC MGFX_HAS_RTSAN)
+  rtsan_libs_enable(TARGET mgfx)
+  # Re-export RTSan include dir and library so example executables can use them
+  target_include_directories(mgfx PUBLIC "${CMAKE_BINARY_DIR}/_rtsan/include")
+  target_link_libraries(mgfx PUBLIC RTSan::Standalone)
 endif()
 if(MGFX_ENABLE_WEBVIEW)
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_WEBVIEW)
@@ -1381,6 +1400,22 @@ if(MGFX_ENABLE_PLAYER AND SKIA_USE_GRAPHITE AND MGFX_ENABLE_IMGUI)
   target_copy_webgpu_binaries(audio_visualizer)
   target_copy_sdl3_binaries(audio_visualizer)
   target_copy_mgfx_binaries(audio_visualizer)
+endif()
+
+# JS Audio Visualizer (requires AudioPlayer, JS, and Graphite)
+if(MGFX_ENABLE_PLAYER AND MGFX_ENABLE_JS AND SKIA_USE_GRAPHITE)
+  add_executable(js_audio_visualizer examples/js_audio_visualizer/main.cpp)
+  target_link_libraries(js_audio_visualizer PRIVATE mgfx example_common)
+  set_target_properties(js_audio_visualizer PROPERTIES CXX_STANDARD 20)
+  target_treat_all_warnings_as_errors(js_audio_visualizer)
+  target_copy_webgpu_binaries(js_audio_visualizer)
+  target_copy_sdl3_binaries(js_audio_visualizer)
+  target_copy_mgfx_binaries(js_audio_visualizer)
+  add_custom_command(TARGET js_audio_visualizer POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+      ${CMAKE_SOURCE_DIR}/examples/js_audio_visualizer/scripts
+      $<TARGET_FILE_DIR:js_audio_visualizer>/js_audio_visualizer_scripts
+  )
 endif()
 
 # Oscilloscope demo (requires AudioPlayer for audio, ImGui for controls)

@@ -4,6 +4,7 @@
 #include "mgfx_bloom.h"
 #include "mgfx_dialogs.h"
 #include "mgfx_player.h"
+#include "mgfx_rtsan.h"
 #include "mgfx_window_function.h"
 #include <webgpu/webgpu.h>
 #include <SDL3/SDL_audio.h>
@@ -652,6 +653,7 @@ private:
 
     static void SDLCALL microphoneCallback(void* userdata, SDL_AudioStream* stream,
                                             int additional_amount, int /*total_amount*/) {
+        mgfx::ScopedRealtimeCheck rtsanCheck;
         auto* self = static_cast<Spectrogram*>(userdata);
         if (additional_amount <= 0) return;
 
@@ -723,6 +725,7 @@ private:
     // Called on audio thread when SDL needs samples
     static void SDLCALL audioOutputCallback(void* userdata, SDL_AudioStream* stream,
                                              int additional_amount, int /*total_amount*/) {
+        mgfx::ScopedRealtimeCheck rtsanCheck;
         auto* self = static_cast<Spectrogram*>(userdata);
         if (additional_amount <= 0 || self->paused_) return;
 
@@ -750,7 +753,10 @@ private:
             std::fill_n(buffer.data(), sampleCount, 0.0f);
         }
 
-        SDL_PutAudioStreamData(stream, buffer.data(), sampleCount * static_cast<int>(sizeof(float)));
+        {
+            mgfx::ScopedRealtimeDisable suppress;
+            SDL_PutAudioStreamData(stream, buffer.data(), sampleCount * static_cast<int>(sizeof(float)));
+        }
     }
 
     // Real-time safe test signal generation (called from audio thread)

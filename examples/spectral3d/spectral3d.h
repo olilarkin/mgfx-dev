@@ -4,6 +4,7 @@
 #include "mgfx_offscreen3d.h"
 #include "mgfx_dialogs.h"
 #include "mgfx_player.h"
+#include "mgfx_rtsan.h"
 #include "mgfx_window_function.h"
 #include "spectral_history.h"
 #include "bars3d.h"
@@ -829,6 +830,7 @@ private:
 
     static void SDLCALL microphoneCallback(void* userdata, SDL_AudioStream* stream,
                                             int additional_amount, int /*total_amount*/) {
+        mgfx::ScopedRealtimeCheck rtsanCheck;
         auto* self = static_cast<Spectral3D*>(userdata);
         if (additional_amount <= 0) return;
 
@@ -895,6 +897,7 @@ private:
 
     static void SDLCALL audioOutputCallback(void* userdata, SDL_AudioStream* stream,
                                              int additional_amount, int /*total_amount*/) {
+        mgfx::ScopedRealtimeCheck rtsanCheck;
         auto* self = static_cast<Spectral3D*>(userdata);
         if (additional_amount <= 0 || self->paused_) return;
 
@@ -916,7 +919,10 @@ private:
             std::fill_n(buffer.data(), sampleCount, 0.0f);
         }
 
-        SDL_PutAudioStreamData(stream, buffer.data(), sampleCount * static_cast<int>(sizeof(float)));
+        {
+            mgfx::ScopedRealtimeDisable suppress;
+            SDL_PutAudioStreamData(stream, buffer.data(), sampleCount * static_cast<int>(sizeof(float)));
+        }
     }
 
     void generateTestSignalRT(float* output, int numSamples) {

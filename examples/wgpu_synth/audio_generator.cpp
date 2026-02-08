@@ -1,7 +1,8 @@
 #include "audio_generator.h"
+#include "mgfx_rtsan.h"
 #include <SDL3/SDL_log.h>
+#include <algorithm>
 #include <cstring>
-#include <vector>
 
 namespace mgfx {
 
@@ -71,33 +72,37 @@ void SDLCALL AudioGenerator::audioCallback(void* userdata, SDL_AudioStream* /*st
 }
 
 void AudioGenerator::fillAudioBuffer(int additionalAmount) {
+    mgfx::ScopedRealtimeCheck rtsanCheck;
     int framesNeeded = additionalAmount / (sizeof(float) * kChannels);
     if (framesNeeded <= 0) return;
+    framesNeeded = std::min(framesNeeded, static_cast<int>(kBufferCapacity));
 
-    std::vector<float> outputBuffer(static_cast<size_t>(framesNeeded * kChannels));
     float vol = volume_.load();
 
-    // Pop samples from ring buffer
+    // Pop samples from ring buffer into pre-allocated output buffer
     size_t framesPopped = 0;
     for (int i = 0; i < framesNeeded; ++i) {
         float left, right;
         if (buffer_.pop(left, right)) {
-            outputBuffer[static_cast<size_t>(i) * 2] = left * vol;
-            outputBuffer[static_cast<size_t>(i) * 2 + 1] = right * vol;
+            outputBuffer_[static_cast<size_t>(i) * 2] = left * vol;
+            outputBuffer_[static_cast<size_t>(i) * 2 + 1] = right * vol;
             ++framesPopped;
         } else {
             // Buffer underrun - output silence
-            outputBuffer[static_cast<size_t>(i) * 2] = 0.0f;
-            outputBuffer[static_cast<size_t>(i) * 2 + 1] = 0.0f;
+            outputBuffer_[static_cast<size_t>(i) * 2] = 0.0f;
+            outputBuffer_[static_cast<size_t>(i) * 2 + 1] = 0.0f;
             underruns_.fetch_add(1, std::memory_order_relaxed);
         }
     }
 
     samplesPlayed_.fetch_add(framesPopped, std::memory_order_relaxed);
 
-    // Put data into stream
-    SDL_PutAudioStreamData(stream_, outputBuffer.data(),
-                           framesNeeded * static_cast<int>(sizeof(float)) * kChannels);
+    // Put data into stream (SDL3 takes an internal lock here - suppress RTSan)
+    {
+        mgfx::ScopedRealtimeDisable suppress;
+        SDL_PutAudioStreamData(stream_, outputBuffer_.data(),
+                               framesNeeded * static_cast<int>(sizeof(float)) * kChannels);
+    }
 }
 
 } // namespace mgfx

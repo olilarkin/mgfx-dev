@@ -1,6 +1,7 @@
 #include "mgfx_player.h"
 #include "mgfx_audio_decode.h"
 #include "mgfx_resources.h"
+#include "mgfx_rtsan.h"
 #include <SDL3/SDL_audio.h>
 #include <SDL3/SDL_log.h>
 #include <algorithm>
@@ -225,6 +226,7 @@ struct AudioPlayer::Impl {
     }
 
     void fillAudioBuffer(SDL_AudioStream* audioStream, int additionalAmount) {
+        ScopedRealtimeCheck rtsanCheck;
         if (!playing.load() || samples.empty()) {
             return;  // Not playing or no data
         }
@@ -283,8 +285,9 @@ struct AudioPlayer::Impl {
             (*cb)(callbackBuffer.data(), static_cast<size_t>(framesWritten), sourceChannels);
         }
 
-        // Put data into stream for playback
+        // Put data into stream for playback (SDL3 takes an internal lock here - suppress RTSan)
         if (framesWritten > 0) {
+            ScopedRealtimeDisable suppress;
             SDL_PutAudioStreamData(audioStream, outputBuffer.data(),
                                    framesWritten * static_cast<int>(sizeof(float)) * deviceSpec.channels);
         }

@@ -21,6 +21,10 @@
 #include <SDL3/SDL_video.h>
 #include <imgui.h>
 
+#ifdef MGFX_HAS_RTSAN
+#include <rtsan_standalone/rtsan_standalone.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -35,6 +39,9 @@ int main(int argc, char* argv[]) {
     std::cerr << "This example requires MGFX_ENABLE_JS to be enabled.\n";
     return 1;
 #else
+#ifdef MGFX_HAS_RTSAN
+    __rtsan::Initialize();
+#endif
     // Parse command line
     std::string audioPath;
     mgfx::ArgParser args("js_audio_visualizer", "JavaScript Audio Visualizer");

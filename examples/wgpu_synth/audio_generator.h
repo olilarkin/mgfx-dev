@@ -130,6 +130,7 @@ private:
     SDL_AudioSpec deviceSpec_ = {};
 
     AudioRingBuffer<kBufferCapacity> buffer_;
+    std::array<float, kBufferCapacity * kChannels> outputBuffer_{};
     std::atomic<float> volume_{1.0f};
     std::atomic<uint64_t> samplesPlayed_{0};
     std::atomic<uint64_t> underruns_{0};

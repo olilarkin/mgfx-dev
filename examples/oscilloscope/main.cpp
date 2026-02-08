@@ -4,7 +4,14 @@
 #include <SDL3/SDL_log.h>
 #include <chrono>
 
+#ifdef MGFX_HAS_RTSAN
+#include <rtsan_standalone/rtsan_standalone.h>
+#endif
+
 int main(int argc, char* argv[]) {
+#ifdef MGFX_HAS_RTSAN
+    __rtsan::Initialize();
+#endif
     // Parse command line
     mgfx::ArgParser args("oscilloscope_demo", "Analog Phosphor Oscilloscope");
     if (!args.parse(argc, argv)) return args.help() ? 0 : 1;

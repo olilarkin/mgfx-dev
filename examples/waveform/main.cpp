@@ -1,7 +1,14 @@
 #include "waveform_demo.h"
 #include "example_app.h"
 
+#ifdef MGFX_HAS_RTSAN
+#include <rtsan_standalone/rtsan_standalone.h>
+#endif
+
 int main(int argc, char* argv[]) {
+#ifdef MGFX_HAS_RTSAN
+    __rtsan::Initialize();
+#endif
     mgfx::ArgParser args("waveform_demo", "Waveform Editor Demo");
     if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
 

@@ -70,7 +70,7 @@ auto reloaded = resources.loadShader("res://shaders/plasma.sksl");
 Load and decode audio files for use with `SfxEngine`:
 
 ```cpp
-// Load and decode audio (WAV always supported, MP3/OGG with MGFX_ENABLE_AUDIO_CODECS)
+// Load and decode audio (WAV, MP3, OGG, FLAC supported)
 AudioData audio = resources.loadAudio("res://sounds/click.wav");
 if (audio.isValid()) {
     // audio.samples - interleaved float32 PCM
@@ -81,7 +81,7 @@ if (audio.isValid()) {
 
 // Direct SfxEngine integration
 mgfx::SfxEngine sfx;
-auto effect = sfx.loadWAV(resources, "res://sounds/beep.wav");
+auto effect = sfx.loadAudio(resources, "res://sounds/beep.wav");
 sfx.play(effect.get());
 
 // Or from pre-decoded data

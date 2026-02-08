@@ -91,7 +91,7 @@ int main(int argc, char* argv[]) {
 
     // Load audio file if specified
     if (!audioPath.empty()) {
-        if (!player.loadWAV(audioPath)) {
+        if (!player.loadAudio(audioPath)) {
             SDL_Log("Failed to load audio file: %s", player.lastError().c_str());
         } else {
             // Auto-play when file is loaded
@@ -270,7 +270,7 @@ int main(int argc, char* argv[]) {
             if (ImGui::Button("Open...")) {
                 auto path = dialogs.promptForFile(
                     mgfx::dialogs::FileDialogMode::Open,
-                    "wav;aif;aiff;mp3;ogg;flac"
+                    "wav;mp3;ogg;flac"
                 );
                 if (path) {
                     if (player.loadAudio(path->string())) {

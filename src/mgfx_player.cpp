@@ -102,77 +102,6 @@ struct AudioPlayer::Impl {
 
     bool valid() const { return deviceId != 0 && stream != nullptr; }
 
-    bool loadWAV(const std::string& path) {
-        if (!valid()) return false;
-
-        // Stop any current playback
-        playing.store(false);
-        paused.store(false);
-        playPosition.store(0);
-
-        // Clear existing samples
-        samples.clear();
-        sourceChannels = 0;
-        sourceSampleRate = 0;
-        sourceDuration = 0.0f;
-
-        // Load WAV file
-        SDL_AudioSpec wavSpec;
-        uint8_t* wavData = nullptr;
-        uint32_t wavLen = 0;
-
-        if (!SDL_LoadWAV(path.c_str(), &wavSpec, &wavData, &wavLen)) {
-            error = std::string("Failed to load WAV: ") + SDL_GetError();
-            SDL_Log("AudioPlayer: %s", error.c_str());
-            return false;
-        }
-
-        // Store source info
-        sourceChannels = wavSpec.channels;
-        sourceSampleRate = wavSpec.freq;
-
-        // Create conversion stream to convert to device format (float32, device rate)
-        SDL_AudioSpec targetSpec = deviceSpec;
-        targetSpec.channels = wavSpec.channels;  // Keep original channel count
-
-        SDL_AudioStream* convertStream = SDL_CreateAudioStream(&wavSpec, &targetSpec);
-        if (!convertStream) {
-            error = std::string("Failed to create conversion stream: ") + SDL_GetError();
-            SDL_Log("AudioPlayer: %s", error.c_str());
-            SDL_free(wavData);
-            return false;
-        }
-
-        // Put source data and flush
-        if (!SDL_PutAudioStreamData(convertStream, wavData, static_cast<int>(wavLen))) {
-            error = std::string("Failed to convert audio: ") + SDL_GetError();
-            SDL_Log("AudioPlayer: %s", error.c_str());
-            SDL_DestroyAudioStream(convertStream);
-            SDL_free(wavData);
-            return false;
-        }
-        SDL_FlushAudioStream(convertStream);
-
-        // Get converted data
-        int available = SDL_GetAudioStreamAvailable(convertStream);
-        if (available > 0) {
-            size_t numFloats = static_cast<size_t>(available) / sizeof(float);
-            samples.resize(numFloats);
-            SDL_GetAudioStreamData(convertStream, samples.data(), available);
-
-            // Calculate duration
-            size_t totalFrames = numFloats / sourceChannels;
-            sourceDuration = static_cast<float>(totalFrames) / static_cast<float>(deviceSpec.freq);
-
-            SDL_Log("AudioPlayer: Loaded %s (%.2fs, %d channels, %zu samples)",
-                    path.c_str(), sourceDuration, sourceChannels, numFloats);
-        }
-
-        SDL_DestroyAudioStream(convertStream);
-        SDL_free(wavData);
-        return !samples.empty();
-    }
-
     bool loadAudio(const std::string& path) {
         if (!valid()) return false;
 
@@ -363,11 +292,6 @@ AudioPlayer::~AudioPlayer() = default;
 
 bool AudioPlayer::isValid() const {
     return impl_ && impl_->valid();
-}
-
-bool AudioPlayer::loadWAV(const std::string& path) {
-    if (!impl_) return false;
-    return impl_->loadWAV(path);
 }
 
 bool AudioPlayer::loadAudio(const std::string& path) {

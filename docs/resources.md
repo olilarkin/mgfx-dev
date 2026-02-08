@@ -386,7 +386,7 @@ mgfx::ResourceManager resources("assets");
 mgfx::SfxEngine sfx;
 
 // Method 1: Direct loading via SfxEngine (recommended)
-auto effect = sfx.loadWAV(resources, "res://sounds/click.wav");
+auto effect = sfx.loadAudio(resources, "res://sounds/click.wav");
 if (effect && effect->isValid()) {
     sfx.play(effect.get());
 }
@@ -421,11 +421,12 @@ struct AudioData {
 
 ### Supported Audio Formats
 
-| Format | Extension | Availability |
-|--------|-----------|--------------|
-| WAV | `.wav` | Always available |
-| MP3 | `.mp3` | Requires `MGFX_ENABLE_AUDIO_CODECS=ON` |
-| OGG Vorbis | `.ogg` | Requires `MGFX_ENABLE_AUDIO_CODECS=ON` |
+| Format | Extension |
+|--------|-----------|
+| WAV | `.wav` |
+| MP3 | `.mp3` |
+| OGG Vorbis | `.ogg` |
+| FLAC | `.flac` |
 
 **Note:** Audio data is NOT cached (can be large). Cache at the `SoundEffect` level if needed.
 
@@ -437,7 +438,7 @@ mgfx_embed_resources(TARGET my_game
     RESOURCES
         sounds/click.wav
         sounds/explosion.wav
-        music/theme.ogg  # Requires MGFX_ENABLE_AUDIO_CODECS
+        music/theme.ogg
 )
 ```
 
@@ -456,8 +457,7 @@ mgfx_embed_resources(TARGET my_game
 - SkSL (.sksl) - compiled and cached
 
 **Audio:**
-- WAV (always available)
-- MP3, OGG (requires `MGFX_ENABLE_AUDIO_CODECS`)
+- WAV, MP3, OGG, FLAC
 
 **Raw Data (via loadData/loadString):**
 - Any binary or text format

@@ -4,9 +4,11 @@
 #include <SDL3/SDL_audio.h>
 #include <SDL3/SDL_log.h>
 #include <algorithm>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <vector>
-#include <cstring>
 
 namespace mgfx {
 
@@ -107,63 +109,32 @@ struct SfxEngine::Impl {
 
     bool valid() const { return deviceId != 0 && channels[0] != nullptr; }
 
-    // Convert loaded WAV to device format using SDL_AudioStream
-    std::unique_ptr<SoundEffect> loadWAV(const std::string& path) {
-        auto sfx = std::unique_ptr<SoundEffect>(new SoundEffect());
-
-        // Load WAV file
-        SDL_AudioSpec wavSpec;
-        uint8_t* wavData = nullptr;
-        uint32_t wavLen = 0;
-
-        if (!SDL_LoadWAV(path.c_str(), &wavSpec, &wavData, &wavLen)) {
-            error = std::string("Failed to load WAV: ") + SDL_GetError();
+    // Load audio file and convert to device format
+    std::unique_ptr<SoundEffect> loadAudio(const std::string& path) {
+        // Read file into memory
+        std::ifstream file(path, std::ios::binary | std::ios::ate);
+        if (!file) {
+            error = "Failed to open file: " + path;
             SDL_Log("SfxEngine: %s", error.c_str());
-            return sfx;
+            return std::unique_ptr<SoundEffect>(new SoundEffect());
         }
 
-        // Create temporary audio stream to convert to device format
-        SDL_AudioStream* convertStream = SDL_CreateAudioStream(&wavSpec, &deviceSpec);
-        if (!convertStream) {
-            error = std::string("Failed to create conversion stream: ") + SDL_GetError();
+        auto size = file.tellg();
+        file.seekg(0);
+        std::vector<uint8_t> fileData(static_cast<size_t>(size));
+        file.read(reinterpret_cast<char*>(fileData.data()), size);
+
+        // Get extension and decode
+        std::filesystem::path filePath(path);
+        std::string ext = filePath.extension().string();
+        AudioData decoded = audio::decode(fileData.data(), fileData.size(), ext);
+        if (!decoded.isValid()) {
+            error = "Failed to decode audio: " + path;
             SDL_Log("SfxEngine: %s", error.c_str());
-            SDL_free(wavData);
-            return sfx;
+            return std::unique_ptr<SoundEffect>(new SoundEffect());
         }
 
-        // Put source data into stream
-        if (!SDL_PutAudioStreamData(convertStream, wavData, static_cast<int>(wavLen))) {
-            error = std::string("Failed to put audio data: ") + SDL_GetError();
-            SDL_Log("SfxEngine: %s", error.c_str());
-            SDL_DestroyAudioStream(convertStream);
-            SDL_free(wavData);
-            return sfx;
-        }
-
-        // Flush to signal end of input
-        SDL_FlushAudioStream(convertStream);
-
-        // Get converted data
-        int available = SDL_GetAudioStreamAvailable(convertStream);
-        if (available > 0) {
-            sfx->impl_->samples.resize(static_cast<size_t>(available));
-            SDL_GetAudioStreamData(convertStream, sfx->impl_->samples.data(), available);
-            sfx->impl_->spec = deviceSpec;
-
-            // Calculate duration
-            int bytesPerSample = SDL_AUDIO_BYTESIZE(deviceSpec.format) * deviceSpec.channels;
-            if (bytesPerSample > 0 && deviceSpec.freq > 0) {
-                sfx->impl_->duration = static_cast<float>(sfx->impl_->samples.size()) /
-                                       static_cast<float>(bytesPerSample * deviceSpec.freq);
-            }
-
-            SDL_Log("SfxEngine: Loaded %s (%.2fs, %zu bytes)",
-                    path.c_str(), sfx->impl_->duration, sfx->impl_->samples.size());
-        }
-
-        SDL_DestroyAudioStream(convertStream);
-        SDL_free(wavData);
-        return sfx;
+        return loadFromAudioData(decoded);
     }
 
     // Load from pre-decoded AudioData
@@ -269,15 +240,14 @@ bool SfxEngine::isValid() const {
     return impl_ && impl_->valid();
 }
 
-std::unique_ptr<SoundEffect> SfxEngine::loadWAV(const std::string& path) {
+std::unique_ptr<SoundEffect> SfxEngine::loadAudio(const std::string& path) {
     if (!impl_) {
-        auto sfx = std::unique_ptr<SoundEffect>(new SoundEffect());
-        return sfx;
+        return std::unique_ptr<SoundEffect>(new SoundEffect());
     }
-    return impl_->loadWAV(path);
+    return impl_->loadAudio(path);
 }
 
-std::unique_ptr<SoundEffect> SfxEngine::loadWAV(ResourceManager& resources, std::string_view path) {
+std::unique_ptr<SoundEffect> SfxEngine::loadAudio(ResourceManager& resources, std::string_view path) {
     if (!impl_) {
         return std::unique_ptr<SoundEffect>(new SoundEffect());
     }

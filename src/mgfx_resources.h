@@ -237,9 +237,7 @@ public:
      * Load and decode audio from a virtual path.
      *
      * Path format: "res://sounds/click.wav"
-     * Supported formats:
-     * - .wav (always available)
-     * - .mp3, .ogg (when MGFX_ENABLE_AUDIO_CODECS is enabled)
+     * Supported formats: .wav, .mp3, .ogg, .flac
      *
      * Audio data is NOT cached (can be large). Cache at SoundEffect level instead.
      *

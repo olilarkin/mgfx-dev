@@ -47,7 +47,6 @@ namespace audio {
  */
 MGFX_API AudioData decodeWAV(const void* data, size_t size);
 
-#ifdef MGFX_ENABLE_AUDIO_CODECS
 /**
  * Decode MP3 audio data.
  * @param data Raw MP3 file bytes
@@ -63,14 +62,21 @@ MGFX_API AudioData decodeMP3(const void* data, size_t size);
  * @return Decoded audio data, or empty if decoding failed
  */
 MGFX_API AudioData decodeOGG(const void* data, size_t size);
-#endif
+
+/**
+ * Decode FLAC audio data.
+ * @param data Raw FLAC file bytes
+ * @param size Size of data in bytes
+ * @return Decoded audio data, or empty if decoding failed
+ */
+MGFX_API AudioData decodeFLAC(const void* data, size_t size);
 
 /**
  * Decode audio data based on file extension.
  *
  * Supported formats:
  * - .wav (always available)
- * - .mp3, .ogg (when MGFX_ENABLE_AUDIO_CODECS is enabled)
+ * - .mp3, .ogg, .flac
  *
  * @param data Raw audio file bytes
  * @param size Size of data in bytes

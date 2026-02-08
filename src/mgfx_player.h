@@ -48,12 +48,7 @@ public:
     /// Check if audio system initialized successfully
     bool isValid() const;
 
-    /// Load a WAV file for playback
-    /// @param path Path to WAV file
-    /// @return true if loaded successfully
-    bool loadWAV(const std::string& path);
-
-    /// Load an audio file for playback (WAV, MP3, OGG)
+    /// Load an audio file for playback (WAV, MP3, OGG, FLAC)
     /// @param path Path to audio file
     /// @return true if loaded successfully
     bool loadAudio(const std::string& path);

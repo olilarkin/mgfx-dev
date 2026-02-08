@@ -3922,14 +3922,14 @@ struct JsContext::Impl {
 
             // Check for res:// prefix - use ResourceManager
             if (path.substr(0, 6) == "res://" && resourceManager) {
-                sfx = sfxEngine->loadWAV(*resourceManager, path);
+                sfx = sfxEngine->loadAudio(*resourceManager, path);
             } else {
                 // Resolve path relative to script base path
                 std::filesystem::path fullPath = path;
                 if (!fullPath.is_absolute()) {
                     fullPath = basePath_ / path;
                 }
-                sfx = sfxEngine->loadWAV(fullPath.string());
+                sfx = sfxEngine->loadAudio(fullPath.string());
             }
 
             if (!sfx || !sfx->isValid()) {

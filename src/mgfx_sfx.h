@@ -6,7 +6,7 @@
  * @brief Simple sound effects system using SDL3 audio
  *
  * Fire-and-forget sound effect playback for games and applications.
- * Supports WAV file loading and mixing multiple simultaneous sounds.
+ * Supports WAV, MP3, OGG, and FLAC loading and mixing multiple simultaneous sounds.
  *
  * Enable with CMake option: `-DMGFX_ENABLE_SFX=ON`
  */
@@ -62,17 +62,17 @@ public:
     /// Check if audio system initialized successfully
     bool isValid() const;
 
-    /// Load a sound effect from a WAV file path
-    /// @param path Path to WAV file
+    /// Load a sound effect from an audio file (WAV, MP3, OGG, FLAC)
+    /// @param path Path to audio file
     /// @return Sound effect (check isValid() for success)
-    std::unique_ptr<SoundEffect> loadWAV(const std::string& path);
+    std::unique_ptr<SoundEffect> loadAudio(const std::string& path);
 
     /// Load a sound effect from a ResourceManager virtual path
     /// Supports res:// paths and all resource loading backends.
     /// @param resources ResourceManager to load from
     /// @param path Virtual path (e.g., "res://sounds/click.wav")
     /// @return Sound effect (check isValid() for success)
-    std::unique_ptr<SoundEffect> loadWAV(ResourceManager& resources, std::string_view path);
+    std::unique_ptr<SoundEffect> loadAudio(ResourceManager& resources, std::string_view path);
 
     /// Create a sound effect from pre-decoded audio data
     /// @param audio Decoded audio data from ResourceManager::loadAudio()

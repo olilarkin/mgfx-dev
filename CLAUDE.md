@@ -143,7 +143,6 @@ For JavaScript scripting documentation, see the **mgfx-js** skill.
 - `MGFX_ENABLE_JS` - Enable JavaScript support via QuickJS (default: ON)
 - `MGFX_ENABLE_CAMERA` - Enable camera capture via SDL3 (default: ON)
 - `MGFX_ENABLE_SFX` - Enable simple sound effects via SDL3 audio (default: ON)
-- `MGFX_ENABLE_AUDIO_CODECS` - Enable MP3/OGG audio decoding (default: OFF, requires dr_libs/stb)
 - `MGFX_ENABLE_TRACING` - Enable Perfetto tracing for performance profiling (default: OFF)
 - `MGFX_ENABLE_WEBVIEW` - Enable WebView support (WKWebView on macOS) (default: ON)
 

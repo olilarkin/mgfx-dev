@@ -37,7 +37,7 @@
 	url = https://github.com/nothings/stb.git
 [submodule "modules/jsengine"]
 	path = modules/jsengine
-	url = https://github.com/olilarkin/jsengine.git
+	url = git@github.com:olilarkin/jsengine.git
 [submodule "modules/signalsmith-linear"]
 	path = modules/signalsmith-linear
 	url = https://github.com/Signalsmith-Audio/linear

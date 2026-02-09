@@ -2,12 +2,14 @@
 	path = modules/SDL
 	url = git@github.com:olilarkin/SDL.git
 	branch = embedding
+	shallow = true
 [submodule "modules/sdl3webgpu"]
 	path = modules/sdl3webgpu
 	url = git@github.com:olilarkin/sdl3webgpu.git
 [submodule "modules/webgpu"]
 	path = modules/webgpu
 	url = git@github.com:eliemichel/WebGPU-distribution.git
+	shallow = true
 [submodule "modules/choc"]
 	path = modules/choc
 	url = git@github.com:olilarkin/choc.git
@@ -17,12 +19,14 @@
 [submodule "modules/imgui"]
 	path = modules/imgui
 	url = git@github.com:ocornut/imgui.git
+	shallow = true
 [submodule "modules/lygia"]
 	path = modules/lygia
 	url = git@github.com:olilarkin/lygia.git
 [submodule "modules/glm"]
 	path = modules/glm
 	url = git@github.com:g-truc/glm.git
+	shallow = true
 [submodule "modules/nanovg"]
 	path = modules/nanovg
 	url = https://github.com/memononen/nanovg.git

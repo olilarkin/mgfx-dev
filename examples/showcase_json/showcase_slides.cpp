@@ -324,8 +324,8 @@ void ImageSlide::render(SkCanvas* canvas, float localTime, float alpha,
 // =============================================================================
 
 std::unique_ptr<Slide> createSlide(const SlideConfig& config,
-                                   Context* ctx,
-                                   Window* window,
+                                   [[maybe_unused]] Context* ctx,
+                                   [[maybe_unused]] Window* window,
                                    ResourceManager& resources) {
     switch (config.type) {
         case SlideType::Shader:

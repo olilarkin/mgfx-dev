@@ -22,14 +22,39 @@
 #include <cstring>
 #include <complex>
 
-// Signalsmith Linear FFT
+// Signalsmith Linear FFT (suppress warnings from third-party header)
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4244)  // conversion from double to float
+#endif
+#ifdef __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wimplicit-float-conversion"
+#endif
 #include <signalsmith-linear/fft.h>
+#ifdef __clang__
+#pragma clang diagnostic pop
+#endif
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
 
 // Colormap-shaders library (suppress unused parameter warnings)
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4100)  // unreferenced parameter
+#endif
+#ifdef __clang__
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-parameter"
+#endif
 #include <colormap/colormap.h>
+#ifdef __clang__
 #pragma clang diagnostic pop
+#endif
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
 
 // Helper function for WebGPU string views
 inline WGPUStringView toStringView(const char* str) {

@@ -118,7 +118,7 @@ std::string extractJsonString(const std::string& json, const std::string& key) {
 
 } // namespace
 
-int main(int argc, char* argv[]) {
+int main([[maybe_unused]] int argc, [[maybe_unused]] char* argv[]) {
 #if !defined(MGFX_HAS_WEBVIEW) || !defined(MGFX_HAS_JS) || !defined(MGFX_HAS_GRAPHITE)
     std::cerr << "This example requires:\n";
     std::cerr << "  - MGFX_ENABLE_WEBVIEW=ON\n";

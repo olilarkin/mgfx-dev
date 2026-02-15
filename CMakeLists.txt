@@ -451,25 +451,19 @@ endif()
 
 # WebView support (optional)
 if(MGFX_ENABLE_WEBVIEW)
-  list(APPEND MGFX_SOURCES
-    src/mgfx_webview.h
-    src/mgfx_webview.cpp
-    src/mgfx_subview.h
-    src/mgfx_subview.cpp
-    src/mgfx_webview_subview.h
-    src/mgfx_webview_subview.cpp
-  )
   if(APPLE AND NOT IOS AND NOT VISIONOS)
     list(APPEND MGFX_SOURCES
+      src/mgfx_webview.h
+      src/mgfx_webview.cpp
+      src/mgfx_subview.h
+      src/mgfx_subview.cpp
+      src/mgfx_webview_subview.h
+      src/mgfx_webview_subview.cpp
       src/mgfx_webview_mac.h
       src/mgfx_webview_mac.mm
     )
   elseif(WIN32)
     # TODO: Windows WebView2 implementation
-    # list(APPEND MGFX_SOURCES
-    #   src/mgfx_webview_win.h
-    #   src/mgfx_webview_win.cpp
-    # )
   endif()
 endif()
 
@@ -563,11 +557,9 @@ if(MGFX_ENABLE_RTSAN)
   target_include_directories(mgfx PUBLIC "${CMAKE_BINARY_DIR}/_rtsan/include")
   target_link_libraries(mgfx PUBLIC RTSan::Standalone)
 endif()
-if(MGFX_ENABLE_WEBVIEW)
+if(MGFX_ENABLE_WEBVIEW AND APPLE AND NOT IOS AND NOT VISIONOS)
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_WEBVIEW)
-  if(APPLE)
-    target_link_libraries(mgfx PRIVATE "-framework WebKit")
-  endif()
+  target_link_libraries(mgfx PRIVATE "-framework WebKit")
 endif()
 
 # Platform-specific dialog linking

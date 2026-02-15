@@ -818,18 +818,19 @@ void ShowcaseDemo::render3DScene(SkCanvas* canvas, float time, float alpha) {
             // Draw shadow
             SkPaint shadowPaint;
             shadowPaint.setColor(SkColorSetARGB(static_cast<U8CPU>(alpha * 80), 0, 0, 0));
+            float cubeSizeF = static_cast<float>(cubeSize);
             canvas->drawRRect(SkRRect::MakeRectXY(
-                SkRect::MakeXYWH(x + 10, y + 10, cubeSize, cubeSize), 20, 20), shadowPaint);
+                SkRect::MakeXYWH(x + 10, y + 10, cubeSizeF, cubeSizeF), 20, 20), shadowPaint);
 
             // Draw rounded rect background
             SkPaint framePaint;
             framePaint.setColor(SkColorSetARGB(static_cast<U8CPU>(alpha * 255), 30, 40, 60));
             canvas->drawRRect(SkRRect::MakeRectXY(
-                SkRect::MakeXYWH(x, y, cubeSize, cubeSize), 16, 16), framePaint);
+                SkRect::MakeXYWH(x, y, cubeSizeF, cubeSizeF), 16, 16), framePaint);
 
             canvas->save();
             canvas->clipRRect(SkRRect::MakeRectXY(
-                SkRect::MakeXYWH(x, y, cubeSize, cubeSize), 16, 16));
+                SkRect::MakeXYWH(x, y, cubeSizeF, cubeSizeF), 16, 16));
             canvas->drawImage(image, x, y, SkSamplingOptions(SkFilterMode::kLinear), &imgPaint);
             canvas->restore();
         }

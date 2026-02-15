@@ -1,3 +1,6 @@
+#define _USE_MATH_DEFINES
+#include <cmath>
+
 #include "mgfx_waveform.h"
 #include "mgfx_waveform_cache.h"
 #include "mgfx_waveform_render.h"
@@ -20,7 +23,6 @@
 #endif
 
 #include <chrono>
-#include <cmath>
 
 namespace mgfx {
 

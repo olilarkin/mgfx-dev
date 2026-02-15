@@ -2826,7 +2826,9 @@ class GPURenderPipeline {
         return new GPUBindGroupLayout(native);
     }
 }
-
+)JS"
+// Split string literal for MSVC 16KB limit (C2026)
+R"JS(
 class GPUShaderModule {
     constructor(native) {
         this._native = native;
@@ -3140,7 +3142,9 @@ function loadImageData(path) {
         data: new Uint8Array(result.data)
     };
 }
-
+)JS"
+// Split string literal for MSVC 16KB limit (C2026)
+R"JS(
 class GPUAdapter {
     constructor() {}
     requestDevice(descriptor) {

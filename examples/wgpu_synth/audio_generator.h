@@ -8,6 +8,11 @@
 
 namespace mgfx {
 
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4324)  // structure was padded due to alignment specifier
+#endif
+
 // Lock-free SPSC ring buffer for audio samples (stereo float pairs)
 // Producer: GPU readback thread
 // Consumer: SDL audio callback
@@ -88,6 +93,10 @@ private:
     alignas(64) std::atomic<size_t> head_;
     alignas(64) std::atomic<size_t> tail_;
 };
+
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
 
 // Audio generator class - manages SDL3 audio output
 // Pulls samples from a ring buffer in the audio callback

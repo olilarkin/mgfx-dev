@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "mgfx_canvas.h"
+#include "mgfx_fonts.h"
 #include "mgfx_resources.h"
 
 #ifdef MGFX_HAS_SVG
@@ -30,15 +31,6 @@
 #include "include/core/SkTextBlob.h"
 #include "include/core/SkTypeface.h"
 #include "include/core/SkFontMgr.h"
-#if defined(__APPLE__)
-#include "include/ports/SkFontMgr_mac_ct.h"
-#elif defined(_WIN32)
-#include "include/ports/SkTypeface_win.h"
-#elif defined(__linux__)
-// Linux: Use empty font manager to avoid Fontconfig ABI compatibility issues
-// Applications should bundle fonts and register them via ResourceManager
-#endif
-#include "include/ports/SkFontMgr_empty.h"
 #include "include/effects/SkDashPathEffect.h"
 #include "include/effects/SkGradientShader.h"
 #include "include/effects/SkImageFilters.h"
@@ -1053,22 +1045,6 @@ struct Canvas2DState {
     bool imageSmoothingEnabled = true;
     ImageSmoothingQuality imageSmoothingQuality = ImageSmoothingQuality::Low;
 };
-
-// Cached font manager - creating this is expensive so we reuse it
-inline sk_sp<SkFontMgr> getFontManager() {
-    static sk_sp<SkFontMgr> fontMgr = []() {
-#if defined(__APPLE__)
-        return SkFontMgr_New_CoreText(nullptr);
-#elif defined(_WIN32)
-        return SkFontMgr_New_DirectWrite();
-#else
-        // Linux and other platforms: Use empty font manager
-        // Applications should bundle fonts and register them via ResourceManager
-        return SkFontMgr_New_Custom_Empty();
-#endif
-    }();
-    return fontMgr;
-}
 
 // Helper to create a default typeface using the system font manager
 inline sk_sp<SkTypeface> makeDefaultTypeface() {

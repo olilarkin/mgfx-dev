@@ -45,8 +45,15 @@
 #include <complex>
 #include <memory>
 
-// Signalsmith Linear FFT
+// Signalsmith Linear FFT (suppress warnings from third-party header)
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4244)  // conversion from double to float
+#endif
 #include <signalsmith-linear/fft.h>
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846

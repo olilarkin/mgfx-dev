@@ -177,6 +177,14 @@ for config in "${PLATFORMS[@]}"; do
         "$PRESET_BUILD_DIR/modules/sdl3webgpu/libsdl3webgpu.a"
     )
 
+    # Add jsengine and quickjs (if JS is enabled)
+    if [ -f "$PRESET_BUILD_DIR/modules/jsengine/libjsengine.a" ]; then
+        LIBS_TO_MERGE+=("$PRESET_BUILD_DIR/modules/jsengine/libjsengine.a")
+    fi
+    if [ -f "$PRESET_BUILD_DIR/modules/jsengine/third_party/quickjs-ng/libqjs.a" ]; then
+        LIBS_TO_MERGE+=("$PRESET_BUILD_DIR/modules/jsengine/third_party/quickjs-ng/libqjs.a")
+    fi
+
     # Add imgui only for macOS (disabled for iOS/visionOS)
     if [ "$IS_IOS" = false ] && [ "$IS_VISIONOS" = false ] && [ -f "$PRESET_BUILD_DIR/libimgui.a" ]; then
         LIBS_TO_MERGE+=("$PRESET_BUILD_DIR/libimgui.a")
@@ -310,9 +318,16 @@ for config in "${PLATFORMS[@]}"; do
         WEBGPU_HEADER="$LOCAL_SKIA_DIR/include/dawn/webgpu.h"
     elif [ -f "$SKIA_CACHE_DIR/include/dawn/webgpu.h" ]; then
         WEBGPU_HEADER="$SKIA_CACHE_DIR/include/dawn/webgpu.h"
-    elif [ -f "$BUILD_DIR/macos-universal-release/_deps/skia_prebuilt-src/include/dawn/webgpu.h" ]; then
-        WEBGPU_HEADER="$BUILD_DIR/macos-universal-release/_deps/skia_prebuilt-src/include/dawn/webgpu.h"
     else
+        # Search platform-specific FetchContent directories and mgfx-cache
+        for search_dir in "$BUILD_DIR"/*/_deps/skia_prebuilt*-src "$PROJECT_ROOT/../mgfx-cache"/*/skia_prebuilt*-src; do
+            if [ -f "$search_dir/include/dawn/webgpu.h" ]; then
+                WEBGPU_HEADER="$search_dir/include/dawn/webgpu.h"
+                break
+            fi
+        done
+    fi
+    if [ -z "$WEBGPU_HEADER" ]; then
         log_error "Cannot find webgpu.h header"
         exit 1
     fi

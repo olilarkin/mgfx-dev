@@ -40,10 +40,9 @@ IParameter* ParameterWidget::parameter() const
 
 IParameter* ParameterWidget::parameter(int valIdx) const
 {
-    // TODO: Implement parameter lookup through WidgetContext
-    // For now, return nullptr - actual implementation needs parameter registry
-    (void)valIdx;
-    return nullptr;
+    if (!mContext || valIdx < 0 || static_cast<size_t>(valIdx) >= mValues.size())
+        return nullptr;
+    return mContext->parameterForIndex(mValues[valIdx].paramIdx);
 }
 
 void ParameterWidget::addParamIndex(int idx)

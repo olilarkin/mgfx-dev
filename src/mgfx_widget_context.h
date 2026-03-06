@@ -27,6 +27,7 @@
  */
 
 #include "mgfx_widget.h"
+#include "mgfx_param.h"
 
 #include <functional>
 #include <memory>
@@ -197,6 +198,15 @@ public:
     // Parameter Binding
     // ─────────────────────────────────────────────────────────────────────────
 
+    /// Callback type for looking up parameters by index
+    using ParameterProvider = std::function<IParameter*(int paramIdx)>;
+
+    /// Set the parameter provider callback
+    void setParameterProvider(ParameterProvider provider);
+
+    /// Get a parameter by index (returns nullptr if no provider or invalid index)
+    IParameter* parameterForIndex(int paramIdx) const;
+
     /// Update parameter value from host (called when parameter changes externally)
     void setParameter(int paramIdx, double normalizedValue);
 
@@ -258,6 +268,9 @@ private:
 
     // Dirty rectangles
     std::vector<Rect> mDirtyRects;
+
+    // Parameter provider
+    ParameterProvider mParameterProvider;
 
     // Thread-safe update queue
     std::mutex mPostedMutex;

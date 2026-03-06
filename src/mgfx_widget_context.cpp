@@ -1,4 +1,5 @@
 #include "mgfx_widget_context.h"
+#include "mgfx_controls.h"
 #include "mgfx_canvas.h"
 #include "mgfx_window.h"
 
@@ -489,13 +490,40 @@ void WidgetContext::dispatchTextInput(std::string_view text) {
 // Parameter Binding
 // ─────────────────────────────────────────────────────────────────────────────
 
-void WidgetContext::setParameter(int /*paramIdx*/, double /*normalizedValue*/) {
-    // Will be fully implemented when ParameterWidget is added
-    // For now, this is a placeholder
+void WidgetContext::setParameterProvider(ParameterProvider provider) {
+    mParameterProvider = std::move(provider);
 }
 
-void WidgetContext::syncPeers(Widget* /*source*/, int /*paramIdx*/, double /*normalizedValue*/) {
-    // Will be fully implemented when ParameterWidget is added
+IParameter* WidgetContext::parameterForIndex(int paramIdx) const {
+    if (mParameterProvider) {
+        return mParameterProvider(paramIdx);
+    }
+    return nullptr;
+}
+
+void WidgetContext::setParameter(int paramIdx, double normalizedValue) {
+    forEachWidget([paramIdx, normalizedValue](Widget* widget) {
+        if (auto* pw = dynamic_cast<ParameterWidget*>(widget)) {
+            for (int i = 0; i < pw->numValues(); ++i) {
+                if (pw->paramIndex(i) == paramIdx) {
+                    pw->setValueFromHost(normalizedValue, i);
+                }
+            }
+        }
+    });
+}
+
+void WidgetContext::syncPeers(Widget* source, int paramIdx, double normalizedValue) {
+    forEachWidget([source, paramIdx, normalizedValue](Widget* widget) {
+        if (widget == source) return;
+        if (auto* pw = dynamic_cast<ParameterWidget*>(widget)) {
+            for (int i = 0; i < pw->numValues(); ++i) {
+                if (pw->paramIndex(i) == paramIdx) {
+                    pw->setValueFromHost(normalizedValue, i);
+                }
+            }
+        }
+    });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

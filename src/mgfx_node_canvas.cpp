@@ -803,11 +803,10 @@ bool NodeCanvas::onMouseWheel(float x, float y, float dx, float dy, Modifiers mo
     float zoomFactor = 1.0f + dy * kZoomSpeed;
     mZoom = std::clamp(mZoom * zoomFactor, mMinZoom, mMaxZoom);
 
-    // Adjust pan to zoom towards cursor
+    // Adjust pan so the graph point under the cursor stays fixed
     if (mZoom != oldZoom) {
-        float zoomRatio = mZoom / oldZoom;
-        mPanX = (mPanX + graphX) * zoomRatio - graphX;
-        mPanY = (mPanY + graphY) * zoomRatio - graphY;
+        mPanX = (x - bounds().left) / mZoom - graphX;
+        mPanY = (y - bounds().top) / mZoom - graphY;
     }
 
     setDirty();

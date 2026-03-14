@@ -127,7 +127,9 @@ void NodeCanvas::graphToCanvas(float graphX, float graphY, float& canvasX, float
 void NodeCanvas::selectNode(NodeId id, bool addToSelection) {
     if (!addToSelection) {
         mSelectedNodes.clear();
+        mSelectedLinks.clear();
     }
+    mSelectedLinks.clear();
     mSelectedNodes.insert(id);
     setDirty();
 }
@@ -137,8 +139,23 @@ void NodeCanvas::deselectNode(NodeId id) {
     setDirty();
 }
 
+void NodeCanvas::selectLink(LinkId id, bool addToSelection) {
+    if (!addToSelection) {
+        mSelectedLinks.clear();
+        mSelectedNodes.clear();
+    }
+    mSelectedLinks.insert(id);
+    setDirty();
+}
+
+void NodeCanvas::deselectLink(LinkId id) {
+    mSelectedLinks.erase(id);
+    setDirty();
+}
+
 void NodeCanvas::clearSelection() {
     mSelectedNodes.clear();
+    mSelectedLinks.clear();
     setDirty();
 }
 
@@ -150,6 +167,10 @@ void NodeCanvas::selectAll() {
 }
 
 void NodeCanvas::deleteSelected() {
+    for (LinkId id : mSelectedLinks) {
+        mGraph.disconnect(id);
+    }
+    mSelectedLinks.clear();
     for (NodeId id : mSelectedNodes) {
         mGraph.removeNode(id);
     }
@@ -290,7 +311,12 @@ void NodeCanvas::drawLinks(Canvas2D& canvas) {
         x2 += dstNode->x();
         y2 += dstNode->y();
 
-        drawLink(canvas, x1, y1, x2, y2, link.color, mStyle.linkWidth);
+        bool selected = mSelectedLinks.count(link.id) > 0;
+        bool hovered = link.id == mHoveredLink;
+        uint32_t color = selected ? mStyle.linkSelectedColor : (hovered ? mStyle.linkHoverColor : link.color);
+        float width = selected ? mStyle.linkSelectedWidth : (hovered ? mStyle.linkSelectedWidth : mStyle.linkWidth);
+
+        drawLink(canvas, x1, y1, x2, y2, color, width, selected);
     }
 }
 
@@ -544,6 +570,65 @@ bool NodeCanvas::hitTestNodeTitle(const Node& node, float graphX, float graphY) 
            graphY >= node.y() && graphY <= node.y() + mStyle.nodeTitleHeight;
 }
 
+LinkId NodeCanvas::hitTestLink(float graphX, float graphY) const {
+    float hitDist = mStyle.linkHitDistance / mZoom;
+    LinkId closestLink = kInvalidLinkId;
+    float closestDist = hitDist;
+
+    for (const auto& link : mGraph.links()) {
+        const Node* srcNode = mGraph.getNode(link.srcNode);
+        const Node* dstNode = mGraph.getNode(link.dstNode);
+        if (!srcNode || !dstNode) continue;
+
+        float x1, y1, x2, y2;
+        srcNode->getOutputSlotPosition(link.srcSlot, x1, y1);
+        x1 += srcNode->x();
+        y1 += srcNode->y();
+        dstNode->getInputSlotPosition(link.dstSlot, x2, y2);
+        x2 += dstNode->x();
+        y2 += dstNode->y();
+
+        // Sample the bezier/line and find min distance to point
+        constexpr int kSamples = 20;
+        for (int i = 0; i < kSamples; ++i) {
+            float t0 = static_cast<float>(i) / kSamples;
+            float t1 = static_cast<float>(i + 1) / kSamples;
+
+            // Evaluate bezier at t0 and t1, check distance to segment
+            auto evalBezier = [&](float t) -> std::pair<float, float> {
+                if (mStyle.linkStyle == NodeEditorStyle::LinkStyle::Spline) {
+                    float dx = std::abs(x2 - x1) * mStyle.linkCurvature;
+                    float cp1x = x1 + dx, cp1y = y1;
+                    float cp2x = x2 - dx, cp2y = y2;
+                    float u = 1.0f - t;
+                    float px = u*u*u*x1 + 3*u*u*t*cp1x + 3*u*t*t*cp2x + t*t*t*x2;
+                    float py = u*u*u*y1 + 3*u*u*t*cp1y + 3*u*t*t*cp2y + t*t*t*y2;
+                    return {px, py};
+                }
+                return {x1 + t * (x2 - x1), y1 + t * (y2 - y1)};
+            };
+
+            auto [ax, ay] = evalBezier(t0);
+            auto [bx, by] = evalBezier(t1);
+
+            // Point-to-segment distance
+            float segDx = bx - ax, segDy = by - ay;
+            float segLen2 = segDx * segDx + segDy * segDy;
+            float proj = segLen2 > 0 ? std::clamp(((graphX - ax) * segDx + (graphY - ay) * segDy) / segLen2, 0.0f, 1.0f) : 0.0f;
+            float nearX = ax + proj * segDx;
+            float nearY = ay + proj * segDy;
+            float dist = std::sqrt((graphX - nearX) * (graphX - nearX) + (graphY - nearY) * (graphY - nearY));
+
+            if (dist < closestDist) {
+                closestDist = dist;
+                closestLink = link.id;
+            }
+        }
+    }
+
+    return closestLink;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Mouse Events
 // ─────────────────────────────────────────────────────────────────────────────
@@ -562,6 +647,7 @@ bool NodeCanvas::onMouseDown(float x, float y, MouseButton button, Modifiers mod
     // Right click - context menu
     if (button == MouseButton::Right) {
         NodeId nodeUnderCursor = kInvalidNodeId;
+        LinkId linkUnderCursor = kInvalidLinkId;
         Node* hitNode = nodeAtGraphPosition(graphX, graphY);
         if (hitNode) {
             nodeUnderCursor = hitNode->id();
@@ -572,9 +658,14 @@ bool NodeCanvas::onMouseDown(float x, float y, MouseButton button, Modifiers mod
                 selectNode(hitNode->id(), mods.shift);
             }
             bringToFront(hitNode->id());
+        } else {
+            linkUnderCursor = hitTestLink(graphX, graphY);
+            if (linkUnderCursor != kInvalidLinkId && !isLinkSelected(linkUnderCursor)) {
+                selectLink(linkUnderCursor, mods.shift);
+            }
         }
         if (mContextMenuCallback) {
-            mContextMenuCallback(graphX, graphY, nodeUnderCursor);
+            mContextMenuCallback(graphX, graphY, nodeUnderCursor, linkUnderCursor);
         }
         return true;
     }
@@ -614,6 +705,21 @@ bool NodeCanvas::onMouseDown(float x, float y, MouseButton button, Modifiers mod
 
             // Start dragging from anywhere on the node body
             mState = State::DraggingNode;
+            return true;
+        }
+
+        // Check for link hit
+        LinkId hitLink = hitTestLink(graphX, graphY);
+        if (hitLink != kInvalidLinkId) {
+            if (mods.shift) {
+                if (isLinkSelected(hitLink)) {
+                    deselectLink(hitLink);
+                } else {
+                    selectLink(hitLink, true);
+                }
+            } else {
+                selectLink(hitLink, false);
+            }
             return true;
         }
 
@@ -775,6 +881,14 @@ void NodeCanvas::onMouseMove(float x, float y, Modifiers mods) {
     // Update hovered slot
     mHoveredSlot = hitTestSlot(graphX, graphY);
 
+    // Update hovered link (only when not over a node or slot)
+    LinkId oldHoveredLink = mHoveredLink;
+    if (mHoveredNode == kInvalidNodeId && mHoveredSlot.nodeId == kInvalidNodeId) {
+        mHoveredLink = hitTestLink(graphX, graphY);
+    } else {
+        mHoveredLink = kInvalidLinkId;
+    }
+
     // Update cursor
     if (mHoveredSlot.nodeId != kInvalidNodeId) {
         setCursor(CursorType::Crosshair);
@@ -782,11 +896,13 @@ void NodeCanvas::onMouseMove(float x, float y, Modifiers mods) {
         setCursor(CursorType::Move);
     } else if (mHoveredNode != kInvalidNodeId) {
         setCursor(CursorType::Hand);
+    } else if (mHoveredLink != kInvalidLinkId) {
+        setCursor(CursorType::Hand);
     } else {
         setCursor(CursorType::Arrow);
     }
 
-    if (mHoveredNode != oldHovered) {
+    if (mHoveredNode != oldHovered || mHoveredLink != oldHoveredLink) {
         setDirty();
     }
 }

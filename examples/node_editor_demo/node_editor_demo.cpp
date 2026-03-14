@@ -118,8 +118,8 @@ public:
         );
 
         // Set up context menu
-        mCanvas->setContextMenuCallback([this](float x, float y, NodeId nodeUnderCursor) {
-            showContextMenu(x, y, nodeUnderCursor);
+        mCanvas->setContextMenuCallback([this](float x, float y, NodeId nodeUnderCursor, LinkId linkUnderCursor) {
+            showContextMenu(x, y, nodeUnderCursor, linkUnderCursor);
         });
 
         // Create some initial nodes
@@ -282,7 +282,7 @@ public:
         mCanvas->fitToContent();
     }
 
-    void showContextMenu(float graphX, float graphY, NodeId nodeUnderCursor) {
+    void showContextMenu(float graphX, float graphY, NodeId nodeUnderCursor, LinkId linkUnderCursor) {
         mPendingNodeX = graphX;
         mPendingNodeY = graphY;
 
@@ -291,6 +291,14 @@ public:
         if (nodeUnderCursor != kInvalidNodeId) {
             // Node context menu
             menu.addItem("Delete", dialogs::MenuItemFlags::None, 200);
+        } else if (linkUnderCursor != kInvalidLinkId) {
+            // Link context menu
+            auto count = mCanvas->selectedLinks().size();
+            if (count > 1) {
+                menu.addItem("Delete Connections", dialogs::MenuItemFlags::None, 200);
+            } else {
+                menu.addItem("Delete Connection", dialogs::MenuItemFlags::None, 200);
+            }
         } else {
             // Empty space context menu
             menu.addTitle("Add Node");

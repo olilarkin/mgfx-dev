@@ -42,6 +42,9 @@ struct MGFX_API NodeEditorStyle {
     // Links
     float linkWidth = 2.0f;
     float linkSelectedWidth = 3.0f;
+    float linkHitDistance = 8.0f;  // Distance threshold for clicking links
+    uint32_t linkHoverColor = 0xFFCCCCCC;
+    uint32_t linkSelectedColor = 0xFFFFAA00;
     enum class LinkStyle { Spline, Linear } linkStyle = LinkStyle::Spline;
     float linkCurvature = 0.5f;  // 0 = straight, 1 = very curved
 
@@ -137,13 +140,25 @@ public:
     /// Deselect a node
     void deselectNode(NodeId id);
 
-    /// Clear selection
+    /// Get selected link IDs
+    const std::set<LinkId>& selectedLinks() const { return mSelectedLinks; }
+
+    /// Check if a link is selected
+    bool isLinkSelected(LinkId id) const { return mSelectedLinks.count(id) > 0; }
+
+    /// Select a link
+    void selectLink(LinkId id, bool addToSelection = false);
+
+    /// Deselect a link
+    void deselectLink(LinkId id);
+
+    /// Clear selection (nodes and links)
     void clearSelection();
 
     /// Select all nodes
     void selectAll();
 
-    /// Delete selected nodes
+    /// Delete selected nodes and links
     void deleteSelected();
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -163,7 +178,7 @@ public:
     // Context Menu
     // ─────────────────────────────────────────────────────────────────────────
 
-    using ContextMenuCallback = std::function<void(float graphX, float graphY, NodeId nodeUnderCursor)>;
+    using ContextMenuCallback = std::function<void(float graphX, float graphY, NodeId nodeUnderCursor, LinkId linkUnderCursor)>;
 
     /// Set callback for right-click context menu
     void setContextMenuCallback(ContextMenuCallback cb) { mContextMenuCallback = std::move(cb); }
@@ -214,6 +229,7 @@ private:
 
     SlotHit hitTestSlot(float graphX, float graphY) const;
     bool hitTestNodeTitle(const Node& node, float graphX, float graphY) const;
+    LinkId hitTestLink(float graphX, float graphY) const;
 
     // ─────────────────────────────────────────────────────────────────────────
     // Keyboard Navigation
@@ -238,6 +254,7 @@ private:
 
     // Selection
     std::set<NodeId> mSelectedNodes;
+    std::set<LinkId> mSelectedLinks;
 
     // Interaction state
     enum class State {
@@ -270,6 +287,7 @@ private:
     // Hover state
     NodeId mHoveredNode = kInvalidNodeId;
     SlotHit mHoveredSlot;
+    LinkId mHoveredLink = kInvalidLinkId;
 
     // Space key for panning
     bool mSpaceHeld = false;

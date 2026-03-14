@@ -32,7 +32,7 @@
  * canvas->graph().addNode(std::move(node));
  *
  * // Set up context menu
- * canvas->setContextMenuCallback([&canvas](float x, float y, nodes::NodeId nodeUnderCursor) {
+ * canvas->setContextMenuCallback([&canvas](float x, float y, nodes::NodeId nodeUnderCursor, nodes::LinkId linkUnderCursor) {
  *     // Show popup menu, create node at position...
  * });
  * @endcode

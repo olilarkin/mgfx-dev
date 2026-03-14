@@ -33,6 +33,40 @@
 #include <SDL3/SDL.h>
 
 #include <fstream>
+
+namespace {
+mgfx::WidgetKey sdlToWidgetKey(int32_t keycode) {
+    auto k = static_cast<uint32_t>(keycode);
+    // Letters (SDL keycodes are lowercase ASCII)
+    if (k >= SDLK_A && k <= SDLK_Z) {
+        return static_cast<mgfx::WidgetKey>(
+            static_cast<int>(mgfx::WidgetKey::A) + (k - SDLK_A));
+    }
+    // Numbers
+    if (k >= SDLK_0 && k <= SDLK_9) {
+        return static_cast<mgfx::WidgetKey>(
+            static_cast<int>(mgfx::WidgetKey::Num0) + (k - SDLK_0));
+    }
+    switch (keycode) {
+        case SDLK_TAB: return mgfx::WidgetKey::Tab;
+        case SDLK_RETURN: return mgfx::WidgetKey::Enter;
+        case SDLK_SPACE: return mgfx::WidgetKey::Space;
+        case SDLK_ESCAPE: return mgfx::WidgetKey::Escape;
+        case SDLK_BACKSPACE: return mgfx::WidgetKey::Backspace;
+        case SDLK_DELETE: return mgfx::WidgetKey::Delete;
+        case SDLK_INSERT: return mgfx::WidgetKey::Insert;
+        case SDLK_UP: return mgfx::WidgetKey::Up;
+        case SDLK_DOWN: return mgfx::WidgetKey::Down;
+        case SDLK_LEFT: return mgfx::WidgetKey::Left;
+        case SDLK_RIGHT: return mgfx::WidgetKey::Right;
+        case SDLK_HOME: return mgfx::WidgetKey::Home;
+        case SDLK_END: return mgfx::WidgetKey::End;
+        case SDLK_PAGEUP: return mgfx::WidgetKey::PageUp;
+        case SDLK_PAGEDOWN: return mgfx::WidgetKey::PageDown;
+        default: return mgfx::WidgetKey::Unknown;
+    }
+}
+} // namespace
 #include <sstream>
 #include <iostream>
 
@@ -84,8 +118,8 @@ public:
         );
 
         // Set up context menu
-        mCanvas->setContextMenuCallback([this](float x, float y) {
-            showContextMenu(x, y);
+        mCanvas->setContextMenuCallback([this](float x, float y, NodeId nodeUnderCursor) {
+            showContextMenu(x, y, nodeUnderCursor);
         });
 
         // Create some initial nodes
@@ -186,7 +220,7 @@ public:
                 mods.alt = (event.key.mod & KeyMod::Alt) != KeyMod::None;
                 mods.gui = (event.key.mod & KeyMod::Gui) != KeyMod::None;
                 mWidgetContext->dispatchKeyDown(
-                    static_cast<WidgetKey>(event.key.keycode),
+                    sdlToWidgetKey(event.key.keycode),
                     mods);
                 break;
             }
@@ -198,7 +232,7 @@ public:
                 mods.alt = (event.key.mod & KeyMod::Alt) != KeyMod::None;
                 mods.gui = (event.key.mod & KeyMod::Gui) != KeyMod::None;
                 mWidgetContext->dispatchKeyUp(
-                    static_cast<WidgetKey>(event.key.keycode),
+                    sdlToWidgetKey(event.key.keycode),
                     mods);
                 break;
             }
@@ -248,32 +282,39 @@ public:
         mCanvas->fitToContent();
     }
 
-    void showContextMenu(float graphX, float graphY) {
+    void showContextMenu(float graphX, float graphY, NodeId nodeUnderCursor) {
         mPendingNodeX = graphX;
         mPendingNodeY = graphY;
 
         dialogs::PopupMenu menu;
-        menu.addTitle("Add Node");
-        // Basic nodes
-        menu.addItem("Number", dialogs::MenuItemFlags::None, 1);
-        menu.addItem("Watch", dialogs::MenuItemFlags::None, 2);
-        menu.addItem("Time", dialogs::MenuItemFlags::None, 3);
-        menu.addSeparator();
-        // Math nodes submenu
-        auto mathSubmenu = std::make_unique<dialogs::PopupMenu>();
-        mathSubmenu->addItem("Add", dialogs::MenuItemFlags::None, 10);
-        mathSubmenu->addItem("Subtract", dialogs::MenuItemFlags::None, 11);
-        mathSubmenu->addItem("Multiply", dialogs::MenuItemFlags::None, 12);
-        mathSubmenu->addItem("Divide", dialogs::MenuItemFlags::None, 13);
-        mathSubmenu->addItem("Power", dialogs::MenuItemFlags::None, 14);
-        mathSubmenu->addItem("Modulo", dialogs::MenuItemFlags::None, 15);
-        mathSubmenu->addItem("Min", dialogs::MenuItemFlags::None, 16);
-        mathSubmenu->addItem("Max", dialogs::MenuItemFlags::None, 17);
-        menu.addSubmenu("Math", std::move(mathSubmenu));
-        menu.addSeparator();
-        // File operations
-        menu.addItem("Save Graph...", dialogs::MenuItemFlags::None, 100);
-        menu.addItem("Load Graph...", dialogs::MenuItemFlags::None, 101);
+
+        if (nodeUnderCursor != kInvalidNodeId) {
+            // Node context menu
+            menu.addItem("Delete", dialogs::MenuItemFlags::None, 200);
+        } else {
+            // Empty space context menu
+            menu.addTitle("Add Node");
+            // Basic nodes
+            menu.addItem("Number", dialogs::MenuItemFlags::None, 1);
+            menu.addItem("Watch", dialogs::MenuItemFlags::None, 2);
+            menu.addItem("Time", dialogs::MenuItemFlags::None, 3);
+            menu.addSeparator();
+            // Math nodes submenu
+            auto mathSubmenu = std::make_unique<dialogs::PopupMenu>();
+            mathSubmenu->addItem("Add", dialogs::MenuItemFlags::None, 10);
+            mathSubmenu->addItem("Subtract", dialogs::MenuItemFlags::None, 11);
+            mathSubmenu->addItem("Multiply", dialogs::MenuItemFlags::None, 12);
+            mathSubmenu->addItem("Divide", dialogs::MenuItemFlags::None, 13);
+            mathSubmenu->addItem("Power", dialogs::MenuItemFlags::None, 14);
+            mathSubmenu->addItem("Modulo", dialogs::MenuItemFlags::None, 15);
+            mathSubmenu->addItem("Min", dialogs::MenuItemFlags::None, 16);
+            mathSubmenu->addItem("Max", dialogs::MenuItemFlags::None, 17);
+            menu.addSubmenu("Math", std::move(mathSubmenu));
+            menu.addSeparator();
+            // File operations
+            menu.addItem("Save Graph...", dialogs::MenuItemFlags::None, 100);
+            menu.addItem("Load Graph...", dialogs::MenuItemFlags::None, 101);
+        }
 
         // Get mouse position in screen coords
         float canvasX, canvasY;
@@ -308,6 +349,7 @@ public:
             case 17: node = std::make_unique<MathNode>(MathNode::Operation::Max); break;
             case 100: saveGraph(); return;
             case 101: loadGraph(); return;
+            case 200: mCanvas->deleteSelected(); return;
             default: return;
         }
 

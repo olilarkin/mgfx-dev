@@ -149,8 +149,9 @@ canvas->clearSelection();
 canvas->deleteSelected();
 
 // Context menu
-canvas->setContextMenuCallback([](float graphX, float graphY) {
+canvas->setContextMenuCallback([](float graphX, float graphY, nodes::NodeId nodeUnderCursor) {
     // Show popup menu at graph position
+    // nodeUnderCursor is kInvalidNodeId if right-clicked on empty space
 });
 ```
 

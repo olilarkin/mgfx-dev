@@ -163,7 +163,7 @@ public:
     // Context Menu
     // ─────────────────────────────────────────────────────────────────────────
 
-    using ContextMenuCallback = std::function<void(float graphX, float graphY)>;
+    using ContextMenuCallback = std::function<void(float graphX, float graphY, NodeId nodeUnderCursor)>;
 
     /// Set callback for right-click context menu
     void setContextMenuCallback(ContextMenuCallback cb) { mContextMenuCallback = std::move(cb); }

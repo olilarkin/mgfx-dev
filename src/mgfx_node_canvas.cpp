@@ -561,8 +561,20 @@ bool NodeCanvas::onMouseDown(float x, float y, MouseButton button, Modifiers mod
 
     // Right click - context menu
     if (button == MouseButton::Right) {
+        NodeId nodeUnderCursor = kInvalidNodeId;
+        Node* hitNode = nodeAtGraphPosition(graphX, graphY);
+        if (hitNode) {
+            nodeUnderCursor = hitNode->id();
+            if (!isNodeSelected(hitNode->id())) {
+                if (!mods.shift) {
+                    clearSelection();
+                }
+                selectNode(hitNode->id(), mods.shift);
+            }
+            bringToFront(hitNode->id());
+        }
         if (mContextMenuCallback) {
-            mContextMenuCallback(graphX, graphY);
+            mContextMenuCallback(graphX, graphY, nodeUnderCursor);
         }
         return true;
     }
@@ -589,16 +601,19 @@ bool NodeCanvas::onMouseDown(float x, float y, MouseButton button, Modifiers mod
         // Check for node hit
         Node* hitNode = nodeAtGraphPosition(graphX, graphY);
         if (hitNode) {
-            if (!mods.shift && !isNodeSelected(hitNode->id())) {
+            if (mods.shift) {
+                // Shift-click toggles selection
+                selectNode(hitNode->id(), true);
+            } else if (!isNodeSelected(hitNode->id())) {
+                // Click unselected node: clear others and select it
                 clearSelection();
+                selectNode(hitNode->id(), false);
             }
-            selectNode(hitNode->id(), mods.shift);
+            // If already selected without shift, keep current selection intact
             bringToFront(hitNode->id());
 
-            // Start dragging if on title
-            if (hitTestNodeTitle(*hitNode, graphX, graphY)) {
-                mState = State::DraggingNode;
-            }
+            // Start dragging from anywhere on the node body
+            mState = State::DraggingNode;
             return true;
         }
 

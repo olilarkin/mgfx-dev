@@ -252,47 +252,99 @@ void NodeCanvas::drawBackground(Canvas2D& canvas) {
 }
 
 void NodeCanvas::drawGrid(Canvas2D& canvas) {
-    float gridSize = mStyle.gridSize * mZoom;
+    // Multi-level adaptive grid: draw multiple grid levels with opacity that
+    // fades smoothly based on zoom. As you zoom out, fine grids fade away
+    // while coarser levels remain visible, so the grid never just vanishes.
+    int boldN = static_cast<int>(mStyle.gridBoldEvery);
+    if (boldN < 2) boldN = 5;
 
-    // Don't draw grid if too small or too large
-    if (gridSize < 5.0f || gridSize > 200.0f) {
-        return;
+    // Build grid levels: base, base*N, base*N*N, ...
+    // Each level is N times coarser than the previous
+    struct GridLevel {
+        float spacing;   // graph-space spacing
+        float screenPx;  // pixel spacing at current zoom
+        float alpha;     // opacity [0,1]
+    };
+
+    constexpr int kMaxLevels = 5;
+    constexpr float kMinPx = 6.0f;   // below this, fully transparent
+    constexpr float kFullPx = 30.0f;  // above this, fully opaque
+
+    GridLevel levels[kMaxLevels];
+    int numLevels = 0;
+
+    float spacing = mStyle.gridSize;
+    for (int i = 0; i < kMaxLevels; ++i) {
+        float screenPx = spacing * mZoom;
+        if (screenPx > 400.0f) break;  // too coarse to be useful
+
+        // Smooth fade: 0 at kMinPx, 1 at kFullPx
+        float alpha = std::clamp((screenPx - kMinPx) / (kFullPx - kMinPx), 0.0f, 1.0f);
+        if (alpha > 0.0f) {
+            levels[numLevels++] = {spacing, screenPx, alpha};
+        }
+        spacing *= boldN;
     }
 
-    // Calculate grid offset based on pan
-    float offsetX = std::fmod(mPanX * mZoom + bounds().left, gridSize);
-    float offsetY = std::fmod(mPanY * mZoom + bounds().top, gridSize);
+    if (numLevels == 0) return;
 
-    // Calculate how many lines since origin for bold line detection
-    float startGridX = -mPanX - bounds().left / mZoom;
-    float startGridY = -mPanY - bounds().top / mZoom;
-    int startLineX = static_cast<int>(std::floor(startGridX / mStyle.gridSize));
-    int startLineY = static_cast<int>(std::floor(startGridY / mStyle.gridSize));
+    // Helper to extract ARGB channels and apply alpha
+    auto applyAlpha = [](uint32_t color, float alpha) -> uint32_t {
+        uint32_t a = (color >> 24) & 0xFF;
+        a = static_cast<uint32_t>(a * alpha);
+        return (a << 24) | (color & 0x00FFFFFF);
+    };
 
     canvas.setLineWidth(1.0f);
 
-    // Draw vertical lines
-    int lineIdx = 0;
-    for (float x = offsetX; x < bounds().width(); x += gridSize) {
-        bool bold = (startLineX + lineIdx) % static_cast<int>(mStyle.gridBoldEvery) == 0;
-        canvas.setStrokeStyle(bold ? mStyle.gridColorBold : mStyle.gridColor);
-        canvas.beginPath();
-        canvas.moveTo(bounds().left + x, bounds().top);
-        canvas.lineTo(bounds().left + x, bounds().bottom);
-        canvas.stroke();
-        lineIdx++;
-    }
+    // Draw from coarsest to finest so fine lines draw on top
+    for (int lvl = numLevels - 1; lvl >= 0; --lvl) {
+        float sp = levels[lvl].spacing;
+        float screenSp = levels[lvl].screenPx;
+        float alpha = levels[lvl].alpha;
 
-    // Draw horizontal lines
-    lineIdx = 0;
-    for (float y = offsetY; y < bounds().height(); y += gridSize) {
-        bool bold = (startLineY + lineIdx) % static_cast<int>(mStyle.gridBoldEvery) == 0;
-        canvas.setStrokeStyle(bold ? mStyle.gridColorBold : mStyle.gridColor);
-        canvas.beginPath();
-        canvas.moveTo(bounds().left, bounds().top + y);
-        canvas.lineTo(bounds().right, bounds().top + y);
-        canvas.stroke();
-        lineIdx++;
+        // Use bold color for coarser levels, normal for the finest visible
+        uint32_t baseColor = (lvl == 0) ? mStyle.gridColor : mStyle.gridColorBold;
+        uint32_t color = applyAlpha(baseColor, alpha);
+        canvas.setStrokeStyle(color);
+
+        float offsetX = std::fmod(mPanX * mZoom + bounds().left, screenSp);
+        float offsetY = std::fmod(mPanY * mZoom + bounds().top, screenSp);
+
+        // Skip lines that belong to a coarser level (they'll be drawn by that level)
+        int coarserN = (lvl < numLevels - 1) ? boldN : 0;
+        float startGridX = -mPanX - bounds().left / mZoom;
+        float startGridY = -mPanY - bounds().top / mZoom;
+        int startLineX = static_cast<int>(std::floor(startGridX / sp));
+        int startLineY = static_cast<int>(std::floor(startGridY / sp));
+
+        // Vertical lines
+        int lineIdx = 0;
+        for (float x = offsetX; x < bounds().width(); x += screenSp) {
+            if (coarserN > 0 && (startLineX + lineIdx) % coarserN == 0) {
+                lineIdx++;
+                continue;
+            }
+            canvas.beginPath();
+            canvas.moveTo(bounds().left + x, bounds().top);
+            canvas.lineTo(bounds().left + x, bounds().bottom);
+            canvas.stroke();
+            lineIdx++;
+        }
+
+        // Horizontal lines
+        lineIdx = 0;
+        for (float y = offsetY; y < bounds().height(); y += screenSp) {
+            if (coarserN > 0 && (startLineY + lineIdx) % coarserN == 0) {
+                lineIdx++;
+                continue;
+            }
+            canvas.beginPath();
+            canvas.moveTo(bounds().left, bounds().top + y);
+            canvas.lineTo(bounds().right, bounds().top + y);
+            canvas.stroke();
+            lineIdx++;
+        }
     }
 }
 

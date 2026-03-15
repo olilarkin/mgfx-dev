@@ -24,6 +24,7 @@
 #include "mgfx_controls.h"
 #include "mgfx_controls_vector.h"
 #include "mgfx_controls_meters.h"
+#include "mgfx_controls_svg.h"
 
 #include "include/core/SkBitmap.h"
 #include "include/core/SkCanvas.h"
@@ -9759,6 +9760,60 @@ void registerWidgetBindings(JsContext& js, WidgetContext& widgetCtx)
         return c.number(widgetId);
     });
 
+#ifdef MGFX_HAS_SVG
+    registerFunc(ctx, "_widget_createSVGKnob", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (!gCurrentWidgetContext || args.size() < 6) return c.number(-1);
+
+        float x = static_cast<float>(args[0].toNumber());
+        float y = static_cast<float>(args[1].toNumber());
+        float w = static_cast<float>(args[2].toNumber());
+        float h = static_cast<float>(args[3].toNumber());
+        int paramIdx = static_cast<int>(args[4].toNumber());
+
+        auto* doc = args[5].getPrivateData<SVGDocument>();
+        if (!doc) return c.number(-1);
+
+        Container* root = gCurrentWidgetContext->root();
+        auto* knob = root->createChild<SVGKnob>(Rect(x, y, x + w, y + h), paramIdx);
+        knob->setSVG(std::shared_ptr<SVGDocument>(doc, [](SVGDocument*){}));
+
+        if (args.size() > 6) knob->setRotationRange(static_cast<float>(args[6].toNumber()));
+        if (args.size() > 7) knob->setStartAngle(static_cast<float>(args[7].toNumber()));
+
+        int widgetId = registerWidget(knob);
+
+        knob->setActionFunc([widgetId](Widget* w) {
+            auto it = gWidgetCallbacks.find(widgetId);
+            if (it != gWidgetCallbacks.end() && gCurrentJsContext) {
+                auto* paramWidget = dynamic_cast<ParameterWidget*>(w);
+                double value = paramWidget ? paramWidget->value() : 0.0;
+                std::string code = it->second + "(" + std::to_string(widgetId) + "," + std::to_string(value) + ")";
+                gCurrentJsContext->run(code);
+            }
+        });
+
+        return c.number(widgetId);
+    });
+
+    registerFunc(ctx, "_widget_svgKnobSetRotationRange", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 2) return c.undefined();
+        int widgetId = getWidgetIdArg(args[0]);
+        if (widgetId < 0) return c.undefined();
+        auto* knob = dynamic_cast<SVGKnob*>(getWidgetById(widgetId));
+        if (knob) knob->setRotationRange(static_cast<float>(args[1].toNumber()));
+        return c.undefined();
+    });
+
+    registerFunc(ctx, "_widget_svgKnobSetStartAngle", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 2) return c.undefined();
+        int widgetId = getWidgetIdArg(args[0]);
+        if (widgetId < 0) return c.undefined();
+        auto* knob = dynamic_cast<SVGKnob*>(getWidgetById(widgetId));
+        if (knob) knob->setStartAngle(static_cast<float>(args[1].toNumber()));
+        return c.undefined();
+    });
+#endif // MGFX_HAS_SVG
+
     registerFunc(ctx, "_widget_createVectorSlider", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (!gCurrentWidgetContext || args.size() < 4) return c.number(-1);
 
@@ -10195,8 +10250,28 @@ class MgfxDisplay extends MgfxWidget {
     set filled(b) { _widget_displaySetFilled(this._id, b); }
 }
 
+class MgfxSVGKnob extends MgfxWidget {
+    set rotationRange(degrees) { _widget_svgKnobSetRotationRange(this._id, degrees); }
+    set startAngle(degrees) { _widget_svgKnobSetStartAngle(this._id, degrees); }
+}
+
 // Container wrapper with widget creation methods
 class MgfxContainer extends MgfxWidget {
+    createSVGKnob(opts = {}) {
+        const svg = opts.svg;
+        if (!svg || !svg._native) return null;
+        const id = _widget_createSVGKnob(
+            opts.x || 0, opts.y || 0,
+            opts.w || opts.width || 60, opts.h || opts.height || 60,
+            opts.paramIndex !== undefined ? opts.paramIndex : -1,
+            svg._native,
+            opts.rotationRange || 270,
+            opts.startAngle !== undefined ? opts.startAngle : -135
+        );
+        if (id < 0) return null;
+        return new MgfxSVGKnob(id);
+    }
+
     createKnob(opts = {}) {
         const id = _widget_createVectorKnob(
             opts.x || 0, opts.y || 0,

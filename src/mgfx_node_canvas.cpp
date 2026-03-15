@@ -124,6 +124,12 @@ void NodeCanvas::graphToCanvas(float graphX, float graphY, float& canvasX, float
 // Selection
 // ─────────────────────────────────────────────────────────────────────────────
 
+void NodeCanvas::notifySelectionChanged() {
+    if (mSelectionChangedCallback) {
+        mSelectionChangedCallback(mSelectedNodes);
+    }
+}
+
 void NodeCanvas::selectNode(NodeId id, bool addToSelection) {
     if (!addToSelection) {
         mSelectedNodes.clear();
@@ -132,17 +138,21 @@ void NodeCanvas::selectNode(NodeId id, bool addToSelection) {
     mSelectedLinks.clear();
     mSelectedNodes.insert(id);
     setDirty();
+    notifySelectionChanged();
 }
 
 void NodeCanvas::deselectNode(NodeId id) {
     mSelectedNodes.erase(id);
     setDirty();
+    notifySelectionChanged();
 }
 
 void NodeCanvas::selectLink(LinkId id, bool addToSelection) {
     if (!addToSelection) {
         mSelectedLinks.clear();
+        auto prevNodes = mSelectedNodes;
         mSelectedNodes.clear();
+        if (!prevNodes.empty()) notifySelectionChanged();
     }
     mSelectedLinks.insert(id);
     setDirty();
@@ -154,9 +164,11 @@ void NodeCanvas::deselectLink(LinkId id) {
 }
 
 void NodeCanvas::clearSelection() {
+    bool hadNodes = !mSelectedNodes.empty();
     mSelectedNodes.clear();
     mSelectedLinks.clear();
     setDirty();
+    if (hadNodes) notifySelectionChanged();
 }
 
 void NodeCanvas::selectAll() {
@@ -164,6 +176,7 @@ void NodeCanvas::selectAll() {
         mSelectedNodes.insert(node->id());
     }
     setDirty();
+    notifySelectionChanged();
 }
 
 void NodeCanvas::deleteSelected() {
@@ -176,6 +189,7 @@ void NodeCanvas::deleteSelected() {
     }
     mSelectedNodes.clear();
     setDirty();
+    notifySelectionChanged();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

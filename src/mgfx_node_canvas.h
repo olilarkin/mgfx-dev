@@ -184,6 +184,15 @@ public:
     void setContextMenuCallback(ContextMenuCallback cb) { mContextMenuCallback = std::move(cb); }
 
     // ─────────────────────────────────────────────────────────────────────────
+    // Selection Change
+    // ─────────────────────────────────────────────────────────────────────────
+
+    using SelectionChangedCallback = std::function<void(const std::set<NodeId>&)>;
+
+    /// Set callback for when node selection changes
+    void setSelectionChangedCallback(SelectionChangedCallback cb) { mSelectionChangedCallback = std::move(cb); }
+
+    // ─────────────────────────────────────────────────────────────────────────
     // Widget Overrides
     // ─────────────────────────────────────────────────────────────────────────
 
@@ -292,8 +301,11 @@ private:
     // Space key for panning
     bool mSpaceHeld = false;
 
-    // Context menu callback
+    // Callbacks
     ContextMenuCallback mContextMenuCallback;
+    SelectionChangedCallback mSelectionChangedCallback;
+
+    void notifySelectionChanged();
 };
 
 } // namespace mgfx::nodes

@@ -2698,6 +2698,29 @@ struct JsContext::Impl {
             return c.boolean(false);
         });
 
+        // Convert RuntimeShader to RawShader (for use as child of another shader)
+        registerFunc(ctx, "_shader_makeRawShader", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* info = args.empty() ? nullptr : args[0].getPrivateData<ShaderInfo>();
+            if (!info || !info->shader.isValid()) {
+                return c.null();
+            }
+
+            sk_sp<SkShader> skShader;
+            if (!info->childShaders.empty()) {
+                skShader = info->shader.makeShader(info->uniforms, info->childShaders);
+            } else {
+                skShader = info->shader.makeShader(info->uniforms);
+            }
+
+            if (!skShader) {
+                return c.null();
+            }
+
+            auto* raw = new RawShaderInfo();
+            raw->shader = skShader;
+            return createRawShaderObject(c, raw);
+        });
+
         // Clear child shaders
         registerFunc(ctx, "_shader_clearChildShaders", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (auto* info = args.empty() ? nullptr : args[0].getPrivateData<ShaderInfo>()) {
@@ -6708,10 +6731,19 @@ class RuntimeShader {
     }
 
     // Set child shader (for shaders with 'uniform shader' declarations)
-    // childShaderId is the ID returned from camera.makeShader() or image.makeShader()
-    setChildShader(name, childShaderId) {
-        _shader_setChildShader(this._native, name, childShaderId);
+    // child can be a RawShader (from camera.makeShader()/image.makeShader())
+    // or a RuntimeShader (auto-converted via makeChildShader())
+    setChildShader(name, child) {
+        if (child instanceof RuntimeShader) {
+            child = child.makeChildShader();
+        }
+        _shader_setChildShader(this._native, name, child);
         return this;
+    }
+
+    // Convert this RuntimeShader to a RawShader for use as a child of another shader
+    makeChildShader() {
+        return _shader_makeRawShader(this._native);
     }
 
     // Clear all child shaders

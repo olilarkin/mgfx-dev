@@ -156,6 +156,21 @@ public:
     );
 
     //--------------------------------------------------------------------------
+    // Text Input
+    //--------------------------------------------------------------------------
+
+    /// Show a modal text input dialog
+    /// @param title Window title
+    /// @param message Informative text / prompt
+    /// @param defaultValue Pre-filled text in the input field
+    /// @return Entered text, or std::nullopt if cancelled
+    std::optional<std::string> promptForText(
+        std::string_view title,
+        std::string_view message,
+        std::string_view defaultValue = ""
+    );
+
+    //--------------------------------------------------------------------------
     // Popup Menus
     //--------------------------------------------------------------------------
 

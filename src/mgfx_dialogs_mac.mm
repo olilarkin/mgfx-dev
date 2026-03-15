@@ -553,6 +553,46 @@ bool DialogContext::beginFileDrag(
     }
 }
 
+//------------------------------------------------------------------------------
+// Text Input
+//------------------------------------------------------------------------------
+
+std::optional<std::string> DialogContext::promptForText(
+    std::string_view title,
+    std::string_view message,
+    std::string_view defaultValue)
+{
+    @autoreleasepool {
+        NSString* nsTitle = [[NSString alloc] initWithBytes:title.data()
+                                                     length:title.size()
+                                                   encoding:NSUTF8StringEncoding];
+        NSString* nsMessage = [[NSString alloc] initWithBytes:message.data()
+                                                       length:message.size()
+                                                     encoding:NSUTF8StringEncoding];
+        NSString* nsDefault = [[NSString alloc] initWithBytes:defaultValue.data()
+                                                       length:defaultValue.size()
+                                                     encoding:NSUTF8StringEncoding];
+
+        NSAlert* alert = [[NSAlert alloc] init];
+        [alert setMessageText:nsTitle ?: @""];
+        [alert setInformativeText:nsMessage ?: @""];
+        [alert addButtonWithTitle:@"OK"];
+        [alert addButtonWithTitle:@"Cancel"];
+
+        NSTextField* input = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 260, 24)];
+        [input setStringValue:nsDefault ?: @""];
+        [alert setAccessoryView:input];
+        [alert.window setInitialFirstResponder:input];
+
+        NSModalResponse response = [alert runModal];
+
+        if (response == NSAlertFirstButtonReturn) {
+            return std::string([[input stringValue] UTF8String]);
+        }
+        return std::nullopt;
+    }
+}
+
 } // namespace mgfx::dialogs (temporarily close for ObjC declarations)
 
 //------------------------------------------------------------------------------

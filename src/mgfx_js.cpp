@@ -3735,7 +3735,7 @@ struct JsContext::Impl {
             if (!info || !info->camera) {
                 return c.boolean(false);
             }
-            auto deviceId = getArg<int64_t>(args, 1, 0);
+            auto deviceId = getArg<int>(args, 1, 0);
             return c.boolean(info->camera->open(static_cast<SDL_CameraID>(deviceId)));
         });
 

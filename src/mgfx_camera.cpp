@@ -1,5 +1,6 @@
 #include "mgfx_camera.h"
 #include <SDL3/SDL_camera.h>
+#include <SDL3/SDL_init.h>
 #include <SDL3/SDL_log.h>
 #include <cstring>
 

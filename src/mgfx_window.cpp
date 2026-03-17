@@ -12,6 +12,7 @@
 #include <imgui.h>
 #include <imgui_impl_sdl3.h>
 #include <imgui_impl_wgpu.h>
+#include "imgui_font_roboto.h"
 #endif
 
 #ifdef MGFX_HAS_GRAPHITE
@@ -372,22 +373,27 @@ struct Window::Impl {
         ImGuiIO& io = ImGui::GetIO();
         io.Fonts->Clear();
 
-        // Load default font at scaled size for crisp HiDPI rendering
-        ImFontConfig fontConfig;
-        fontConfig.SizePixels = 13.0f * scale;
-        fontConfig.OversampleH = 1;
-        fontConfig.OversampleV = 1;
-        fontConfig.PixelSnapH = true;
-        io.Fonts->AddFontDefault(&fontConfig);
+        // Load font at scaled pixel size for crisp HiDPI rendering
+        const auto& cfg = config;
+        float scaledSize = cfg.imguiFontSize * scale;
+        if (cfg.imguiFontPath) {
+            io.Fonts->AddFontFromFileTTF(cfg.imguiFontPath, scaledSize);
+        } else if (cfg.imguiFontData) {
+            ImFontConfig fontCfg;
+            fontCfg.FontDataOwnedByAtlas = false;
+            io.Fonts->AddFontFromMemoryTTF(
+                const_cast<void*>(cfg.imguiFontData), cfg.imguiFontDataSize,
+                scaledSize, &fontCfg);
+        } else {
+            io.Fonts->AddFontFromMemoryCompressedTTF(
+                RobotoMedium_compressed_data, RobotoMedium_compressed_size,
+                scaledSize);
+        }
 
-        // Rebuild font atlas
         io.Fonts->Build();
-
-        // Invalidate WebGPU font texture so it gets recreated
         ImGui_ImplWGPU_InvalidateDeviceObjects();
 
-        // Tell ImGui the fonts are pre-scaled, so render them at 1/scale
-        // in logical coordinates. This compensates for the scaled font atlas.
+        // Font atlas is pre-scaled; render at 1/scale in logical coords
         ImGuiStyle& style = ImGui::GetStyle();
         style.FontScaleMain = 1.0f / scale;
     }

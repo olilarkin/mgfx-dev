@@ -105,6 +105,12 @@ struct Config {
 
 #ifdef MGFX_HAS_IMGUI
     bool enableImGui = false;
+
+    // ImGui font configuration
+    const char* imguiFontPath = nullptr;   // Path to .ttf (nullptr = bundled Roboto-Medium)
+    const void* imguiFontData = nullptr;   // Alternative: font data in memory
+    int imguiFontDataSize = 0;
+    float imguiFontSize = 13.0f;           // Base size in logical pixels
 #endif
 };
 

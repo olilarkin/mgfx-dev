@@ -196,6 +196,7 @@ if (capture.isReady()) {
 
 ## Important
 
+- **ImGui overlays are NOT captured** in screenshots — the framebuffer capture runs before the ImGui render pass, so any ImGui UI (debug panels, FPS counters, etc.) will not appear in the captured image
 - For widget screenshots, don't use `--frames` - the app auto-exits after capture
 - For full-window screenshots, use `--frames 2` to auto-exit
 - Use `-q 50` for small files (~10-20KB), `-q 70` for better quality

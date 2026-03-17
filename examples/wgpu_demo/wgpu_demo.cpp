@@ -27,6 +27,7 @@
 #include "examples/stencil_mask.h"
 #include "examples/bloom.h"
 #include "examples/particle_bloom.h"
+#include "examples/aizawa_attractor.h"
 #include "examples/stack_blur.h"
 #include "examples/gltf_model.h"
 #include "examples/pristine_grid.h"
@@ -92,6 +93,8 @@ void WgpuDemo::initializeExamples() {
         [](mgfx::Context& ctx) { return std::make_unique<BloomExample>(ctx); });
     registry.addExample("Effects", "Particle Bloom",
         [](mgfx::Context& ctx) { return std::make_unique<ParticleBloomExample>(ctx); });
+    registry.addExample("Effects", "Aizawa Attractor",
+        [](mgfx::Context& ctx) { return std::make_unique<AizawaAttractorExample>(ctx); });
     registry.addExample("Effects", "Pristine Grid",
         [](mgfx::Context& ctx) { return std::make_unique<PristineGridExample>(ctx); });
 

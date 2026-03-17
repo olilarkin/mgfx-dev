@@ -280,6 +280,7 @@ Specialized documentation is available via skills. Use these when working on spe
 
 | Skill | Use For |
 |-------|---------|
+| **mgfx-examples** | Scaffold new example apps, file templates, CMake registration |
 | **mgfx-js** | JavaScript canvas scripting, multi-window JS API, camera from JS |
 | **mgfx-screenshot** | Screenshots, region capture, widget screenshots, visual feedback |
 | **mgfx-video** | Offline video recording, ffmpeg integration, Retina scaling, codec options |

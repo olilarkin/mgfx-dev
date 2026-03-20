@@ -1,4 +1,5 @@
 #include "mgfx_context.h"
+#include "mgfx_theme.h"
 #include "mgfx_trace.h"
 
 #define SDL_MAIN_HANDLED
@@ -47,6 +48,7 @@
 #include <filesystem>
 #include <cstdio>
 #include <memory>
+#include <optional>
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -76,10 +78,13 @@ static SystemTheme sdlThemeToMgfx(SDL_SystemTheme sdlTheme) {
 }
 
 // Async request state (global for callback simplicity)
+// Protected by g_webgpuInitMutex to prevent races when multiple Context
+// instances initialize concurrently (e.g., multiple plugin instances in a DAW)
 static WGPUAdapter g_requestedAdapter = nullptr;
 static WGPUDevice g_requestedDevice = nullptr;
 static bool g_adapterRequestComplete = false;
 static bool g_deviceRequestComplete = false;
+static std::mutex g_webgpuInitMutex;
 
 #ifdef _WIN32
 // Detect if running in Remote Desktop session
@@ -484,6 +489,10 @@ struct Context::Impl {
 
     // SDL initialized flag
     bool sdlInitialized = false;
+    Uint32 sdlSubsystems = 0;  // Track which subsystems we actually initialized
+
+    // Per-context theme override (when set, takes priority over global theme during rendering)
+    std::optional<theme::Colors> themeOverride;
 
     // Embedded mode flag - when true, skip SDL event polling (host app handles events)
     bool isEmbedded = false;
@@ -494,8 +503,8 @@ struct Context::Impl {
     std::atomic<bool> isRendering{false};  // Guard against concurrent rendering
 #endif
 
-    Impl() {
-        initSDL();
+    explicit Impl(bool pluginMode = false) {
+        initSDL(pluginMode);
 #ifdef MGFX_HAS_GRAPHITE
         // Only initialize WebGPU for Graphite builds
         initWebGPU();
@@ -507,17 +516,27 @@ struct Context::Impl {
         cleanup();
     }
 
-    void initSDL() {
-        if (!sdlInitialized) {
-            SDL_Init(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO);
-            // Register event watcher for live resize handling
-            SDL_AddEventWatch(&Impl::eventWatcherCallback, this);
-            sdlInitialized = true;
+    void initSDL(bool pluginMode) {
+        if (sdlInitialized) return;
+
+        if (pluginMode) {
+            // Prevent SDL from installing signal handlers that conflict with the host
+            SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+            sdlSubsystems = SDL_INIT_VIDEO;
+        } else {
+            sdlSubsystems = SDL_INIT_VIDEO | SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO;
         }
+
+        SDL_Init(sdlSubsystems);
+        // Register event watcher for live resize handling
+        SDL_AddEventWatch(&Impl::eventWatcherCallback, this);
+        sdlInitialized = true;
     }
 
     void initWebGPU() {
         MGFX_TRACE_SCOPE("mgfx.gpu", "initWebGPU");
+        // Serialize WebGPU init — the async callbacks write to file-scope globals
+        std::lock_guard<std::mutex> initLock(g_webgpuInitMutex);
 
 #ifdef _WIN32
         // Check for Remote Desktop early - WebGPU/Dawn crashes without GPU access
@@ -647,10 +666,11 @@ struct Context::Impl {
         adapter = nullptr;
         instance = nullptr;
 
-        // Quit SDL
+        // Quit SDL subsystems (not SDL_Quit which ignores refcounts and kills
+        // SDL for all instances sharing this dylib)
         if (sdlInitialized) {
             SDL_RemoveEventWatch(&Impl::eventWatcherCallback, this);
-            SDL_Quit();
+            SDL_QuitSubSystem(sdlSubsystems);
             sdlInitialized = false;
         }
     }
@@ -1387,6 +1407,10 @@ struct Context::Impl {
 
     void renderAllWindows() {
         MGFX_TRACE_SCOPE("mgfx.render", "renderAllWindows");
+        // Scope per-context theme override so theme::current() returns this
+        // context's theme during render callbacks
+        theme::ScopedOverride themeScope(
+            themeOverride ? &*themeOverride : nullptr);
         for (auto& window : windows) {
             if (!window->shouldClose()) {
                 window->renderFrame();
@@ -1439,8 +1463,11 @@ struct Context::Impl {
 Context::Context()
     : impl_(std::make_unique<Impl>()) {}
 
+Context::Context(const ContextOptions& options)
+    : impl_(std::make_unique<Impl>(options.pluginMode)) {}
+
 Context::Context(const Config& config)
-    : impl_(std::make_unique<Impl>()) {
+    : impl_(std::make_unique<Impl>(config.nativeView != nullptr)) {
     createWindow(config);
 }
 
@@ -1457,12 +1484,21 @@ std::unique_ptr<Context> Context::Create() {
     return ctx;
 }
 
-std::unique_ptr<Context> Context::Create(const Config& config) {
-    auto ctx = std::unique_ptr<Context>(new Context());
+std::unique_ptr<Context> Context::Create(const ContextOptions& options) {
+    auto ctx = std::unique_ptr<Context>(new Context(options));
     if (!ctx->isValid()) {
         return nullptr;
     }
-    if (!ctx->createWindow(config)) {
+    return ctx;
+}
+
+std::unique_ptr<Context> Context::Create(const Config& config) {
+    auto ctx = std::unique_ptr<Context>(new Context(config));
+    if (!ctx->isValid()) {
+        return nullptr;
+    }
+    // Window already created in constructor; check it succeeded
+    if (ctx->windows().empty()) {
         return nullptr;
     }
     return ctx;
@@ -1923,6 +1959,15 @@ WGPUQueue Context::queue() const {
 
 bool Context::isValid() const {
     return impl_->instance && impl_->device && impl_->queue;
+}
+
+void Context::setTheme(const theme::Colors& colors) {
+    impl_->themeOverride = colors;
+}
+
+const theme::Colors& Context::theme() const {
+    if (impl_->themeOverride) return *impl_->themeOverride;
+    return theme::current();
 }
 
 #ifdef MGFX_HAS_GRAPHITE

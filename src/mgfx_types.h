@@ -148,6 +148,11 @@ struct ScreenshotRegion {
     bool valid = false;  // True if region was specified
 };
 
+// Context-level options (apply to all windows, set once at creation)
+struct ContextOptions {
+    bool pluginMode = false;  // When true, only init VIDEO subsystem + set plugin-safe SDL hints
+};
+
 // Run loop options for Context::run()
 struct RunOptions {
     int maxFrames = 0;              // Exit after N frames (0 = unlimited)

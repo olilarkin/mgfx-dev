@@ -5,6 +5,8 @@
 #include <memory>
 #include <vector>
 
+namespace mgfx::theme { struct Colors; }
+
 /**
  * @ingroup Core
  * @file mgfx_context.h
@@ -18,6 +20,7 @@ public:
     // Factory functions (recommended) - return nullptr on failure
     // Error messages are logged automatically
     static std::unique_ptr<Context> Create();
+    static std::unique_ptr<Context> Create(const ContextOptions& options);
     static std::unique_ptr<Context> Create(const Config& config);
 
     ~Context();
@@ -62,6 +65,10 @@ public:
     // System theme (light/dark mode)
     SystemTheme systemTheme() const;
 
+    // Per-context theme override (isolates theme from other plugin instances)
+    void setTheme(const theme::Colors& colors);
+    const theme::Colors& theme() const;
+
     // Check if GPU resources are properly initialized
     bool isValid() const;
 
@@ -81,6 +88,7 @@ private:
 
     // Private constructors - use Create() factory functions instead
     Context();
+    explicit Context(const ContextOptions& options);
     explicit Context(const Config& config);
 
     // Called by Window::invalidate() to wake render thread

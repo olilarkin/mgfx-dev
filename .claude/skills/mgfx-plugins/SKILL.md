@@ -15,11 +15,14 @@ config.nativeView = parentView;  // NSView* or HWND
 config.width = 800;
 config.height = 600;
 
-auto ctx = std::make_unique<mgfx::Context>(config);
+// Create() infers pluginMode from config.nativeView != nullptr
+auto ctx = mgfx::Context::Create(config);
 auto* window = ctx->windows()[0];
 window->setRenderCallback([](WGPURenderPassEncoder e) { /* render */ });
 ctx->start();  // Vsync-driven thread (non-blocking)
 ```
+
+When `config.nativeView` is set, `Create(config)` automatically enables plugin-safe SDL initialization (see [Cross-Plugin Safety](#cross-plugin-safety) below).
 
 ## Run Modes
 
@@ -42,7 +45,7 @@ ctx.run();  // Blocks until all windows close
 ### Non-blocking Mode (Plugin)
 
 ```cpp
-auto ctx = std::make_unique<mgfx::Context>(config);
+auto ctx = mgfx::Context::Create(config);
 auto* window = ctx->windows()[0];
 window->setRenderCallback([](auto) { /* render */ });
 
@@ -128,6 +131,35 @@ set(MGFX_STATIC ON CACHE BOOL "" FORCE)
 set(MGFX_ENABLE_IMGUI OFF CACHE BOOL "" FORCE)
 ```
 
+## Cross-Plugin Safety
+
+When multiple plugins from different manufacturers each statically link MGFX, their statics are fully isolated (separate dylib data segments), but **process-global OS resources can conflict**. SDL3 is the main risk: `NSApplication` (macOS), window class registration (Windows), event pump, and signal handlers are all process-global.
+
+`ContextOptions::pluginMode` (or `config.nativeView != nullptr`, which infers it) addresses this by:
+- Only initializing `SDL_INIT_VIDEO` — skips JOYSTICK, GAMEPAD, and AUDIO subsystems that conflict with the host
+- Setting `SDL_HINT_NO_SIGNAL_HANDLERS` to prevent SDL from installing signal handlers that interfere with the DAW
+
+### Explicit ContextOptions
+
+Use `ContextOptions` when you need plugin-safe init before creating any windows:
+
+```cpp
+auto ctx = mgfx::Context::Create({.pluginMode = true});
+// Later: ctx->createWindow(config);
+```
+
+### Automatic Inference
+
+`Create(config)` infers plugin mode from `config.nativeView`:
+
+```cpp
+mgfx::Config config;
+config.nativeView = parentView;  // non-null → pluginMode = true
+auto ctx = mgfx::Context::Create(config);
+```
+
+Dawn/WebGPU and Skia are low-risk — GPU APIs support multiple consumers per process, and multiple Skia GPU contexts on the same device is a supported configuration.
+
 ## Plugin Lifecycle
 
 ```cpp
@@ -141,7 +173,7 @@ public:
         config.width = width;
         config.height = height;
 
-        ctx_ = std::make_unique<mgfx::Context>(config);
+        ctx_ = mgfx::Context::Create(config);
         auto* window = ctx_->windows()[0];
         window->setRenderCallback([this](auto e) { render(e); });
         ctx_->start();

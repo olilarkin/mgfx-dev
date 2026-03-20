@@ -194,7 +194,7 @@ To use Skia rendering features, add Skia headers to your project:
 - [x] Refactor mgfx_svg.h - remove SkSize.h include (pimpl, containerWidth/containerHeight methods)
 - [x] Update build-xcframework.sh to only copy mgfx/ and webgpu/ headers
 - [x] Test XCFramework with iPlug2 consumer project (IPlugMGFX xcconfig updated)
-- [ ] Write consumer integration documentation
+- [x] Write consumer integration documentation (docs/XCFRAMEWORK_INTEGRATION.md)
 - [ ] Add iOS and visionOS platform slices
 
 ## Size Comparison

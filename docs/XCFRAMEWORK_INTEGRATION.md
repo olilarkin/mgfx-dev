@@ -1,0 +1,206 @@
+# MGFX.xcframework Integration Guide
+
+## Overview
+
+`MGFX.xcframework` is a self-contained static library that bundles MGFX and all its dependencies (Skia, Dawn, SDL3, QuickJS) into a single `libmgfx.a` per platform slice. It ships with minimal headers: only the MGFX public API and `webgpu.h`.
+
+## Supported Platforms
+
+| Slice | Architectures |
+|-------|---------------|
+| macOS | arm64 (or arm64 + x86_64 universal) |
+| iOS | arm64 |
+| iOS Simulator | arm64 + x86_64 |
+| visionOS | arm64 |
+| visionOS Simulator | arm64 |
+
+## Adding to Your Xcode Project
+
+1. Drag `MGFX.xcframework` into your Xcode project (or add via **File > Add Files**)
+2. Ensure it appears under **Frameworks, Libraries, and Embedded Content** in your target's General tab
+3. Set the embed option to **Do Not Embed** (it's a static library)
+
+### Header Search Paths
+
+Xcode should automatically find headers inside the `.xcframework`. If not, add to **Header Search Paths**:
+
+```
+$(SRCROOT)/path/to/MGFX.xcframework/*/Headers
+```
+
+Headers are organized as:
+
+```
+MGFX.xcframework/
+  macos-arm64/
+    libmgfx.a
+    Headers/
+      mgfx/         # MGFX public API headers
+      webgpu/        # webgpu.h (Dawn)
+```
+
+### Required System Frameworks
+
+The static library depends on system frameworks that you must link in your target:
+
+**macOS:**
+- `Metal`
+- `QuartzCore`
+- `IOKit`
+- `IOSurface`
+- `CoreFoundation`
+- `Foundation`
+- `AppKit`
+- `UniformTypeIdentifiers`
+- `WebKit` (if using WebView features)
+
+**iOS / visionOS:**
+- `Metal`
+- `QuartzCore`
+- `IOKit`
+- `IOSurface`
+- `CoreFoundation`
+- `Foundation`
+- `UIKit`
+
+### Other Linker Flags
+
+Add to **Other Linker Flags**:
+
+```
+-lc++
+```
+
+## Include Paths
+
+After adding the framework, include MGFX headers with the `mgfx/` prefix:
+
+```cpp
+#include <mgfx/mgfx.h>
+#include <mgfx/mgfx_context.h>
+#include <mgfx/mgfx_window.h>
+#include <mgfx/mgfx_canvas.h>
+#include <mgfx/mgfx_resources.h>
+```
+
+WebGPU is available as:
+
+```cpp
+#include <webgpu/webgpu.h>
+```
+
+## Compile Definitions
+
+The XCFramework is built with the following features enabled. Define these in your target's preprocessor macros to match:
+
+```
+MGFX_HAS_GRAPHITE=1
+MGFX_HAS_SVG=1
+MGFX_HAS_SKPARAGRAPH=1
+MGFX_HAS_JS=1
+MGFX_HAS_CAMERA=1
+MGFX_HAS_SFX=1
+```
+
+> **Note:** `MGFX_HAS_IMGUI` is only defined for macOS builds. ImGui is not available on iOS or visionOS.
+
+## Using Skia Types
+
+Most MGFX headers use forward declarations for Skia types (`SkImage`, `sk_sp<T>`, etc.), so they compile without Skia headers. However, to **use** return values from APIs like `ResourceManager::loadImage()` or `ScaledImage::skImage()`, you need Skia headers.
+
+### Headers That Require Skia
+
+| Header | Skia Dependency | Notes |
+|--------|----------------|-------|
+| `mgfx_controls_bitmap.h` | `SkImage.h` | Header-only template; needs full include |
+| All others | Forward declarations only | Compile without Skia headers |
+
+### When You Need Skia Headers
+
+You need Skia headers if you:
+- Call `ResourceManager::loadImage()` and use the returned `sk_sp<SkImage>`
+- Access `ScaledImage::skImage()` to get the underlying `sk_sp<SkImage>`
+- Use `mgfx_controls_bitmap.h` (bitmap-based widget controls)
+- Call `ResourceManager::loadTypeface()` and use the returned `sk_sp<SkTypeface>`
+- Call `ResourceManager::loadData()` and use the returned `sk_sp<SkData>`
+
+### Providing Skia Headers
+
+If your code needs Skia types, add the Skia include path to **Header Search Paths**:
+
+```
+$(SRCROOT)/path/to/skia
+```
+
+The Skia headers must match the version bundled in `libmgfx.a`. You can find the headers in the prebuilt Skia package used to build the framework (typically under `skia_prebuilt-src/include/`).
+
+> **Tip:** Many MGFX workflows (2D canvas drawing, shaders, widgets, JS scripting, audio) don't require direct Skia type access. The `Canvas2D` API, `RuntimeShader`, widget system, and JS engine all work without Skia headers.
+
+## Minimal Example (macOS)
+
+```objc
+// AppDelegate.m
+#import <Cocoa/Cocoa.h>
+
+#include <mgfx/mgfx.h>
+#include <mgfx/mgfx_context.h>
+#include <mgfx/mgfx_window.h>
+#include <mgfx/mgfx_canvas.h>
+
+void runMGFX() {
+    mgfx::Config config;
+    config.title = "MGFX App";
+    config.width = 800;
+    config.height = 600;
+
+    mgfx::Context ctx(config);
+    auto* win = ctx.mainWindow();
+
+    win->setDrawCallback([](mgfx::Canvas2D& canvas, float width, float height) {
+        canvas.setFillStyle("#2196F3");
+        canvas.fillRect(50, 50, width - 100, height - 100);
+
+        canvas.setFillStyle("white");
+        canvas.setFont("24px sans-serif");
+        canvas.fillText("Hello from MGFX!", 100, 100);
+    });
+
+    ctx.run();
+}
+```
+
+## Plugin Mode (Embedding in a Host App)
+
+For embedding MGFX into an existing app (e.g., an audio plugin):
+
+```cpp
+#include <mgfx/mgfx.h>
+#include <mgfx/mgfx_context.h>
+#include <mgfx/mgfx_window.h>
+
+// Attach to an existing native view
+mgfx::Config config;
+config.title = "Plugin UI";
+config.width = 600;
+config.height = 400;
+
+mgfx::Context ctx(config);
+auto* win = ctx.mainWindow();
+win->attachToNativeParent(parentNSView);  // NSView* on macOS
+
+// Non-blocking mode for plugin integration
+ctx.start();
+// ... later ...
+ctx.stop();
+```
+
+## Troubleshooting
+
+### "Unknown type name 'sk_sp'"
+You're including a header that returns Skia types but haven't added Skia headers to your search paths. See [Using Skia Types](#using-skia-types).
+
+### "Undefined symbols for architecture arm64"
+You're likely missing a required system framework. See [Required System Frameworks](#required-system-frameworks). Common missing ones: `Metal`, `QuartzCore`, `IOSurface`.
+
+### "webgpu/webgpu.h not found"
+The framework's `Headers/webgpu/` directory isn't in your search path. Verify the xcframework is properly added to your target.

@@ -11,7 +11,8 @@
 #include <vector>
 
 #ifdef MGFX_HAS_GRAPHITE
-#include "include/core/SkRefCnt.h"
+// Forward declarations - consumer must include Skia headers to use sk_sp
+template <typename T> class sk_sp;
 class SkFontMgr;
 #endif
 

@@ -281,12 +281,9 @@ for config in "${PLATFORMS[@]}"; do
         # Extract all object files
         ar -x "$SLICE_DIR/lib/libmgfx.a"
 
-        # Fix platform tag on each object file that has IOS platform
-        for obj in *.o; do
-            if vtool -show "$obj" 2>/dev/null | grep -q "platform IOS"; then
-                vtool -set-build-version "$VISIONOS_PLATFORM" 1.0 1.0 -replace -output "$obj.fixed" "$obj" 2>/dev/null && mv "$obj.fixed" "$obj"
-            fi
-        done
+        # Fix platform tags in parallel (vtool -replace is safe even if already correct)
+        find . -name '*.o' -print0 | xargs -0 -P "$(sysctl -n hw.ncpu)" -n 1 \
+            sh -c 'vtool -set-build-version "'"$VISIONOS_PLATFORM"'" 1.0 1.0 -replace -output "$1.fixed" "$1" 2>/dev/null && mv "$1.fixed" "$1"' _
 
         # Recreate the archive
         rm -f "$SLICE_DIR/lib/libmgfx.a"

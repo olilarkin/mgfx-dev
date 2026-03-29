@@ -832,6 +832,7 @@ add_executable(wgpu_demo
     examples/wgpu_demo/examples/stack_blur.h
     examples/wgpu_demo/examples/gltf_model.h
     examples/wgpu_demo/examples/pristine_grid.h
+    examples/wgpu_demo/examples/slug_text.h
 )
 target_include_directories(wgpu_demo PRIVATE
     ${CMAKE_SOURCE_DIR}/modules/cgltf
@@ -856,6 +857,7 @@ mgfx_embed_resources(TARGET wgpu_demo
         DamagedHelmet/Default_normal.jpg
         DamagedHelmet/Default_AO.jpg
         DamagedHelmet/Default_emissive.jpg
+        fonts/Roboto-Medium.ttf
 )
 
 # Canvas 2D demo example

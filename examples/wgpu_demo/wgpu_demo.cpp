@@ -32,6 +32,7 @@
 #include "examples/gltf_model.h"
 #include "examples/pristine_grid.h"
 #include "examples/deferred_rendering.h"
+#include "examples/slug_text.h"
 
 WgpuDemo::WgpuDemo(mgfx::Context& ctx) : ctx_(ctx) {
     lastFrameTime_ = std::chrono::high_resolution_clock::now();
@@ -111,6 +112,10 @@ void WgpuDemo::initializeExamples() {
         [](mgfx::Context& ctx) { return std::make_unique<PointsExample>(ctx); });
     registry.addExample("Primitives", "Lines",
         [](mgfx::Context& ctx) { return std::make_unique<LinesExample>(ctx); });
+
+    registry.addCategory("Text");
+    registry.addExample("Text", "Slug Text",
+        [](mgfx::Context& ctx) { return std::make_unique<SlugTextExample>(ctx); });
 
 }
 

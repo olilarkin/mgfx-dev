@@ -693,6 +693,30 @@ target_copy_sdl3_binaries(triangle_demo)
 target_copy_mgfx_binaries(triangle_demo)
 configure_emscripten_target(triangle_demo)
 
+# GPU particle shape morphing with compute shaders and bloom
+add_executable(particle_shapes_demo
+    examples/particles/main.cpp
+)
+target_link_libraries(particle_shapes_demo PRIVATE mgfx example_common glm::glm)
+if(MGFX_ENABLE_JS)
+  target_link_libraries(particle_shapes_demo PRIVATE jsengine)
+endif()
+set_target_properties(particle_shapes_demo PROPERTIES CXX_STANDARD 20)
+target_treat_all_warnings_as_errors(particle_shapes_demo)
+target_copy_webgpu_binaries(particle_shapes_demo)
+target_copy_sdl3_binaries(particle_shapes_demo)
+target_copy_mgfx_binaries(particle_shapes_demo)
+configure_emscripten_target(particle_shapes_demo)
+
+# Copy web content for editor panel
+if(MGFX_ENABLE_WEBVIEW)
+  add_custom_command(TARGET particle_shapes_demo POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+      ${CMAKE_SOURCE_DIR}/examples/particles/web
+      $<TARGET_FILE_DIR:particle_shapes_demo>/particles_web
+    COMMENT "Copying particle shapes web content"
+  )
+endif()
 # Skia demo example
 add_executable(skia_demo
     examples/skia/main.cpp

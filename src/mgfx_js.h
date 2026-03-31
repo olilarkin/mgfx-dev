@@ -91,11 +91,17 @@ public:
     /// Get the current default engine type
     static JsEngineType defaultEngineType();
 
-    /// Create JS context with a single window (legacy API)
+    /// Create JS context with a single window (uses global default engine type)
     explicit JsContext(Window* window);
 
-    /// Create JS context with access to the full context for multi-window support
+    /// Create JS context with a single window and explicit engine type
+    JsContext(Window* window, JsEngineType engineType);
+
+    /// Create JS context with access to the full context (uses global default engine type)
     JsContext(Context* context, Window* primaryWindow);
+
+    /// Create JS context with access to the full context and explicit engine type
+    JsContext(Context* context, Window* primaryWindow, JsEngineType engineType);
 
     ~JsContext();
 

@@ -373,35 +373,38 @@ struct JsContext::Impl {
     std::atomic<bool> needsReload{false};
 #endif
 
-    Impl(Window* win) : window(win)
+    Impl(Window* win, JsEngineType type = JsEngineType::QuickJS) : window(win), requestedEngineType(type)
     {
         basePath_ = std::filesystem::current_path();
         initContext();
     }
 
-    Impl(Context* ctx, Window* win) : context(ctx), window(win)
+    Impl(Context* ctx, Window* win, JsEngineType type = JsEngineType::QuickJS) : context(ctx), window(win), requestedEngineType(type)
     {
         basePath_ = std::filesystem::current_path();
         initContext();
     }
+
+    // Per-instance engine type (avoids reading the process-global default)
+    JsEngineType requestedEngineType = JsEngineType::QuickJS;
 
     void initContext()
     {
-        // Create engine based on default engine type setting
+        // Create engine based on per-instance engine type (set at construction)
         jsengine::EngineType engineType = jsengine::defaultEngineType();
-        if (g_defaultEngineType == JsEngineType::V8) {
+        if (requestedEngineType == JsEngineType::V8) {
 #ifdef JSENGINE_V8
             engineType = jsengine::EngineType::V8;
 #else
             log::warn("V8 engine requested but not available (JSENGINE_V8 not defined). Using default.");
 #endif
-        } else if (g_defaultEngineType == JsEngineType::JavaScriptCore) {
+        } else if (requestedEngineType == JsEngineType::JavaScriptCore) {
 #ifdef JSENGINE_JSC
             engineType = jsengine::EngineType::JavaScriptCore;
 #else
             log::warn("JavaScriptCore engine requested but not available (JSENGINE_JSC not defined). Using default.");
 #endif
-        } else if (g_defaultEngineType == JsEngineType::QuickJS) {
+        } else if (requestedEngineType == JsEngineType::QuickJS) {
 #ifdef JSENGINE_QUICKJS
             engineType = jsengine::EngineType::QuickJS;
 #else
@@ -8766,12 +8769,22 @@ globalThis._jsImGuiRender = function() {
 
 // JsContext implementation
 JsContext::JsContext(Window* window)
-    : impl_(std::make_unique<Impl>(window))
+    : impl_(std::make_unique<Impl>(window, g_defaultEngineType))
+{
+}
+
+JsContext::JsContext(Window* window, JsEngineType engineType)
+    : impl_(std::make_unique<Impl>(window, engineType))
 {
 }
 
 JsContext::JsContext(Context* context, Window* primaryWindow)
-    : impl_(std::make_unique<Impl>(context, primaryWindow))
+    : impl_(std::make_unique<Impl>(context, primaryWindow, g_defaultEngineType))
+{
+}
+
+JsContext::JsContext(Context* context, Window* primaryWindow, JsEngineType engineType)
+    : impl_(std::make_unique<Impl>(context, primaryWindow, engineType))
 {
 }
 
@@ -9271,89 +9284,66 @@ bool JsContext::isWebGPUModeActive() const
 
 void registerAudioBridgeBindings(JsContext& js, AudioDataBridge& bridge, const char* name)
 {
-    // Store pointer to bridge for use in native functions
-    // We use a static map since QuickJS native functions can't capture context
-    static std::map<std::string, AudioDataBridge*> bridges;
-    bridges[name] = &bridge;
+    // Capture bridge pointer directly in lambdas — no global static map needed.
+    // When this JsContext is destroyed, its jsengine::Context is destroyed too,
+    // which cleans up all registered functions and their captured pointers.
+    AudioDataBridge* bp = &bridge;
 
     // Access the internal jsengine context directly (friend function)
     auto& ctx = *js.impl_->jsContext;
     std::string prefix = std::string("_audio_") + name + "_";
 
     // Register getter for FFT size
-    registerFunc(ctx, (prefix + "getFftSize").c_str(), [name](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
-        auto it = bridges.find(name);
-        if (it == bridges.end()) return c.number(0);
-        return c.number(static_cast<int32_t>(it->second->fftSize()));
+    registerFunc(ctx, (prefix + "getFftSize").c_str(), [bp](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
+        return c.number(static_cast<int32_t>(bp->fftSize()));
     });
 
     // Register getter for waveform size
-    registerFunc(ctx, (prefix + "getWaveformSize").c_str(), [name](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
-        auto it = bridges.find(name);
-        if (it == bridges.end()) return c.number(0);
-        return c.number(static_cast<int32_t>(it->second->waveformSize()));
+    registerFunc(ctx, (prefix + "getWaveformSize").c_str(), [bp](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
+        return c.number(static_cast<int32_t>(bp->waveformSize()));
     });
 
     // Register getter for number of channels
-    registerFunc(ctx, (prefix + "getNumChannels").c_str(), [name](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
-        auto it = bridges.find(name);
-        if (it == bridges.end()) return c.number(0);
-        return c.number(static_cast<int32_t>(it->second->numChannels()));
+    registerFunc(ctx, (prefix + "getNumChannels").c_str(), [bp](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
+        return c.number(static_cast<int32_t>(bp->numChannels()));
     });
 
     // Register getter for custom data size
-    registerFunc(ctx, (prefix + "getCustomDataSize").c_str(), [name](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
-        auto it = bridges.find(name);
-        if (it == bridges.end()) return c.number(0);
-        return c.number(static_cast<int32_t>(it->second->customDataSize()));
+    registerFunc(ctx, (prefix + "getCustomDataSize").c_str(), [bp](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
+        return c.number(static_cast<int32_t>(bp->customDataSize()));
     });
 
     // Register getter for frame counter (for change detection)
-    registerFunc(ctx, (prefix + "getFrameCounter").c_str(), [name](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
-        auto it = bridges.find(name);
-        if (it == bridges.end()) return c.number(0);
-        return c.number(static_cast<int32_t>(it->second->frameCounter()));
+    registerFunc(ctx, (prefix + "getFrameCounter").c_str(), [bp](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
+        return c.number(static_cast<int32_t>(bp->frameCounter()));
     });
 
     // Register getter for FFT data (returns Float32Array via bulk copy)
-    registerFunc(ctx, (prefix + "getFFT").c_str(), [name](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-        auto it = bridges.find(name);
-        if (it == bridges.end()) return c.undefined();
-
+    registerFunc(ctx, (prefix + "getFFT").c_str(), [bp](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         int channel = args.empty() ? 0 : static_cast<int>(args[0].toNumber());
-        auto* bridgePtr = it->second;
 
         size_t count = 0;
-        const float* data = bridgePtr->readFFTPtr(static_cast<size_t>(channel), count);
+        const float* data = bp->readFFTPtr(static_cast<size_t>(channel), count);
         if (!data || count == 0) return c.undefined();
 
         return c.newArrayBuffer(data, count * sizeof(float));
     });
 
     // Register getter for waveform data (returns Float32Array via bulk copy)
-    registerFunc(ctx, (prefix + "getWaveform").c_str(), [name](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-        auto it = bridges.find(name);
-        if (it == bridges.end()) return c.undefined();
-
+    registerFunc(ctx, (prefix + "getWaveform").c_str(), [bp](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         int channel = args.empty() ? 0 : static_cast<int>(args[0].toNumber());
-        auto* bridgePtr = it->second;
 
         size_t count = 0;
-        const float* data = bridgePtr->readWaveformPtr(static_cast<size_t>(channel), count);
+        const float* data = bp->readWaveformPtr(static_cast<size_t>(channel), count);
         if (!data || count == 0) return c.undefined();
 
         return c.newArrayBuffer(data, count * sizeof(float));
     });
 
     // Register getter for custom data (returns Float32Array via bulk copy)
-    registerFunc(ctx, (prefix + "getCustomData").c_str(), [name](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
-        auto it = bridges.find(name);
-        if (it == bridges.end()) return c.undefined();
-
-        auto* bridgePtr = it->second;
-
+    registerFunc(ctx, (prefix + "getCustomData").c_str(), [bp](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
         size_t count = 0;
-        const float* data = bridgePtr->readCustomPtr(count);
+        const float* data = bp->readCustomPtr(count);
         if (!data || count == 0) return c.undefined();
 
         return c.newArrayBuffer(data, count * sizeof(float));

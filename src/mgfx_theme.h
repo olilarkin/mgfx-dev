@@ -146,23 +146,35 @@ constexpr Colors Light = {
 
 } // namespace themes
 
-/// Global current theme storage
-inline Colors& currentMutable() {
+/// Global current theme storage (fallback when no per-context override is active)
+inline Colors& globalMutable() {
     static Colors current = themes::Dark;
     return current;
 }
 
-/// Get the current theme colors
+namespace detail {
+/// Thread-local per-context theme override pointer.
+/// When non-null, theme::current() returns this instead of the global theme.
+/// Set automatically during Context render callbacks via ScopedOverride.
+inline const Colors*& overridePtr() {
+    static thread_local const Colors* ptr = nullptr;
+    return ptr;
+}
+} // namespace detail
+
+/// Get the current theme colors (per-context override if active, else global)
 inline const Colors& current() {
-    return currentMutable();
+    auto* override = detail::overridePtr();
+    if (override) return *override;
+    return globalMutable();
 }
 
-/// Set the current theme
+/// Set the global theme (affects all contexts without a per-context override)
 inline void setTheme(const Colors& colors) {
-    currentMutable() = colors;
+    globalMutable() = colors;
 }
 
-/// Set theme by name ("dark", "light")
+/// Set global theme by name ("dark", "light")
 inline bool setTheme(std::string_view name) {
     if (name == "dark") {
         setTheme(themes::Dark);
@@ -173,6 +185,23 @@ inline bool setTheme(std::string_view name) {
     }
     return false;
 }
+
+/// RAII guard that activates a per-context theme override for its lifetime.
+/// Used internally by Context during rendering to scope theme to each instance.
+class ScopedOverride {
+public:
+    explicit ScopedOverride(const Colors* colors)
+        : prev_(detail::overridePtr()) {
+        detail::overridePtr() = colors;
+    }
+    ~ScopedOverride() {
+        detail::overridePtr() = prev_;
+    }
+    ScopedOverride(const ScopedOverride&) = delete;
+    ScopedOverride& operator=(const ScopedOverride&) = delete;
+private:
+    const Colors* prev_;
+};
 
 // Convenience accessors using current theme
 inline uint32_t background() { return current().background; }

@@ -166,6 +166,8 @@ public:
         time_ += deltaTime;
         deltaTime_ = deltaTime;
         waveTime_ += deltaTime * waveSpeedScale_;
+        spinTime_ += deltaTime * spinScale_;
+        orbitTime_ += deltaTime * orbitScale_;
 
         // Handle resize
         int w = window_->pixelWidth();
@@ -829,6 +831,8 @@ public:
     float waveSpeedScale_ = 1.0f;
     float spinScale_ = 1.0f;
     float orbitScale_ = 1.0f;
+    float customParam1_ = 0.0f;
+    float customParam2_ = 0.0f;
 
     // Custom slider definitions
     static constexpr int kMaxSliders = 8;
@@ -851,6 +855,8 @@ public:
         if (target == "waveSpeedScale") return &waveSpeedScale_;
         if (target == "spinScale") return &spinScale_;
         if (target == "orbitScale") return &orbitScale_;
+        if (target == "customParam1") return &customParam1_;
+        if (target == "customParam2") return &customParam2_;
         return nullptr;
     }
 
@@ -886,6 +892,8 @@ private:
     float time_ = 0.0f;
     float deltaTime_ = 0.0f;
     float waveTime_ = 0.0f; // phase-continuous wave clock (accumulates at waveSpeedScale rate)
+    float spinTime_ = 0.0f; // phase-continuous spin clock (accumulates at spinScale rate)
+    float orbitTime_ = 0.0f; // phase-continuous orbit clock (accumulates at orbitScale rate)
     int particleCount_ = kDefaultParticles;
     int pendingParticleCount_ = kDefaultParticles;
     int currentShape_ = 0;
@@ -930,8 +938,12 @@ private:
         float waveTime; // phase-continuous wave clock
         uint32_t numParticles;
         float deltaTime;
-        float spinScale;
-        float orbitScale;
+        float spinTime; // phase-continuous spin clock
+        float orbitTime; // phase-continuous orbit clock
+        float spinDelta; // spinTime increment this frame (for un-rotating previous frame)
+        float customParam1;
+        float customParam2;
+        float pad0; // pad to 48 bytes (multiple of 16)
     };
 
     struct RenderUniforms {
@@ -1118,8 +1130,12 @@ struct SimParams {
     waveTime: f32,
     numParticles: u32,
     deltaTime: f32,
-    spinScale: f32,
-    orbitScale: f32,
+    spinTime: f32,
+    orbitTime: f32,
+    spinDelta: f32,
+    customParam1: f32,
+    customParam2: f32,
+    _pad0: f32,
 }
 
 @group(0) @binding(0) var<uniform> params: SimParams;
@@ -1134,52 +1150,39 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     var p = particles[idx];
     let t = targets[idx];
 
-    // Compute the effective target position
+    // --- Un-rotate particle position from previous frame's spin angle (into body space) ---
+    let prevSpinTime = params.spinTime - params.spinDelta;
+    if (abs(t.spinZ) > 0.001) {
+        let a = -prevSpinTime * t.spinZ;
+        let c = cos(a); let s = sin(a);
+        p.pos = vec3f(p.pos.x * c - p.pos.y * s, p.pos.x * s + p.pos.y * c, p.pos.z);
+    }
+    if (abs(t.spinY) > 0.001) {
+        let a = -prevSpinTime * t.spinY;
+        let c = cos(a); let s = sin(a);
+        p.pos = vec3f(p.pos.x * c + p.pos.z * s, p.pos.y, -p.pos.x * s + p.pos.z * c);
+    }
+    if (abs(t.spinX) > 0.001) {
+        let a = -prevSpinTime * t.spinX;
+        let c = cos(a); let s = sin(a);
+        p.pos = vec3f(p.pos.x, p.pos.y * c - p.pos.z * s, p.pos.y * s + p.pos.z * c);
+    }
+
+    // --- Body-space: compute effective target (orbit only, no spin) ---
     var effectiveTarget = t.pos;
 
-    // Apply rigid spin (scaled by spinScale)
-    let ss = params.spinScale;
-    if (abs(t.spinX * ss) > 0.001) {
-        let a = params.time * t.spinX * ss;
-        let c = cos(a); let s = sin(a);
-        effectiveTarget = vec3f(
-            effectiveTarget.x,
-            effectiveTarget.y * c - effectiveTarget.z * s,
-            effectiveTarget.y * s + effectiveTarget.z * c
-        );
-    }
-    if (abs(t.spinY * ss) > 0.001) {
-        let a = params.time * t.spinY * ss;
-        let c = cos(a); let s = sin(a);
-        effectiveTarget = vec3f(
-            effectiveTarget.x * c + effectiveTarget.z * s,
-            effectiveTarget.y,
-            -effectiveTarget.x * s + effectiveTarget.z * c
-        );
-    }
-    if (abs(t.spinZ * ss) > 0.001) {
-        let a = params.time * t.spinZ * ss;
-        let c = cos(a); let s = sin(a);
-        effectiveTarget = vec3f(
-            effectiveTarget.x * c - effectiveTarget.y * s,
-            effectiveTarget.x * s + effectiveTarget.y * c,
-            effectiveTarget.z
-        );
-    }
-
-    // Apply orbit (scaled by orbitScale)
-    let os = params.orbitScale;
-    if (t.orbitRadius * os > 0.001) {
-        let angle = params.time * t.orbitSpeed * os + p.seed * 6.28318;
+    // Apply orbit (using phase-continuous orbitTime)
+    if (t.orbitRadius > 0.001) {
+        let angle = params.orbitTime * t.orbitSpeed + p.seed * 6.28318;
         let tilt = p.seed * 3.14159;
         let cosA = cos(angle);
         let sinA = sin(angle);
         let cosT = cos(tilt);
         let sinT = sin(tilt);
         let orbitOffset = vec3f(
-            cosA * t.orbitRadius * os,
-            sinA * t.orbitRadius * os * sinT,
-            sinA * t.orbitRadius * os * cosT
+            cosA * t.orbitRadius,
+            sinA * t.orbitRadius * sinT,
+            sinA * t.orbitRadius * cosT
         );
         effectiveTarget = t.pos + orbitOffset;
     }
@@ -1192,7 +1195,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         p.pos = p.pos - velScaled * p._pad;
     }
 
-    // Lerp base position toward effective target
+    // Lerp in body space toward target
     p.pos = mix(p.pos, effectiveTarget, params.lerpSpeed);
 
     // Apply new wave displacement and store sin value for next frame
@@ -1207,8 +1210,41 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         p._pad = 0.0;
     }
 
-    // Lerp color toward target color
-    p.color = mix(p.color, t.color, params.lerpSpeed);
+    // --- Re-rotate from body space to world space with current spin angle ---
+    if (abs(t.spinX) > 0.001) {
+        let a = params.spinTime * t.spinX;
+        let c = cos(a); let s = sin(a);
+        p.pos = vec3f(p.pos.x, p.pos.y * c - p.pos.z * s, p.pos.y * s + p.pos.z * c);
+    }
+    if (abs(t.spinY) > 0.001) {
+        let a = params.spinTime * t.spinY;
+        let c = cos(a); let s = sin(a);
+        p.pos = vec3f(p.pos.x * c + p.pos.z * s, p.pos.y, -p.pos.x * s + p.pos.z * c);
+    }
+    if (abs(t.spinZ) > 0.001) {
+        let a = params.spinTime * t.spinZ;
+        let c = cos(a); let s = sin(a);
+        p.pos = vec3f(p.pos.x * c - p.pos.y * s, p.pos.x * s + p.pos.y * c, p.pos.z);
+    }
+
+    // Lerp color toward target color (or spiral-computed color if customParam1 > 0)
+    var targetColor = t.color;
+    if (params.customParam1 > 0.0) {
+        // Compute spiral band color from target position
+        let lon = atan2(t.pos.z, t.pos.x);
+        let latT = (t.pos.y / 1.5 + 1.0) * 0.5; // 0 at bottom, 1 at top
+        let wraps = params.customParam1;
+        let band = fract(lon / (2.0 * 3.14159265) + (1.0 - latT) * wraps);
+        // French tricolor with smooth transitions
+        let blue = vec3f(0.0, 0.15, 0.6);
+        let white = vec3f(1.0, 1.0, 1.0);
+        let red = vec3f(0.9, 0.1, 0.15);
+        let edge = 0.04; // transition width
+        let bw = smoothstep(0.333 - edge, 0.333 + edge, band);
+        let wr = smoothstep(0.666 - edge, 0.666 + edge, band);
+        targetColor = mix(mix(blue, white, bw), red, wr);
+    }
+    p.color = mix(p.color, targetColor, params.lerpSpeed);
 
     particles[idx] = p;
 }
@@ -1299,8 +1335,11 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         params.waveTime = waveTime_;
         params.numParticles = static_cast<uint32_t>(particleCount_);
         params.deltaTime = deltaTime_;
-        params.spinScale = spinScale_;
-        params.orbitScale = orbitScale_;
+        params.spinTime = spinTime_;
+        params.orbitTime = orbitTime_;
+        params.spinDelta = deltaTime_ * spinScale_;
+        params.customParam1 = customParam1_;
+        params.customParam2 = customParam2_;
         wgpuQueueWriteBuffer(ctx_.queue(), simParamsBuffer_, 0, &params, sizeof(SimParams));
     }
 

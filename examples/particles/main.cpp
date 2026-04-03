@@ -6,7 +6,6 @@
 #include <iostream>
 #include <string>
 #include <vector>
-#include <cstdlib>
 
 #ifdef MGFX_HAS_WEBVIEW
 #include "mgfx_subview.h"
@@ -216,9 +215,10 @@ int main(int argc, char* argv[]) {
             "set_sliders",
             "Add custom ImGui sliders that control animation parameters in real-time. "
             "Each slider is bound to a scale factor: velocityScale (wave amplitude), "
-            "waveSpeedScale (wave speed), spinScale (rotation speed), orbitScale (orbit speed/radius). "
+            "waveSpeedScale (wave speed), spinScale (rotation speed), orbitScale (orbit speed/radius), "
+            "customParam1/customParam2 (generic parameters passed to GPU shader). "
             "Call with an empty sliders array to clear all custom sliders.",
-            R"json({"type":"object","properties":{"sliders":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string","description":"Slider label"},"target":{"type":"string","enum":["velocityScale","waveSpeedScale","spinScale","orbitScale"],"description":"Which animation scale factor this controls"},"min":{"type":"number","description":"Minimum value (default 0)"},"max":{"type":"number","description":"Maximum value (default 2)"},"value":{"type":"number","description":"Initial value (default 1)"}},"required":["name","target"]},"description":"Array of slider definitions"}},"required":["sliders"]})json",
+            R"json({"type":"object","properties":{"sliders":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string","description":"Slider label"},"target":{"type":"string","enum":["velocityScale","waveSpeedScale","spinScale","orbitScale","customParam1","customParam2"],"description":"Which parameter this controls"},"min":{"type":"number","description":"Minimum value (default 0)"},"max":{"type":"number","description":"Maximum value (default 2)"},"value":{"type":"number","description":"Initial value (default 1)"}},"required":["name","target"]},"description":"Array of slider definitions"}},"required":["sliders"]})json",
             [&](const std::string& argsJson) -> std::string {
                 if (!demoPtr) return "App still initializing, please retry in a moment";
 
@@ -229,6 +229,8 @@ int main(int argc, char* argv[]) {
                 demoPtr->waveSpeedScale_ = 1.0f;
                 demoPtr->spinScale_ = 1.0f;
                 demoPtr->orbitScale_ = 1.0f;
+                demoPtr->customParam1_ = 0.0f;
+                demoPtr->customParam2_ = 0.0f;
 
                 // Parse slider array manually from JSON
                 // Find "sliders":[ ... ]
@@ -306,10 +308,6 @@ int main(int argc, char* argv[]) {
     auto lastTime = std::chrono::high_resolution_clock::now();
 
 #ifdef MGFX_HAS_WEBVIEW
-    // Get API key from environment
-    const char* apiKeyEnv = std::getenv("ANTHROPIC_API_KEY");
-    std::string apiKey = apiKeyEnv ? apiKeyEnv : "";
-
     // Editor panel width (right side)
     float editorWidth = static_cast<float>(window->width()) * 0.38f;
     bool editorVisible = false;
@@ -329,11 +327,6 @@ int main(int argc, char* argv[]) {
     // Handle messages from WebView
     webView->setMessageCallback([&](const std::string& json) {
         if (json.find("\"type\":\"ready\"") != std::string::npos) {
-            if (!apiKey.empty()) {
-                webView->evaluateJS("setApiKey(\"" + escapeJS(apiKey) + "\")");
-            } else {
-                webView->evaluateJS("setApiKey('')");
-            }
             webView->evaluateJS("setParticleCount(" + std::to_string(demo.particleCount()) + ")");
         }
         else if (json.find("\"type\":\"shape_data\"") != std::string::npos) {

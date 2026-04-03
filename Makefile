@@ -23,15 +23,22 @@ else
 	CAMERA_ARGS =
 endif
 
+# ONNX Runtime support (use ONNX=1 to enable)
+ifdef ONNX
+	ONNX_ARGS = -DMGFX_ENABLE_ONNX=ON
+else
+	ONNX_ARGS =
+endif
+
 # Native builds
 .PHONY: debug release
 
 debug:
-	cmake -B build/debug$(LINK_SUFFIX) $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_MAC) $(LINK_ARGS) $(CAMERA_ARGS) -DCMAKE_BUILD_TYPE=Debug
+	cmake -B build/debug$(LINK_SUFFIX) $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_MAC) $(LINK_ARGS) $(CAMERA_ARGS) $(ONNX_ARGS) -DCMAKE_BUILD_TYPE=Debug
 	cmake --build build/debug$(LINK_SUFFIX)
 
 release:
-	cmake -B build/release$(LINK_SUFFIX) $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_MAC) $(LINK_ARGS) $(CAMERA_ARGS) -DCMAKE_BUILD_TYPE=Release
+	cmake -B build/release$(LINK_SUFFIX) $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_MAC) $(LINK_ARGS) $(CAMERA_ARGS) $(ONNX_ARGS) -DCMAKE_BUILD_TYPE=Release
 	cmake --build build/release$(LINK_SUFFIX)
 
 # Web builds (Emscripten)

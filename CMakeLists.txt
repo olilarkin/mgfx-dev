@@ -33,6 +33,7 @@ option(MGFX_BUILD_EXAMPLES "Build example applications" ON)
 option(MGFX_ENABLE_TRACING "Enable Perfetto tracing for performance profiling" OFF)
 option(MGFX_ENABLE_WEBVIEW "Enable WebView support (WKWebView on macOS, WebView2 on Windows)" ON)
 option(MGFX_ENABLE_RTSAN "Enable RealtimeSanitizer for audio thread safety checking" OFF)
+option(MGFX_ENABLE_ONNX "Enable ONNX Runtime inference support" OFF)
 
 # On Windows, use static runtime to match Skia prebuilt libraries (/MT, /MTd)
 if(WIN32)
@@ -1604,4 +1605,48 @@ if(SKIA_USE_GRAPHITE AND MGFX_BUILD_EXAMPLES)
   target_copy_sdl3_binaries(node_editor_demo)
   target_copy_mgfx_binaries(node_editor_demo)
   configure_emscripten_target(node_editor_demo)
+endif()
+
+# MNIST digit recognition with ONNX Runtime
+if(MGFX_ENABLE_ONNX AND MGFX_BUILD_EXAMPLES AND SKIA_USE_GRAPHITE)
+  include(FetchOnnxRuntime)
+
+  # Download MNIST model at configure time
+  set(MNIST_MODEL_PATH "${CMAKE_CURRENT_BINARY_DIR}/mnist-12.onnx")
+  if(NOT EXISTS "${MNIST_MODEL_PATH}")
+    message(STATUS "Downloading MNIST ONNX model...")
+    file(DOWNLOAD
+      "https://github.com/onnx/models/raw/main/validated/vision/classification/mnist/model/mnist-12.onnx"
+      "${MNIST_MODEL_PATH}"
+      STATUS MNIST_DOWNLOAD_STATUS
+    )
+    list(GET MNIST_DOWNLOAD_STATUS 0 MNIST_DOWNLOAD_CODE)
+    if(NOT MNIST_DOWNLOAD_CODE EQUAL 0)
+      message(WARNING "Failed to download MNIST model. mnist_demo will not have an embedded model.")
+    endif()
+  endif()
+
+  add_executable(mnist_demo
+      examples/mnist/main.cpp
+      examples/mnist/mnist_demo.cpp
+      examples/mnist/mnist_demo.h
+      src/mgfx_onnx.h
+      src/mgfx_onnx.cpp
+  )
+  target_link_libraries(mnist_demo PRIVATE mgfx example_common onnxruntime::onnxruntime)
+  target_compile_definitions(mnist_demo PRIVATE MGFX_HAS_ONNX)
+  set_target_properties(mnist_demo PROPERTIES CXX_STANDARD 20)
+  target_treat_all_warnings_as_errors(mnist_demo)
+
+  if(EXISTS "${MNIST_MODEL_PATH}")
+    mgfx_embed_resources(TARGET mnist_demo
+      BASE_DIR "${CMAKE_CURRENT_BINARY_DIR}"
+      RESOURCES mnist-12.onnx
+    )
+  endif()
+
+  target_copy_onnxruntime_binaries(mnist_demo)
+  target_copy_webgpu_binaries(mnist_demo)
+  target_copy_sdl3_binaries(mnist_demo)
+  target_copy_mgfx_binaries(mnist_demo)
 endif()

@@ -62,6 +62,7 @@ All presets use Ninja generator and ccache for fast rebuilds.
 ./build/release/wgpu_demo          # WebGPU example browser
 ./build/release/camera_demo        # Camera capture to WebGPU texture
 ./build/release/postprocess_demo   # Post-processing effects demo
+./build/release/mnist_demo         # MNIST digit recognition (ONNX=1)
 ```
 
 ## Architecture
@@ -145,6 +146,7 @@ For JavaScript scripting documentation, see the **mgfx-js** skill.
 - `MGFX_ENABLE_SFX` - Enable simple sound effects via SDL3 audio (default: ON)
 - `MGFX_ENABLE_TRACING` - Enable Perfetto tracing for performance profiling (default: OFF)
 - `MGFX_ENABLE_WEBVIEW` - Enable WebView support (WKWebView on macOS) (default: ON)
+- `MGFX_ENABLE_ONNX` - Enable ONNX Runtime inference support (default: OFF)
 
 ## Build Notes
 

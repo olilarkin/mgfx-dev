@@ -83,13 +83,12 @@ std::string escapeJS(const std::string& s) {
 int main(int argc, char* argv[]) {
     mgfx::ArgParser args("particle_shapes_demo", "GPU particle shape morphing with AI code generation");
     bool mcpMode = false;
-    int mcpPort = 0;
+    bool mcpSse = false;
     args.addFlag("mcp", '\0', "Run as MCP stdio server", &mcpMode);
-    args.addInt("mcp-port", '\0', "Run MCP HTTP server on this port (0 = auto)", &mcpPort);
+    args.addFlag("mcp-sse", '\0', "Run MCP HTTP/SSE server on port 8347", &mcpSse);
     if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
 
-    // --mcp-port implies MCP mode
-    if (mcpPort > 0) mcpMode = true;
+    if (mcpSse) mcpMode = true;
 
     // Deferred pointers - tools are registered now but callbacks check these
     ParticleShapes* demoPtr = nullptr;
@@ -102,8 +101,8 @@ int main(int argc, char* argv[]) {
     // Tools are registered with all schemas so tools/list works right away
     std::unique_ptr<McpServer> mcpServer;
     if (mcpMode) {
-        auto transport = (mcpPort > 0) ? McpServer::Transport::Http : McpServer::Transport::Stdio;
-        mcpServer = std::make_unique<McpServer>(transport, mcpPort > 0 ? mcpPort : 0);
+        auto transport = mcpSse ? McpServer::Transport::Http : McpServer::Transport::Stdio;
+        mcpServer = std::make_unique<McpServer>(transport, 8347);
 
         mcpServer->addTool(
             "set_shape",
@@ -284,7 +283,9 @@ int main(int argc, char* argv[]) {
         );
 
         mcpServer->start();
-        std::cerr << "MCP server ready\n";
+        if (mcpServer->transport() != McpServer::Transport::Stdio) {
+            std::cerr << "MCP server listening on http://localhost:" << mcpServer->port() << "/mcp\n";
+        }
     }
 
     mgfx::Config config;

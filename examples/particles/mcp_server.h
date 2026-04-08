@@ -56,7 +56,6 @@ public:
                 std::cerr << "Failed to start HTTP server on port " << port_ << "\n";
                 return;
             }
-            std::cerr << "MCP HTTP server: http://localhost:" << port_ << "/mcp\n";
             thread_ = std::thread([this]() { httpLoop(); });
         }
     }
@@ -72,6 +71,7 @@ public:
     }
 
     int port() const { return port_; }
+    Transport transport() const { return transport_; }
 
 private:
     Transport transport_;

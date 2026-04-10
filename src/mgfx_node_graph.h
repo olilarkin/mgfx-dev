@@ -36,6 +36,9 @@ class Canvas2D;
 
 namespace mgfx::nodes {
 
+// Forward declaration — defined in mgfx_node_canvas.h
+struct NodeEditorStyle;
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Type Aliases
 // ─────────────────────────────────────────────────────────────────────────────
@@ -208,9 +211,11 @@ public:
     virtual void onExecute() {}
 
     /// Called to draw custom content inside the node body.
-    /// The canvas is already translated to node position.
+    /// The canvas is already translated to node position. The editor style
+    /// is passed so subclasses can read theme colors/fonts.
     virtual void drawContent(Canvas2D& /*canvas*/, float /*contentX*/, float /*contentY*/,
-                             float /*contentWidth*/, float /*contentHeight*/) {}
+                             float /*contentWidth*/, float /*contentHeight*/,
+                             const NodeEditorStyle& /*style*/) {}
 
     // ─────────────────────────────────────────────────────────────────────────
     // Appearance
@@ -319,9 +324,11 @@ public:
     void disconnectSlot(NodeId nodeId, SlotType slotType, SlotIndex slotIdx);
 
     /// Get a link by ID
+    Link* getLink(LinkId id);
     const Link* getLink(LinkId id) const;
 
     /// Get all links
+    std::vector<Link>& links() { return mLinks; }
     const std::vector<Link>& links() const { return mLinks; }
 
     /// Check if two slots can be connected (type compatibility)

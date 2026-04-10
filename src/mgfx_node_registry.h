@@ -111,7 +111,8 @@ public:
     void setValue(double v);
 
     void onExecute() override;
-    void drawContent(Canvas2D& canvas, float x, float y, float w, float h) override;
+    void drawContent(Canvas2D& canvas, float x, float y, float w, float h,
+                     const NodeEditorStyle& style) override;
 
 private:
     double mValue = 0.0;
@@ -154,7 +155,8 @@ public:
     WatchNode();
 
     void onExecute() override;
-    void drawContent(Canvas2D& canvas, float x, float y, float w, float h) override;
+    void drawContent(Canvas2D& canvas, float x, float y, float w, float h,
+                     const NodeEditorStyle& style) override;
 
 private:
     std::string mDisplayText = "---";

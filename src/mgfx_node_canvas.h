@@ -10,6 +10,7 @@
 #include "mgfx_widget.h"
 
 #include <set>
+#include <string>
 
 namespace mgfx::nodes {
 
@@ -24,6 +25,7 @@ struct MGFX_API NodeEditorStyle {
     uint32_t gridColorBold = 0xFF404040;
     float gridSize = 20.0f;
     float gridBoldEvery = 5.0f;  // Bold line every N grid lines
+    bool drawGrid = true;
 
     // Nodes
     float nodeTitleHeight = 24.0f;
@@ -33,11 +35,14 @@ struct MGFX_API NodeEditorStyle {
     uint32_t nodeHoverBorderColor = 0xFF888888;
     float nodeShadowSize = 8.0f;
     uint32_t nodeShadowColor = 0x40000000;
+    bool drawNodeShadow = true;
+    uint32_t nodeBorderColor = 0x00000000;  // always-on border (0 alpha = none)
 
     // Slots
     float slotRadius = 5.0f;
     float slotSpacing = 20.0f;
     float slotTextOffset = 12.0f;
+    bool drawSlotLabels = true;
 
     // Links
     float linkWidth = 2.0f;
@@ -55,6 +60,22 @@ struct MGFX_API NodeEditorStyle {
     // Connection preview
     uint32_t connectionPreviewColor = 0xAAFFFFFF;
     uint32_t connectionPreviewInvalidColor = 0xAAFF4444;
+
+    // Text (title + slot labels + per-node content)
+    uint32_t titleTextColor = 0xFFFFFFFF;
+    std::string titleFontFamily = "sans-serif";
+    float titleFontPx = 13.0f;
+    uint32_t slotLabelColor = 0xFFCCCCCC;
+    std::string slotLabelFontFamily = "sans-serif";
+    float slotLabelFontPx = 11.0f;
+    uint32_t connectedSlotStroke = 0xFFFFFFFF;
+    uint32_t contentTextColor = 0xFFCCCCCC;
+    std::string contentFontFamily = "sans-serif";
+    float contentFontPx = 11.0f;
+
+    // Content state palette (for custom drawContent use)
+    uint32_t contentErrorColor = 0xFFFF4444;
+    uint32_t contentLoadingColor = 0xFFFFBB55;
 };
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -49,24 +49,29 @@ void Node::removeOutput(SlotIndex idx) {
 }
 
 void Node::getInputSlotPosition(SlotIndex idx, float& x, float& y) const {
-    // Slots are positioned on the left edge
-    // Title height is assumed to be ~24px
-    constexpr float kTitleHeight = 24.0f;
-    constexpr float kSlotSpacing = 20.0f;
-    constexpr float kSlotStartY = 12.0f;
+    constexpr float kMaxSlotSpacing = 20.0f;
+    constexpr float kEdgePadding = 4.0f;
+    const int count = static_cast<int>(mInputs.size());
+    const float usableH = mHeight - kEdgePadding * 2.0f;
+    const float spacing = (count > 1) ? std::min(kMaxSlotSpacing, usableH / static_cast<float>(count - 1)) : 0.0f;
+    const float totalH = (count > 1) ? spacing * static_cast<float>(count - 1) : 0.0f;
+    const float startY = (mHeight - totalH) * 0.5f;
 
-    x = 0;  // Left edge
-    y = kTitleHeight + kSlotStartY + idx * kSlotSpacing;
+    x = 0;
+    y = startY + idx * spacing;
 }
 
 void Node::getOutputSlotPosition(SlotIndex idx, float& x, float& y) const {
-    // Slots are positioned on the right edge
-    constexpr float kTitleHeight = 24.0f;
-    constexpr float kSlotSpacing = 20.0f;
-    constexpr float kSlotStartY = 12.0f;
+    constexpr float kMaxSlotSpacing = 20.0f;
+    constexpr float kEdgePadding = 4.0f;
+    const int count = static_cast<int>(mOutputs.size());
+    const float usableH = mHeight - kEdgePadding * 2.0f;
+    const float spacing = (count > 1) ? std::min(kMaxSlotSpacing, usableH / static_cast<float>(count - 1)) : 0.0f;
+    const float totalH = (count > 1) ? spacing * static_cast<float>(count - 1) : 0.0f;
+    const float startY = (mHeight - totalH) * 0.5f;
 
-    x = mWidth;  // Right edge
-    y = kTitleHeight + kSlotStartY + idx * kSlotSpacing;
+    x = mWidth;
+    y = startY + idx * spacing;
 }
 
 std::any Node::getInputData(SlotIndex slot) const {
@@ -267,6 +272,15 @@ void NodeGraph::disconnectSlot(NodeId nodeId, SlotType slotType, SlotIndex slotI
     for (LinkId id : toDisconnect) {
         disconnect(id);
     }
+}
+
+Link* NodeGraph::getLink(LinkId id) {
+    for (auto& link : mLinks) {
+        if (link.id == id) {
+            return &link;
+        }
+    }
+    return nullptr;
 }
 
 const Link* NodeGraph::getLink(LinkId id) const {

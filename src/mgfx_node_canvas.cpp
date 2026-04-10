@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 
 namespace mgfx::nodes {
 
@@ -238,7 +239,9 @@ void NodeCanvas::draw(Canvas2D& canvas) {
 
     // Draw layers in order
     drawBackground(canvas);
-    drawGrid(canvas);
+    if (mStyle.drawGrid) {
+        drawGrid(canvas);
+    }
 
     // Apply view transform for graph elements
     canvas.translate(bounds().left, bounds().top);
@@ -435,7 +438,7 @@ void NodeCanvas::drawNode(Canvas2D& canvas, Node& node, bool selected, bool hove
     float titleH = mStyle.nodeTitleHeight;
 
     // Shadow
-    if (mStyle.nodeShadowSize > 0) {
+    if (mStyle.drawNodeShadow && mStyle.nodeShadowSize > 0) {
         canvas.setShadowColor(mStyle.nodeShadowColor);
         canvas.setShadowBlur(mStyle.nodeShadowSize);
         canvas.setShadowOffsetX(2);
@@ -464,7 +467,16 @@ void NodeCanvas::drawNode(Canvas2D& canvas, Node& node, bool selected, bool hove
     canvas.closePath();
     canvas.fill();
 
-    // Border
+    // Always-on border (e.g. Pd-style 1px black outline)
+    if ((mStyle.nodeBorderColor >> 24) > 0) {
+        canvas.setStrokeStyle(mStyle.nodeBorderColor);
+        canvas.setLineWidth(mStyle.nodeBorderWidth);
+        canvas.beginPath();
+        canvas.roundRect(x, y, w, h, r);
+        canvas.stroke();
+    }
+
+    // Selected / hovered border (drawn on top)
     if (selected || hovered) {
         canvas.setStrokeStyle(selected ? mStyle.nodeSelectedBorderColor : mStyle.nodeHoverBorderColor);
         canvas.setLineWidth(mStyle.nodeBorderWidth * 2);
@@ -474,14 +486,18 @@ void NodeCanvas::drawNode(Canvas2D& canvas, Node& node, bool selected, bool hove
     }
 
     // Title text
-    canvas.setFillStyle(0xFFFFFFFF);
-    canvas.setFont("13px sans-serif");
-    canvas.setTextAlign(TextAlign::Center);
-    canvas.setTextBaseline(TextBaseline::Middle);
-    canvas.fillText(node.title().c_str(), x + w * 0.5f, y + titleH * 0.5f);
+    {
+        std::string titleFont = std::to_string(static_cast<int>(mStyle.titleFontPx)) + "px " + mStyle.titleFontFamily;
+        canvas.setFillStyle(mStyle.titleTextColor);
+        canvas.setFont(titleFont.c_str());
+        canvas.setTextAlign(TextAlign::Center);
+        canvas.setTextBaseline(TextBaseline::Middle);
+        canvas.fillText(node.title().c_str(), x + w * 0.5f, y + titleH * 0.5f);
+    }
 
     // Input slots
-    canvas.setFont("11px sans-serif");
+    std::string slotFont = std::to_string(static_cast<int>(mStyle.slotLabelFontPx)) + "px " + mStyle.slotLabelFontFamily;
+    canvas.setFont(slotFont.c_str());
     canvas.setTextAlign(TextAlign::Left);
     for (size_t i = 0; i < node.inputCount(); ++i) {
         const Slot& slot = node.input(static_cast<SlotIndex>(i));
@@ -498,14 +514,16 @@ void NodeCanvas::drawNode(Canvas2D& canvas, Node& node, bool selected, bool hove
 
         // Connected indicator
         if (slot.isConnected()) {
-            canvas.setStrokeStyle(0xFFFFFFFF);
+            canvas.setStrokeStyle(mStyle.connectedSlotStroke);
             canvas.setLineWidth(1.5f);
             canvas.stroke();
         }
 
         // Label
-        canvas.setFillStyle(0xFFCCCCCC);
-        canvas.fillText(slot.name.c_str(), slotX + mStyle.slotTextOffset, slotY);
+        if (mStyle.drawSlotLabels) {
+            canvas.setFillStyle(mStyle.slotLabelColor);
+            canvas.fillText(slot.name.c_str(), slotX + mStyle.slotTextOffset, slotY);
+        }
     }
 
     // Output slots
@@ -525,21 +543,23 @@ void NodeCanvas::drawNode(Canvas2D& canvas, Node& node, bool selected, bool hove
 
         // Connected indicator
         if (slot.isConnected()) {
-            canvas.setStrokeStyle(0xFFFFFFFF);
+            canvas.setStrokeStyle(mStyle.connectedSlotStroke);
             canvas.setLineWidth(1.5f);
             canvas.stroke();
         }
 
         // Label
-        canvas.setFillStyle(0xFFCCCCCC);
-        canvas.fillText(slot.name.c_str(), slotX - mStyle.slotTextOffset, slotY);
+        if (mStyle.drawSlotLabels) {
+            canvas.setFillStyle(mStyle.slotLabelColor);
+            canvas.fillText(slot.name.c_str(), slotX - mStyle.slotTextOffset, slotY);
+        }
     }
 
     // Custom content
     float contentY = y + titleH + 4;
     float contentH = h - titleH - 8;
     if (contentH > 0) {
-        node.drawContent(canvas, x + 4, contentY, w - 8, contentH);
+        node.drawContent(canvas, x + 4, contentY, w - 8, contentH, mStyle);
     }
 }
 

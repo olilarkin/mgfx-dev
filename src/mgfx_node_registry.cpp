@@ -191,8 +191,10 @@ void NumberNode::onExecute() {
     setOutputData(0, mValue);
 }
 
-void NumberNode::drawContent(Canvas2D& canvas, float x, float y, float w, float h) {
+void NumberNode::drawContent(Canvas2D& canvas, float x, float y, float w, float h,
+                             const NodeEditorStyle& style) {
     (void)h;
+    (void)style;
 
     // Draw value
     char buf[32];
@@ -299,7 +301,9 @@ void WatchNode::onExecute() {
     }
 }
 
-void WatchNode::drawContent(Canvas2D& canvas, float x, float y, float w, float h) {
+void WatchNode::drawContent(Canvas2D& canvas, float x, float y, float w, float h,
+                            const NodeEditorStyle& style) {
+    (void)style;
     canvas.setFillStyle(0xFFFFFFFF);
     canvas.setFont("14px monospace");
     canvas.setTextAlign(TextAlign::Center);

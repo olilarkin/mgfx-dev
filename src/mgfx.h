@@ -23,6 +23,9 @@
 #include "mgfx_fonts.h"
 #include "mgfx_textinput.h"
 #include "mgfx_offscreen3d.h"
+#ifdef __APPLE__
+#include "mgfx_iosurface_texture.h"
+#endif
 #include "mgfx_framecapture.h"
 #include "mgfx_waveform.h"
 #ifdef MGFX_HAS_SVG

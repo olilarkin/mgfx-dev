@@ -1599,6 +1599,86 @@ elseif(MSVC)
     )
 endif()
 
+# Filament PBR demos — only built when MGFX_ENABLE_FILAMENT=ON. Filament must
+# already be built out-of-tree via scripts/build_filament.sh.
+if(MGFX_ENABLE_FILAMENT AND APPLE)
+  # Shared "FilamentApp"-style helper used by every Filament-based example.
+  # Encapsulates Engine/Scene/View/Renderer + IOSurface bridge + IBL loading +
+  # camera manipulator + ImGui plumbing. Mirrors filamentapp's API so SDK
+  # samples (modules/filament/samples/*.cpp) port with minimal edits.
+  add_library(mgfx_filament_app STATIC
+      examples/filament_demo/common/MgfxFilamentApp.h
+      examples/filament_demo/common/MgfxFilamentApp.mm
+  )
+  target_link_libraries(mgfx_filament_app PUBLIC mgfx example_common filament::all)
+  target_include_directories(mgfx_filament_app PUBLIC ${CMAKE_SOURCE_DIR}/examples/filament_demo)
+  set_target_properties(mgfx_filament_app PROPERTIES CXX_STANDARD 20)
+  set_source_files_properties(examples/filament_demo/common/MgfxFilamentApp.mm PROPERTIES
+      COMPILE_FLAGS "-fobjc-arc")
+  target_compile_options(mgfx_filament_app PRIVATE
+      $<$<COMPILE_LANGUAGE:OBJCXX>:-Wno-c99-designator -Wno-deprecated-declarations>)
+
+  # Common link-time bits every filament_* example needs.
+  function(_mgfx_filament_example target)
+    target_link_libraries(${target} PRIVATE
+        mgfx_filament_app
+        "-framework Cocoa"
+        "-framework QuartzCore"
+        "-framework Metal"
+        "-framework IOSurface"
+        "-framework CoreVideo"
+    )
+    set_target_properties(${target} PROPERTIES CXX_STANDARD 20)
+    target_compile_options(${target} PRIVATE
+        $<$<COMPILE_LANGUAGE:OBJCXX>:-Wno-c99-designator -Wno-deprecated-declarations>
+        $<$<COMPILE_LANGUAGE:CXX>:-Wno-deprecated-declarations>
+    )
+    target_copy_webgpu_binaries(${target})
+    target_copy_sdl3_binaries(${target})
+    target_copy_mgfx_binaries(${target})
+  endfunction()
+
+  # filament_demo — single binary browsing all Filament SDK ports. Each
+  # sample under examples/filament_demo/samples/ registers itself and is
+  # selected at runtime via --example <name>.
+  set(_FILAMENT_SAMPLE_SOURCES
+      examples/filament_demo/samples/gltf_viewer.cpp
+      examples/filament_demo/samples/hellotriangle.cpp
+      examples/filament_demo/samples/hellopbr.cpp
+      examples/filament_demo/samples/strobecolor.cpp
+      examples/filament_demo/samples/texturedquad.cpp
+      examples/filament_demo/samples/point_sprites.cpp
+      examples/filament_demo/samples/gltf_instances.cpp
+      examples/filament_demo/samples/lightbulb.cpp
+      examples/filament_demo/samples/suzanne_textured.cpp
+      examples/filament_demo/samples/heightfield.cpp
+  )
+  add_executable(filament_demo
+      examples/filament_demo/main.mm
+      ${_FILAMENT_SAMPLE_SOURCES}
+  )
+  set_source_files_properties(examples/filament_demo/main.mm PROPERTIES
+      COMPILE_FLAGS "-fobjc-arc")
+  target_include_directories(filament_demo PRIVATE
+      ${CMAKE_SOURCE_DIR}/modules/stb
+  )
+  _mgfx_filament_example(filament_demo)
+
+  # filament_widget_demo — embeds a Filament-rendered PBR sphere inside an
+  # MGFX widget rect. Proof-of-concept for a future plugin UI built from
+  # PBR widgets (knobs / switches / meters).
+  add_executable(filament_widget_demo
+      examples/filament_widget_demo/main.mm
+      examples/filament_widget_demo/FilamentWidgetSystem.mm
+      examples/filament_widget_demo/PBRKnob.cpp
+  )
+  set_source_files_properties(
+      examples/filament_widget_demo/main.mm
+      examples/filament_widget_demo/FilamentWidgetSystem.mm
+      PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+  _mgfx_filament_example(filament_widget_demo)
+endif()
+
 endif() # MGFX_BUILD_EXAMPLES
 
 # MGFX Web Module (Emscripten-only, for browser-based editor)

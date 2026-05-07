@@ -44,6 +44,7 @@
 #include <queue>
 #include <atomic>
 #include <unordered_map>
+#include <vector>
 #include <cstring>
 #include <filesystem>
 #include <cstdio>
@@ -609,6 +610,27 @@ struct Context::Impl {
         WGPUUncapturedErrorCallbackInfo errorCbInfo = {};
         errorCbInfo.callback = onDeviceError;
         deviceDesc.uncapturedErrorCallbackInfo = errorCbInfo;
+
+        // Opt into IOSurface-based shared-texture-memory on macOS so that apps
+        // (e.g. filament_demo) can bridge a third-party renderer's MTLTexture
+        // into MGFX/Skia/Dawn without copies. Adapter is queried first because
+        // the feature isn't universal.
+#ifdef __APPLE__
+        std::vector<WGPUFeatureName> requiredFeatures;
+        if (wgpuAdapterHasFeature(adapter, WGPUFeatureName_SharedTextureMemoryIOSurface)) {
+            requiredFeatures.push_back(WGPUFeatureName_SharedTextureMemoryIOSurface);
+        }
+        // Required by SharedTextureMemory's EndAccess to return a Metal fence
+        // (MTLSharedEvent) describing when WGPU's pending writes/reads have
+        // completed — Dawn won't allow EndAccess on an IOSurface STM without it.
+        if (wgpuAdapterHasFeature(adapter, WGPUFeatureName_SharedFenceMTLSharedEvent)) {
+            requiredFeatures.push_back(WGPUFeatureName_SharedFenceMTLSharedEvent);
+        }
+        if (!requiredFeatures.empty()) {
+            deviceDesc.requiredFeatures = requiredFeatures.data();
+            deviceDesc.requiredFeatureCount = requiredFeatures.size();
+        }
+#endif
 
         g_requestedDevice = nullptr;
         g_deviceRequestComplete = false;

@@ -378,6 +378,17 @@ if(SKIA_USE_GRAPHITE)
     src/mgfx_offscreen3d.cpp
   )
 
+  # IOSurface bridge — Apple-only, lets a third-party renderer
+  # write into a CVPixelBuffer/IOSurface that MGFX/Skia/Dawn samples without copies.
+  if(APPLE)
+    list(APPEND MGFX_SOURCES
+      src/mgfx_iosurface_texture.h
+      src/mgfx_iosurface_texture.mm
+    )
+    set_source_files_properties(src/mgfx_iosurface_texture.mm PROPERTIES
+        COMPILE_FLAGS "-fobjc-arc")
+  endif()
+
   # Waveform editor
   list(APPEND MGFX_SOURCES
     src/mgfx_waveform.h
@@ -391,7 +402,7 @@ if(SKIA_USE_GRAPHITE)
   )
 endif()
 
-# JavaScript support (optional, uses QuickJS via CHOC)
+# JavaScript support
 if(MGFX_ENABLE_JS)
   list(APPEND MGFX_SOURCES
     src/mgfx_js.h
@@ -507,6 +518,14 @@ endif()
 
 # WebGPU libraries (Graphite/Dawn)
 target_link_libraries(mgfx PUBLIC sdl3webgpu webgpu)
+
+# Apple frameworks needed by mgfx_iosurface_texture.mm (CVPixelBuffer, IOSurface)
+if(APPLE)
+  target_link_libraries(mgfx PRIVATE
+    "-framework CoreVideo"
+    "-framework IOSurface"
+  )
+endif()
 
 if(MGFX_ENABLE_IMGUI)
   target_link_libraries(mgfx PUBLIC imgui)
@@ -625,6 +644,9 @@ if(SKIA_USE_GRAPHITE)
     endif()
     if(MGFX_ENABLE_SKPARAGRAPH)
         list(APPEND MGFX_PUBLIC_HEADERS src/mgfx_paragraph.h)
+    endif()
+    if(APPLE)
+        list(APPEND MGFX_PUBLIC_HEADERS src/mgfx_iosurface_texture.h)
     endif()
 endif()
 
@@ -1231,6 +1253,31 @@ if(SKIA_USE_GRAPHITE)
       BASE_DIR examples/offscreen3d/resources
       RESOURCES
           webgpu.svg
+  )
+endif()
+
+# IOSurface bridge demo (Apple only, requires Graphite for Skia compositing)
+if(APPLE AND SKIA_USE_GRAPHITE)
+  add_executable(iosurface_demo
+      examples/iosurface/main.mm
+  )
+  target_link_libraries(iosurface_demo PRIVATE mgfx example_common
+      "-framework Metal"
+      "-framework QuartzCore"
+  )
+  set_target_properties(iosurface_demo PROPERTIES CXX_STANDARD 20)
+  set_source_files_properties(examples/iosurface/main.mm PROPERTIES
+      COMPILE_FLAGS "-fobjc-arc")
+  target_treat_all_warnings_as_errors(iosurface_demo)
+  target_copy_webgpu_binaries(iosurface_demo)
+  target_copy_sdl3_binaries(iosurface_demo)
+  target_copy_mgfx_binaries(iosurface_demo)
+
+  # Copy Metal logo texture next to the binary
+  add_custom_command(TARGET iosurface_demo POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+          ${CMAKE_SOURCE_DIR}/examples/iosurface/Metal_3_Logo.png
+          $<TARGET_FILE_DIR:iosurface_demo>/Metal_3_Logo.png
   )
 endif()
 

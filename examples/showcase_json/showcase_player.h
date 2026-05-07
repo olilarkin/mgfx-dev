@@ -115,7 +115,6 @@ private:
 
     // Playback state
     float globalTime_ = 0.0f;
-    float lastFrameTime_ = 0.0f;
     size_t currentSlideIndex_ = 0;
     bool paused_ = false;
 

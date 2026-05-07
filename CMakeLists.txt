@@ -354,6 +354,10 @@ set(MGFX_SOURCES
   src/widgets/mgfx_controls_specialty.cpp
   include/mgfx/mgfx_controls_svg.h
   src/widgets/mgfx_controls_svg.cpp
+  include/mgfx/mgfx_knob_morphology.h
+  src/widgets/mgfx_knob_morphology.cpp
+  include/mgfx/mgfx_controls_morphology.h
+  src/widgets/mgfx_controls_morphology.cpp
   include/mgfx/mgfx_anim.h
   include/mgfx/mgfx_sender.h
   include/mgfx/mgfx_window_function.h
@@ -1010,6 +1014,8 @@ list(APPEND MGFX_PUBLIC_HEADERS
     include/mgfx/mgfx_controls.h
     include/mgfx/mgfx_controls_bitmap.h
     include/mgfx/mgfx_controls_vector.h
+    include/mgfx/mgfx_controls_morphology.h
+    include/mgfx/mgfx_knob_morphology.h
     include/mgfx/mgfx_param.h
     include/mgfx/mgfx_anim.h
     include/mgfx/mgfx_rect.h
@@ -1019,6 +1025,11 @@ list(APPEND MGFX_PUBLIC_HEADERS
 )
 
 install(FILES ${MGFX_PUBLIC_HEADERS}
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/mgfx
+)
+# Included by mgfx_knob_morphology.h; not a standalone header, so it is kept out
+# of MGFX_PUBLIC_HEADERS and its per-header compile checks.
+install(FILES include/mgfx/mgfx_knob_morphology_enum.inc
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/mgfx
 )
 
@@ -1474,6 +1485,22 @@ if(SKIA_USE_GRAPHITE)
   mgfx_web_embed(glass_widgets_demo
     ${CMAKE_SOURCE_DIR}/examples/glass_widgets/shaders
     ${CMAKE_SOURCE_DIR}/examples/glass_widgets/shaders)
+endif()
+endif()
+
+# Morphology knob demo - requires Graphite
+if(SKIA_USE_GRAPHITE)
+add_executable(morphology_knob_demo
+    examples/morphology_knobs/main.cpp
+)
+target_link_libraries(morphology_knob_demo PRIVATE mgfx example_common)
+set_target_properties(morphology_knob_demo PROPERTIES CXX_STANDARD 20)
+target_treat_all_warnings_as_errors(morphology_knob_demo)
+target_copy_webgpu_binaries(morphology_knob_demo)
+target_copy_sdl3_binaries(morphology_knob_demo)
+target_copy_mgfx_binaries(morphology_knob_demo)
+if(SKIA_USE_GRAPHITE)
+  configure_emscripten_target(morphology_knob_demo)
 endif()
 endif()
 

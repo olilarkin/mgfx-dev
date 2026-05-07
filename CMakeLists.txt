@@ -1273,11 +1273,10 @@ if(APPLE AND SKIA_USE_GRAPHITE)
   target_copy_sdl3_binaries(iosurface_demo)
   target_copy_mgfx_binaries(iosurface_demo)
 
-  # Copy Metal logo texture next to the binary
-  add_custom_command(TARGET iosurface_demo POST_BUILD
-      COMMAND ${CMAKE_COMMAND} -E copy_if_different
-          ${CMAKE_SOURCE_DIR}/examples/iosurface/Metal_3_Logo.png
-          $<TARGET_FILE_DIR:iosurface_demo>/Metal_3_Logo.png
+  mgfx_embed_resources(TARGET iosurface_demo
+      BASE_DIR examples/iosurface/resources
+      RESOURCES
+          Metal_3_Logo.png
   )
 endif()
 

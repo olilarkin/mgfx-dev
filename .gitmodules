@@ -38,3 +38,8 @@
 [submodule "modules/colormap-shaders"]
 	path = modules/colormap-shaders
 	url = https://github.com/kbinani/colormap-shaders
+[submodule "modules/filament"]
+	path = modules/filament
+	url = git@github.com:olilarkin/filament.git
+	branch = mgfx-shared-device
+	update = none

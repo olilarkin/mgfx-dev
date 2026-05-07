@@ -33,6 +33,7 @@ option(MGFX_BUILD_EXAMPLES "Build example applications" ON)
 option(MGFX_ENABLE_TRACING "Enable Perfetto tracing for performance profiling" OFF)
 option(MGFX_ENABLE_WEBVIEW "Enable WebView support (WKWebView on macOS, WebView2 on Windows)" ON)
 option(MGFX_ENABLE_RTSAN "Enable RealtimeSanitizer for audio thread safety checking" OFF)
+option(MGFX_ENABLE_FILAMENT "Enable Filament PBR renderer prototype example (requires scripts/build_filament.sh first)" OFF)
 
 # On Windows, use static runtime to match Skia prebuilt libraries (/MT, /MTd)
 if(WIN32)
@@ -148,6 +149,12 @@ if(MGFX_ENABLE_TRACING)
   if(UNIX AND NOT APPLE)
     target_link_libraries(perfetto PUBLIC pthread)
   endif()
+endif()
+
+# Filament PBR renderer (optional, prototype). Requires scripts/build_filament.sh
+# to have been run first; see cmake/FetchFilament.cmake.
+if(MGFX_ENABLE_FILAMENT)
+  include(FetchFilament)
 endif()
 
 # RTSan standalone library for real-time safety checking (optional)

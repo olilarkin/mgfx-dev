@@ -5,6 +5,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace mgfx {
 
@@ -13,6 +14,16 @@ enum class KnobMorphologyPreset {
 #include "mgfx_knob_morphology_enum.inc"
 };
 // clang-format on
+
+enum class MorphologyLayerRole {
+    Body = 0,
+    Detail = 1,
+};
+
+struct MorphologyLayer {
+    Path2D path;
+    MorphologyLayerRole role = MorphologyLayerRole::Body;
+};
 
 class MGFX_API KnobMorphology {
 public:
@@ -31,7 +42,12 @@ public:
     const std::string& name() const;
     void setName(const std::string& name);
 
+    int numLayers() const;
+    const MorphologyLayer& layer(int index) const;
+    void addLayer(const char* svgPath, MorphologyLayerRole role);
+
     Path2D scaledPath(float radius) const;
+    Path2D scaledLayerPath(int layerIndex, float radius) const;
 
     static const KnobMorphology& preset(KnobMorphologyPreset p);
     static const KnobMorphology& preset(int index);

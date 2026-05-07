@@ -10,6 +10,7 @@
 
 #include "include/core/SkCanvas.h"
 #include <SDL3/SDL_keycode.h>
+#include <algorithm>
 
 #ifdef MGFX_HAS_IMGUI
 #include <imgui.h>
@@ -74,6 +75,7 @@ public:
         : window_(ctx.windows()[0])
     {
         float3FromColor(0xFF3498DB, bodyColor_);
+        float3FromColor(0xFFCCCCCC, detailColor_);
         float3FromColor(0xFF1A1A1A, faceColor_);
         float3FromColor(0xFF888888, trackColor_);
         float3FromColor(0xFFFFFFFF, indicatorColor_);
@@ -135,6 +137,7 @@ public:
                 if (materialPreset_ == 0) {
                     changed |= ImGui::ColorEdit3("Body", bodyColor_);
                 }
+                changed |= ImGui::ColorEdit3("Detail", detailColor_);
                 changed |= ImGui::ColorEdit3("Face", faceColor_);
                 changed |= ImGui::ColorEdit3("Track", trackColor_);
                 changed |= ImGui::ColorEdit3("Indicator", indicatorColor_);
@@ -144,6 +147,14 @@ public:
                 changed |= ImGui::Checkbox("Show Value Arc", &showValueArc_);
                 changed |= ImGui::Checkbox("Show Indicator", &showIndicator_);
                 changed |= ImGui::Checkbox("Show Inner Face", &showInnerFace_);
+                changed |= ImGui::SliderFloat("Track Radius", &trackRadius_, 0.f, 40.f, "%.1f");
+                if (trackRadius_ == 0.f) ImGui::SameLine(), ImGui::TextDisabled("(auto)");
+                changed |= ImGui::SliderFloat("Track Width", &trackWidth_, 1.f, 8.f, "%.1f");
+
+                if (ImGui::SliderFloat("Knob Size", &knobSize_, 30.f, 150.f, "%.0f")) {
+                    relayoutWidgets();
+                    changed = true;
+                }
             }
 
             if (changed) {
@@ -183,6 +194,26 @@ private:
             label->style().textColor = 0xFFAAAAAA;
 
             knobs_.push_back(knob);
+            labels_.push_back(label);
+        }
+    }
+
+    void relayoutWidgets()
+    {
+        float cellW = knobSize_ + kGap;
+        float cellH = knobSize_ + kLabelHeight + kGap;
+        float gridWidth = window_->width() - kPanelWidth - kGap;
+        int cols = std::max(1, static_cast<int>((gridWidth - kGap) / cellW));
+
+        for (int i = 0; i < static_cast<int>(knobs_.size()); ++i) {
+            int col = i % cols;
+            int row = i / cols;
+            float x = kGap + col * cellW;
+            float y = kGap + row * cellH;
+
+            knobs_[i]->setBounds(mgfx::Rect::xywh(x, y, knobSize_, knobSize_));
+            knobs_[i]->setDirty();
+            labels_[i]->setBounds(mgfx::Rect::xywh(x, y + knobSize_ + 2, knobSize_, kLabelHeight));
         }
     }
 
@@ -248,13 +279,18 @@ private:
             mat_.rimLight = matRimLight_;
         }
 
+        uint32_t detail = colorFromFloat3(detailColor_);
+
         for (auto* knob : knobs_) {
             if (materialPreset_ > 0) {
                 knob->setMaterial(mat_);
             } else {
                 knob->setBodyColor(body);
             }
+            knob->setDetailColor(detail);
             knob->setInnerFaceColor(face);
+            knob->setTrackRadius(trackRadius_);
+            knob->style().knobTrackWidth = trackWidth_;
             knob->style().fgColor = body;
             knob->style().frameColor = track;
             knob->style().textColor = indicator;
@@ -352,14 +388,19 @@ private:
     mgfx::Window* window_;
     std::unique_ptr<mgfx::WidgetContext> widgetCtx_;
     std::vector<mgfx::MorphologyKnob*> knobs_;
+    std::vector<mgfx::VectorLabel*> labels_;
 
     float bodyColor_[3]{};
+    float detailColor_[3]{};
     float faceColor_[3]{};
     float trackColor_[3]{};
     float indicatorColor_[3]{};
+    float trackRadius_ = 0.f;
+    float trackWidth_ = 2.f;
+    float knobSize_ = kKnobSize;
     bool showValueArc_ = true;
-    bool showIndicator_ = true;
-    bool showInnerFace_ = true;
+    bool showIndicator_ = false;
+    bool showInnerFace_ = false;
 
     int materialPreset_ = 0;
     mgfx::KnobMaterial mat_;

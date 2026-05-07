@@ -4,9 +4,17 @@
 
 namespace mgfx {
 
+static constexpr int kMaxLayersPerPreset = 4;
+
+struct MorphologyLayerData {
+    const char* svgPath;
+    int role; // -1 = unused
+};
+
 struct MorphologyData {
     const char* name;
-    const char* svgPath;
+    int numLayers;
+    MorphologyLayerData layers[kMaxLayersPerPreset];
     float innerRadiusRatio;
 };
 
@@ -17,7 +25,7 @@ static const MorphologyData kPresetData[] = {
 static constexpr int kNumPresets = static_cast<int>(KnobMorphologyPreset::Count);
 
 struct KnobMorphology::Impl {
-    Path2D path;
+    std::vector<MorphologyLayer> layers;
     float innerRadiusRatio = 0.75f;
     std::string name;
     bool valid = false;
@@ -32,10 +40,15 @@ KnobMorphology::KnobMorphology(const char* svgPath, float innerRadiusRatio)
     : mImpl(std::make_unique<Impl>())
 {
     if (svgPath && svgPath[0]) {
-        mImpl->path = Path2D(svgPath);
-        mImpl->innerRadiusRatio = innerRadiusRatio;
-        mImpl->valid = !mImpl->path.isEmpty();
+        MorphologyLayer layer;
+        layer.path = Path2D(svgPath);
+        layer.role = MorphologyLayerRole::Body;
+        if (!layer.path.isEmpty()) {
+            mImpl->layers.push_back(std::move(layer));
+            mImpl->valid = true;
+        }
     }
+    mImpl->innerRadiusRatio = innerRadiusRatio;
 }
 
 KnobMorphology::~KnobMorphology() = default;
@@ -63,7 +76,10 @@ bool KnobMorphology::isValid() const
 
 const Path2D& KnobMorphology::path() const
 {
-    return mImpl->path;
+    static Path2D empty;
+    if (!mImpl->layers.empty())
+        return mImpl->layers[0].path;
+    return empty;
 }
 
 float KnobMorphology::innerRadiusRatio() const
@@ -81,9 +97,47 @@ void KnobMorphology::setName(const std::string& name)
     mImpl->name = name;
 }
 
+int KnobMorphology::numLayers() const
+{
+    return static_cast<int>(mImpl->layers.size());
+}
+
+const MorphologyLayer& KnobMorphology::layer(int index) const
+{
+    return mImpl->layers[index];
+}
+
+void KnobMorphology::addLayer(const char* svgPath, MorphologyLayerRole role)
+{
+    if (svgPath && svgPath[0]) {
+        MorphologyLayer layer;
+        layer.path = Path2D(svgPath);
+        layer.role = role;
+        if (!layer.path.isEmpty()) {
+            mImpl->layers.push_back(std::move(layer));
+            if (role == MorphologyLayerRole::Body)
+                mImpl->valid = true;
+        }
+    }
+}
+
 Path2D KnobMorphology::scaledPath(float radius) const
 {
-    Path2D result = mImpl->path;
+    if (mImpl->layers.empty())
+        return {};
+    Path2D result = mImpl->layers[0].path;
+    TransformMatrix m;
+    m.a = radius;
+    m.d = radius;
+    result.transform(m);
+    return result;
+}
+
+Path2D KnobMorphology::scaledLayerPath(int layerIndex, float radius) const
+{
+    if (layerIndex < 0 || layerIndex >= static_cast<int>(mImpl->layers.size()))
+        return {};
+    Path2D result = mImpl->layers[layerIndex].path;
     TransformMatrix m;
     m.a = radius;
     m.d = radius;
@@ -98,8 +152,19 @@ static std::vector<KnobMorphology>& presetCache()
         cache.reserve(kNumPresets);
         for (int i = 0; i < kNumPresets; ++i) {
             const auto& data = kPresetData[i];
-            cache.emplace_back(data.svgPath, data.innerRadiusRatio);
-            cache.back().setName(data.name);
+            KnobMorphology morph;
+            for (int j = 0; j < data.numLayers; ++j) {
+                const auto& ld = data.layers[j];
+                if (ld.role >= 0 && ld.svgPath && ld.svgPath[0]) {
+                    if (j == 0) {
+                        morph = KnobMorphology(ld.svgPath, data.innerRadiusRatio);
+                    } else {
+                        morph.addLayer(ld.svgPath, static_cast<MorphologyLayerRole>(ld.role));
+                    }
+                }
+            }
+            morph.setName(data.name);
+            cache.push_back(std::move(morph));
         }
     }
     return cache;

@@ -5,6 +5,7 @@
 #include "mgfx_knob_material.h"
 
 #include <optional>
+#include <vector>
 
 namespace mgfx {
 
@@ -25,8 +26,14 @@ public:
     bool showInnerFace() const { return mShowInnerFace; }
     void setShowInnerFace(bool show) { mShowInnerFace = show; setDirty(); }
 
+    float trackRadius() const { return mTrackRadius; }
+    void setTrackRadius(float r) { mTrackRadius = r; setDirty(); }
+
     uint32_t bodyColor() const { return mBodyColor; }
     void setBodyColor(uint32_t color) { mBodyColor = color; setDirty(); }
+
+    uint32_t detailColor() const { return mDetailColor; }
+    void setDetailColor(uint32_t color) { mDetailColor = color; setDirty(); }
 
     uint32_t innerFaceColor() const { return mInnerFaceColor; }
     void setInnerFaceColor(uint32_t color) { mInnerFaceColor = color; setDirty(); }
@@ -44,18 +51,20 @@ public:
     void onMouseLeave() override;
 
 private:
-    void rebuildScaledPath(float radius);
+    void rebuildScaledPaths(float radius);
     void updateAnimation();
     void drawMaterialBody(Canvas2D& canvas, float cx, float cy, float radius, float bodyRad);
     void drawInnerFace(Canvas2D& canvas, float cx, float cy, float innerRadius);
 
     KnobMorphology mMorphology;
-    Path2D mScaledPath;
+    std::vector<Path2D> mScaledPaths;
     float mCachedRadius = 0.f;
     bool mShowValueArc = true;
-    bool mShowIndicator = true;
-    bool mShowInnerFace = true;
+    bool mShowIndicator = false;
+    bool mShowInnerFace = false;
+    float mTrackRadius = 0.f; // 0 = auto (inside inner radius)
     uint32_t mBodyColor = 0;
+    uint32_t mDetailColor = 0;
     uint32_t mInnerFaceColor = 0;
 
     std::optional<KnobMaterial> mMaterial;

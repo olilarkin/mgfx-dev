@@ -2,9 +2,9 @@
 """
 Extract and normalize SVG path data from knob template SVGs into C++ data.
 
-Parses individual SVG knob files, extracts the distinctive morphology path,
-normalizes coordinates to unit space (center at origin, outer radius = 1.0),
-and outputs a C++ include file with string literals.
+Parses individual SVG knob files, extracts multiple layers (body, detail,
+indicator), normalizes coordinates to unit space (center at origin, outer
+radius = 1.0), and outputs a C++ include file with string literals.
 
 Usage:
     python3 generate_knob_morphologies.py <svg_dir> <output_file>
@@ -157,7 +157,6 @@ def parse_path_segments(d):
                 if len(args) >= n:
                     segments.append((cmd, args[:n]))
                     args = args[n:]
-                    # Implicit repeat: M becomes L, m becomes l
                     if cmd == 'M':
                         cmd = 'L'
                     elif cmd == 'm':
@@ -171,8 +170,8 @@ def parse_path_segments(d):
 def transform_path_segments(segments, transform):
     """Apply an affine transform to parsed path segments, converting all to absolute."""
     result = []
-    cx, cy = 0.0, 0.0  # current point
-    sx, sy = 0.0, 0.0  # subpath start
+    cx, cy = 0.0, 0.0
+    sx, sy = 0.0, 0.0
 
     for cmd, args in segments:
         if cmd == 'M':
@@ -262,14 +261,11 @@ def transform_path_segments(segments, transform):
             result.append(('T', [x, y]))
             cx, cy = ax, ay
         elif cmd == 'A':
-            # Arc: rx, ry, rotation, large-arc, sweep, x, y
             rx, ry = args[0], args[1]
             rot = args[2]
             la, sw = args[3], args[4]
             ex, ey = args[5], args[6]
-            # Transform endpoint
             tex, tey = transform.apply(ex, ey)
-            # Scale radii
             sc = transform.uniform_scale()
             trx, try_ = rx * sc, ry * sc
             result.append(('A', [trx, try_, rot, la, sw, tex, tey]))
@@ -308,13 +304,13 @@ def path_bounds(segments):
     """Compute approximate bounds from path segment endpoints."""
     xs, ys = [], []
     for cmd, args in segments:
-        if cmd == 'M' or cmd == 'L' or cmd == 'T':
+        if cmd in ('M', 'L', 'T'):
             xs.append(args[0])
             ys.append(args[1])
         elif cmd == 'C':
             xs.extend(args[0::2])
             ys.extend(args[1::2])
-        elif cmd == 'S' or cmd == 'Q':
+        elif cmd in ('S', 'Q'):
             xs.extend(args[0::2])
             ys.extend(args[1::2])
         elif cmd == 'A':
@@ -332,16 +328,12 @@ def normalize_segments(segments, center_x, center_y, radius):
         return segments
 
     scale = 1.0 / radius
-    t = AffineTransform.translate(-center_x, -center_y).compose(
-        AffineTransform()
-    )
-    # First translate to origin, then scale
+    t = AffineTransform.translate(-center_x, -center_y)
     full = AffineTransform.scale(scale).compose(t)
 
-    # Apply transform directly to the already-absolute segments
     result = []
     for cmd, args in segments:
-        if cmd == 'M' or cmd == 'L' or cmd == 'T':
+        if cmd in ('M', 'L', 'T'):
             x, y = full.apply(args[0], args[1])
             result.append((cmd, [x, y]))
         elif cmd == 'C':
@@ -374,9 +366,13 @@ def normalize_segments(segments, center_x, center_y, radius):
 
 NS = {'svg': 'http://www.w3.org/2000/svg'}
 
+# Layer roles
+ROLE_BODY = 0
+ROLE_DETAIL = 1
+
 
 def find_elements(root):
-    """Find all circle, ellipse, and path elements with accumulated transforms."""
+    """Find all circle, ellipse, path, and rect elements with accumulated transforms."""
     results = []
 
     def walk(el, parent_transform):
@@ -432,10 +428,41 @@ def find_elements(root):
     return results
 
 
-def process_svg(filepath):
-    """Extract morphology data from an SVG knob file.
+def is_dark_fill(fill):
+    """Returns True if the fill color is dark/black."""
+    if not fill:
+        return False
+    fill = fill.strip().lower()
+    if fill in ('#000000', '#000', 'black', '#000400'):
+        return True
+    return False
 
-    Returns dict with: name, svg_path, inner_radius_ratio
+
+def is_light_fill(fill):
+    """Returns True if the fill color is light/white."""
+    if not fill:
+        return False
+    fill = fill.strip().lower()
+    if fill in ('#ffffff', '#fff', 'white'):
+        return True
+    return False
+
+
+def circle_to_path_segments(cx, cy, r):
+    """Convert a circle to arc path segments for normalization."""
+    # Circle as two arcs
+    return [
+        ('M', [cx + r, cy]),
+        ('A', [r, r, 0, 1, 1, cx - r, cy]),
+        ('A', [r, r, 0, 1, 1, cx + r, cy]),
+        ('Z', []),
+    ]
+
+
+def process_svg(filepath):
+    """Extract multi-layer morphology data from an SVG knob file.
+
+    Returns dict with: name, layers (list of {svg_path, role}), inner_radius_ratio
     or None if extraction fails.
     """
     try:
@@ -447,14 +474,13 @@ def process_svg(filepath):
     root = tree.getroot()
     elements = find_elements(root)
 
-    # Separate circles and paths
     circles = [e for e in elements if e[0] == 'circle']
     paths = [e for e in elements if e[0] == 'path']
 
     if not paths:
         return None
 
-    # Find outer circle (largest radius)
+    # Find outer and inner circles
     outer_circle = None
     inner_circle = None
 
@@ -462,26 +488,10 @@ def process_svg(filepath):
         circles_sorted = sorted(circles, key=lambda c: c[1]['r'], reverse=True)
         outer_circle = circles_sorted[0]
         if len(circles_sorted) >= 2:
-            # Inner circle: second largest, but must be significantly smaller than outer
             for c in circles_sorted[1:]:
                 if c[1]['r'] < outer_circle[1]['r'] * 0.95:
                     inner_circle = c
                     break
-
-    # Find the morphology path: the most complex path
-    morph_path = None
-    max_complexity = 0
-
-    for p in paths:
-        d = p[1]['d']
-        segments = parse_path_segments(d)
-        complexity = len(segments)
-        if complexity > max_complexity:
-            max_complexity = complexity
-            morph_path = p
-
-    if morph_path is None:
-        return None
 
     # Determine center and radius
     if outer_circle:
@@ -489,56 +499,117 @@ def process_svg(filepath):
         center_y = outer_circle[1]['cy']
         outer_r = outer_circle[1]['r']
     else:
-        # No circle: use path bounds
-        raw_segments = parse_path_segments(morph_path[1]['d'])
-        transformed = transform_path_segments(raw_segments, morph_path[1]['transform'])
+        # No circle: use bounds of the most complex path
+        best_path = max(paths, key=lambda p: len(parse_path_segments(p[1]['d'])))
+        raw_segments = parse_path_segments(best_path[1]['d'])
+        transformed = transform_path_segments(raw_segments, best_path[1]['transform'])
         bx0, by0, bx1, by1 = path_bounds(transformed)
         center_x = (bx0 + bx1) / 2
         center_y = (by0 + by1) / 2
         outer_r = max(bx1 - bx0, by1 - by0) / 2
 
-    # Compute inner radius ratio
-    inner_ratio = 0.75  # default
+    # Inner radius ratio
+    inner_ratio = 0.75
     if inner_circle and outer_circle:
         inner_ratio = inner_circle[1]['r'] / outer_circle[1]['r']
         inner_ratio = max(0.3, min(0.95, inner_ratio))
 
-    # Transform and normalize the morphology path
-    raw_segments = parse_path_segments(morph_path[1]['d'])
-    abs_segments = transform_path_segments(raw_segments, morph_path[1]['transform'])
-    norm_segments = normalize_segments(abs_segments, center_x, center_y, outer_r)
+    # Identify indicator dots: small circles near the edge, not the outer/inner circles
+    indicator_circles = []
+    if outer_circle:
+        for c in circles:
+            if c is outer_circle or c is inner_circle:
+                continue
+            r = c[1]['r']
+            if r < outer_circle[1]['r'] * 0.15:
+                indicator_circles.append(c)
 
-    # Validate bounds
-    bx0, by0, bx1, by1 = path_bounds(norm_segments)
-    max_extent = max(abs(bx0), abs(by0), abs(bx1), abs(by1))
-    if max_extent > 1.5:
-        print(f"  Warning: normalized path extent {max_extent:.2f} > 1.5", file=sys.stderr)
+    # Process all paths: transform and normalize each
+    processed_paths = []
+    for p in paths:
+        d = p[1]['d']
+        segments = parse_path_segments(d)
+        complexity = len(segments)
+        abs_segments = transform_path_segments(segments, p[1]['transform'])
+        norm_segments = normalize_segments(abs_segments, center_x, center_y, outer_r)
+        svg_string = segments_to_string(norm_segments)
+        fill = p[1]['fill']
 
-    svg_string = segments_to_string(norm_segments)
+        processed_paths.append({
+            'svg': svg_string,
+            'complexity': complexity,
+            'fill': fill,
+            'is_dark': is_dark_fill(fill),
+            'is_light': is_light_fill(fill),
+        })
 
-    # Derive name from filename
+    # Convert indicator circles to normalized paths too
+    indicator_path_strings = []
+    for c in indicator_circles:
+        segs = circle_to_path_segments(c[1]['cx'], c[1]['cy'], c[1]['r'])
+        norm = normalize_segments(segs, center_x, center_y, outer_r)
+        indicator_path_strings.append(segments_to_string(norm))
+
+    # Classify layers
+    # Sort by complexity descending
+    processed_paths.sort(key=lambda p: p['complexity'], reverse=True)
+
+    layers = []
+
+    if len(processed_paths) == 1:
+        # Single path: it's the body
+        layers.append({'svg': processed_paths[0]['svg'], 'role': ROLE_BODY})
+    else:
+        # Multiple paths: the most complex is the body, others are detail
+        # But if the most complex is dark and a light one exists, the light one is the body
+        # (because the dark path might be a smaller indicator shape)
+
+        body_idx = 0
+        # Heuristic: if the most complex path is significantly more complex, it's the body
+        # Otherwise, prefer the light-colored path as body (matches SVG convention)
+        for i, p in enumerate(processed_paths):
+            if p['is_light'] and p['complexity'] >= processed_paths[0]['complexity'] * 0.5:
+                body_idx = i
+                break
+
+        layers.append({'svg': processed_paths[body_idx]['svg'], 'role': ROLE_BODY})
+
+        for i, p in enumerate(processed_paths):
+            if i == body_idx:
+                continue
+            # Skip very simple paths that are likely just structural
+            if p['complexity'] < 3:
+                continue
+            layers.append({'svg': p['svg'], 'role': ROLE_DETAIL})
+
+    # Add indicator circles as detail layers
+    for svg in indicator_path_strings:
+        layers.append({'svg': svg, 'role': ROLE_DETAIL})
+
+    # Validate body path bounds
+    if layers:
+        body_segs = parse_path_segments(layers[0]['svg'])
+        bx0, by0, bx1, by1 = path_bounds(body_segs)
+        max_extent = max(abs(bx0), abs(by0), abs(bx1), abs(by1))
+        if max_extent > 1.5:
+            print(f"  Warning: normalized body path extent {max_extent:.2f} > 1.5",
+                  file=sys.stderr)
+
+    # Derive name
     basename = os.path.splitext(os.path.basename(filepath))[0]
-    # Remove -dark or -light suffix
     name = re.sub(r'-(dark|light)$', '', basename)
-    # Remove -unmarked suffix
     name = re.sub(r'-unmarked$', '', name)
-    # Convert to C++ identifier: replace hyphens, spaces with nothing, capitalize
-    cpp_name = re.sub(r'[^a-zA-Z0-9]', '', name.title().replace('-', ' ').replace('_', ' '))
-    # Ensure valid identifier
+    cpp_name = re.sub(r'[^a-zA-Z0-9]', '',
+                      name.title().replace('-', ' ').replace('_', ' '))
     if cpp_name and cpp_name[0].isdigit():
         cpp_name = '_' + cpp_name
 
     return {
         'name': cpp_name,
         'display_name': name,
-        'svg_path': svg_string,
+        'layers': layers,
         'inner_radius_ratio': inner_ratio,
     }
-
-
-def generate_cpp_identifier(name):
-    """Generate a valid C++ enum identifier from a morphology name."""
-    return name
 
 
 def main():
@@ -553,16 +624,12 @@ def main():
         print(f"Error: {svg_dir} is not a directory", file=sys.stderr)
         sys.exit(1)
 
-    # Collect SVG files — only process -light variants (geometry identical to -dark)
     svg_files = sorted(f for f in os.listdir(svg_dir) if f.endswith('-light.svg'))
-
     if not svg_files:
-        # Fallback: try any .svg file
         svg_files = sorted(f for f in os.listdir(svg_dir) if f.endswith('.svg'))
 
     print(f"Found {len(svg_files)} SVG files to process")
 
-    # Process and deduplicate
     morphologies = {}
     for filename in svg_files:
         filepath = os.path.join(svg_dir, filename)
@@ -579,14 +646,25 @@ def main():
             continue
 
         morphologies[name] = result
-        print(f"  -> {name} (inner ratio: {result['inner_radius_ratio']:.3f})")
+        n_layers = len(result['layers'])
+        n_detail = sum(1 for l in result['layers'] if l['role'] == ROLE_DETAIL)
+        detail_str = f", {n_detail} detail" if n_detail else ""
+        print(f"  -> {name} ({n_layers} layers{detail_str}, "
+              f"inner ratio: {result['inner_radius_ratio']:.3f})")
 
     print(f"\nExtracted {len(morphologies)} unique morphologies")
 
-    # Sort by name
     sorted_morphs = sorted(morphologies.values(), key=lambda m: m['name'])
 
-    # Generate output
+    # Count stats
+    multi_layer = sum(1 for m in sorted_morphs if len(m['layers']) > 1)
+    print(f"Multi-layer morphologies: {multi_layer}")
+
+    # Generate data output
+    # Format: {"Name", numLayers, "body_path", "detail1_path", ..., innerRadiusRatio}
+    # We use a max of 4 layers per morphology
+    MAX_LAYERS = 4
+
     lines = []
     lines.append("// Auto-generated by scripts/generate_knob_morphologies.py")
     lines.append("// Do not edit manually.")
@@ -595,38 +673,44 @@ def main():
     lines.append("")
 
     for m in sorted_morphs:
-        path_str = m['svg_path'].replace('"', '\\"')
-        lines.append(f'{{\"{m["name"]}\", \"{path_str}\", {m["inner_radius_ratio"]:.4f}f}},')
+        name = m['name']
+        layers = m['layers'][:MAX_LAYERS]
+        n = len(layers)
+        ratio = m['inner_radius_ratio']
+
+        # Emit: {"Name", numLayers, {{"path", role}, ...}, ratio}
+        layer_strs = []
+        for layer in layers:
+            path_str = layer['svg'].replace('"', '\\"')
+            layer_strs.append(f'{{"{path_str}", {layer["role"]}}}')
+        # Pad to MAX_LAYERS
+        while len(layer_strs) < MAX_LAYERS:
+            layer_strs.append('{"", -1}')
+
+        layers_block = ', '.join(layer_strs)
+        lines.append(f'{{"{name}", {n}, {{{layers_block}}}, {ratio:.4f}f}},')
 
     lines.append("")
     lines.append("// clang-format on")
 
-    # Also generate enum values
+    # Generate enum
     enum_lines = []
-    enum_lines.append("")
-    enum_lines.append("// Enum values — paste into KnobMorphologyPreset enum")
-    enum_lines.append("// clang-format off")
-    for i, m in enumerate(sorted_morphs):
-        enum_lines.append(f"// {m['name']} = {i},")
-    enum_lines.append(f"// Count = {len(sorted_morphs)}")
-    enum_lines.append("// clang-format on")
+    for m in sorted_morphs:
+        enum_lines.append(f"{m['name']},")
+    enum_lines.append("Count")
 
     os.makedirs(os.path.dirname(os.path.abspath(output_file)), exist_ok=True)
     with open(output_file, 'w') as f:
         f.write('\n'.join(lines))
         f.write('\n')
-        f.write('\n'.join(enum_lines))
-        f.write('\n')
 
-    # Also write a separate enum file for convenience
     enum_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'include', 'mgfx', 'mgfx_knob_morphology_enum.inc')
     with open(enum_file, 'w') as f:
         f.write("// Auto-generated by scripts/generate_knob_morphologies.py\n")
         f.write("// Do not edit manually.\n")
         f.write("// clang-format off\n")
-        for m in sorted_morphs:
-            f.write(f"{m['name']},\n")
-        f.write("Count\n")
+        for line in enum_lines:
+            f.write(line + "\n")
         f.write("// clang-format on\n")
 
     print(f"Written: {output_file}")

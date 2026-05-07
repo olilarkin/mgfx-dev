@@ -962,7 +962,7 @@ private:
                     break;
                 }
                 case 3: // White noise
-                    sample = (static_cast<float>(rand()) / RAND_MAX) * 2.0f - 1.0f;
+                    sample = (static_cast<float>(rand()) / static_cast<float>(RAND_MAX)) * 2.0f - 1.0f;
                     break;
             }
 

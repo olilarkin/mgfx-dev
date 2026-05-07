@@ -1194,8 +1194,8 @@ private:
                 }
 
                 case 6: { // Noise
-                    sampleL = static_cast<float>(rand()) / RAND_MAX * 2.0f - 1.0f;
-                    sampleR = static_cast<float>(rand()) / RAND_MAX * 2.0f - 1.0f;
+                    sampleL = static_cast<float>(rand()) / static_cast<float>(RAND_MAX) * 2.0f - 1.0f;
+                    sampleR = static_cast<float>(rand()) / static_cast<float>(RAND_MAX) * 2.0f - 1.0f;
                     break;
                 }
 

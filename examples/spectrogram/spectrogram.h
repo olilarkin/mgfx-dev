@@ -802,10 +802,10 @@ private:
                     break;
                 }
                 case 1: // White noise
-                    sample = (static_cast<float>(rand()) / RAND_MAX) * 2.0f - 1.0f;
+                    sample = (static_cast<float>(rand()) / static_cast<float>(RAND_MAX)) * 2.0f - 1.0f;
                     break;
                 case 2: { // Pink noise
-                    float white = (static_cast<float>(rand()) / RAND_MAX) * 2.0f - 1.0f;
+                    float white = (static_cast<float>(rand()) / static_cast<float>(RAND_MAX)) * 2.0f - 1.0f;
                     pinkB0_ = 0.99886f * pinkB0_ + white * 0.0555179f;
                     pinkB1_ = 0.99332f * pinkB1_ + white * 0.0750759f;
                     pinkB2_ = 0.96900f * pinkB2_ + white * 0.1538520f;

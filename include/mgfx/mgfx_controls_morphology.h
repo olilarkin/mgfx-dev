@@ -2,6 +2,9 @@
 
 #include "mgfx_controls_vector.h"
 #include "mgfx_knob_morphology.h"
+#include "mgfx_knob_material.h"
+
+#include <optional>
 
 namespace mgfx {
 
@@ -19,24 +22,48 @@ public:
     bool showIndicator() const { return mShowIndicator; }
     void setShowIndicator(bool show) { mShowIndicator = show; setDirty(); }
 
+    bool showInnerFace() const { return mShowInnerFace; }
+    void setShowInnerFace(bool show) { mShowInnerFace = show; setDirty(); }
+
     uint32_t bodyColor() const { return mBodyColor; }
     void setBodyColor(uint32_t color) { mBodyColor = color; setDirty(); }
 
     uint32_t innerFaceColor() const { return mInnerFaceColor; }
     void setInnerFaceColor(uint32_t color) { mInnerFaceColor = color; setDirty(); }
 
+    void setMaterial(const KnobMaterial& material);
+    const KnobMaterial* material() const;
+    bool hasMaterial() const { return mMaterial.has_value(); }
+    void clearMaterial();
+
     void draw(Canvas2D& canvas) override;
+
+    bool onMouseDown(float x, float y, MouseButton btn, Modifiers mods) override;
+    bool onMouseUp(float x, float y, MouseButton btn, Modifiers mods) override;
+    void onMouseEnter() override;
+    void onMouseLeave() override;
 
 private:
     void rebuildScaledPath(float radius);
+    void updateAnimation();
+    void drawMaterialBody(Canvas2D& canvas, float cx, float cy, float radius, float bodyRad);
+    void drawInnerFace(Canvas2D& canvas, float cx, float cy, float innerRadius);
 
     KnobMorphology mMorphology;
     Path2D mScaledPath;
     float mCachedRadius = 0.f;
     bool mShowValueArc = true;
     bool mShowIndicator = true;
+    bool mShowInnerFace = true;
     uint32_t mBodyColor = 0;
     uint32_t mInnerFaceColor = 0;
+
+    std::optional<KnobMaterial> mMaterial;
+    RuntimeShader mMaterialShader;
+    float mPressAmount = 0.f;
+    float mPressTarget = 0.f;
+    float mHoverAmount = 0.f;
+    float mHoverTarget = 0.f;
 };
 
 } // namespace mgfx

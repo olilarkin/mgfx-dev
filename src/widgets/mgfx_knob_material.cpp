@@ -1,0 +1,231 @@
+#include "mgfx_knob_material.h"
+
+#include <cmath>
+
+namespace mgfx {
+
+static const char* kKnobMaterialSkSL = R"(
+uniform float2 iCenter;
+uniform float  iRadius;
+uniform float4 iBaseColor;
+uniform float4 iSpecColor;
+uniform float  iMetallic;
+uniform float  iRoughness;
+uniform float  iBevelSize;
+uniform float2 iLightDir;
+uniform float  iLightZ;
+uniform float  iAmbient;
+uniform float  iNoise;
+uniform float  iRimLight;
+uniform float  iHover;
+uniform float  iPress;
+
+float hash(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+float noise2d(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash(i);
+    float b = hash(i + vec2(1.0, 0.0));
+    float c = hash(i + vec2(0.0, 1.0));
+    float d = hash(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+vec4 main(vec2 fragCoord) {
+    vec2 p = fragCoord - iCenter;
+    float dist = length(p) / iRadius;
+
+    if (dist > 1.0) {
+        return vec4(0.0);
+    }
+
+    // Dome height profile
+    float d = clamp(dist, 0.0, 0.999);
+    float h;
+    float bevelStart = 1.0 - iBevelSize;
+
+    if (d > bevelStart) {
+        // Bevel region: steeper falloff at edge
+        float t = (d - bevelStart) / iBevelSize;
+        float bevelH = sqrt(1.0 - bevelStart * bevelStart);
+        h = bevelH * (1.0 - t * t);
+    } else {
+        h = sqrt(1.0 - d * d);
+    }
+
+    // Press effect: flatten the dome slightly
+    h *= 1.0 - iPress * 0.15;
+
+    // Surface normal from dome gradient
+    vec2 pn = p / iRadius;
+    float nx = -pn.x / max(h, 0.01);
+    float ny = -pn.y / max(h, 0.01);
+
+    // Steeper normals in bevel region
+    if (d > bevelStart) {
+        float bevelFactor = 2.0 + iBevelSize * 4.0;
+        nx *= bevelFactor;
+        ny *= bevelFactor;
+    }
+
+    vec3 N = normalize(vec3(nx, ny, 1.0));
+
+    // Light direction
+    vec3 L = normalize(vec3(iLightDir.x, iLightDir.y, iLightZ));
+    vec3 V = vec3(0.0, 0.0, 1.0);
+    vec3 H = normalize(L + V);
+
+    // Diffuse
+    float NdotL = max(dot(N, L), 0.0);
+    vec3 diffuse = iBaseColor.rgb * (iAmbient + (1.0 - iAmbient) * NdotL);
+
+    // Specular: Blinn-Phong
+    float shininess = mix(8.0, 256.0, 1.0 - iRoughness);
+    float NdotH = max(dot(N, H), 0.0);
+    float spec = pow(NdotH, shininess);
+    // Wider secondary specular for softer materials
+    float spec2 = pow(NdotH, max(shininess * 0.25, 2.0)) * 0.3;
+    float specTotal = spec + spec2 * iRoughness;
+
+    // Metallic: specular takes on base color; dielectric: white specular
+    vec3 specColor = mix(iSpecColor.rgb, iBaseColor.rgb, iMetallic);
+    vec3 specContrib = specColor * specTotal * (1.0 - iRoughness * 0.7);
+
+    // Fresnel rim lighting
+    float NdotV = max(dot(N, V), 0.0);
+    float fresnel = pow(1.0 - NdotV, 3.0) * iRimLight;
+    vec3 rim = specColor * fresnel;
+
+    // Surface noise/grain
+    vec3 noiseContrib = vec3(0.0);
+    if (iNoise > 0.001) {
+        float n = noise2d(fragCoord * 2.0) * 2.0 - 1.0;
+        noiseContrib = vec3(n * iNoise * 0.5);
+    }
+
+    // Hover: subtle brightening
+    float hoverBoost = iHover * 0.08;
+
+    vec3 color = diffuse + specContrib + rim + noiseContrib + hoverBoost;
+    color = clamp(color, 0.0, 1.0);
+
+    // Smooth edge anti-aliasing
+    float alpha = smoothstep(1.0, 0.98, dist);
+
+    return vec4(color * alpha, alpha);
+}
+)";
+
+RuntimeShader createKnobMaterialShader()
+{
+    auto result = RuntimeShader::MakeShader(kKnobMaterialSkSL);
+    if (result.ok()) {
+        return std::move(*result);
+    }
+    printf("Failed to compile knob material shader: %s\n", result.error.c_str());
+    return RuntimeShader();
+}
+
+KnobMaterial KnobMaterial::DarkPlastic()
+{
+    KnobMaterial m;
+    m.baseColor = 0xFF1A1A1A;
+    m.specularColor = 0xFFFFFFFF;
+    m.metallic = 0.0f;
+    m.roughness = 0.6f;
+    m.bevelSize = 0.12f;
+    m.lightAngle = -45.f;
+    m.lightElevation = 45.f;
+    m.ambientStrength = 0.3f;
+    m.noiseAmount = 0.02f;
+    m.rimLight = 0.1f;
+    return m;
+}
+
+KnobMaterial KnobMaterial::BrushedMetal()
+{
+    KnobMaterial m;
+    m.baseColor = 0xFF888888;
+    m.specularColor = 0xFFFFFFFF;
+    m.metallic = 0.8f;
+    m.roughness = 0.4f;
+    m.bevelSize = 0.10f;
+    m.lightAngle = -45.f;
+    m.lightElevation = 45.f;
+    m.ambientStrength = 0.25f;
+    m.noiseAmount = 0.15f;
+    m.rimLight = 0.15f;
+    return m;
+}
+
+KnobMaterial KnobMaterial::Chrome()
+{
+    KnobMaterial m;
+    m.baseColor = 0xFFAAAAAA;
+    m.specularColor = 0xFFFFFFFF;
+    m.metallic = 1.0f;
+    m.roughness = 0.05f;
+    m.bevelSize = 0.08f;
+    m.lightAngle = -45.f;
+    m.lightElevation = 45.f;
+    m.ambientStrength = 0.2f;
+    m.noiseAmount = 0.0f;
+    m.rimLight = 0.25f;
+    return m;
+}
+
+KnobMaterial KnobMaterial::SoftRubber()
+{
+    KnobMaterial m;
+    m.baseColor = 0xFF222222;
+    m.specularColor = 0xFF888888;
+    m.metallic = 0.0f;
+    m.roughness = 0.95f;
+    m.bevelSize = 0.20f;
+    m.lightAngle = -45.f;
+    m.lightElevation = 45.f;
+    m.ambientStrength = 0.35f;
+    m.noiseAmount = 0.05f;
+    m.rimLight = 0.05f;
+    return m;
+}
+
+KnobMaterial KnobMaterial::BlackAnodized()
+{
+    KnobMaterial m;
+    m.baseColor = 0xFF1C1C1C;
+    m.specularColor = 0xFFCCCCCC;
+    m.metallic = 0.6f;
+    m.roughness = 0.3f;
+    m.bevelSize = 0.10f;
+    m.lightAngle = -45.f;
+    m.lightElevation = 45.f;
+    m.ambientStrength = 0.25f;
+    m.noiseAmount = 0.03f;
+    m.rimLight = 0.15f;
+    return m;
+}
+
+KnobMaterial KnobMaterial::Cream()
+{
+    KnobMaterial m;
+    m.baseColor = 0xFFE8DCC8;
+    m.specularColor = 0xFFFFFFFF;
+    m.metallic = 0.0f;
+    m.roughness = 0.7f;
+    m.bevelSize = 0.12f;
+    m.lightAngle = -45.f;
+    m.lightElevation = 45.f;
+    m.ambientStrength = 0.35f;
+    m.noiseAmount = 0.01f;
+    m.rimLight = 0.08f;
+    return m;
+}
+
+} // namespace mgfx

@@ -6,6 +6,7 @@
 #include "mgfx_controls_morphology.h"
 #include "mgfx_controls_vector.h"
 #include "mgfx_knob_morphology.h"
+#include "mgfx_knob_material.h"
 
 #include "include/core/SkCanvas.h"
 #include <SDL3/SDL_keycode.h>
@@ -19,7 +20,7 @@ static constexpr float kGap = 10.f;
 static constexpr float kLabelHeight = 16.f;
 static constexpr float kCellHeight = kKnobSize + kLabelHeight + kGap;
 static constexpr float kCellWidth = kKnobSize + kGap;
-static constexpr float kPanelWidth = 220.f;
+static constexpr float kPanelWidth = 240.f;
 
 namespace {
 
@@ -54,6 +55,17 @@ mgfx::WidgetKey sdlToWidgetKey(int32_t keycode) {
     }
 }
 
+const char* kMaterialPresetNames[] = {
+    "None (Flat)",
+    "Dark Plastic",
+    "Brushed Metal",
+    "Chrome",
+    "Soft Rubber",
+    "Black Anodized",
+    "Cream"
+};
+constexpr int kNumMaterialPresets = 7;
+
 } // namespace
 
 class MorphologyKnobDemo {
@@ -79,18 +91,50 @@ public:
 
     ~MorphologyKnobDemo() = default;
 
+    void setInitialMaterial(int preset)
+    {
+        if (preset >= 0 && preset < kNumMaterialPresets) {
+            materialPreset_ = preset;
+            applyMaterialPreset();
+            applyStyle();
+        }
+    }
+
     void drawImGui()
     {
 #ifdef MGFX_HAS_IMGUI
         float w = static_cast<float>(window_->width());
         ImGui::SetNextWindowPos(ImVec2(w - kPanelWidth - 10, 10), ImGuiCond_FirstUseEver);
-        ImGui::SetNextWindowSize(ImVec2(kPanelWidth, 300), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(kPanelWidth, 580), ImGuiCond_FirstUseEver);
 
         if (ImGui::Begin("Knob Style")) {
             bool changed = false;
 
+            if (ImGui::CollapsingHeader("Material", ImGuiTreeNodeFlags_DefaultOpen)) {
+                if (ImGui::Combo("Preset", &materialPreset_, kMaterialPresetNames, kNumMaterialPresets)) {
+                    applyMaterialPreset();
+                    changed = true;
+                }
+
+                if (materialPreset_ > 0) {
+                    ImGui::Separator();
+                    changed |= ImGui::ColorEdit3("Base", matBaseColor_);
+                    changed |= ImGui::ColorEdit3("Specular", matSpecColor_);
+                    changed |= ImGui::SliderFloat("Metallic", &matMetallic_, 0.f, 1.f);
+                    changed |= ImGui::SliderFloat("Roughness", &matRoughness_, 0.f, 1.f);
+                    changed |= ImGui::SliderFloat("Bevel", &matBevelSize_, 0.f, 0.35f);
+                    changed |= ImGui::SliderFloat("Light Angle", &matLightAngle_, -180.f, 180.f);
+                    changed |= ImGui::SliderFloat("Light Elev.", &matLightElevation_, 10.f, 80.f);
+                    changed |= ImGui::SliderFloat("Ambient", &matAmbient_, 0.05f, 0.6f);
+                    changed |= ImGui::SliderFloat("Noise", &matNoise_, 0.f, 0.3f);
+                    changed |= ImGui::SliderFloat("Rim Light", &matRimLight_, 0.f, 0.5f);
+                }
+            }
+
             if (ImGui::CollapsingHeader("Colors", ImGuiTreeNodeFlags_DefaultOpen)) {
-                changed |= ImGui::ColorEdit3("Body", bodyColor_);
+                if (materialPreset_ == 0) {
+                    changed |= ImGui::ColorEdit3("Body", bodyColor_);
+                }
                 changed |= ImGui::ColorEdit3("Face", faceColor_);
                 changed |= ImGui::ColorEdit3("Track", trackColor_);
                 changed |= ImGui::ColorEdit3("Indicator", indicatorColor_);
@@ -99,6 +143,7 @@ public:
             if (ImGui::CollapsingHeader("Options", ImGuiTreeNodeFlags_DefaultOpen)) {
                 changed |= ImGui::Checkbox("Show Value Arc", &showValueArc_);
                 changed |= ImGui::Checkbox("Show Indicator", &showIndicator_);
+                changed |= ImGui::Checkbox("Show Inner Face", &showInnerFace_);
             }
 
             if (changed) {
@@ -141,6 +186,48 @@ private:
         }
     }
 
+    void applyMaterialPreset()
+    {
+        if (materialPreset_ == 0) {
+            mat_ = {};
+            for (auto* knob : knobs_) {
+                knob->clearMaterial();
+            }
+            loadMaterialParams(mgfx::KnobMaterial::DarkPlastic());
+            return;
+        }
+
+        mgfx::KnobMaterial m;
+        switch (materialPreset_) {
+            case 1: m = mgfx::KnobMaterial::DarkPlastic(); break;
+            case 2: m = mgfx::KnobMaterial::BrushedMetal(); break;
+            case 3: m = mgfx::KnobMaterial::Chrome(); break;
+            case 4: m = mgfx::KnobMaterial::SoftRubber(); break;
+            case 5: m = mgfx::KnobMaterial::BlackAnodized(); break;
+            case 6: m = mgfx::KnobMaterial::Cream(); break;
+            default: break;
+        }
+        mat_ = m;
+        loadMaterialParams(m);
+        for (auto* knob : knobs_) {
+            knob->setMaterial(m);
+        }
+    }
+
+    void loadMaterialParams(const mgfx::KnobMaterial& m)
+    {
+        float3FromColor(m.baseColor, matBaseColor_);
+        float3FromColor(m.specularColor, matSpecColor_);
+        matMetallic_ = m.metallic;
+        matRoughness_ = m.roughness;
+        matBevelSize_ = m.bevelSize;
+        matLightAngle_ = m.lightAngle;
+        matLightElevation_ = m.lightElevation;
+        matAmbient_ = m.ambientStrength;
+        matNoise_ = m.noiseAmount;
+        matRimLight_ = m.rimLight;
+    }
+
     void applyStyle()
     {
         uint32_t body = colorFromFloat3(bodyColor_);
@@ -148,14 +235,32 @@ private:
         uint32_t track = colorFromFloat3(trackColor_);
         uint32_t indicator = colorFromFloat3(indicatorColor_);
 
+        if (materialPreset_ > 0) {
+            mat_.baseColor = colorFromFloat3(matBaseColor_);
+            mat_.specularColor = colorFromFloat3(matSpecColor_);
+            mat_.metallic = matMetallic_;
+            mat_.roughness = matRoughness_;
+            mat_.bevelSize = matBevelSize_;
+            mat_.lightAngle = matLightAngle_;
+            mat_.lightElevation = matLightElevation_;
+            mat_.ambientStrength = matAmbient_;
+            mat_.noiseAmount = matNoise_;
+            mat_.rimLight = matRimLight_;
+        }
+
         for (auto* knob : knobs_) {
-            knob->setBodyColor(body);
+            if (materialPreset_ > 0) {
+                knob->setMaterial(mat_);
+            } else {
+                knob->setBodyColor(body);
+            }
             knob->setInnerFaceColor(face);
             knob->style().fgColor = body;
             knob->style().frameColor = track;
             knob->style().textColor = indicator;
             knob->setShowValueArc(showValueArc_);
             knob->setShowIndicator(showIndicator_);
+            knob->setShowInnerFace(showInnerFace_);
             knob->setDirty();
         }
     }
@@ -254,11 +359,27 @@ private:
     float indicatorColor_[3]{};
     bool showValueArc_ = true;
     bool showIndicator_ = true;
+    bool showInnerFace_ = true;
+
+    int materialPreset_ = 0;
+    mgfx::KnobMaterial mat_;
+    float matBaseColor_[3]{0.1f, 0.1f, 0.1f};
+    float matSpecColor_[3]{1.f, 1.f, 1.f};
+    float matMetallic_ = 0.f;
+    float matRoughness_ = 0.5f;
+    float matBevelSize_ = 0.15f;
+    float matLightAngle_ = -45.f;
+    float matLightElevation_ = 45.f;
+    float matAmbient_ = 0.3f;
+    float matNoise_ = 0.f;
+    float matRimLight_ = 0.1f;
 };
 
 int main(int argc, char* argv[])
 {
     mgfx::ArgParser args("morphology_knob_demo", "Knob morphology showcase");
+    int materialIdx = 0;
+    args.addInt("material", 'm', "Material preset (0=none, 1=dark plastic, 2=brushed metal, 3=chrome, 4=soft rubber, 5=black anodized, 6=cream)", &materialIdx);
     if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
 
     args.startTracing();
@@ -281,6 +402,7 @@ int main(int argc, char* argv[])
     if (!ctx) return 1;
 
     MorphologyKnobDemo demo(*ctx);
+    if (materialIdx > 0) demo.setInitialMaterial(materialIdx);
 
 #ifdef MGFX_HAS_IMGUI
     ctx->windows()[0]->setImGuiCallback([&]() {

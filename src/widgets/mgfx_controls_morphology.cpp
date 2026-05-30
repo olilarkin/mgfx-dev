@@ -1,8 +1,10 @@
 #include "mgfx_controls_morphology.h"
 
 #include "include/core/SkCanvas.h"
+#include "include/core/SkColor.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkShader.h"
+#include "include/effects/SkImageFilters.h"
 
 #include <cmath>
 
@@ -49,6 +51,26 @@ const KnobMaterial* MorphologyKnob::material() const
 void MorphologyKnob::clearMaterial()
 {
     mMaterial.reset();
+    setDirty();
+}
+
+void MorphologyKnob::setDetailMaterial(const KnobMaterial& material)
+{
+    mDetailMaterial = material;
+    if (!mMaterialShader.isValid()) {
+        mMaterialShader = createKnobMaterialShader();
+    }
+    setDirty();
+}
+
+const KnobMaterial* MorphologyKnob::detailMaterial() const
+{
+    return mDetailMaterial.has_value() ? &*mDetailMaterial : nullptr;
+}
+
+void MorphologyKnob::clearDetailMaterial()
+{
+    mDetailMaterial.reset();
     setDirty();
 }
 
@@ -127,16 +149,11 @@ static void colorToFloat4(uint32_t argb, float out[4])
     out[3] = static_cast<float>((argb >> 24) & 0xFF) / 255.f;
 }
 
-void MorphologyKnob::drawMaterialBody(Canvas2D& canvas, float cx, float cy,
-                                       float radius, float bodyRad)
+sk_sp<SkShader> MorphologyKnob::makeShaderForMaterial(const KnobMaterial& mat,
+                                                       float radius, float bodyRad)
 {
-    SkCanvas* skCanvas = canvas.skCanvas();
-    if (!skCanvas) return;
-
-    rebuildScaledPaths(radius);
-
-    float lightAngleRad = mMaterial->lightAngle * kPi / 180.f;
-    float lightElevRad = mMaterial->lightElevation * kPi / 180.f;
+    float lightAngleRad = mat.lightAngle * kPi / 180.f;
+    float lightElevRad = mat.lightElevation * kPi / 180.f;
     float lx0 = std::sin(lightAngleRad) * std::cos(lightElevRad);
     float ly0 = -std::cos(lightAngleRad) * std::cos(lightElevRad);
     float lz = std::sin(lightElevRad);
@@ -146,47 +163,104 @@ void MorphologyKnob::drawMaterialBody(Canvas2D& canvas, float cx, float cy,
     float ly = lx0 * sinR + ly0 * cosR;
 
     float baseCol[4], specCol[4];
-    colorToFloat4(mMaterial->baseColor, baseCol);
-    colorToFloat4(mMaterial->specularColor, specCol);
+    colorToFloat4(mat.baseColor, baseCol);
+    colorToFloat4(mat.specularColor, specCol);
 
     UniformData uniforms;
     uniforms.set("iCenter", 0.f, 0.f);
     uniforms.set("iRadius", radius);
     uniforms.set("iBaseColor", baseCol[0], baseCol[1], baseCol[2], baseCol[3]);
     uniforms.set("iSpecColor", specCol[0], specCol[1], specCol[2], specCol[3]);
-    uniforms.set("iMetallic", mMaterial->metallic);
-    uniforms.set("iRoughness", mMaterial->roughness);
-    uniforms.set("iBevelSize", mMaterial->bevelSize);
+    uniforms.set("iMetallic", mat.metallic);
+    uniforms.set("iRoughness", mat.roughness);
+    uniforms.set("iBevelSize", mat.bevelSize);
+    uniforms.set("iBevelDepth", mat.bevelDepth);
+    uniforms.set("iBevelProfile", mat.bevelProfile);
+    uniforms.set("iTechnique", static_cast<float>(mat.bevelTechnique));
+    uniforms.set("iDomeHeight", mat.domeHeight);
+    uniforms.set("iCapSize", mat.capSize);
     uniforms.set("iLightDir", lx, ly);
     uniforms.set("iLightZ", lz);
-    uniforms.set("iAmbient", mMaterial->ambientStrength);
-    uniforms.set("iNoise", mMaterial->noiseAmount);
-    uniforms.set("iRimLight", mMaterial->rimLight);
+    uniforms.set("iAmbient", mat.ambientStrength);
+    uniforms.set("iNoise", mat.noiseAmount);
+    uniforms.set("iRimLight", mat.rimLight);
     uniforms.set("iHover", mHoverAmount);
     uniforms.set("iPress", mPressAmount);
 
-    auto shader = mMaterialShader.makeShader(uniforms);
-    if (!shader) return;
+    return mMaterialShader.makeShader(uniforms);
+}
+
+void MorphologyKnob::drawMaterialBody(Canvas2D& canvas, float cx, float cy,
+                                       float radius, float bodyRad)
+{
+    SkCanvas* skCanvas = canvas.skCanvas();
+    if (!skCanvas) return;
+
+    rebuildScaledPaths(radius);
+
+    auto bodyShader = makeShaderForMaterial(*mMaterial, radius, bodyRad);
+    if (!bodyShader) return;
+
+    sk_sp<SkShader> detailShader;
+    if (mShowDetail && mDetailMaterial.has_value()) {
+        detailShader = makeShaderForMaterial(*mDetailMaterial, radius, bodyRad);
+    }
 
     skCanvas->save();
     skCanvas->translate(cx, cy);
     skCanvas->rotate(bodyRad * 180.f / kPi);
 
     int numLayers = mMorphology.numLayers();
+
+    if (mMaterial->shadowOpacity > 0.001f) {
+        float shadowAngleRad = (mMaterial->lightAngle + 180.f) * kPi / 180.f;
+        float elevFactor = std::cos(mMaterial->lightElevation * kPi / 180.f);
+        float dist = mMaterial->shadowDistance * elevFactor * radius * 0.01f;
+        float sx0 = std::sin(shadowAngleRad) * dist;
+        float sy0 = -std::cos(shadowAngleRad) * dist;
+        float cosR = std::cos(-bodyRad);
+        float sinR = std::sin(-bodyRad);
+        float sx = sx0 * cosR - sy0 * sinR;
+        float sy = sx0 * sinR + sy0 * cosR;
+        float sigma = mMaterial->shadowBlur * 0.5f * radius * 0.01f;
+        auto alpha = static_cast<uint8_t>(mMaterial->shadowOpacity * 255.f);
+        SkColor shadowColor = SkColorSetA(SK_ColorBLACK, alpha);
+
+        auto shadowFilter = SkImageFilters::DropShadowOnly(
+            sx, sy, sigma, sigma, shadowColor, nullptr);
+
+        SkPaint shadowPaint;
+        shadowPaint.setAntiAlias(true);
+        shadowPaint.setImageFilter(shadowFilter);
+        shadowPaint.setColor(SK_ColorBLACK);
+
+        for (int i = 0; i < numLayers && i < static_cast<int>(mScaledPaths.size()); ++i) {
+            SkPath* sk = mScaledPaths[i].skPath();
+            if (!sk) continue;
+            if (mMorphology.layer(i).role == MorphologyLayerRole::Body) {
+                skCanvas->drawPath(*sk, shadowPaint);
+            }
+        }
+    }
+
     for (int i = 0; i < numLayers && i < static_cast<int>(mScaledPaths.size()); ++i) {
         SkPath* sk = mScaledPaths[i].skPath();
         if (!sk) continue;
 
         if (mMorphology.layer(i).role == MorphologyLayerRole::Body) {
             SkPaint paint;
-            paint.setShader(shader);
+            paint.setShader(bodyShader);
             paint.setAntiAlias(true);
             skCanvas->drawPath(*sk, paint);
-        } else {
-            uint32_t dc = mDetailColor ? mDetailColor : 0xFFCCCCCC;
+        } else if (mShowDetail) {
             SkPaint paint;
             paint.setAntiAlias(true);
-            paint.setColor(dc);
+            if (detailShader) {
+                paint.setShader(detailShader);
+            } else {
+                uint32_t dc = mDetailColor ? mDetailColor : 0xFFCCCCCC;
+                paint.setColor(dc);
+            }
             skCanvas->drawPath(*sk, paint);
         }
     }
@@ -235,19 +309,14 @@ void MorphologyKnob::draw(Canvas2D& canvas)
     Rect r = bounds();
     float cx = r.midX();
     float cy = r.midY();
-    float radius = std::min(r.width(), r.height()) * 0.5f - 2.f;
+    float fullRadius = std::min(r.width(), r.height()) * 0.5f - 2.f;
+    float radius = fullRadius * mBodyScale;
     float innerRadius = radius * mMorphology.innerRadiusRatio();
 
     float angle = mStyle.knobAngleStart
                   + static_cast<float>(value()) * (mStyle.knobAngleEnd - mStyle.knobAngleStart);
     float bodyRad = angle * kPi / 180.f;
 
-    if (hasMaterial()) {
-        canvas.setShadowBlur(8.f);
-        canvas.setShadowColor(0x60000000);
-        canvas.setShadowOffsetX(0.f);
-        canvas.setShadowOffsetY(3.f);
-    }
 
     if (mMorphology.isValid()) {
         if (hasMaterial() && mMaterialShader.isValid()) {
@@ -264,6 +333,7 @@ void MorphologyKnob::draw(Canvas2D& canvas)
                     uint32_t body = mBodyColor ? mBodyColor : mStyle.fgColor;
                     canvas.setFillStyle(body);
                 } else {
+                    if (!mShowDetail) continue;
                     uint32_t detail = mDetailColor ? mDetailColor : 0xFFCCCCCC;
                     canvas.setFillStyle(detail);
                 }
@@ -279,20 +349,15 @@ void MorphologyKnob::draw(Canvas2D& canvas)
         canvas.fill();
     }
 
-    if (hasMaterial()) {
-        canvas.setShadowBlur(0.f);
-        canvas.setShadowColor(static_cast<uint32_t>(0x00000000));
-        canvas.setShadowOffsetY(0.f);
-    }
 
     if (mShowInnerFace)
         drawInnerFace(canvas, cx, cy, innerRadius);
 
     if (mShowValueArc) {
-        float trackThickness = mStyle.knobTrackWidth;
+        float trackThickness = mStyle.knobTrackWidth * fullRadius * 0.02f;
         float arcRadius;
         if (mTrackRadius > 0.f) {
-            arcRadius = mTrackRadius;
+            arcRadius = fullRadius * mTrackRadius;
         } else {
             arcRadius = innerRadius - trackThickness * 0.5f - 2.f;
         }
@@ -331,11 +396,11 @@ void MorphologyKnob::draw(Canvas2D& canvas)
         canvas.fill();
     }
 
-    if (isFocused()) {
+    if (mShowFocusRing && isFocused()) {
         canvas.setStrokeStyle(mStyle.fgColor);
         canvas.setLineWidth(2.f);
         canvas.beginPath();
-        canvas.arc(cx, cy, radius + 2.f, 0, 2.f * kPi, false);
+        canvas.arc(cx, cy, fullRadius + 2.f, 0, 2.f * kPi, false);
         canvas.stroke();
     }
 }

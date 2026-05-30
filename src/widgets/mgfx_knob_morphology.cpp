@@ -121,6 +121,23 @@ void KnobMorphology::addLayer(const char* svgPath, MorphologyLayerRole role)
     }
 }
 
+void KnobMorphology::addLayer(Path2D path, MorphologyLayerRole role)
+{
+    if (!path.isEmpty()) {
+        MorphologyLayer layer;
+        layer.path = std::move(path);
+        layer.role = role;
+        mImpl->layers.push_back(std::move(layer));
+        if (role == MorphologyLayerRole::Body)
+            mImpl->valid = true;
+    }
+}
+
+void KnobMorphology::setInnerRadiusRatio(float ratio)
+{
+    mImpl->innerRadiusRatio = ratio;
+}
+
 Path2D KnobMorphology::scaledPath(float radius) const
 {
     if (mImpl->layers.empty())

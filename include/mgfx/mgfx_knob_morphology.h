@@ -45,6 +45,9 @@ public:
     int numLayers() const;
     const MorphologyLayer& layer(int index) const;
     void addLayer(const char* svgPath, MorphologyLayerRole role);
+    void addLayer(Path2D path, MorphologyLayerRole role);
+
+    void setInnerRadiusRatio(float ratio);
 
     Path2D scaledPath(float radius) const;
     Path2D scaledLayerPath(int layerIndex, float radius) const;

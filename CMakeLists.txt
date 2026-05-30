@@ -358,6 +358,8 @@ set(MGFX_SOURCES
   src/widgets/mgfx_knob_morphology.cpp
   include/mgfx/mgfx_knob_material.h
   src/widgets/mgfx_knob_material.cpp
+  include/mgfx/mgfx_knob_procedural.h
+  src/widgets/mgfx_knob_procedural.cpp
   include/mgfx/mgfx_controls_morphology.h
   src/widgets/mgfx_controls_morphology.cpp
   include/mgfx/mgfx_anim.h
@@ -1019,6 +1021,7 @@ list(APPEND MGFX_PUBLIC_HEADERS
     include/mgfx/mgfx_controls_morphology.h
     include/mgfx/mgfx_knob_morphology.h
     include/mgfx/mgfx_knob_material.h
+    include/mgfx/mgfx_knob_procedural.h
     include/mgfx/mgfx_param.h
     include/mgfx/mgfx_anim.h
     include/mgfx/mgfx_rect.h

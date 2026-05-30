@@ -372,57 +372,68 @@ ROLE_DETAIL = 1
 
 
 def find_elements(root):
-    """Find all circle, ellipse, path, and rect elements with accumulated transforms."""
+    """Find all circle, ellipse, path, and rect elements with accumulated transforms.
+    Skips elements inside <defs> blocks (masks, clip definitions).
+    Inherits fill from parent <g> elements."""
     results = []
 
-    def walk(el, parent_transform):
+    def walk(el, parent_transform, inherited_fill='', in_defs=False):
         t_attr = el.get('transform', '')
         local_t = parse_transform(t_attr)
         current_t = parent_transform.compose(local_t)
 
         tag = el.tag.split('}')[-1] if '}' in el.tag else el.tag
 
-        if tag == 'circle':
-            cx = float(el.get('cx', 0))
-            cy = float(el.get('cy', 0))
-            r = float(el.get('r', 0))
-            tx, ty = current_t.apply(cx, cy)
-            tr = r * current_t.uniform_scale()
-            results.append(('circle', {'cx': tx, 'cy': ty, 'r': tr,
-                                       'fill': el.get('fill', ''),
-                                       'id': el.get('id', '')}))
+        if tag == 'defs':
+            in_defs = True
 
-        elif tag == 'ellipse':
-            cx = float(el.get('cx', 0))
-            cy = float(el.get('cy', 0))
-            rx = float(el.get('rx', 0))
-            ry = float(el.get('ry', 0))
-            tx, ty = current_t.apply(cx, cy)
-            sc = current_t.uniform_scale()
-            results.append(('circle', {'cx': tx, 'cy': ty, 'r': max(rx, ry) * sc,
-                                       'fill': el.get('fill', ''),
-                                       'id': el.get('id', '')}))
+        # Inherit fill: use element's own fill if set, otherwise inherit from parent
+        own_fill = el.get('fill', '')
+        effective_fill = own_fill if own_fill else inherited_fill
 
-        elif tag == 'path':
-            d = el.get('d', '')
-            if d:
-                results.append(('path', {'d': d, 'transform': current_t,
-                                         'fill': el.get('fill', ''),
-                                         'id': el.get('id', '')}))
+        if not in_defs:
+            if tag == 'circle':
+                cx = float(el.get('cx', 0))
+                cy = float(el.get('cy', 0))
+                r = float(el.get('r', 0))
+                tx, ty = current_t.apply(cx, cy)
+                tr = r * current_t.uniform_scale()
+                results.append(('circle', {'cx': tx, 'cy': ty, 'r': tr,
+                                           'fill': effective_fill,
+                                           'id': el.get('id', '')}))
 
-        elif tag == 'rect':
-            x = float(el.get('x', 0))
-            y = float(el.get('y', 0))
-            w = float(el.get('width', 0))
-            h = float(el.get('height', 0))
-            if w > 0 and h > 0:
-                results.append(('rect', {'x': x, 'y': y, 'w': w, 'h': h,
-                                         'transform': current_t,
-                                         'fill': el.get('fill', ''),
-                                         'id': el.get('id', '')}))
+            elif tag == 'ellipse':
+                cx = float(el.get('cx', 0))
+                cy = float(el.get('cy', 0))
+                rx = float(el.get('rx', 0))
+                ry = float(el.get('ry', 0))
+                tx, ty = current_t.apply(cx, cy)
+                sc = current_t.uniform_scale()
+                results.append(('circle', {'cx': tx, 'cy': ty, 'r': max(rx, ry) * sc,
+                                           'fill': effective_fill,
+                                           'id': el.get('id', '')}))
+
+            elif tag == 'path':
+                d = el.get('d', '')
+                if d:
+                    results.append(('path', {'d': d, 'transform': current_t,
+                                             'fill': effective_fill,
+                                             'id': el.get('id', ''),
+                                             'mask': el.get('mask', '')}))
+
+            elif tag == 'rect':
+                x = float(el.get('x', 0))
+                y = float(el.get('y', 0))
+                w = float(el.get('width', 0))
+                h = float(el.get('height', 0))
+                if w > 0 and h > 0:
+                    results.append(('rect', {'x': x, 'y': y, 'w': w, 'h': h,
+                                             'transform': current_t,
+                                             'fill': effective_fill,
+                                             'id': el.get('id', '')}))
 
         for child in el:
-            walk(child, current_t)
+            walk(child, current_t, effective_fill, in_defs)
 
     walk(root, AffineTransform())
     return results
@@ -459,6 +470,12 @@ def circle_to_path_segments(cx, cy, r):
     ]
 
 
+def path_area_estimate(segments):
+    """Estimate the area of a path from its bounding box."""
+    bx0, by0, bx1, by1 = path_bounds(segments)
+    return (bx1 - bx0) * (by1 - by0)
+
+
 def process_svg(filepath):
     """Extract multi-layer morphology data from an SVG knob file.
 
@@ -477,7 +494,7 @@ def process_svg(filepath):
     circles = [e for e in elements if e[0] == 'circle']
     paths = [e for e in elements if e[0] == 'path']
 
-    if not paths:
+    if not paths and not circles:
         return None
 
     # Find outer and inner circles
@@ -493,25 +510,96 @@ def process_svg(filepath):
                     inner_circle = c
                     break
 
+    # Compute bounds for each path in absolute coordinates (before normalization)
+    path_infos = []
+    for p in paths:
+        d = p[1]['d']
+        segments = parse_path_segments(d)
+        complexity = len(segments)
+        abs_segments = transform_path_segments(segments, p[1]['transform'])
+        bx0, by0, bx1, by1 = path_bounds(abs_segments)
+        w = bx1 - bx0
+        h = by1 - by0
+        path_infos.append({
+            'path': p,
+            'abs_segments': abs_segments,
+            'complexity': complexity,
+            'fill': p[1]['fill'],
+            'is_dark': is_dark_fill(p[1]['fill']),
+            'is_light': is_light_fill(p[1]['fill']),
+            'bounds': (bx0, by0, bx1, by1),
+            'width': w,
+            'height': h,
+            'area': w * h,
+        })
+
     # Determine center and radius
     if outer_circle:
         center_x = outer_circle[1]['cx']
         center_y = outer_circle[1]['cy']
         outer_r = outer_circle[1]['r']
-    else:
-        # No circle: use bounds of the most complex path
-        best_path = max(paths, key=lambda p: len(parse_path_segments(p[1]['d'])))
-        raw_segments = parse_path_segments(best_path[1]['d'])
-        transformed = transform_path_segments(raw_segments, best_path[1]['transform'])
-        bx0, by0, bx1, by1 = path_bounds(transformed)
+    elif path_infos:
+        # No circle: use bounds of the largest-area path
+        best = max(path_infos, key=lambda p: p['area'])
+        bx0, by0, bx1, by1 = best['bounds']
         center_x = (bx0 + bx1) / 2
         center_y = (by0 + by1) / 2
         outer_r = max(bx1 - bx0, by1 - by0) / 2
+    else:
+        return None
+
+    # Check which paths have circular masks (masked to a circle in the SVG)
+    for pi in path_infos:
+        pi['has_circle_mask'] = bool(pi['path'][1].get('mask', ''))
+
+    # Determine if we should use circle-as-body.
+    # Conditions: (a) all paths are small, OR (b) dark circle + light masked paths,
+    # OR (c) dark circle + all light paths are smaller than the circle
+    circle_diameter = outer_r * 2
+    max_path_dim = max((max(pi['width'], pi['height']) for pi in path_infos),
+                       default=0) if path_infos else 0
+    paths_are_small = path_infos and max_path_dim < circle_diameter * 0.5
+
+    # Check for masked paths (paths clipped to a circle mask in the SVG).
+    # When all paths have mask attributes, the visible result is clipped to the circle.
+    all_masked = path_infos and all(pi['has_circle_mask'] for pi in path_infos)
+
+    use_circle_as_body = (paths_are_small or all_masked) and outer_circle is not None
+
+    # Find the best body path candidate among paths (when not using circle-as-body)
+    body_path_info = None
+    if path_infos and not use_circle_as_body:
+        candidates = sorted(path_infos, key=lambda p: (p['area'], p['complexity']),
+                            reverse=True)
+        body_path_info = candidates[0]
+        # Only prefer light-colored path when there's a circle background
+        if outer_circle:
+            for c in candidates:
+                if c['is_light'] and c['area'] >= candidates[0]['area'] * 0.4:
+                    body_path_info = c
+                    break
+
+    # If the body path extends beyond the circle, use path bounds for normalization
+    # Check max distance from circle center to each path edge (asymmetric check)
+    if body_path_info and outer_circle:
+        bx0, by0, bx1, by1 = body_path_info['bounds']
+        max_edge_dist = max(abs(bx0 - center_x), abs(bx1 - center_x),
+                            abs(by0 - center_y), abs(by1 - center_y))
+        if max_edge_dist > outer_r * 1.1:
+            path_cx = (bx0 + bx1) / 2
+            path_cy = (by0 + by1) / 2
+            offset = math.sqrt((path_cx - center_x)**2 + (path_cy - center_y)**2)
+            if offset > outer_r * 0.15:
+                center_x = path_cx
+                center_y = path_cy
+            outer_r = max(bx1 - bx0, by1 - by0) / 2
+            print(f"  Using path bounds for normalization (r={outer_r:.1f})",
+                  file=sys.stderr)
 
     # Inner radius ratio
     inner_ratio = 0.75
     if inner_circle and outer_circle:
-        inner_ratio = inner_circle[1]['r'] / outer_circle[1]['r']
+        inner_ratio = inner_circle[1]['r'] / outer_r
         inner_ratio = max(0.3, min(0.95, inner_ratio))
 
     # Identify indicator dots: small circles near the edge, not the outer/inner circles
@@ -524,76 +612,64 @@ def process_svg(filepath):
             if r < outer_circle[1]['r'] * 0.15:
                 indicator_circles.append(c)
 
-    # Process all paths: transform and normalize each
-    processed_paths = []
-    for p in paths:
-        d = p[1]['d']
-        segments = parse_path_segments(d)
-        complexity = len(segments)
-        abs_segments = transform_path_segments(segments, p[1]['transform'])
-        norm_segments = normalize_segments(abs_segments, center_x, center_y, outer_r)
-        svg_string = segments_to_string(norm_segments)
-        fill = p[1]['fill']
+    # Normalize all path segments
+    for pi in path_infos:
+        norm_segments = normalize_segments(pi['abs_segments'], center_x, center_y,
+                                           outer_r)
+        pi['svg'] = segments_to_string(norm_segments)
 
-        processed_paths.append({
-            'svg': svg_string,
-            'complexity': complexity,
-            'fill': fill,
-            'is_dark': is_dark_fill(fill),
-            'is_light': is_light_fill(fill),
-        })
+    # Build layers
+    layers = []
 
-    # Convert indicator circles to normalized paths too
-    indicator_path_strings = []
+    if use_circle_as_body:
+        # Circle-as-body: convert the outer circle (or a visible circle) to a path
+        # Use the largest circle as body; for light SVGs, prefer white/inner circle if visible
+        body_circle = outer_circle
+        if inner_circle and is_light_fill(inner_circle[1]['fill']):
+            body_circle = inner_circle
+        elif is_dark_fill(outer_circle[1]['fill']) and inner_circle:
+            body_circle = inner_circle
+
+        segs = circle_to_path_segments(body_circle[1]['cx'], body_circle[1]['cy'],
+                                        body_circle[1]['r'])
+        norm = normalize_segments(segs, center_x, center_y, outer_r)
+        layers.append({'svg': segments_to_string(norm), 'role': ROLE_BODY})
+        print(f"  Circle-as-body (r={body_circle[1]['r']:.1f})", file=sys.stderr)
+
+        # All paths become detail
+        for pi in sorted(path_infos, key=lambda p: p['complexity'], reverse=True):
+            if pi['complexity'] < 3:
+                continue
+            layers.append({'svg': pi['svg'], 'role': ROLE_DETAIL})
+    elif path_infos:
+        # Normal case: paths contain the body
+        if len(path_infos) == 1:
+            layers.append({'svg': path_infos[0]['svg'], 'role': ROLE_BODY})
+        else:
+            layers.append({'svg': body_path_info['svg'], 'role': ROLE_BODY})
+            for pi in sorted(path_infos, key=lambda p: p['complexity'], reverse=True):
+                if pi is body_path_info:
+                    continue
+                if pi['complexity'] < 3:
+                    continue
+                layers.append({'svg': pi['svg'], 'role': ROLE_DETAIL})
+
+    # Add indicator circles as detail layers
     for c in indicator_circles:
         segs = circle_to_path_segments(c[1]['cx'], c[1]['cy'], c[1]['r'])
         norm = normalize_segments(segs, center_x, center_y, outer_r)
-        indicator_path_strings.append(segments_to_string(norm))
+        layers.append({'svg': segments_to_string(norm), 'role': ROLE_DETAIL})
 
-    # Classify layers
-    # Sort by complexity descending
-    processed_paths.sort(key=lambda p: p['complexity'], reverse=True)
-
-    layers = []
-
-    if len(processed_paths) == 1:
-        # Single path: it's the body
-        layers.append({'svg': processed_paths[0]['svg'], 'role': ROLE_BODY})
-    else:
-        # Multiple paths: the most complex is the body, others are detail
-        # But if the most complex is dark and a light one exists, the light one is the body
-        # (because the dark path might be a smaller indicator shape)
-
-        body_idx = 0
-        # Heuristic: if the most complex path is significantly more complex, it's the body
-        # Otherwise, prefer the light-colored path as body (matches SVG convention)
-        for i, p in enumerate(processed_paths):
-            if p['is_light'] and p['complexity'] >= processed_paths[0]['complexity'] * 0.5:
-                body_idx = i
-                break
-
-        layers.append({'svg': processed_paths[body_idx]['svg'], 'role': ROLE_BODY})
-
-        for i, p in enumerate(processed_paths):
-            if i == body_idx:
-                continue
-            # Skip very simple paths that are likely just structural
-            if p['complexity'] < 3:
-                continue
-            layers.append({'svg': p['svg'], 'role': ROLE_DETAIL})
-
-    # Add indicator circles as detail layers
-    for svg in indicator_path_strings:
-        layers.append({'svg': svg, 'role': ROLE_DETAIL})
+    if not layers:
+        return None
 
     # Validate body path bounds
-    if layers:
-        body_segs = parse_path_segments(layers[0]['svg'])
-        bx0, by0, bx1, by1 = path_bounds(body_segs)
-        max_extent = max(abs(bx0), abs(by0), abs(bx1), abs(by1))
-        if max_extent > 1.5:
-            print(f"  Warning: normalized body path extent {max_extent:.2f} > 1.5",
-                  file=sys.stderr)
+    body_segs = parse_path_segments(layers[0]['svg'])
+    bx0, by0, bx1, by1 = path_bounds(body_segs)
+    max_extent = max(abs(bx0), abs(by0), abs(bx1), abs(by1))
+    if max_extent > 1.5:
+        print(f"  Warning: normalized body path extent {max_extent:.2f} > 1.5",
+              file=sys.stderr)
 
     # Derive name
     basename = os.path.splitext(os.path.basename(filepath))[0]

@@ -12,6 +12,11 @@ uniform float4 iSpecColor;
 uniform float  iMetallic;
 uniform float  iRoughness;
 uniform float  iBevelSize;
+uniform float  iBevelDepth;
+uniform float  iBevelProfile;
+uniform float  iTechnique;
+uniform float  iDomeHeight;
+uniform float  iCapSize;
 uniform float2 iLightDir;
 uniform float  iLightZ;
 uniform float  iAmbient;
@@ -37,6 +42,22 @@ float noise2d(vec2 p) {
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
+// Bevel profile curve: maps t (0-1 across bevel) to height factor (1 at inner edge, 0 at outer)
+// profile < 0: concave (cove), profile == 0: linear, profile > 0: convex (round)
+float bevelCurve(float t, float profile) {
+    if (profile > 0.01) {
+        // Convex: round outward (Photoshop "Round" contour)
+        float p = profile;
+        return pow(1.0 - t, 1.0 + p * 2.0);
+    } else if (profile < -0.01) {
+        // Concave: cove inward
+        float p = -profile;
+        return 1.0 - pow(t, 1.0 + p * 2.0);
+    }
+    // Linear
+    return 1.0 - t;
+}
+
 vec4 main(vec2 fragCoord) {
     vec2 p = fragCoord - iCenter;
     float dist = length(p) / iRadius;
@@ -45,77 +66,90 @@ vec4 main(vec2 fragCoord) {
         return vec4(0.0);
     }
 
-    // Dome height profile
     float d = clamp(dist, 0.0, 0.999);
-    float h;
     float bevelStart = 1.0 - iBevelSize;
+    float inBevel = step(bevelStart, d);
+    float t = clamp((d - bevelStart) / max(iBevelSize, 0.001), 0.0, 1.0);
 
+    // Dome height profile: capSize blends from hemisphere (0) to flat cylinder (1)
+    float domeH = mix(sqrt(1.0 - d * d), 1.0, iCapSize);
+    float bevelH = mix(sqrt(1.0 - bevelStart * bevelStart), 1.0, iCapSize);
+
+    float h;
     if (d > bevelStart) {
-        // Bevel region: steeper falloff at edge
-        float t = (d - bevelStart) / iBevelSize;
-        float bevelH = sqrt(1.0 - bevelStart * bevelStart);
-        h = bevelH * (1.0 - t * t);
+        float curve = bevelCurve(t, iBevelProfile);
+
+        if (iTechnique < 0.5) {
+            h = bevelH * curve;
+        } else if (iTechnique < 1.5) {
+            h = bevelH * (1.0 - t);
+        } else {
+            float st = smoothstep(0.0, 0.15, t);
+            h = bevelH * (1.0 - st);
+        }
     } else {
-        h = sqrt(1.0 - d * d);
+        h = domeH;
     }
 
-    // Press effect: flatten the dome slightly
+    h *= iDomeHeight;
     h *= 1.0 - iPress * 0.15;
 
-    // Surface normal from dome gradient
+    // Surface normal
     vec2 pn = p / iRadius;
     float nx = -pn.x / max(h, 0.01);
     float ny = -pn.y / max(h, 0.01);
 
-    // Steeper normals in bevel region
     if (d > bevelStart) {
-        float bevelFactor = 2.0 + iBevelSize * 4.0;
-        nx *= bevelFactor;
-        ny *= bevelFactor;
+        float baseFactor = 2.0 + iBevelSize * 4.0;
+        float depthFactor = baseFactor * iBevelDepth;
+
+        if (iTechnique > 0.5 && iTechnique < 1.5) {
+            // Chisel Hard: very sharp normals at the crease
+            float crease = 1.0 - smoothstep(0.0, 0.03, t);
+            depthFactor *= (1.0 + crease * 3.0);
+        } else if (iTechnique > 1.5) {
+            // Chisel Soft: moderately sharp
+            float crease = 1.0 - smoothstep(0.0, 0.12, t);
+            depthFactor *= (1.0 + crease * 1.5);
+        }
+
+        nx *= depthFactor;
+        ny *= depthFactor;
     }
 
     vec3 N = normalize(vec3(nx, ny, 1.0));
 
-    // Light direction
     vec3 L = normalize(vec3(iLightDir.x, iLightDir.y, iLightZ));
     vec3 V = vec3(0.0, 0.0, 1.0);
     vec3 H = normalize(L + V);
 
-    // Diffuse
     float NdotL = max(dot(N, L), 0.0);
     vec3 diffuse = iBaseColor.rgb * (iAmbient + (1.0 - iAmbient) * NdotL);
 
-    // Specular: Blinn-Phong
     float shininess = mix(8.0, 256.0, 1.0 - iRoughness);
     float NdotH = max(dot(N, H), 0.0);
     float spec = pow(NdotH, shininess);
-    // Wider secondary specular for softer materials
     float spec2 = pow(NdotH, max(shininess * 0.25, 2.0)) * 0.3;
     float specTotal = spec + spec2 * iRoughness;
 
-    // Metallic: specular takes on base color; dielectric: white specular
     vec3 specColor = mix(iSpecColor.rgb, iBaseColor.rgb, iMetallic);
     vec3 specContrib = specColor * specTotal * (1.0 - iRoughness * 0.7);
 
-    // Fresnel rim lighting
     float NdotV = max(dot(N, V), 0.0);
     float fresnel = pow(1.0 - NdotV, 3.0) * iRimLight;
     vec3 rim = specColor * fresnel;
 
-    // Surface noise/grain
     vec3 noiseContrib = vec3(0.0);
     if (iNoise > 0.001) {
         float n = noise2d(fragCoord * 2.0) * 2.0 - 1.0;
         noiseContrib = vec3(n * iNoise * 0.5);
     }
 
-    // Hover: subtle brightening
     float hoverBoost = iHover * 0.08;
 
     vec3 color = diffuse + specContrib + rim + noiseContrib + hoverBoost;
     color = clamp(color, 0.0, 1.0);
 
-    // Smooth edge anti-aliasing
     float alpha = smoothstep(1.0, 0.98, dist);
 
     return vec4(color * alpha, alpha);

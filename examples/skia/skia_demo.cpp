@@ -130,9 +130,7 @@ SkiaDemo::~SkiaDemo() = default;
 void SkiaDemo::onRender(SkCanvas* canvas) {
     // Apply HiDPI scale transform only when window is truly HiDPI
     // (pixel size > logical size). Skip when Windows is virtualizing at 1x.
-    float displayScale = window_->displayScale();
-    float actualRatio = static_cast<float>(window_->pixelWidth()) / window_->width();
-    float effectiveScale = (actualRatio > 1.01f) ? displayScale : 1.0f;
+    float effectiveScale = window_->effectiveScale();
     canvas->save();
     canvas->scale(effectiveScale, effectiveScale);
 

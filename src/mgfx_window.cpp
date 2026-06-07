@@ -845,6 +845,13 @@ float Window::displayScale() const {
 #endif
 }
 
+float Window::effectiveScale() const {
+    const float ratio = width() > 0
+        ? static_cast<float>(pixelWidth()) / static_cast<float>(width())
+        : 1.0f;
+    return (ratio > 1.01f) ? displayScale() : 1.0f;
+}
+
 WGPUTextureFormat Window::surfaceFormat() const {
 #ifdef MGFX_HAS_GRAPHITE
     return impl_->surfaceFormat;

@@ -97,7 +97,12 @@ int main(int argc, char* argv[]) {
             canvas->drawCircle(x, y, radius, circlePaint);
         }
 
-        // Draw info text at bottom
+        // Draw info text at bottom (scaled for HiDPI; background stays at pixel res)
+        const float s = window->effectiveScale();
+        const float lh = static_cast<float>(window->height());
+        canvas->save();
+        canvas->scale(s, s);
+
         SkFont font;
         font.setSize(14);
         SkPaint textPaint;
@@ -105,11 +110,13 @@ int main(int argc, char* argv[]) {
         textPaint.setAntiAlias(true);
 
         std::string info = "Skia background - Frame: " + std::to_string(anim.frameCount);
-        canvas->drawString(info.c_str(), 20, h - 20, font, textPaint);
+        canvas->drawString(info.c_str(), 20, lh - 20, font, textPaint);
 
         // Draw instruction text
         canvas->drawString("Click outside the WebView panel to see Skia handles events",
-                          20, h - 45, font, textPaint);
+                          20, lh - 45, font, textPaint);
+
+        canvas->restore();
     });
 
     // Create WebView SubView at a specific position

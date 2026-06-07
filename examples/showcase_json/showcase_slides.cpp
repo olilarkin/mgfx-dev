@@ -142,9 +142,7 @@ void JavaScriptSlide::render(SkCanvas* canvas, float localTime, float alpha,
     }
 
     // Apply HiDPI scaling - JS draws in logical coordinates
-    float displayScale = window_->displayScale();
-    float actualRatio = static_cast<float>(window_->pixelWidth()) / window_->width();
-    float scale = (actualRatio > 1.01f) ? displayScale : 1.0f;
+    float scale = window_->effectiveScale();
 
     canvas->save();
     canvas->scale(scale, scale);

@@ -266,9 +266,13 @@ void LygiaDemo::onRender(SkCanvas* canvas) {
     time_ += 0.016f;
 
     if (!shaderError_.empty()) {
-        // Draw error message
+        // Draw error message (scaled for HiDPI, logical coords)
+        const float s = window_->effectiveScale();
+        canvas->save();
+        canvas->scale(s, s);
         drawText(canvas, "Shader Error:", 20, 50, 24, SK_ColorRED);
         drawText(canvas, shaderError_.c_str(), 20, 80, 16, SK_ColorWHITE);
+        canvas->restore();
     } else if (currentShader_.isValid()) {
         // Set up uniforms
         mgfx::UniformData uniforms;
@@ -302,7 +306,12 @@ void LygiaDemo::onRender(SkCanvas* canvas) {
         }
     }
 
-    // Draw UI overlay
+    // Draw UI overlay (scaled for HiDPI; shader stays at native pixel resolution)
+    const float s = window_->effectiveScale();
+    const float lh = static_cast<float>(window_->height());
+    canvas->save();
+    canvas->scale(s, s);
+
     char info[256];
     snprintf(info, sizeof(info), "[%s] %s (%d/%d)",
              currentCategory_.c_str(),
@@ -313,11 +322,13 @@ void LygiaDemo::onRender(SkCanvas* canvas) {
 
     // Instructions
     drawText(canvas, "LEFT/RIGHT: Change shader | Drop .sksl files to load",
-             20, height - 20, 14, SK_ColorGRAY);
+             20, lh - 20, 14, SK_ColorGRAY);
 
     // Lygia attribution
     drawText(canvas, "Lygia Shader Library - lygia.xyz",
-             20, height - 40, 12, SkColorSetRGB(100, 100, 120));
+             20, lh - 40, 12, SkColorSetRGB(100, 100, 120));
+
+    canvas->restore();
 }
 
 void LygiaDemo::onEvent(const mgfx::Event& event) {

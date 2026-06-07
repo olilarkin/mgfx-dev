@@ -329,9 +329,7 @@ struct FrameCapture::Impl {
                     // Scale region by display scale for HiDPI
                     ScreenshotRegion scaledRegion = pendingRegion;
                     if (scaledRegion.valid && window) {
-                        float displayScale = window->displayScale();
-                        float actualRatio = static_cast<float>(window->pixelWidth()) / window->width();
-                        float scale = (actualRatio > 1.01f) ? displayScale : 1.0f;
+                        float scale = window->effectiveScale();
                         scaledRegion.x = static_cast<int>(scaledRegion.x * scale);
                         scaledRegion.y = static_cast<int>(scaledRegion.y * scale);
                         scaledRegion.w = static_cast<int>(scaledRegion.w * scale);

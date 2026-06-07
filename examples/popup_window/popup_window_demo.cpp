@@ -66,10 +66,7 @@ void PopupWindowDemo::onMainRender(SkCanvas* canvas) {
     auto typeface = fontMgr->matchFamilyStyle(nullptr, SkFontStyle::Normal());
 
     // Scale fonts for HiDPI
-    // Use actual pixel/logical ratio to handle Windows DPI virtualization
-    float displayScale = mainWindow_->displayScale();
-    float actualRatio = static_cast<float>(mainWindow_->pixelWidth()) / mainWindow_->width();
-    float scale = (actualRatio > 1.01f) ? displayScale : 1.0f;
+    float scale = mainWindow_->effectiveScale();
 
     SkPaint paint;
     paint.setAntiAlias(true);
@@ -190,10 +187,7 @@ void PopupWindowDemo::closePopup() {
 void PopupWindowDemo::onPopupRender(SkCanvas* canvas) {
     if (!popupWindow_) return;
 
-    // Use actual pixel/logical ratio to handle Windows DPI virtualization
-    float displayScale = popupWindow_->displayScale();
-    float actualRatio = static_cast<float>(popupWindow_->pixelWidth()) / popupWindow_->width();
-    float scale = (actualRatio > 1.01f) ? displayScale : 1.0f;
+    float scale = popupWindow_->effectiveScale();
     float padding = kShadowPadding * scale;
     float menuW = kMenuWidth * scale;
     float menuH = kMenuHeight * scale;

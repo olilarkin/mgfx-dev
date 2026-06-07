@@ -152,10 +152,8 @@ void PostProcessDemo::drawScene(SkCanvas* canvas) {
     }
     paint.setStyle(SkPaint::kFill_Style);
 
-    // Title text - use actual pixel/logical ratio for Windows DPI virtualization
-    float displayScale = window_->displayScale();
-    float actualRatio = static_cast<float>(window_->pixelWidth()) / window_->width();
-    float scale = (actualRatio > 1.01f) ? displayScale : 1.0f;
+    // Title text - scale font for HiDPI
+    float scale = window_->effectiveScale();
     SkFont font;
     font.setSize(24 * scale);
     paint.setColor(SK_ColorWHITE);

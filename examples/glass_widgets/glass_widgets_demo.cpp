@@ -1228,10 +1228,7 @@ void GlassWidgetsDemo::createWidgets() {
 
 void GlassWidgetsDemo::onRender(SkCanvas* skCanvas) {
     // Apply display scale for HiDPI support
-    // Use actual pixel/logical ratio to handle Windows DPI virtualization
-    float displayScale = window_->displayScale();
-    float actualRatio = static_cast<float>(window_->pixelWidth()) / window_->width();
-    float scale = (actualRatio > 1.01f) ? displayScale : 1.0f;
+    float scale = window_->effectiveScale();
     skCanvas->save();
     skCanvas->scale(scale, scale);
 

@@ -381,9 +381,7 @@ int main(int argc, char* argv[]) {
         if (!jsCtx) return;
 
         // HiDPI
-        float displayScale = window->displayScale();
-        float actualRatio = static_cast<float>(window->pixelWidth()) / window->width();
-        float scale = (actualRatio > 1.01f) ? displayScale : 1.0f;
+        float scale = window->effectiveScale();
         skCanvas->save();
         skCanvas->scale(scale, scale);
 

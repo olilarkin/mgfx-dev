@@ -281,9 +281,13 @@ void ShaderDemo::onRender(SkCanvas* canvas) {
     time_ += 0.016f;
 
     if (!shaderError_.empty()) {
-        // Draw error message
+        // Draw error message (scaled for HiDPI, logical coords)
+        const float s = window_->effectiveScale();
+        canvas->save();
+        canvas->scale(s, s);
         drawText(canvas, "Shader Error:", 20, 50, 24, SK_ColorRED);
         drawText(canvas, shaderError_.c_str(), 20, 80, 16, SK_ColorWHITE);
+        canvas->restore();
     } else if (currentShader_.isValid()) {
         // Set up uniforms - handle various naming conventions
         mgfx::UniformData uniforms;
@@ -428,7 +432,12 @@ void ShaderDemo::onRender(SkCanvas* canvas) {
         }
     }
 
-    // Draw UI overlay
+    // Draw UI overlay (scaled for HiDPI; shader stays at native pixel resolution)
+    const float s = window_->effectiveScale();
+    const float lh = static_cast<float>(window_->height());
+    canvas->save();
+    canvas->scale(s, s);
+
     char info[256];
     snprintf(info, sizeof(info), "Shader %d/%d: %s",
              currentShaderIndex_ + 1,
@@ -444,7 +453,9 @@ void ShaderDemo::onRender(SkCanvas* canvas) {
 
     // Instructions
     drawText(canvas, "LEFT/RIGHT: Change shader | F: Toggle filter | Drop .sksl files to load",
-             20, height - 20, 14, SK_ColorGRAY);
+             20, lh - 20, 14, SK_ColorGRAY);
+
+    canvas->restore();
 }
 
 void ShaderDemo::onEvent(const mgfx::Event& event) {

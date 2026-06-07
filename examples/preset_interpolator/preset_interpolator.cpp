@@ -81,9 +81,7 @@ void PresetInterpolator::arrangePresetsInCircle(int layerIdx, float centerX, flo
 
 void PresetInterpolator::onRender(SkCanvas* canvas) {
     // Get window dimensions and apply HiDPI scaling
-    float displayScale = window_->displayScale();
-    float actualRatio = static_cast<float>(window_->pixelWidth()) / window_->width();
-    float effectiveScale = (actualRatio > 1.01f) ? displayScale : 1.0f;
+    float effectiveScale = window_->effectiveScale();
 
     canvasWidth_ = static_cast<float>(window_->width());
     canvasHeight_ = static_cast<float>(window_->height());

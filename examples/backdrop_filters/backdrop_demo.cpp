@@ -453,10 +453,7 @@ void BackdropDemo::onRender(SkCanvas* canvas) {
     // Use pixel dimensions for HiDPI
     float width = static_cast<float>(window_->pixelWidth());
     float height = static_cast<float>(window_->pixelHeight());
-    // Use actual pixel/logical ratio to handle Windows DPI virtualization
-    float displayScale = window_->displayScale();
-    float actualRatio = static_cast<float>(window_->pixelWidth()) / window_->width();
-    float scale = (actualRatio > 1.01f) ? displayScale : 1.0f;
+    float scale = window_->effectiveScale();
 
     // Clear background
     canvas->clear(SkColorSetRGB(20, 20, 30));

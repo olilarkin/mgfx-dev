@@ -57,6 +57,11 @@ public:
     // Display scale factor (1.0 = standard, 2.0 = Retina/HiDPI)
     float displayScale() const;
 
+    // Effective HiDPI scale for canvas/text. Returns displayScale() on true HiDPI
+    // displays (pixel size > logical size), and 1.0 when the platform virtualizes
+    // at 1x (e.g. Windows DPI scaling). Scale a canvas by this and draw in logical coords.
+    float effectiveScale() const;
+
     // Surface format
     WGPUTextureFormat surfaceFormat() const;
 

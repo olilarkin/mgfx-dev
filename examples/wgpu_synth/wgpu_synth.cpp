@@ -378,7 +378,7 @@ void GPUAudioSynthDemo::render(SkCanvas* canvas, int width, int height) {
     }
 
     // Cache layout for mouse handlers
-    layoutScale_ = window_ ? window_->displayScale() : 1.0f;
+    layoutScale_ = window_ ? window_->effectiveScale() : 1.0f;
     layoutLeft_ = stringLeft;
     layoutRight_ = stringRight;
     chordBarTop_ = chordBarY;
@@ -403,7 +403,7 @@ void GPUAudioSynthDemo::render(SkCanvas* canvas, int width, int height) {
     freqPaint.setColor(SkColorSetRGB(100, 100, 100));
     freqPaint.setAntiAlias(true);
     SkFont freqFont;
-    freqFont.setSize(10);
+    freqFont.setSize(10 * layoutScale_);
     for (int i = 0; i < kNumStrings; i += 7) {  // Every octave
         char freqText[32];
         snprintf(freqText, sizeof(freqText), "%.0f Hz", strings_[i].frequency);
@@ -415,8 +415,8 @@ void GPUAudioSynthDemo::render(SkCanvas* canvas, int width, int height) {
     textPaint.setColor(SkColorSetARGB(180, 255, 255, 255));
     textPaint.setAntiAlias(true);
     SkFont textFont;
-    textFont.setSize(12);
-    canvas->drawString("Click chord bar, then strum strings", w / 2 - 120, h - 8, textFont, textPaint);
+    textFont.setSize(12 * layoutScale_);
+    canvas->drawString("Click chord bar, then strum strings", w / 2 - 120 * layoutScale_, h - 8, textFont, textPaint);
 }
 
 void GPUAudioSynthDemo::drawChordBars(SkCanvas* canvas, float top, float height) {
@@ -426,7 +426,7 @@ void GPUAudioSynthDemo::drawChordBars(SkCanvas* canvas, float top, float height)
     chordBarLayout_.clear();
 
     SkFont font;
-    font.setSize(16);
+    font.setSize(16 * layoutScale_);
 
     for (size_t i = 0; i < chords_.size(); ++i) {
         float x = layoutLeft_ + i * (barWidth + kChordBarMargin);
@@ -578,7 +578,7 @@ void GPUAudioSynthDemo::drawStringLabel(SkCanvas* canvas, int index, float x, fl
     textPaint.setAntiAlias(true);
 
     SkFont font;
-    font.setSize(11);
+    font.setSize(11 * layoutScale_);
 
     canvas->drawString(strings_[index].noteName.c_str(), x, y + 4, font, textPaint);
 }

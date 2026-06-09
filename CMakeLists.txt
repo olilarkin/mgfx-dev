@@ -1502,9 +1502,13 @@ endif()
 if(MGFX_ENABLE_PLAYER AND MGFX_ENABLE_IMGUI)
   add_executable(spectrogram_demo
       examples/spectrogram/main.cpp
+      examples/spectrogram/resonate_analyzer.cpp
   )
   target_link_libraries(spectrogram_demo PRIVATE
       mgfx example_common glm::glm signalsmith-linear)
+  if(APPLE)
+    target_link_libraries(spectrogram_demo PRIVATE "-framework Accelerate")
+  endif()
   target_include_directories(spectrogram_demo PRIVATE
       ${CMAKE_CURRENT_SOURCE_DIR}/examples/spectrogram
       ${CMAKE_CURRENT_SOURCE_DIR}/modules/colormap-shaders/include

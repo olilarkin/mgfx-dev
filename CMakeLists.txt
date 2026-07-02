@@ -60,6 +60,7 @@ option(MGFX_FETCH_SPONZA "Download the Sponza glTF scene (~53 MB) for the WebGPU
 option(MGFX_ENABLE_TRACING "Enable Perfetto tracing for performance profiling" OFF)
 option(MGFX_ENABLE_WEBVIEW "Enable WebView support (WKWebView on macOS, WebView2 on Windows, WebKitGTK on Linux)" ON)
 option(MGFX_ENABLE_RTSAN "Enable RealtimeSanitizer for audio thread safety checking" OFF)
+option(MGFX_ENABLE_BOX3D "Enable box3d rigid-body physics integration and example" OFF)
 
 if(APPLE AND MGFX_BUILD_SWIFTUI_DEMO)
   enable_language(OBJCXX Swift)
@@ -225,6 +226,33 @@ if(MGFX_ENABLE_RTSAN)
     GIT_SHALLOW TRUE
   )
   FetchContent_MakeAvailable(rtsan)
+endif()
+
+# box3d rigid-body physics engine (optional, https://github.com/erincatto/box3d)
+if(MGFX_ENABLE_BOX3D)
+  # Disable box3d's own samples/tests/benchmarks/docs so only the library builds.
+  set(BOX3D_SAMPLES OFF CACHE BOOL "" FORCE)
+  set(BOX3D_UNIT_TESTS OFF CACHE BOOL "" FORCE)
+  set(BOX3D_BENCHMARKS OFF CACHE BOOL "" FORCE)
+  set(BOX3D_DOCS OFF CACHE BOOL "" FORCE)
+  set(BOX3D_VALIDATE OFF CACHE BOOL "" FORCE)
+  FetchContent_Declare(
+    box3d
+    GIT_REPOSITORY https://github.com/erincatto/box3d.git
+    GIT_TAG main
+    GIT_SHALLOW TRUE
+  )
+  FetchContent_MakeAvailable(box3d)
+
+  # Treat box3d's headers as system headers so its inline C math functions do
+  # not trip our -Wall -Wextra -pedantic "warnings as errors" policy.
+  if(TARGET box3d)
+    get_target_property(_box3d_includes box3d INTERFACE_INCLUDE_DIRECTORIES)
+    if(_box3d_includes)
+      set_target_properties(box3d PROPERTIES
+          INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${_box3d_includes}")
+    endif()
+  endif()
 endif()
 
 # The sdl3webgpu target
@@ -1718,6 +1746,20 @@ if(SKIA_USE_GRAPHITE)
       RESOURCES
           webgpu.svg
   )
+endif()
+
+# box3d physics + WebGPU example (requires Graphite and the box3d integration)
+if(MGFX_ENABLE_BOX3D AND SKIA_USE_GRAPHITE)
+  add_executable(box3d_demo
+      examples/box3d/main.cpp
+  )
+  target_link_libraries(box3d_demo PRIVATE mgfx box3d::box3d glm::glm example_common)
+  set_target_properties(box3d_demo PROPERTIES CXX_STANDARD 20)
+  target_treat_all_warnings_as_errors(box3d_demo)
+  target_copy_webgpu_binaries(box3d_demo)
+  target_copy_sdl3_binaries(box3d_demo)
+  target_copy_mgfx_binaries(box3d_demo)
+  configure_emscripten_target(box3d_demo)
 endif()
 
 # IOSurface bridge demo (Apple only, requires Graphite for Skia compositing)

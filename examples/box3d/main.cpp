@@ -27,6 +27,11 @@
 #include <imgui.h>
 #endif
 
+#ifdef MGFX_HAS_SFX
+#include "mgfx_audio_decode.h"
+#include "mgfx_sfx.h"
+#endif
+
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColor.h"
 #include "include/core/SkImage.h"
@@ -41,13 +46,54 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
+#include <functional>
 #include <vector>
 
 // Helper for WGPUStringView (Dawn API)
 static inline WGPUStringView toStringView(const char* s) {
     return {s, s ? strlen(s) : 0};
 }
+
+#ifdef MGFX_HAS_SFX
+// ---------------------------------------------------------------------------
+// Procedurally synthesise a short percussive "clack" so the demo needs no
+// external audio asset. Combines a fast-decaying pitched body (the "thock")
+// with a low-passed noise transient (the "click"). `baseFreq` sets the pitch
+// and `seed` varies the noise so multiple variants sound distinct.
+// ---------------------------------------------------------------------------
+static mgfx::AudioData makeImpactSound(float baseFreq, uint32_t seed) {
+    constexpr float kPi = 3.14159265358979323846f;
+    mgfx::AudioData data;
+    data.channels = 1;
+    data.sampleRate = 44100;
+    const float durSec = 0.16f;
+    const int n = static_cast<int>(durSec * static_cast<float>(data.sampleRate));
+    data.samples.resize(static_cast<size_t>(n));
+
+    uint32_t rng = seed | 1u;
+    auto noise = [&rng]() {
+        rng = rng * 1664525u + 1013904223u;
+        return static_cast<float>(static_cast<int32_t>(rng)) / 2147483648.0f;
+    };
+
+    float lpNoise = 0.0f;
+    for (int i = 0; i < n; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(data.sampleRate);
+        const float env = std::exp(-t * 32.0f);
+        // Pitch drops quickly for a percussive "thock" character.
+        const float pitch = baseFreq * (1.0f + 0.6f * std::exp(-t * 55.0f));
+        const float body = std::sin(2.0f * kPi * pitch * t) * 0.6f;
+        // One-pole low-passed noise, decaying faster than the body (the click).
+        lpNoise = lpNoise * 0.6f + noise() * 0.4f;
+        const float click = lpNoise * std::exp(-t * 90.0f) * 0.5f;
+        data.samples[static_cast<size_t>(i)] = (body + click) * env;
+    }
+    data.duration = durSec;
+    return data;
+}
+#endif  // MGFX_HAS_SFX
 
 // ---------------------------------------------------------------------------
 // Orbit camera (spherical coordinates, drag to rotate, scroll to zoom)
@@ -146,11 +192,28 @@ public:
         }
     }
 
+    // Speed (m/s) at which two shapes were approaching when they collided.
+    // Populated each step() from box3d hit events; used to trigger impact sounds.
+    struct Impact {
+        float speed;
+    };
+
     void step(float dt) {
+        impacts_.clear();
         if (!b3World_IsValid(world_)) return;
         // Fixed timestep with 4 solver sub-steps as recommended by box3d.
         b3World_Step(world_, dt, 4);
+
+        // Collect hit events (collisions above the world's hit-event speed
+        // threshold, 1 m/s by default) so the app can sonify them.
+        const b3ContactEvents events = b3World_GetContactEvents(world_);
+        impacts_.reserve(static_cast<size_t>(events.hitCount));
+        for (int i = 0; i < events.hitCount; ++i) {
+            impacts_.push_back({events.hitEvents[i].approachSpeed});
+        }
     }
+
+    const std::vector<Impact>& impacts() const { return impacts_; }
 
     // Drop a new box in from above the tower.
     void dropBox() {
@@ -170,6 +233,7 @@ public:
 private:
     b3WorldId world_ = b3_nullWorldId;
     std::vector<Body> bodies_;
+    std::vector<Impact> impacts_;
 
     static glm::vec4 palette(float t) {
         // Simple warm-to-cool gradient.
@@ -193,6 +257,10 @@ private:
             b3MakeBoxHull(halfExtents.x, halfExtents.y, halfExtents.z);
         b3ShapeDef shapeDef = b3DefaultShapeDef();
         shapeDef.density = 1.0f;
+        // Emit hit events for dynamic boxes so we can play impact sounds. box3d
+        // reports a hit when either shape in a contact enables them, so this
+        // also covers box-vs-static-ground collisions.
+        shapeDef.enableHitEvents = !isStatic;
         b3CreateHullShape(body, &shapeDef, &hull.base);
 
         bodies_.push_back({body, halfExtents, color, isStatic});
@@ -506,6 +574,8 @@ public:
 
         window_->setSkiaRenderCallback([this](SkCanvas* canvas) { onSkiaRender(canvas); });
         window_->setEventCallback([this](const mgfx::Event& event) { onEvent(event); });
+
+        initAudio();
     }
 
     PhysicsScene& scene() { return scene_; }
@@ -520,6 +590,54 @@ private:
     OrbitCamera camera_;
     bool paused_ = false;
     std::vector<BoxRenderer::Instance> instances_;
+
+#ifdef MGFX_HAS_SFX
+    mgfx::SfxEngine sfx_;
+    std::vector<std::unique_ptr<mgfx::SoundEffect>> impactSounds_;
+    size_t nextSound_ = 0;
+
+    void initAudio() {
+        if (!sfx_.isValid()) return;
+        sfx_.setMasterVolume(0.6f);
+        // A handful of pitch variants keeps repeated collisions from sounding
+        // machine-gun identical.
+        const float freqs[] = {180.0f, 150.0f, 220.0f, 130.0f};
+        uint32_t seed = 0x9e3779b9u;
+        for (float f : freqs) {
+            auto sound = sfx_.loadFromAudioData(makeImpactSound(f, seed));
+            seed += 0x6d2b79f5u;
+            if (sound && sound->isValid()) impactSounds_.push_back(std::move(sound));
+        }
+    }
+
+    void playImpactSounds() {
+        if (impactSounds_.empty()) return;
+
+        // A toppling stack can report many hits in one step; play only the few
+        // loudest so we don't machine-gun the mixer.
+        constexpr float kMinSpeed = 1.5f;   // ignore gentle settling contacts
+        constexpr float kFullSpeed = 7.0f;  // speed mapped to full volume
+        constexpr int kMaxPerFrame = 3;
+
+        std::vector<float> speeds;
+        for (const auto& impact : scene_.impacts()) {
+            if (impact.speed >= kMinSpeed) speeds.push_back(impact.speed);
+        }
+        std::sort(speeds.begin(), speeds.end(), std::greater<float>());
+
+        const int count = std::min(static_cast<int>(speeds.size()), kMaxPerFrame);
+        for (int i = 0; i < count; ++i) {
+            const float norm = (speeds[static_cast<size_t>(i)] - kMinSpeed) /
+                               (kFullSpeed - kMinSpeed);
+            const float volume = std::clamp(0.2f + norm, 0.2f, 1.0f);
+            sfx_.play(impactSounds_[nextSound_].get(), volume);
+            nextSound_ = (nextSound_ + 1) % impactSounds_.size();
+        }
+    }
+#else
+    void initAudio() {}
+    void playImpactSounds() {}
+#endif  // MGFX_HAS_SFX
 
     void onEvent(const mgfx::Event& event) {
         switch (event.type) {
@@ -556,6 +674,7 @@ private:
     void onSkiaRender(SkCanvas* canvas) {
         if (!paused_) {
             scene_.step(1.0f / 60.0f);
+            playImpactSounds();
         }
 
         int canvasWidth = canvas->imageInfo().width();

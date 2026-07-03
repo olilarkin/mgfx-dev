@@ -901,10 +901,13 @@ private:
         // Draw the 3D rendered image
         canvas->drawImage(cubeImage, viewportX_, viewportY_, SkSamplingOptions(SkFilterMode::kLinear));
 
+        // The Skia canvas is sized in pixels, so scale text for HiDPI displays
+        const float scale = window_->effectiveScale();
+
         // Title text using ParagraphBuilder
         {
             mgfx::TextStyleSpan style;
-            style.fontSize = 18;
+            style.fontSize = 18 * scale;
             style.color = 0xFFFFFFFF;  // White
 
             mgfx::ParagraphBuilder builder;
@@ -912,13 +915,13 @@ private:
             builder.addText("WebGPU 3D -> Skia Image");
             auto para = builder.build();
             para->layout(10000.0f);
-            para->paint(canvas, 20, 10);
+            para->paint(canvas, 20 * scale, 10 * scale);
         }
 
         // Info text
         {
             mgfx::TextStyleSpan style;
-            style.fontSize = 14;
+            style.fontSize = 14 * scale;
             style.color = 0xFFB4B4C8;  // Light gray-blue
 
             mgfx::ParagraphBuilder builder;
@@ -926,7 +929,7 @@ private:
             builder.addText("Space: spin | Drag/Arrows: orbit | W/S/Scroll: zoom");
             auto para = builder.build();
             para->layout(10000.0f);
-            para->paint(canvas, 20.0f, static_cast<float>(canvasHeight - 35));
+            para->paint(canvas, 20.0f * scale, static_cast<float>(canvasHeight) - 35.0f * scale);
         }
     }
 };

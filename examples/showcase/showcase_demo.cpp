@@ -843,6 +843,10 @@ void ShowcaseDemo::renderRichText(SkCanvas* canvas, float time, float alpha) {
     float width = static_cast<float>(window_->pixelWidth());
     float height = static_cast<float>(window_->pixelHeight());
 
+    // Text is sized in pixel space; scale it by effectiveScale() so physical
+    // text size stays consistent across DPI (matches the rest of the demos).
+    const float scale = window_->effectiveScale();
+
     // Animated gradient background
     float gradAngle = time * 0.1f;
     SkPoint pts[2] = {
@@ -875,7 +879,7 @@ void ShowcaseDemo::renderRichText(SkCanvas* canvas, float time, float alpha) {
         mgfx::ParagraphBuilder builder(config);
 
         mgfx::TextStyleSpan title;
-        title.fontSize = 72.0f;
+        title.fontSize = 72.0f * scale;
         title.bold = true;
         title.color = SkColorSetARGB(static_cast<U8CPU>(textAlpha * 255), 255, 255, 255);
         builder.pushStyle(title);
@@ -885,7 +889,7 @@ void ShowcaseDemo::renderRichText(SkCanvas* canvas, float time, float alpha) {
         auto para = builder.build();
         para->layout(contentWidth);
         para->paint(canvas, x, y);
-        y += para->height() + 40;
+        y += para->height() + 40 * scale;
     }
 
     // Multi-colored subtitle
@@ -908,7 +912,7 @@ void ShowcaseDemo::renderRichText(SkCanvas* canvas, float time, float alpha) {
 
         for (const auto& word : words) {
             mgfx::TextStyleSpan style;
-            style.fontSize = 36.0f;
+            style.fontSize = 36.0f * scale;
             style.bold = true;
             style.color = (word.color & 0x00FFFFFF) | (static_cast<uint32_t>(textAlpha * 255) << 24);
             builder.pushStyle(style);
@@ -919,7 +923,7 @@ void ShowcaseDemo::renderRichText(SkCanvas* canvas, float time, float alpha) {
         auto para = builder.build();
         para->layout(contentWidth);
         para->paint(canvas, x, y);
-        y += para->height() + 60;
+        y += para->height() + 60 * scale;
     }
 
     // Feature list with different styles
@@ -946,7 +950,7 @@ void ShowcaseDemo::renderRichText(SkCanvas* canvas, float time, float alpha) {
         mgfx::ParagraphBuilder builder;
 
         mgfx::TextStyleSpan checkStyle;
-        checkStyle.fontSize = 28.0f;
+        checkStyle.fontSize = 28.0f * scale;
         checkStyle.color = SkColorSetARGB(static_cast<U8CPU>(itemAlpha * 255), 129, 199, 132);
         builder.pushStyle(checkStyle);
         builder.addText(features[i].icon);
@@ -954,7 +958,7 @@ void ShowcaseDemo::renderRichText(SkCanvas* canvas, float time, float alpha) {
         builder.pop();
 
         mgfx::TextStyleSpan titleStyle;
-        titleStyle.fontSize = 28.0f;
+        titleStyle.fontSize = 28.0f * scale;
         titleStyle.bold = true;
         titleStyle.color = SkColorSetARGB(static_cast<U8CPU>(itemAlpha * 255), 255, 255, 255);
         builder.pushStyle(titleStyle);
@@ -963,7 +967,7 @@ void ShowcaseDemo::renderRichText(SkCanvas* canvas, float time, float alpha) {
         builder.pop();
 
         mgfx::TextStyleSpan descStyle;
-        descStyle.fontSize = 24.0f;
+        descStyle.fontSize = 24.0f * scale;
         descStyle.color = SkColorSetARGB(static_cast<U8CPU>(itemAlpha * 200), 200, 200, 200);
         builder.pushStyle(descStyle);
         builder.addText(features[i].desc);
@@ -972,7 +976,7 @@ void ShowcaseDemo::renderRichText(SkCanvas* canvas, float time, float alpha) {
         auto para = builder.build();
         para->layout(contentWidth);
         para->paint(canvas, x, y);
-        y += para->height() + 20;
+        y += para->height() + 20 * scale;
     }
 #else
     (void)canvas;
@@ -1261,6 +1265,10 @@ void ShowcaseDemo::drawSceneTitle(SkCanvas* canvas, const std::string& title,
     float width = static_cast<float>(window_->pixelWidth());
     float height = static_cast<float>(window_->pixelHeight());
 
+    // The scene is drawn in pixel space, so scale text and layout metrics by
+    // effectiveScale() to keep physical text size consistent across DPI.
+    const float scale = window_->effectiveScale();
+
     // Title animation: fade in for 0.5s, hold 2s, fade out 0.5s
     float titleAlpha = 0.0f;
     if (localTime < 0.5f) {
@@ -1279,26 +1287,26 @@ void ShowcaseDemo::drawSceneTitle(SkCanvas* canvas, const std::string& title,
     if (!fontMgr) return;
 
     // Measure text
-    SkFont titleFont(fontMgr->matchFamilyStyle(nullptr, SkFontStyle::Bold()), 48);
-    SkFont subtitleFont(fontMgr->matchFamilyStyle(nullptr, SkFontStyle::Normal()), 24);
+    SkFont titleFont(fontMgr->matchFamilyStyle(nullptr, SkFontStyle::Bold()), 48 * scale);
+    SkFont subtitleFont(fontMgr->matchFamilyStyle(nullptr, SkFontStyle::Normal()), 24 * scale);
 
     SkRect titleBounds, subtitleBounds;
     titleFont.measureText(title.c_str(), title.size(), SkTextEncoding::kUTF8, &titleBounds);
     subtitleFont.measureText(subtitle.c_str(), subtitle.size(), SkTextEncoding::kUTF8, &subtitleBounds);
 
     // Position at bottom center
-    float padding = 30.0f;
+    float padding = 30.0f * scale;
     float pillWidth = std::max(titleBounds.width(), subtitleBounds.width()) + padding * 2;
-    float pillHeight = titleBounds.height() + subtitleBounds.height() + padding * 2 + 10;
+    float pillHeight = titleBounds.height() + subtitleBounds.height() + padding * 2 + 10 * scale;
     float pillX = (width - pillWidth) / 2.0f;
-    float pillY = height - pillHeight - 60.0f;
+    float pillY = height - pillHeight - 60.0f * scale;
 
     // Draw semi-transparent background pill
     SkPaint pillPaint;
     pillPaint.setAntiAlias(true);
     pillPaint.setColor(SkColorSetARGB(static_cast<U8CPU>(titleAlpha * 180), 0, 0, 0));
     canvas->drawRRect(SkRRect::MakeRectXY(
-        SkRect::MakeXYWH(pillX, pillY, pillWidth, pillHeight), 16, 16), pillPaint);
+        SkRect::MakeXYWH(pillX, pillY, pillWidth, pillHeight), 16 * scale, 16 * scale), pillPaint);
 
     // Draw title
     SkPaint textPaint;
@@ -1312,7 +1320,7 @@ void ShowcaseDemo::drawSceneTitle(SkCanvas* canvas, const std::string& title,
     // Draw subtitle
     textPaint.setColor(SkColorSetARGB(static_cast<U8CPU>(titleAlpha * 200), 180, 180, 180));
     textX = pillX + (pillWidth - subtitleBounds.width()) / 2.0f;
-    textY = pillY + padding + titleBounds.height() + 10 - subtitleBounds.top();
+    textY = pillY + padding + titleBounds.height() + 10 * scale - subtitleBounds.top();
     canvas->drawString(subtitle.c_str(), textX, textY, subtitleFont, textPaint);
 }
 

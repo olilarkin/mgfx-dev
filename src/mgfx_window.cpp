@@ -123,6 +123,7 @@ struct Window::Impl {
     std::atomic<bool> redrawRequested_{false};  // Set by invalidate() during render
     bool isRenderingFrame_ = false;  // True while inside renderFrame()
     bool pendingResize_ = false;  // True if setSize() was called during renderFrame()
+    bool presentsWithTransaction_ = false;  // macOS: current CAMetalLayer presentsWithTransaction state
 
     // Callbacks
     RenderCallback renderCallback;
@@ -1231,9 +1232,21 @@ bool Window::hasEventCallback() const {
 
 void Window::setPresentsWithTransaction(bool enabled) {
 #ifdef MGFX_HAS_GRAPHITE
+    if (impl_->presentsWithTransaction_ == enabled) {
+        return;
+    }
+    impl_->presentsWithTransaction_ = enabled;
     SDL_SetWGPUSurfacePresentsWithTransaction(impl_->window, enabled);
 #else
     (void)enabled;  // No-op when Graphite is disabled
+#endif
+}
+
+bool Window::inLiveResize() const {
+#ifdef MGFX_HAS_GRAPHITE
+    return SDL_GetWGPUSurfaceInLiveResize(impl_->window);
+#else
+    return false;
 #endif
 }
 

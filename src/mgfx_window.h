@@ -123,6 +123,7 @@ public:
     void dispatchEvent(const Event& event);
     bool hasEventCallback() const;
     void setPresentsWithTransaction(bool enabled);  // macOS: toggle smooth resize mode
+    bool inLiveResize() const;  // macOS: true while the user drags a window edge/corner
 
 #ifdef MGFX_HAS_IMGUI
     void processSDLEvent(const SDL_Event& sdlEvent);

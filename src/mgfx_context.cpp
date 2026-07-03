@@ -415,15 +415,23 @@ struct Context::Impl {
             if (auto it = impl->windowMap.find(windowId); it != impl->windowMap.end()) {
                 Window* window = it->second;
 
-                // Enable presentsWithTransaction for smooth resize
-                // (will be disabled after resize ends)
-                if (!impl->inLiveResize) {
-                    impl->inLiveResize = true;
-                    for (auto* w : impl->windowPtrs) {
-                        w->setPresentsWithTransaction(true);
-                    }
-                }
-                impl->lastResizeTime = SDL_GetTicks();
+                // presentsWithTransaction handling. CAMetalLayer.presentsWithTransaction
+                // synchronizes presentation with Core Animation transactions, which is what
+                // keeps content glued to the window edge during an interactive resize. But
+                // Dawn's Metal swapchain has no support for it: it calls a bare
+                // [drawable present] with no waitUntilScheduled and no CATransaction, and
+                // presented drawables are only recycled when a transaction commits. During a
+                // fullscreen Space animation no per-present transaction commits, so the
+                // 3-drawable pool exhausts and the main thread deadlocks inside
+                // -[CAMetalLayer nextDrawable] (holding the layer's os_unfair_lock that the
+                // compositor's present-completion thread also needs).
+                //
+                // Therefore presentsWithTransaction is enabled ONLY while NSView.inLiveResize
+                // is true (user dragging an edge/corner) — AppKit's modal resize loop commits
+                // an implicit transaction every tick, recycling drawables — and never for
+                // fullscreen transitions, zoom/maximize, minimize, programmatic resizes, or
+                // threaded/embedded mode (present must stay on the main thread).
+                impl->updatePresentsWithTransaction(window);
 
                 // Handle resize for the target window
                 window->handleResize();
@@ -438,9 +446,13 @@ struct Context::Impl {
                 window->dispatchEvent(resizeEvent);
 
                 // Render ALL windows to keep animations running in other windows
-                // (macOS modal resize loop blocks main run loop, so we render here)
-                for (auto* w : impl->windowPtrs) {
-                    w->renderFrame();
+                // (macOS modal resize loop blocks main run loop, so we render here).
+                // Guarded against concurrent rendering from the ModalTimer/main loop.
+                if (!impl->isRendering.exchange(true)) {
+                    for (auto* w : impl->windowPtrs) {
+                        w->renderFrame();
+                    }
+                    impl->isRendering = false;
                 }
             }
         }
@@ -450,10 +462,24 @@ struct Context::Impl {
         return true;
     }
 
-    // Live resize tracking for presentsWithTransaction toggling
-    bool inLiveResize = false;
-    Uint64 lastResizeTime = 0;
-    static constexpr Uint64 RESIZE_TIMEOUT_MS = 150; // Time after last resize to disable presentsWithTransaction
+    // Enable presentsWithTransaction only for the window the user is actively
+    // live-resizing; disable it the moment live resize ends. See the comment in
+    // eventWatcherCallback for why it must never be on outside live resize.
+    void updatePresentsWithTransaction(Window* window) {
+        if (pwtWindow && (pwtWindow != window || !pwtWindow->inLiveResize())) {
+            pwtWindow->setPresentsWithTransaction(false);
+            pwtWindow = nullptr;
+        }
+        const bool allowed = !isEmbedded && !renderThread.joinable();
+        if (allowed && window->inLiveResize()) {
+            window->setPresentsWithTransaction(true);
+            pwtWindow = window;
+        }
+    }
+
+    // Window currently presenting with CAMetalLayer.presentsWithTransaction enabled
+    // (non-null only during an interactive live resize)
+    Window* pwtWindow = nullptr;
 
     // WebGPU shared resources
     WGPUInstance instance = nullptr;
@@ -733,6 +759,11 @@ struct Context::Impl {
 
         for (Window* window : pendingDestroyWindows) {
             WindowID id = window->id();
+
+            // Don't leave a dangling presentsWithTransaction tracking pointer
+            if (pwtWindow == window) {
+                pwtWindow = nullptr;
+            }
 
             // Remove from windowMap
             windowMap.erase(id);
@@ -1814,6 +1845,13 @@ void Context::run(const RunOptions& options) {
         impl_->processUpdates();
         impl_->processEvents();
 
+        // Live resize over? Disable presentsWithTransaction before rendering any
+        // frame outside AppKit's per-tick transaction commits (see eventWatcherCallback).
+        if (impl_->pwtWindow && !impl_->pwtWindow->inLiveResize()) {
+            impl_->pwtWindow->setPresentsWithTransaction(false);
+            impl_->pwtWindow = nullptr;
+        }
+
         // Skip present (vsync) for offline video recording - render as fast as possible
         if (win && videoRecording && videoRecorder && videoRecorder->isRecording()) {
             win->setSkipPresent(true);
@@ -1846,18 +1884,6 @@ void Context::run(const RunOptions& options) {
 
         impl_->processPendingDestructions();
         frameCount++;
-
-        // Check if live resize has ended (timeout since last resize event)
-        // When resize ends, disable presentsWithTransaction to restore normal vsync
-        if (impl_->inLiveResize) {
-            Uint64 now = SDL_GetTicks();
-            if (now - impl_->lastResizeTime > Impl::RESIZE_TIMEOUT_MS) {
-                impl_->inLiveResize = false;
-                for (auto* w : impl_->windowPtrs) {
-                    w->setPresentsWithTransaction(false);
-                }
-            }
-        }
 
         if (options.maxFrames > 0 && frameCount >= options.maxFrames) {
             impl_->shouldStop = true;
@@ -1913,6 +1939,12 @@ void Context::start() {
     return;
 #else
     if (impl_->running) return;
+    // presentsWithTransaction requires main-thread presentation; make sure it's
+    // off before the render thread starts presenting (see eventWatcherCallback)
+    if (impl_->pwtWindow) {
+        impl_->pwtWindow->setPresentsWithTransaction(false);
+        impl_->pwtWindow = nullptr;
+    }
     impl_->shouldStop = false;
     impl_->renderThread = std::thread(&Impl::threadMain, impl_.get());
 #endif

@@ -249,64 +249,77 @@ int main(int argc, char* argv[]) {
         return true;
     };
 
-    // Enumerate scripts from scripts folder adjacent to executable
-    std::vector<std::filesystem::path> availableScripts;
+    // Enumerate scripts from scripts folder adjacent to executable.
+    // Scripts in the root are shown at the top level; scripts in a
+    // subdirectory (e.g. js_canvas_scripts/webgpu) are grouped into a submenu
+    // named after that subdirectory.
+    struct ScriptEntry {
+        std::filesystem::path path;
+        std::string category;  // "" = top level, otherwise submenu name
+    };
+    std::vector<ScriptEntry> availableScripts;
     int selectedScriptIndex = -1;
 
     auto refreshScriptList = [&]() {
         availableScripts.clear();
         selectedScriptIndex = -1;
 
-        auto addScriptsFromDir = [&](const std::filesystem::path& dir) {
+        auto addScriptsFromDir = [&](const std::filesystem::path& dir, const std::string& category) {
             if (std::filesystem::exists(dir) && std::filesystem::is_directory(dir)) {
                 for (const auto& entry : std::filesystem::directory_iterator(dir)) {
                     if (entry.is_regular_file() && entry.path().extension() == ".js") {
-                        // Avoid duplicates
+                        // Avoid duplicates (by full path)
                         bool exists = false;
                         for (const auto& existing : availableScripts) {
-                            if (existing.filename() == entry.path().filename()) {
+                            if (existing.path == entry.path()) {
                                 exists = true;
                                 break;
                             }
                         }
                         if (!exists) {
-                            availableScripts.push_back(entry.path());
+                            availableScripts.push_back({entry.path(), category});
                         }
                     }
                 }
             }
         };
 
-        // Add scripts from the directory of the currently loaded script
-        if (!currentScriptPath.empty()) {
-            std::filesystem::path scriptDir = std::filesystem::path(currentScriptPath).parent_path();
-            addScriptsFromDir(scriptDir);
-        } else {
-            // No script loaded - show scripts from js_canvas_scripts folder
-            std::filesystem::path exePath = std::filesystem::canonical(argv[0]);
-            std::filesystem::path scriptsDir = exePath.parent_path() / "js_canvas_scripts";
+        // Resolve the stable scripts root adjacent to the executable
+        std::filesystem::path exePath = std::filesystem::canonical(argv[0]);
+        std::filesystem::path scriptsDir = exePath.parent_path() / "js_canvas_scripts";
 
-            // macOS app bundle: look in Resources folder
+        // macOS app bundle: look in Resources folder
 #ifdef __APPLE__
-            if (!std::filesystem::exists(scriptsDir)) {
-                scriptsDir = exePath.parent_path().parent_path() / "Resources" / "js_canvas_scripts";
-            }
+        if (!std::filesystem::exists(scriptsDir)) {
+            scriptsDir = exePath.parent_path().parent_path() / "Resources" / "js_canvas_scripts";
+        }
 #endif
 
-            addScriptsFromDir(scriptsDir);
+        // Canvas 2D scripts at the top level, WebGPU scripts in a submenu
+        addScriptsFromDir(scriptsDir, "");
+        addScriptsFromDir(scriptsDir / "webgpu", "WebGPU");
+
+        // Also include siblings of an externally-loaded script (CLI arg / drag-drop)
+        if (!currentScriptPath.empty()) {
+            std::filesystem::path scriptDir = std::filesystem::path(currentScriptPath).parent_path();
+            std::error_code ec;
+            if (!std::filesystem::equivalent(scriptDir, scriptsDir, ec) &&
+                !std::filesystem::equivalent(scriptDir, scriptsDir / "webgpu", ec)) {
+                addScriptsFromDir(scriptDir, "");
+            }
         }
 
         // Sort alphabetically by filename
         std::sort(availableScripts.begin(), availableScripts.end(),
-                  [](const auto& a, const auto& b) {
-                      return a.filename().string() < b.filename().string();
+                  [](const ScriptEntry& a, const ScriptEntry& b) {
+                      return a.path.filename().string() < b.path.filename().string();
                   });
 
         // Find currently loaded script in list
         if (!currentScriptPath.empty()) {
             for (size_t i = 0; i < availableScripts.size(); ++i) {
                 try {
-                    if (std::filesystem::equivalent(availableScripts[i], currentScriptPath)) {
+                    if (std::filesystem::equivalent(availableScripts[i].path, currentScriptPath)) {
                         selectedScriptIndex = static_cast<int>(i);
                         break;
                     }
@@ -335,18 +348,45 @@ int main(int argc, char* argv[]) {
             // Store filename strings to keep them alive during combo
             std::vector<std::string> filenames;
             for (const auto& script : availableScripts) {
-                filenames.push_back(script.filename().string());
+                filenames.push_back(script.path.filename().string());
             }
 
             if (ImGui::BeginCombo("##scripts", selectedScriptIndex >= 0 ? filenames[selectedScriptIndex].c_str() : "Select...")) {
+                // Top-level (uncategorized) scripts first
                 for (size_t i = 0; i < availableScripts.size(); ++i) {
+                    if (!availableScripts[i].category.empty()) continue;
                     bool isSelected = (static_cast<int>(i) == selectedScriptIndex);
                     if (ImGui::Selectable(filenames[i].c_str(), isSelected)) {
                         // Defer script loading until after ImGui frame completes
-                        pendingScriptLoad = availableScripts[i];
+                        pendingScriptLoad = availableScripts[i].path;
                     }
                     if (isSelected) {
                         ImGui::SetItemDefaultFocus();
+                    }
+                }
+
+                // Collect categories in first-seen order
+                std::vector<std::string> categories;
+                for (const auto& script : availableScripts) {
+                    if (script.category.empty()) continue;
+                    if (std::find(categories.begin(), categories.end(), script.category) == categories.end()) {
+                        categories.push_back(script.category);
+                    }
+                }
+
+                // Each category becomes a fly-out submenu
+                for (const auto& category : categories) {
+                    if (ImGui::BeginMenu(category.c_str())) {
+                        for (size_t i = 0; i < availableScripts.size(); ++i) {
+                            if (availableScripts[i].category != category) continue;
+                            bool isSelected = (static_cast<int>(i) == selectedScriptIndex);
+                            if (ImGui::MenuItem(filenames[i].c_str(), nullptr, isSelected)) {
+                                // Defer script loading until after ImGui frame completes
+                                pendingScriptLoad = availableScripts[i].path;
+                                ImGui::CloseCurrentPopup();
+                            }
+                        }
+                        ImGui::EndMenu();
                     }
                 }
                 ImGui::EndCombo();

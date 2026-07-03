@@ -1321,6 +1321,9 @@ if(MGFX_ENABLE_JS)
       COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${CMAKE_SOURCE_DIR}/examples/js_canvas/scripts
         $<TARGET_FILE_DIR:js_canvas_demo>/../Resources/js_canvas_scripts
+      COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_SOURCE_DIR}/examples/webgpu_js_demo
+        $<TARGET_FILE_DIR:js_canvas_demo>/../Resources/js_canvas_scripts/webgpu
       COMMENT "Copying JavaScript scripts to bundle Resources"
     )
   else()
@@ -1332,6 +1335,9 @@ if(MGFX_ENABLE_JS)
       COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${CMAKE_SOURCE_DIR}/examples/js_canvas/scripts
         $<TARGET_FILE_DIR:js_canvas_demo>/js_canvas_scripts
+      COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_SOURCE_DIR}/examples/webgpu_js_demo
+        $<TARGET_FILE_DIR:js_canvas_demo>/js_canvas_scripts/webgpu
       COMMENT "Copying JavaScript scripts to build directory"
     )
   endif()

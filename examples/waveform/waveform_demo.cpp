@@ -212,8 +212,10 @@ void WaveformDemo::render(SkCanvas* canvas) {
     // Update playback state from audio thread
     updatePlaybackState();
 
-    // Apply HiDPI scale transform for Retina displays
-    float displayScale = window_->displayScale();
+    // Apply HiDPI scale transform for Retina displays.
+    // Use effectiveScale() so Windows DPI virtualization (where the framebuffer
+    // is already logical-sized) doesn't double-scale the whole canvas.
+    float displayScale = window_->effectiveScale();
     canvas->save();
     canvas->scale(displayScale, displayScale);
 

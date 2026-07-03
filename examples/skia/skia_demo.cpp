@@ -7,7 +7,7 @@
 #include "include/core/SkPath.h"
 #include "include/core/SkPathBuilder.h"
 #include "include/core/SkRRect.h"
-#include "include/effects/SkGradientShader.h"
+#include "include/effects/SkGradient.h"
 
 #include <cmath>
 
@@ -20,7 +20,8 @@ void drawSkiaLogo(SkCanvas* canvas, float scale = 1.0f) {
     const SkColor background = SK_ColorWHITE;
     const SkColor rgb[] = {0xFFE94037, 0xFF70BF4F, 0xFF465BA6};
     const SkColor lettering = 0xFF292929;
-    const SkColor lineColors[2] = {0x30565656, 0xFF565656};
+    const SkColor4f lineColors[2] = {SkColor4f::FromColor(0x30565656),
+                                     SkColor4f::FromColor(0xFF565656)};
     SkPaint p;
     p.setAntiAlias(true);
 
@@ -105,7 +106,7 @@ void drawSkiaLogo(SkCanvas* canvas, float scale = 1.0f) {
 
     // line with gradient
     const SkPoint pts[2] = {{160.0f, 290.0f}, {341.0f, 290.0f}};
-    p.setShader(SkGradientShader::MakeLinear(pts, lineColors, nullptr, 2, SkTileMode::kClamp));
+    p.setShader(SkShaders::LinearGradient(pts, SkGradient({lineColors, SkTileMode::kClamp}, {})));
     SkRRect rrect;
     rrect.setRectXY({138.0f, 291.0f, 341.0f, 300.0f}, 25.0f, 5.0f);
     canvas->drawRRect(rrect, p);

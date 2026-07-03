@@ -24,6 +24,7 @@
 
 #ifdef MGFX_HAS_GRAPHITE
 #include "include/core/SkPath.h"
+#include "include/core/SkPathBuilder.h"
 #include "include/core/SkPathMeasure.h"
 #include "include/core/SkFont.h"
 #include "include/core/SkFontMgr.h"
@@ -353,8 +354,9 @@ public:
             do {
                 float len = measure.getLength();
                 if (len > 0.1f) {
-                    SkPath contourPath;
-                    measure.getSegment(0, len, &contourPath, true);
+                    SkPathBuilder contourBuilder;
+                    measure.getSegment(0, len, &contourBuilder, true);
+                    SkPath contourPath = contourBuilder.detach();
                     contours.push_back({contourPath, len});
                     totalLength += len;
                 }
@@ -551,8 +553,9 @@ public:
             do {
                 float len = measure.getLength();
                 if (len > 0.1f) {
-                    SkPath contourPath;
-                    measure.getSegment(0, len, &contourPath, true);
+                    SkPathBuilder contourBuilder;
+                    measure.getSegment(0, len, &contourBuilder, true);
+                    SkPath contourPath = contourBuilder.detach();
                     contours.push_back({contourPath, len});
                     totalLength += len;
                 }
@@ -594,8 +597,9 @@ public:
             do {
                 float len = measure.getLength();
                 if (len > 0.1f) {
-                    SkPath contourPath;
-                    measure.getSegment(0, len, &contourPath, true);
+                    SkPathBuilder contourBuilder;
+                    measure.getSegment(0, len, &contourBuilder, true);
+                    SkPath contourPath = contourBuilder.detach();
                     contours.push_back({contourPath, len});
                     totalLength += len;
                 }

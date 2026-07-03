@@ -32,7 +32,7 @@
 #include "include/core/SkTypeface.h"
 #include "include/core/SkFontMgr.h"
 #include "include/effects/SkDashPathEffect.h"
-#include "include/effects/SkGradientShader.h"
+#include "include/effects/SkGradient.h"
 #include "include/effects/SkImageFilters.h"
 #include "include/utils/SkParsePath.h"
 #include "include/core/SkPathUtils.h"
@@ -416,29 +416,27 @@ void CanvasGradient::rebuildShader() {
     }
     std::sort(stops.begin(), stops.end());
 
-    std::vector<SkColor> sortedColors;
-    std::vector<SkScalar> sortedPositions;
+    std::vector<SkColor4f> sortedColors;
+    std::vector<float> sortedPositions;
     for (const auto& stop : stops) {
         sortedPositions.push_back(stop.first);
-        sortedColors.push_back(stop.second);
+        sortedColors.push_back(SkColor4f::FromColor(stop.second));
     }
 
+    SkGradient grad({{sortedColors.data(), sortedColors.size()},
+                     {sortedPositions.data(), sortedPositions.size()},
+                     SkTileMode::kClamp}, {});
     if (impl_->isRadial) {
-        impl_->shader = SkGradientShader::MakeTwoPointConical(
+        impl_->shader = SkShaders::TwoPointConicalGradient(
             SkPoint::Make(impl_->x0, impl_->y0), impl_->r0,
             SkPoint::Make(impl_->x1, impl_->y1), impl_->r1,
-            sortedColors.data(), sortedPositions.data(),
-            static_cast<int>(sortedColors.size()),
-            SkTileMode::kClamp);
+            grad);
     } else {
         SkPoint pts[2] = {
             SkPoint::Make(impl_->x0, impl_->y0),
             SkPoint::Make(impl_->x1, impl_->y1)
         };
-        impl_->shader = SkGradientShader::MakeLinear(
-            pts, sortedColors.data(), sortedPositions.data(),
-            static_cast<int>(sortedColors.size()),
-            SkTileMode::kClamp);
+        impl_->shader = SkShaders::LinearGradient(pts, grad);
     }
 }
 

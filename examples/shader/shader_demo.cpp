@@ -11,7 +11,7 @@
 #include "include/core/SkMatrix.h"
 #include "include/core/SkSamplingOptions.h"
 #include "include/core/SkSurface.h"
-#include "include/effects/SkGradientShader.h"
+#include "include/effects/SkGradient.h"
 #include "include/gpu/graphite/Image.h"
 
 // SDL for key codes
@@ -105,15 +105,15 @@ void ShaderDemo::createLiquidGlassImage() {
     const int height = 600;
 
     SkPoint pts[2] = {{0, 0}, {static_cast<float>(width), static_cast<float>(height)}};
-    SkColor colors[] = {
-        SkColorSetRGB(64, 120, 192),   // Blue
-        SkColorSetRGB(192, 96, 160),   // Purple
-        SkColorSetRGB(64, 180, 120),   // Green
-        SkColorSetRGB(220, 160, 80),   // Orange
+    SkColor4f colors[] = {
+        SkColor4f::FromColor(SkColorSetRGB(64, 120, 192)),   // Blue
+        SkColor4f::FromColor(SkColorSetRGB(192, 96, 160)),   // Purple
+        SkColor4f::FromColor(SkColorSetRGB(64, 180, 120)),   // Green
+        SkColor4f::FromColor(SkColorSetRGB(220, 160, 80)),   // Orange
     };
 
-    liquidGlassImageShader_ = SkGradientShader::MakeLinear(
-        pts, colors, nullptr, 4, SkTileMode::kClamp);
+    liquidGlassImageShader_ = SkShaders::LinearGradient(
+        pts, SkGradient({colors, SkTileMode::kClamp}, {}));
 }
 
 void ShaderDemo::loadLiquidGlassImage(const std::string& path) {

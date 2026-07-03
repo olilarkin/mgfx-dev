@@ -15,7 +15,7 @@
 #   and point to it with FETCHCONTENT_SOURCE_DIR_SKIA_PREBUILT:
 #
 #     # Download and extract once:
-#     curl -L -o skia.zip https://github.com/olilarkin/skia-builder/releases/download/chrome/m144/skia-build-mac-universal-gpu-release.zip
+#     curl -L -o skia.zip https://github.com/olilarkin/skia-builder/releases/download/chrome/m149/skia-build-mac-universal-gpu-release.zip
 #     unzip skia.zip -d /path/to/cache && mv /path/to/cache/build /path/to/cache/skia
 #
 #     # Then configure with:
@@ -23,7 +23,7 @@
 
 include(FetchContent)
 
-set(SKIA_VERSION "chrome/m144" CACHE STRING "Skia version tag to download")
+set(SKIA_VERSION "chrome/m149" CACHE STRING "Skia version tag to download")
 set(SKIA_REPO "olilarkin/skia-builder" CACHE STRING "GitHub repo for Skia builds")
 set(SKIA_LOCAL_DIR "" CACHE PATH "Path to local Skia build directory (skips download if set)")
 
@@ -31,18 +31,18 @@ set(SKIA_LOCAL_DIR "" CACHE PATH "Path to local Skia build directory (skips down
 # Update these when SKIA_VERSION changes
 # Note: Archive names now include build type suffix (e.g., -release or -debug)
 # Release builds
-set(SKIA_HASH_mac-universal-gpu-release "7990695504abf0e4b5b05d42616812845d9e72d41b243f347f261ab5fe8cb478")
-set(SKIA_HASH_mac-arm64-gpu-release "d495bc4b77fba29e055d9275852401d02998dd5fda0e628050fb72c4c9fce87a")
-set(SKIA_HASH_mac-x86_64-gpu-release "a2de3ad8fd20d147603e25ab18dbf62ae67aec43f23c1b9e35f87c0436b66cd8")
-set(SKIA_HASH_win-x64-gpu-release "e9335160dd37a63fa649b7a987604fd888ed231b197619bb1ececc08f439c74c")
-set(SKIA_HASH_linux-x64-gpu-release "bde9977efb2c796e22a71b0086e2b15961b0ccc7dc4de8559b369229e922ce34")
-set(SKIA_HASH_wasm-wasm32-gpu-release "b8aae1439f07ec70d4acc94092bb984b255218d46d36f6e5aa5d35c741b2ee3a")
-set(SKIA_HASH_ios-device-arm64-gpu-release "734fc2e978b1737b9cb3e69d2442031702d10cf1635c494cf8ae40acd4a6122a")
-set(SKIA_HASH_ios-simulator-arm64-x86_64-gpu-release "b50e33e206b9a98a010ba6fc2554ece39916b8a99f67ff73d8a3fed47659a994")
-set(SKIA_HASH_visionos-device-arm64-gpu-release "ff666175220c302510e3fdd334f4ce1de44c3b7a96f051018d695c5ac2c812d5")
-set(SKIA_HASH_visionos-simulator-arm64-gpu-release "1318c38c898cb0ffb8c5a72f9b474f841ace178489166a1cbb218925a1f33ffc")
+set(SKIA_HASH_mac-universal-gpu-release "099340f0afb10de8d8a42ca274b86e50a1a24751f02a4fa70ee17360b4080276")
+set(SKIA_HASH_mac-arm64-gpu-release "db3b47fb4e508f3f8fbaafe121d2a510480eacfa0820c0a7335f46a79ceab55b")
+set(SKIA_HASH_mac-x86_64-gpu-release "68f4564cb662de8969abd938d7763a8258ef85ab4deb35f5e4efb3e61ab39f18")
+set(SKIA_HASH_win-x64-gpu-release "5a20e2c9b7b2f26594be48b4cc11cf314fa0a3c3ef356da93dcfa3bab798e1dd")
+set(SKIA_HASH_linux-x64-gpu-release "2b3a81516b7a59cf23c4e70c396f5e5e69c0565849f048dd651ae087b19a292a")
+set(SKIA_HASH_wasm-wasm32-gpu-release "810009cacdab672ff68c9edbaed857b0c366f4bd44042eae26f8d4cfde9eb4a2")
+set(SKIA_HASH_ios-device-arm64-gpu-release "245378e15daaba9d33325b89b62c2ef5a526e2ee7c7c23fd2f354417163a503c")
+set(SKIA_HASH_ios-simulator-arm64-x86_64-gpu-release "528155a2bbfc4856b54af12d13debc7d660b4ba4da23a04c26ca24558adb58fa")
+set(SKIA_HASH_visionos-device-arm64-gpu-release "746acf5496324b28f2f36d0edd6a199430b8c5edec8ed3f50d5c91c0c7ca7204")
+set(SKIA_HASH_visionos-simulator-arm64-gpu-release "1c41c911ebe5c9e97e43f7460bdad8f61f2330f4d674af19062047107c8ecfe5")
 # Debug builds (for Windows /MTd compatibility)
-set(SKIA_HASH_win-x64-gpu-debug "124ad4b7fbcb31181c35600678cf655dfbb1bc9c0ddf3e53a9f420e5c98f5fca")
+set(SKIA_HASH_win-x64-gpu-debug "b712db8328a158f810cb7bd41157204ee220905d9e5fe17a76385f53d900ae0f")
 option(SKIA_USE_GRAPHITE "Use Skia Graphite GPU backend with Dawn" ON)
 
 # Auto-select Skia build type to match project build type (for runtime library compatibility)

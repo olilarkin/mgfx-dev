@@ -27,7 +27,7 @@
 #include "include/core/SkRRect.h"
 #include "include/core/SkSamplingOptions.h"
 #include "include/core/SkSurface.h"
-#include "include/effects/SkGradientShader.h"
+#include "include/effects/SkGradient.h"
 #include "include/gpu/graphite/Surface.h"
 
 #import <Metal/Metal.h>
@@ -43,7 +43,8 @@ static void drawSkiaLogo(SkCanvas* canvas, float scale = 1.0f) {
 
     const SkColor rgb[] = {0xFFE94037, 0xFF70BF4F, 0xFF465BA6};
     const SkColor lettering = 0xFFFFFFFF;
-    const SkColor lineColors[2] = {0x30FFFFFF, 0xFFFFFFFF};
+    const SkColor4f lineColors[2] = {SkColor4f::FromColor(0x30FFFFFF),
+                                     SkColor4f::FromColor(0xFFFFFFFF)};
     SkPaint p;
     p.setAntiAlias(true);
 
@@ -122,7 +123,7 @@ static void drawSkiaLogo(SkCanvas* canvas, float scale = 1.0f) {
     canvas->drawPath(triBuilder.detach(), p);
 
     const SkPoint pts[2] = {{160.0f, 290.0f}, {341.0f, 290.0f}};
-    p.setShader(SkGradientShader::MakeLinear(pts, lineColors, nullptr, 2, SkTileMode::kClamp));
+    p.setShader(SkShaders::LinearGradient(pts, SkGradient({lineColors, SkTileMode::kClamp}, {})));
     SkRRect rrect;
     rrect.setRectXY({138.0f, 291.0f, 341.0f, 300.0f}, 25.0f, 5.0f);
     canvas->drawRRect(rrect, p);

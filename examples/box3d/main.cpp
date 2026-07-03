@@ -33,7 +33,7 @@
 #include "include/core/SkPaint.h"
 #include "include/core/SkPoint.h"
 #include "include/core/SkSamplingOptions.h"
-#include "include/effects/SkGradientShader.h"
+#include "include/effects/SkGradient.h"
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -564,9 +564,10 @@ private:
         // Gradient background.
         SkPaint bgPaint;
         SkPoint pts[] = {{0, 0}, {0, static_cast<float>(canvasHeight)}};
-        SkColor colors[] = {0xFF1B2233, 0xFF05070C};
+        const SkColor4f colors[2] = {SkColor4f::FromColor(0xFF1B2233),
+                                     SkColor4f::FromColor(0xFF05070C)};
         bgPaint.setShader(
-            SkGradientShader::MakeLinear(pts, colors, nullptr, 2, SkTileMode::kClamp));
+            SkShaders::LinearGradient(pts, SkGradient({colors, SkTileMode::kClamp}, {})));
         canvas->drawPaint(bgPaint);
 
         // Resize offscreen texture to match the canvas.
@@ -598,21 +599,22 @@ private:
                               SkSamplingOptions(SkFilterMode::kLinear));
         }
 
-        // HUD overlay.
+        // HUD overlay. The Skia canvas is sized in pixels, so scale text for HiDPI displays.
+        const float scale = window_->effectiveScale();
         {
             mgfx::TextStyleSpan style;
-            style.fontSize = 18;
+            style.fontSize = 18 * scale;
             style.color = 0xFFFFFFFF;
             mgfx::ParagraphBuilder builder;
             builder.pushStyle(style);
             builder.addText("box3d + WebGPU");
             auto para = builder.build();
             para->layout(10000.0f);
-            para->paint(canvas, 20, 12);
+            para->paint(canvas, 20 * scale, 12 * scale);
         }
         {
             mgfx::TextStyleSpan style;
-            style.fontSize = 14;
+            style.fontSize = 14 * scale;
             style.color = 0xFFB4B4C8;
             mgfx::ParagraphBuilder builder;
             builder.pushStyle(style);
@@ -620,7 +622,7 @@ private:
                                     : "Space: pause | R: reset | D: drop | Drag/Scroll: camera");
             auto para = builder.build();
             para->layout(10000.0f);
-            para->paint(canvas, 20.0f, static_cast<float>(canvasHeight - 34));
+            para->paint(canvas, 20.0f * scale, static_cast<float>(canvasHeight) - 34.0f * scale);
         }
     }
 };

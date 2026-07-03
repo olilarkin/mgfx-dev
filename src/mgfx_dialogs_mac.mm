@@ -193,34 +193,37 @@ MessageBoxResult DialogContext::showMessageBox(
                 break;
         }
 
-        NSModalResponse response = [alert runModal];
+        // Map an NSAlert response to a MessageBoxResult for the given button set.
+        auto mapResult = [](MessageBoxType t, NSModalResponse response) -> MessageBoxResult {
+            switch (t) {
+                case MessageBoxType::OK:          return MessageBoxResult::OK;
+                case MessageBoxType::OKCancel:    return (response == NSAlertFirstButtonReturn) ? MessageBoxResult::OK : MessageBoxResult::Cancel;
+                case MessageBoxType::YesNo:       return (response == NSAlertFirstButtonReturn) ? MessageBoxResult::Yes : MessageBoxResult::No;
+                case MessageBoxType::RetryCancel: return (response == NSAlertFirstButtonReturn) ? MessageBoxResult::Retry : MessageBoxResult::Cancel;
+                case MessageBoxType::YesNoCancel:
+                    if (response == NSAlertFirstButtonReturn) return MessageBoxResult::Yes;
+                    if (response == NSAlertSecondButtonReturn) return MessageBoxResult::No;
+                    return MessageBoxResult::Cancel;
+            }
+            return MessageBoxResult::Cancel;
+        };
 
-        MessageBoxResult result = MessageBoxResult::Cancel;
-
-        switch (type) {
-            case MessageBoxType::OK:
-                result = MessageBoxResult::OK;
-                break;
-            case MessageBoxType::OKCancel:
-                result = (response == NSAlertFirstButtonReturn) ? MessageBoxResult::OK : MessageBoxResult::Cancel;
-                break;
-            case MessageBoxType::YesNo:
-                result = (response == NSAlertFirstButtonReturn) ? MessageBoxResult::Yes : MessageBoxResult::No;
-                break;
-            case MessageBoxType::RetryCancel:
-                result = (response == NSAlertFirstButtonReturn) ? MessageBoxResult::Retry : MessageBoxResult::Cancel;
-                break;
-            case MessageBoxType::YesNoCancel:
-                if (response == NSAlertFirstButtonReturn) result = MessageBoxResult::Yes;
-                else if (response == NSAlertSecondButtonReturn) result = MessageBoxResult::No;
-                else result = MessageBoxResult::Cancel;
-                break;
-        }
-
+        // Async (non-blocking) sheet when a callback + parent window are given —
+        // mirrors the file dialogs. Essential for plugins: a modal runModal would
+        // block the host's calling thread. Falls back to runModal otherwise.
         if (callback) {
-            callback(result);
+            NSWindow* parentWindow = impl_->getNSWindow();
+            if (parentWindow) {
+                MessageBoxType t = type;
+                [alert beginSheetModalForWindow:parentWindow completionHandler:^(NSModalResponse response) {
+                    callback(mapResult(t, response));
+                }];
+                return MessageBoxResult::None;
+            }
         }
 
+        MessageBoxResult result = mapResult(type, [alert runModal]);
+        if (callback) callback(result);
         return result;
     }
 }

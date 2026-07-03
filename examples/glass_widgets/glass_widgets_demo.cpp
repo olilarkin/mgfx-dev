@@ -6,7 +6,6 @@
 #include "include/core/SkPaint.h"
 #include "include/core/SkRect.h"
 #include "include/core/SkPath.h"
-#include "include/effects/SkGradientShader.h"
 #include "include/gpu/graphite/Image.h"
 
 #include <SDL3/SDL_keycode.h>

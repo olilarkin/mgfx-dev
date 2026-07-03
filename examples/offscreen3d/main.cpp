@@ -31,7 +31,7 @@
 #include "include/core/SkPathBuilder.h"
 #include "include/core/SkSamplingOptions.h"
 #include "include/core/SkSurface.h"
-#include "include/effects/SkGradientShader.h"
+#include "include/effects/SkGradient.h"
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -122,7 +122,8 @@ static void drawSkiaLogo(SkCanvas* canvas, float scale = 1.0f) {
 
     const SkColor rgb[] = {0xFFE94037, 0xFF70BF4F, 0xFF465BA6};
     const SkColor lettering = 0xFF292929;
-    const SkColor lineColors[2] = {0x30565656, 0xFF565656};
+    const SkColor4f lineColors[2] = {SkColor4f::FromColor(0x30565656),
+                                     SkColor4f::FromColor(0xFF565656)};
     SkPaint p;
     p.setAntiAlias(true);
 
@@ -206,7 +207,7 @@ static void drawSkiaLogo(SkCanvas* canvas, float scale = 1.0f) {
 
     // line with gradient
     const SkPoint pts[2] = {{160.0f, 290.0f}, {341.0f, 290.0f}};
-    p.setShader(SkGradientShader::MakeLinear(pts, lineColors, nullptr, 2, SkTileMode::kClamp));
+    p.setShader(SkShaders::LinearGradient(pts, SkGradient({lineColors, SkTileMode::kClamp}, {})));
     SkRRect rrect;
     rrect.setRectXY({138.0f, 291.0f, 341.0f, 300.0f}, 25.0f, 5.0f);
     canvas->drawRRect(rrect, p);
@@ -856,9 +857,9 @@ private:
         // Draw white-to-black vertical gradient background
         SkPaint bgPaint;
         SkPoint pts[] = {{0, 0}, {0, static_cast<float>(canvasHeight)}};
-        SkColor colors[] = {SK_ColorWHITE, SK_ColorBLACK};
-        bgPaint.setShader(SkGradientShader::MakeLinear(
-            pts, colors, nullptr, 2, SkTileMode::kClamp));
+        SkColor4f colors[] = {SkColors::kWhite, SkColors::kBlack};
+        bgPaint.setShader(SkShaders::LinearGradient(
+            pts, SkGradient({colors, SkTileMode::kClamp}, {})));
         canvas->drawPaint(bgPaint);
 
         // Draw Skia logo in top right corner

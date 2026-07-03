@@ -6,6 +6,7 @@
 #include "mgfx_player.h"
 #include "mgfx_rtsan.h"
 #include "mgfx_window_function.h"
+#include "resonate_analyzer.h"
 #include <webgpu/webgpu.h>
 #include <SDL3/SDL_audio.h>
 #include <SDL3/SDL_log.h>
@@ -14,6 +15,7 @@
 #include <SDL3/SDL_keycode.h>
 #include <glm/glm.hpp>
 #include <imgui.h>
+#include <algorithm>
 #include <cmath>
 #include <vector>
 #include <array>
@@ -78,6 +80,7 @@ inline WGPUStringView toStringView(const char* str) {
 // FEATURES:
 // - Multiple audio sources: Test signals, audio files, microphone
 // - High-quality FFT via Signalsmith Linear (Accelerate on macOS)
+// - Low-latency Resonate analysis with log-spaced resonator banks
 // - Smooth scrolling waterfall display with WebGPU shaders
 // - Multiple colormaps (Viridis, Magma, Plasma, Inferno, Turbo, Jet, etc.)
 // - Frequency scaling: Linear, Logarithmic, Mel
@@ -86,11 +89,11 @@ inline WGPUStringView toStringView(const char* str) {
 //
 // ARCHITECTURE:
 //
-//   Audio Input ──► Ring Buffer ──► FFT ──► Magnitude Texture ──► Shader ──► Display
-//       │              │              │              │                │
-//   - Test signal   Lock-free    Signalsmith    R16Float         Colormap
-//   - Audio file    circular     Linear with    512 columns      lookup +
-//   - Microphone    buffer       windowing      x 4096 bins      freq scale
+//   Audio Input ──► Ring Buffer ──► Analyzer ──► Magnitude Texture ──► Shader ──► Display
+//       │              │              │                 │                │
+//   - Test signal   Lock-free     FFT or Resonate   R16Float         Colormap
+//   - Audio file    circular      spectral frame    512 columns      lookup +
+//   - Microphone    buffer        generation        x 4096 bins      freq scale
 //
 // AUDIO PIPELINE:
 //
@@ -101,7 +104,7 @@ inline WGPUStringView toStringView(const char* str) {
 //
 //   2. Samples are written to a lock-free ring buffer (32K samples)
 //      - Atomic write position updated by audio thread
-//      - Read position tracked separately for FFT processing
+//      - Read position tracked separately for analyzer processing
 //
 // FFT PROCESSING:
 //
@@ -126,8 +129,8 @@ inline WGPUStringView toStringView(const char* str) {
 // RENDERING (WebGPU):
 //
 //   1. Spectrogram Texture (R16Float, 512 x 4096):
-//      - Each column = one FFT frame
-//      - Each row = one frequency bin
+//      - Each column = one FFT or Resonate frame
+//      - Each row = one FFT bin or resonator
 //      - Circular buffer: writeColumn wraps around
 //      - Half-float for GPU efficiency
 //
@@ -160,6 +163,7 @@ inline WGPUStringView toStringView(const char* str) {
 // REFERENCES:
 //
 //   - Signalsmith Linear: https://github.com/Signalsmith-Audio/linear
+//   - Resonate: https://alexandrefrancois.org/Resonate/
 //   - Colormap Shaders: https://github.com/kbinani/colormap-shaders
 //
 // ============================================================================
@@ -177,8 +181,10 @@ public:
         windowFunc_.resize(static_cast<size_t>(fftSize_));
         computeWindow();
 
-        // Initialize magnitude buffer for one FFT column
+        // Initialize magnitude buffer for one analyzer column
         magnitudes_.resize(static_cast<size_t>(fftSize_ / 2));
+        columnData_.resize(static_cast<size_t>(kSpectrogramHeight));
+        configureResonators(false);
 
         // Create WebGPU resources
         createSpectrogramTexture();
@@ -211,6 +217,7 @@ public:
     const char* description() const {
         return "Real-time audio spectrogram:\n"
                "- FFT analysis with configurable size\n"
+               "- Resonate low-latency analysis with log-spaced resonators\n"
                "- Test signals, audio files, microphone input\n"
                "- Multiple colormaps and frequency scales\n"
                "- Smooth scrolling waterfall display";
@@ -258,11 +265,11 @@ public:
         // Generate or capture audio samples
         processAudio(deltaTime);
 
-        // Process all available FFTs
-        // With overlap, we need to process many FFTs per frame to keep up
+        // Process all available analyzer frames.
+        // With FFT overlap or low Resonate hops, we may need several frames to keep up.
         // Limit iterations to prevent infinite loop if something goes wrong
         for (int i = 0; i < 100; i++) {
-            if (!processFFT()) break;
+            if (!processAnalysis()) break;
         }
     }
 
@@ -298,6 +305,8 @@ public:
 
         // Audio Source
         if (ImGui::CollapsingHeader("Audio Source", ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::PushID("audio_source");
+
             const char* sources[] = {"Test Signal", "Audio File", "Microphone"};
             if (ImGui::Combo("Source", &audioSource_, sources, 3)) {
                 // Stop audio file when switching away
@@ -386,43 +395,111 @@ public:
                     }
                 }
             }
+
+            ImGui::PopID();
         }
 
-        // FFT Settings
-        if (ImGui::CollapsingHeader("FFT Settings", ImGuiTreeNodeFlags_DefaultOpen)) {
-            const char* fftSizes[] = {"512", "1024", "2048", "4096", "8192"};
-            int fftSizeIdx = 0;
-            switch (fftSize_) {
-                case 512: fftSizeIdx = 0; break;
-                case 1024: fftSizeIdx = 1; break;
-                case 2048: fftSizeIdx = 2; break;
-                case 4096: fftSizeIdx = 3; break;
-                case 8192: fftSizeIdx = 4; break;
-            }
-            if (ImGui::Combo("FFT Size", &fftSizeIdx, fftSizes, 5)) {
-                switch (fftSizeIdx) {
-                    case 0: fftSize_ = 512; break;
-                    case 1: fftSize_ = 1024; break;
-                    case 2: fftSize_ = 2048; break;
-                    case 3: fftSize_ = 4096; break;
-                    case 4: fftSize_ = 8192; break;
+        // Analyzer Settings
+        if (ImGui::CollapsingHeader("Analyzer", ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::PushID("analyzer");
+
+            const char* analyzers[] = {"FFT", "Resonate"};
+            if (ImGui::Combo("Mode", &analyzerMode_, analyzers, 2)) {
+                resetAnalysisCursor();
+                if (analyzerMode_ == 1) {
+                    configureResonators(true);
+                } else {
+                    magnitudes_.resize(static_cast<size_t>(fftSize_ / 2));
+                    clearSpectrogramTexture();
                 }
-                resizeFFT();
             }
 
-            const char* windowTypes[] = {"Rectangular", "Hann", "Hamming", "Blackman-Harris"};
-            if (ImGui::Combo("Window", &windowType_, windowTypes, 4)) {
-                computeWindow();
+            if (analyzerMode_ == 0) {
+                const char* fftSizes[] = {"512", "1024", "2048", "4096", "8192"};
+                int fftSizeIdx = 0;
+                switch (fftSize_) {
+                    case 512: fftSizeIdx = 0; break;
+                    case 1024: fftSizeIdx = 1; break;
+                    case 2048: fftSizeIdx = 2; break;
+                    case 4096: fftSizeIdx = 3; break;
+                    case 8192: fftSizeIdx = 4; break;
+                }
+                if (ImGui::Combo("FFT Size", &fftSizeIdx, fftSizes, 5)) {
+                    switch (fftSizeIdx) {
+                        case 0: fftSize_ = 512; break;
+                        case 1: fftSize_ = 1024; break;
+                        case 2: fftSize_ = 2048; break;
+                        case 3: fftSize_ = 4096; break;
+                        case 4: fftSize_ = 8192; break;
+                    }
+                    resizeFFT();
+                    clearSpectrogramTexture();
+                }
+
+                const char* windowTypes[] = {"Rectangular", "Hann", "Hamming", "Blackman-Harris"};
+                if (ImGui::Combo("Window", &windowType_, windowTypes, 4)) {
+                    computeWindow();
+                }
+
+                ImGui::SliderFloat("Overlap", &overlapPercent_, 0.0f, 95.0f, "%.0f%%");
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("Higher overlap = smoother display but more CPU");
+                }
+            } else {
+                bool changed = false;
+
+                const char* resonateLayouts[] = {"Range", "CQT"};
+                changed |= ImGui::Combo("Layout", &resonateLayout_, resonateLayouts, 2);
+
+                if (resonateLayout_ == 0) {
+                    changed |= ImGui::SliderFloat("Min Freq", &resonateMinFreq_, 20.0f,
+                                                  1000.0f, "%.1f Hz");
+                    changed |= ImGui::SliderFloat("Max Freq", &resonateMaxFreq_, 1000.0f,
+                                                  22050.0f, "%.0f Hz");
+                    changed |= ImGui::SliderInt("Bins/Octave", &resonateBinsPerOctave_, 12, 96);
+
+                    if (resonateMaxFreq_ <= resonateMinFreq_) {
+                        resonateMaxFreq_ = resonateMinFreq_ + 10.0f;
+                        changed = true;
+                    }
+                } else {
+                    changed |= ImGui::SliderFloat("CQT Fmin", &cqtMinFreq_, 16.0f,
+                                                  1000.0f, "%.2f Hz");
+                    changed |= ImGui::SliderInt("CQT Bins", &cqtNumBins_, 12,
+                                                kSpectrogramHeight);
+                    changed |= ImGui::SliderInt("CQT Bins/Octave", &cqtBinsPerOctave_,
+                                                12, 96);
+                }
+
+                changed |= ImGui::SliderInt("Column Hop", &resonateHopSize_, 16, 512,
+                                            "%d samples");
+                changed |= ImGui::SliderFloat("Time Scale", &resonateTimeScale_, 0.25f, 4.0f,
+                                              "%.2f");
+                changed |= ImGui::SliderFloat("Output Smooth", &resonateSmoothScale_, 0.25f,
+                                              4.0f, "%.2f");
+                changed |= ImGui::SliderFloat("Analyzer Gain", &resonateGainDb_, -24.0f, 24.0f,
+                                              "%.1f dB");
+
+                if (changed) {
+                    configureResonators(true);
+                }
+
+                float hopMs = 1000.0f * static_cast<float>(resonateHopSize_) /
+                              static_cast<float>(kSampleRate);
+                ImGui::Text("Resonators: %d | %.1f-%.0f Hz | Hop: %.2f ms | %s",
+                            static_cast<int>(resonateAnalyzer_.size()),
+                            resonateAnalyzer_.minFrequency(), resonateAnalyzer_.maxFrequency(),
+                            hopMs,
+                            ResonateAnalyzer::usesAccelerate() ? "Accelerate" : "Scalar");
             }
 
-            ImGui::SliderFloat("Overlap", &overlapPercent_, 0.0f, 95.0f, "%.0f%%");
-            if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Higher overlap = smoother display but more CPU");
-            }
+            ImGui::PopID();
         }
 
         // Display Settings
         if (ImGui::CollapsingHeader("Display", ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::PushID("display");
+
             const char* freqScales[] = {"Linear", "Logarithmic", "Mel"};
             ImGui::Combo("Freq Scale", &freqScale_, freqScales, 3);
 
@@ -440,10 +517,14 @@ public:
             if (ImGui::Combo("Colormap", &colormapIdx_, colormaps, 10)) {
                 updateColormapTexture();
             }
+
+            ImGui::PopID();
         }
 
         // Bloom Effect
         if (ImGui::CollapsingHeader("Bloom", ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::PushID("bloom");
+
             ImGui::Checkbox("Enable Bloom", &enableBloom_);
 
             if (enableBloom_ && bloom_) {
@@ -455,6 +536,8 @@ public:
                     bloom_->setConfig(bloomConfig_);
                 }
             }
+
+            ImGui::PopID();
         }
 #endif
     }
@@ -468,6 +551,21 @@ private:
     static constexpr int kColormapSize = 256;       // Colormap LUT size
     static constexpr int kAudioRingSize = 32768;    // Audio ring buffer size
     static constexpr int kSampleRate = 44100;       // Assumed sample rate
+
+    struct RenderUniforms {
+        float scrollOffset;
+        float writeColumn;
+        float freqScale;
+        float contrast;
+        float width;
+        float height;
+        float numBins;
+        float analysisMode;
+        float minFreq;
+        float maxFreq;
+        float nyquist;
+        float padding;
+    };
 
     // ─────────────────────────────────────────────────────────────────────────
     // Audio Processing
@@ -501,8 +599,16 @@ private:
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // FFT Processing
+    // Analyzer Processing
     // ─────────────────────────────────────────────────────────────────────────
+
+    bool processAnalysis() {
+        return (analyzerMode_ == 0) ? processFFT() : processResonate();
+    }
+
+    void resetAnalysisCursor() {
+        analysisReadPos_ = audioWritePos_.load(std::memory_order_acquire);
+    }
 
     void resizeFFT() {
         fft_.resize(static_cast<size_t>(fftSize_));
@@ -524,7 +630,7 @@ private:
 
         // Check if we have enough samples for an FFT
         size_t writePos = audioWritePos_.load(std::memory_order_acquire);
-        size_t readPos = fftReadPos_;
+        size_t readPos = analysisReadPos_;
 
         // Need fftSize_ samples to read, but only advance by hopSize
         int available = static_cast<int>((writePos - readPos + kAudioRingSize) % kAudioRingSize);
@@ -537,7 +643,7 @@ private:
         }
 
         // Advance read position by hop size
-        fftReadPos_ = (readPos + static_cast<size_t>(hopSize)) % kAudioRingSize;
+        analysisReadPos_ = (readPos + static_cast<size_t>(hopSize)) % kAudioRingSize;
 
         // Perform FFT
         fft_.fft(fftInput_.data(), fftOutput_.data());
@@ -563,6 +669,47 @@ private:
         }
 
         // Update spectrogram texture
+        updateSpectrogramColumn();
+        return true;
+    }
+
+    void configureResonators(bool clearTexture) {
+        if (resonateLayout_ == 0) {
+            resonateAnalyzer_.configure(static_cast<float>(kSampleRate), resonateMinFreq_,
+                                        resonateMaxFreq_, resonateBinsPerOctave_,
+                                        resonateTimeScale_, resonateSmoothScale_,
+                                        kSpectrogramHeight);
+        } else {
+            resonateAnalyzer_.configureCqt(static_cast<float>(kSampleRate), cqtMinFreq_,
+                                           cqtNumBins_, cqtBinsPerOctave_,
+                                           resonateTimeScale_, resonateSmoothScale_,
+                                           kSpectrogramHeight,
+                                           static_cast<float>(kSampleRate) * 0.5f);
+        }
+
+        resonateAnalyzer_.writeMagnitudes(magnitudes_, dbFloor_, dbCeiling_, resonateGainDb_);
+        resetAnalysisCursor();
+
+        if (clearTexture) {
+            clearSpectrogramTexture();
+        }
+    }
+
+    bool processResonate() {
+        int hopSize = std::clamp(resonateHopSize_, 1, kAudioRingSize / 2);
+        size_t writePos = audioWritePos_.load(std::memory_order_acquire);
+        size_t readPos = analysisReadPos_;
+
+        int available = static_cast<int>((writePos - readPos + kAudioRingSize) % kAudioRingSize);
+        if (available < hopSize) return false;
+
+        for (int i = 0; i < hopSize; ++i) {
+            size_t idx = (readPos + static_cast<size_t>(i)) % kAudioRingSize;
+            resonateAnalyzer_.processSample(audioRingL_[idx]);
+        }
+
+        analysisReadPos_ = (readPos + static_cast<size_t>(hopSize)) % kAudioRingSize;
+        resonateAnalyzer_.writeMagnitudes(magnitudes_, dbFloor_, dbCeiling_, resonateGainDb_);
         updateSpectrogramColumn();
         return true;
     }
@@ -887,7 +1034,12 @@ private:
 
         spectrogramSampler_ = wgpuDeviceCreateSampler(device, &samplerDesc);
 
-        // Initialize with zeros
+        clearSpectrogramTexture();
+    }
+
+    void clearSpectrogramTexture() {
+        if (!spectrogramTexture_) return;
+
         std::vector<uint16_t> zeros(kSpectrogramWidth * kSpectrogramHeight, 0);
         WGPUTexelCopyBufferLayout layout = {};
         layout.bytesPerRow = kSpectrogramWidth * sizeof(uint16_t);
@@ -900,6 +1052,7 @@ private:
         wgpuQueueWriteTexture(ctx_.queue(), &dest,
                               zeros.data(), zeros.size() * sizeof(uint16_t),
                               &layout, &extent);
+        writeColumn_ = 0;
     }
 
     void releaseSpectrogramTexture() {
@@ -909,15 +1062,15 @@ private:
     }
 
     void updateSpectrogramColumn() {
-        // Write current FFT magnitudes to the current column
-        int numBins = fftSize_ / 2;
+        // Write current analyzer magnitudes to the current column.
+        int numBins = std::min(static_cast<int>(magnitudes_.size()), kSpectrogramHeight);
 
         // Convert to half-float (simple approximation)
-        std::vector<uint16_t> columnData(kSpectrogramHeight);
-        for (int i = 0; i < std::min(numBins, kSpectrogramHeight); i++) {
+        std::fill(columnData_.begin(), columnData_.end(), static_cast<uint16_t>(0));
+        for (int i = 0; i < numBins; i++) {
             // Convert float to half-float (IEEE 754 binary16)
             float value = magnitudes_[static_cast<size_t>(i)];
-            columnData[static_cast<size_t>(i)] = floatToHalf(value);
+            columnData_[static_cast<size_t>(i)] = floatToHalf(value);
         }
 
         // Write single column to texture
@@ -931,7 +1084,7 @@ private:
         dest.origin = {static_cast<uint32_t>(writeColumn_), 0, 0};
 
         wgpuQueueWriteTexture(ctx_.queue(), &dest,
-                              columnData.data(), columnData.size() * sizeof(uint16_t),
+                              columnData_.data(), columnData_.size() * sizeof(uint16_t),
                               &layout, &extent);
 
         // Advance column
@@ -1205,6 +1358,10 @@ struct Uniforms {
     width: f32,
     height: f32,
     numBins: f32,
+    analysisMode: f32,
+    minFreq: f32,
+    maxFreq: f32,
+    nyquist: f32,
     padding: f32,
 }
 
@@ -1237,13 +1394,10 @@ fn vs_main(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
 }
 
 fn linToLog(y: f32) -> f32 {
-    // Map linear frequency to log scale
-    let minFreq = 20.0;
-    let maxFreq = 20000.0;
-    let logMin = log2(minFreq);
-    let logMax = log2(maxFreq);
+    let logMin = log2(uniforms.minFreq);
+    let logMax = log2(uniforms.maxFreq);
     let logFreq = logMin + y * (logMax - logMin);
-    return (pow(2.0, logFreq) - minFreq) / (maxFreq - minFreq);
+    return pow(2.0, logFreq);
 }
 
 fn log10_approx(x: f32) -> f32 {
@@ -1257,14 +1411,30 @@ fn pow10(x: f32) -> f32 {
 }
 
 fn linToMel(y: f32) -> f32 {
-    // Map linear to Mel scale
-    let minFreq = 20.0;
-    let maxFreq = 20000.0;
-    let melMin = 2595.0 * log10_approx(1.0 + minFreq / 700.0);
-    let melMax = 2595.0 * log10_approx(1.0 + maxFreq / 700.0);
+    let melMin = 2595.0 * log10_approx(1.0 + uniforms.minFreq / 700.0);
+    let melMax = 2595.0 * log10_approx(1.0 + uniforms.maxFreq / 700.0);
     let mel = melMin + y * (melMax - melMin);
-    let freq = 700.0 * (pow10(mel / 2595.0) - 1.0);
-    return (freq - minFreq) / (maxFreq - minFreq);
+    return 700.0 * (pow10(mel / 2595.0) - 1.0);
+}
+
+fn frequencyForY(y: f32) -> f32 {
+    if (uniforms.freqScale > 0.5 && uniforms.freqScale < 1.5) {
+        return linToLog(y);
+    } else if (uniforms.freqScale > 1.5) {
+        return linToMel(y);
+    }
+
+    return uniforms.minFreq + y * (uniforms.maxFreq - uniforms.minFreq);
+}
+
+fn frequencyToTextureV(freq: f32, maxV: f32) -> f32 {
+    if (uniforms.analysisMode > 0.5) {
+        let safeFreq = clamp(freq, uniforms.minFreq, uniforms.maxFreq);
+        let denom = max(log2(uniforms.maxFreq / uniforms.minFreq), 0.0001);
+        return (log2(safeFreq / uniforms.minFreq) / denom) * maxV;
+    }
+
+    return ((freq - uniforms.minFreq) / (uniforms.maxFreq - uniforms.minFreq)) * maxV;
 }
 
 // Schlick contrast curve
@@ -1290,20 +1460,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
     var u = in.uv.x + uniforms.scrollOffset;
     if (u >= 1.0) { u -= 1.0; }
 
-    // Apply frequency scaling to v coordinate
+    // Apply frequency scaling to v coordinate.
     // Scale factor to map to valid texture region (numBins out of 4096 rows)
     let maxV = uniforms.numBins / 4096.0;
-    var v: f32;
-    if (uniforms.freqScale > 0.5 && uniforms.freqScale < 1.5) {
-        // Logarithmic: spread low frequencies, compress high
-        v = linToLog(in.uv.y) * maxV;
-    } else if (uniforms.freqScale > 1.5) {
-        // Mel: perceptual frequency scale
-        v = linToMel(in.uv.y) * maxV;
-    } else {
-        // Linear: direct mapping
-        v = in.uv.y * maxV;
-    }
+    let freq = frequencyForY(in.uv.y);
+    var v = frequencyToTextureV(freq, maxV);
 
     // Clamp v to valid bin range
     v = clamp(v, 0.0, maxV);
@@ -1331,7 +1492,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
 
         // Uniform buffer
         WGPUBufferDescriptor ubDesc = {};
-        ubDesc.size = 32; // 8 floats
+        ubDesc.size = sizeof(RenderUniforms);
         ubDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
         uniformBuffer_ = wgpuDeviceCreateBuffer(device, &ubDesc);
 
@@ -1427,7 +1588,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
 
         entries[0].binding = 0;
         entries[0].buffer = uniformBuffer_;
-        entries[0].size = 32;
+        entries[0].size = sizeof(RenderUniforms);
 
         entries[1].binding = 1;
         entries[1].textureView = spectrogramView_;
@@ -1459,16 +1620,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
 
     void renderSpectrogram(WGPURenderPassEncoder encoder, WGPUTextureFormat format) {
         // Update uniforms
-        struct Uniforms {
-            float scrollOffset;
-            float writeColumn;
-            float freqScale;
-            float contrast;
-            float width;
-            float height;
-            float numBins;
-            float padding;
-        } uniforms = {};
+        RenderUniforms uniforms = {};
 
         uniforms.scrollOffset = static_cast<float>(writeColumn_) / static_cast<float>(kSpectrogramWidth);
         uniforms.writeColumn = static_cast<float>(writeColumn_);
@@ -1476,7 +1628,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
         uniforms.contrast = contrast_;
         uniforms.width = static_cast<float>(window_->pixelWidth());
         uniforms.height = static_cast<float>(window_->pixelHeight());
-        uniforms.numBins = static_cast<float>(fftSize_ / 2);
+        uniforms.numBins = static_cast<float>(activeBinCount());
+        uniforms.analysisMode = static_cast<float>(analyzerMode_);
+        uniforms.minFreq = (analyzerMode_ == 1) ? resonateAnalyzer_.minFrequency() : 20.0f;
+        uniforms.maxFreq = (analyzerMode_ == 1) ? resonateAnalyzer_.maxFrequency() : 20000.0f;
+        uniforms.nyquist = static_cast<float>(kSampleRate) * 0.5f;
 
         wgpuQueueWriteBuffer(ctx_.queue(), uniformBuffer_, 0, &uniforms, sizeof(uniforms));
 
@@ -1487,6 +1643,12 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
         wgpuRenderPassEncoderSetPipeline(encoder, pipeline);
         wgpuRenderPassEncoderSetBindGroup(encoder, 0, bindGroup_, 0, nullptr);
         wgpuRenderPassEncoderDraw(encoder, 6, 1, 0, 0);
+    }
+
+    size_t activeBinCount() const {
+        return (analyzerMode_ == 0)
+            ? static_cast<size_t>(fftSize_ / 2)
+            : resonateAnalyzer_.size();
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -1519,7 +1681,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
     std::array<float, kAudioRingSize> audioRingL_{};
     std::array<float, kAudioRingSize> audioRingR_{};
     std::atomic<size_t> audioWritePos_{0};
-    size_t fftReadPos_ = 0;
+    size_t analysisReadPos_ = 0;
 
     // Test signal generation
     int testSignalType_ = 0;
@@ -1544,17 +1706,33 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
     std::vector<std::complex<float>> fftOutput_;
     std::vector<float> windowFunc_;
     std::vector<float> magnitudes_;
+    std::vector<uint16_t> columnData_;
 
     int fftSize_ = 2048;
     int windowType_ = 1;  // Hann
     float overlapPercent_ = 75.0f;
 
+    // Resonate
+    ResonateAnalyzer resonateAnalyzer_;
+    int analyzerMode_ = 1;  // 0=FFT, 1=Resonate
+    int resonateLayout_ = 0;  // 0=range, 1=CQT
+    float resonateMinFreq_ = 27.5f;
+    float resonateMaxFreq_ = 20000.0f;
+    int resonateBinsPerOctave_ = 48;
+    float cqtMinFreq_ = 32.7032f;  // C1
+    int cqtNumBins_ = 84;
+    int cqtBinsPerOctave_ = 12;
+    int resonateHopSize_ = 128;
+    float resonateTimeScale_ = 1.0f;
+    float resonateSmoothScale_ = 1.0f;
+    float resonateGainDb_ = 0.0f;
+
     // Display settings
     int freqScale_ = 1;  // 0=linear, 1=log, 2=mel
     float dbFloor_ = -80.0f;
     float dbCeiling_ = 0.0f;
-    int colormapIdx_ = 0;  // Jet
-    float contrast_ = 0.5f;  // Schlick contrast (0-1, 0.5 = neutral)
+    int colormapIdx_ = 2;  // Viridis
+    float contrast_ = 0.65f;  // Schlick contrast (0-1, 0.5 = neutral)
 
     // Spectrogram texture
     WGPUTexture spectrogramTexture_ = nullptr;

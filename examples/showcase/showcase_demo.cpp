@@ -23,7 +23,7 @@
 #include "include/core/SkRRect.h"
 #include "include/core/SkSamplingOptions.h"
 #include "include/core/SkSurface.h"
-#include "include/effects/SkGradientShader.h"
+#include "include/effects/SkGradient.h"
 
 #include <SDL3/SDL_keycode.h>
 #include <cmath>
@@ -779,9 +779,10 @@ void ShowcaseDemo::render3DScene(SkCanvas* canvas, float time, float alpha) {
 
     // Draw dark gradient background
     SkPoint pts[2] = {{0, 0}, {0, height}};
-    SkColor colors[] = {SkColorSetRGB(20, 30, 50), SkColorSetRGB(10, 15, 25)};
+    SkColor4f colors[] = {SkColor4f::FromColor(SkColorSetRGB(20, 30, 50)),
+                          SkColor4f::FromColor(SkColorSetRGB(10, 15, 25))};
     SkPaint bgPaint;
-    bgPaint.setShader(SkGradientShader::MakeLinear(pts, colors, nullptr, 2, SkTileMode::kClamp));
+    bgPaint.setShader(SkShaders::LinearGradient(pts, SkGradient({colors, SkTileMode::kClamp}, {})));
     bgPaint.setAlpha(static_cast<U8CPU>(alpha * 255));
     canvas->drawRect(SkRect::MakeWH(width, height), bgPaint);
 
@@ -848,14 +849,14 @@ void ShowcaseDemo::renderRichText(SkCanvas* canvas, float time, float alpha) {
         {width * 0.5f + cosf(gradAngle) * width * 0.5f, 0},
         {width * 0.5f - cosf(gradAngle) * width * 0.5f, height}
     };
-    SkColor colors[] = {
-        SkColorSetRGB(20, 25, 40),
-        SkColorSetRGB(40, 30, 50),
-        SkColorSetRGB(25, 35, 45)
+    SkColor4f colors[] = {
+        SkColor4f::FromColor(SkColorSetRGB(20, 25, 40)),
+        SkColor4f::FromColor(SkColorSetRGB(40, 30, 50)),
+        SkColor4f::FromColor(SkColorSetRGB(25, 35, 45))
     };
     float pos[] = {0.0f, 0.5f, 1.0f};
     SkPaint bgPaint;
-    bgPaint.setShader(SkGradientShader::MakeLinear(pts, colors, pos, 3, SkTileMode::kClamp));
+    bgPaint.setShader(SkShaders::LinearGradient(pts, SkGradient({colors, pos, SkTileMode::kClamp}, {})));
     bgPaint.setAlpha(static_cast<U8CPU>(alpha * 255));
     canvas->drawRect(SkRect::MakeWH(width, height), bgPaint);
 
@@ -986,9 +987,10 @@ void ShowcaseDemo::renderWidgets(SkCanvas* canvas, float time, float alpha) {
 
     // Dark gradient background
     SkPoint pts[2] = {{0, 0}, {width, height}};
-    SkColor colors[] = {SkColorSetRGB(25, 30, 40), SkColorSetRGB(35, 25, 45)};
+    SkColor4f colors[] = {SkColor4f::FromColor(SkColorSetRGB(25, 30, 40)),
+                          SkColor4f::FromColor(SkColorSetRGB(35, 25, 45))};
     SkPaint bgPaint;
-    bgPaint.setShader(SkGradientShader::MakeLinear(pts, colors, nullptr, 2, SkTileMode::kClamp));
+    bgPaint.setShader(SkShaders::LinearGradient(pts, SkGradient({colors, SkTileMode::kClamp}, {})));
     bgPaint.setAlpha(static_cast<U8CPU>(alpha * 255));
     canvas->drawRect(SkRect::MakeWH(width, height), bgPaint);
 
@@ -1015,12 +1017,12 @@ void ShowcaseDemo::renderWidgets(SkCanvas* canvas, float time, float alpha) {
         float startAngle = 135.0f;
         float sweepAngle = 270.0f * knobValue;
 
-        SkColor arcColors[] = {
-            SkColorSetRGB(100, 200, 255),
-            SkColorSetRGB(255, 150, 100)
+        SkColor4f arcColors[] = {
+            SkColor4f::FromColor(SkColorSetRGB(100, 200, 255)),
+            SkColor4f::FromColor(SkColorSetRGB(255, 150, 100))
         };
         SkPoint arcPts[2] = {{x - knobRadius, knobY}, {x + knobRadius, knobY}};
-        knobPaint.setShader(SkGradientShader::MakeLinear(arcPts, arcColors, nullptr, 2, SkTileMode::kClamp));
+        knobPaint.setShader(SkShaders::LinearGradient(arcPts, SkGradient({arcColors, SkTileMode::kClamp}, {})));
         knobPaint.setAlpha(static_cast<U8CPU>(alpha * 255));
         knobPaint.setStrokeWidth(8);
         knobPaint.setStrokeCap(SkPaint::kRound_Cap);
@@ -1064,9 +1066,10 @@ void ShowcaseDemo::renderWidgets(SkCanvas* canvas, float time, float alpha) {
         SkRRect fill = SkRRect::MakeRectXY(
             SkRect::MakeXYWH(x, sliderY - sliderHeight/2, sliderWidth * sliderValue, sliderHeight),
             4, 4);
-        SkColor fillColors[] = {SkColorSetRGB(80, 180, 220), SkColorSetRGB(180, 120, 220)};
+        SkColor4f fillColors[] = {SkColor4f::FromColor(SkColorSetRGB(80, 180, 220)),
+                                  SkColor4f::FromColor(SkColorSetRGB(180, 120, 220))};
         SkPoint fillPts[2] = {{x, sliderY}, {x + sliderWidth, sliderY}};
-        knobPaint.setShader(SkGradientShader::MakeLinear(fillPts, fillColors, nullptr, 2, SkTileMode::kClamp));
+        knobPaint.setShader(SkShaders::LinearGradient(fillPts, SkGradient({fillColors, SkTileMode::kClamp}, {})));
         knobPaint.setAlpha(static_cast<U8CPU>(alpha * 255));
         canvas->drawRRect(fill, knobPaint);
         knobPaint.setShader(nullptr);
@@ -1128,15 +1131,15 @@ void ShowcaseDemo::renderCanvas2D(SkCanvas* canvas, float time, float alpha) {
         {width * 0.5f - cosf(gradAngle) * width * 0.5f,
          height * 0.5f - sinf(gradAngle) * height * 0.5f}
     };
-    SkColor colors[] = {
-        SkColorSetRGB(20, 40, 80),
-        SkColorSetRGB(80, 20, 60),
-        SkColorSetRGB(20, 60, 40),
+    SkColor4f colors[] = {
+        SkColor4f::FromColor(SkColorSetRGB(20, 40, 80)),
+        SkColor4f::FromColor(SkColorSetRGB(80, 20, 60)),
+        SkColor4f::FromColor(SkColorSetRGB(20, 60, 40)),
     };
     float pos[] = {0.0f, 0.5f, 1.0f};
 
     SkPaint bgPaint;
-    bgPaint.setShader(SkGradientShader::MakeLinear(pts, colors, pos, 3, SkTileMode::kClamp));
+    bgPaint.setShader(SkShaders::LinearGradient(pts, SkGradient({colors, pos, SkTileMode::kClamp}, {})));
     bgPaint.setAlpha(static_cast<U8CPU>(alpha * 255));
     canvas->drawRect(SkRect::MakeWH(width, height), bgPaint);
 
@@ -1155,14 +1158,14 @@ void ShowcaseDemo::renderCanvas2D(SkCanvas* canvas, float time, float alpha) {
         float size = 40.0f + 20.0f * sinf(time * 2.0f + static_cast<float>(i));
 
         SkPoint center = {x, y};
-        SkColor circleColors[] = {
-            SkColorSetARGB(static_cast<U8CPU>(alpha * 200), 255, 200, 100),
-            SkColorSetARGB(static_cast<U8CPU>(alpha * 100), 255, 100, 50),
-            SkColorSetARGB(0, 200, 50, 0)
+        SkColor4f circleColors[] = {
+            SkColor4f::FromColor(SkColorSetARGB(static_cast<U8CPU>(alpha * 200), 255, 200, 100)),
+            SkColor4f::FromColor(SkColorSetARGB(static_cast<U8CPU>(alpha * 100), 255, 100, 50)),
+            SkColor4f::FromColor(SkColorSetARGB(0, 200, 50, 0))
         };
         float circlePos[] = {0.0f, 0.5f, 1.0f};
-        shapePaint.setShader(SkGradientShader::MakeRadial(
-            center, size, circleColors, circlePos, 3, SkTileMode::kClamp));
+        shapePaint.setShader(SkShaders::RadialGradient(
+            center, size, SkGradient({circleColors, circlePos, SkTileMode::kClamp}, {})));
         canvas->drawCircle(x, y, size, shapePaint);
     }
 
@@ -1178,13 +1181,13 @@ void ShowcaseDemo::renderCanvas2D(SkCanvas* canvas, float time, float alpha) {
         canvas->translate(x, y);
         canvas->rotate(angle * 180.0f / static_cast<float>(M_PI) * 2.0f);
 
-        SkColor sqColors[] = {
-            SkColorSetARGB(static_cast<U8CPU>(alpha * 255), 100, 200, 255),
-            SkColorSetARGB(static_cast<U8CPU>(alpha * 255), 255, 100, 200),
-            SkColorSetARGB(static_cast<U8CPU>(alpha * 255), 100, 255, 150),
-            SkColorSetARGB(static_cast<U8CPU>(alpha * 255), 100, 200, 255),
+        SkColor4f sqColors[] = {
+            SkColor4f::FromColor(SkColorSetARGB(static_cast<U8CPU>(alpha * 255), 100, 200, 255)),
+            SkColor4f::FromColor(SkColorSetARGB(static_cast<U8CPU>(alpha * 255), 255, 100, 200)),
+            SkColor4f::FromColor(SkColorSetARGB(static_cast<U8CPU>(alpha * 255), 100, 255, 150)),
+            SkColor4f::FromColor(SkColorSetARGB(static_cast<U8CPU>(alpha * 255), 100, 200, 255)),
         };
-        shapePaint.setShader(SkGradientShader::MakeSweep(0, 0, sqColors, nullptr, 4));
+        shapePaint.setShader(SkShaders::SweepGradient({0, 0}, SkGradient({sqColors, SkTileMode::kClamp}, {})));
 
         SkRRect rrect;
         rrect.setRectXY(SkRect::MakeXYWH(-size/2, -size/2, size, size), 8, 8);
@@ -1213,14 +1216,14 @@ void ShowcaseDemo::renderCanvas2D(SkCanvas* canvas, float time, float alpha) {
     canvas->save();
     canvas->rotate(time * 30.0f);
 
-    SkColor starColors[] = {
-        SkColorSetARGB(static_cast<U8CPU>(alpha * 255), 255, 255, 255),
-        SkColorSetARGB(static_cast<U8CPU>(alpha * 200), 255, 220, 150),
-        SkColorSetARGB(static_cast<U8CPU>(alpha * 100), 255, 150, 50)
+    SkColor4f starColors[] = {
+        SkColor4f::FromColor(SkColorSetARGB(static_cast<U8CPU>(alpha * 255), 255, 255, 255)),
+        SkColor4f::FromColor(SkColorSetARGB(static_cast<U8CPU>(alpha * 200), 255, 220, 150)),
+        SkColor4f::FromColor(SkColorSetARGB(static_cast<U8CPU>(alpha * 100), 255, 150, 50))
     };
     float starPos[] = {0.0f, 0.3f, 1.0f};
-    shapePaint.setShader(SkGradientShader::MakeRadial(
-        {0, 0}, starSize, starColors, starPos, 3, SkTileMode::kClamp));
+    shapePaint.setShader(SkShaders::RadialGradient(
+        {0, 0}, starSize, SkGradient({starColors, starPos, SkTileMode::kClamp}, {})));
     canvas->drawPath(starPath, shapePaint);
 
     canvas->restore();

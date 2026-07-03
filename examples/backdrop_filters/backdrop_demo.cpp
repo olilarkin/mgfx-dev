@@ -16,7 +16,7 @@
 #include "include/core/SkSamplingOptions.h"
 #include "include/core/SkShader.h"
 #include "include/core/SkSurface.h"
-#include "include/effects/SkGradientShader.h"
+#include "include/effects/SkGradient.h"
 #include "include/effects/SkImageFilters.h"
 
 #include <SDL3/SDL_keycode.h>
@@ -57,15 +57,15 @@ void drawColorfulShapes(SkCanvas* canvas, float width, float height, float time)
 
     // Gradient background
     SkPoint pts[] = {{0, 0}, {width, height}};
-    SkColor colors[] = {
-        SkColorSetRGB(30, 30, 50),
-        SkColorSetRGB(50, 30, 60),
-        SkColorSetRGB(30, 50, 70),
+    SkColor4f colors[] = {
+        SkColor4f::FromColor(SkColorSetRGB(30, 30, 50)),
+        SkColor4f::FromColor(SkColorSetRGB(50, 30, 60)),
+        SkColor4f::FromColor(SkColorSetRGB(30, 50, 70)),
     };
     float positions[] = {0.0f, 0.5f, 1.0f};
     SkPaint bgPaint;
-    bgPaint.setShader(SkGradientShader::MakeLinear(
-        pts, colors, positions, 3, SkTileMode::kClamp));
+    bgPaint.setShader(SkShaders::LinearGradient(
+        pts, SkGradient({colors, positions, SkTileMode::kClamp}, {})));
     canvas->drawRect(SkRect::MakeWH(width, height), bgPaint);
 
     SkPaint paint;
@@ -89,9 +89,9 @@ void drawColorfulShapes(SkCanvas* canvas, float width, float height, float time)
             static_cast<uint8_t>(128 + 127 * std::cos(i * 1.0f + 3.0f)));
 
         SkPoint gradPts[] = {{cx - radius, cy - radius}, {cx + radius, cy + radius}};
-        SkColor gradColors[] = {c1, c2};
-        paint.setShader(SkGradientShader::MakeLinear(
-            gradPts, gradColors, nullptr, 2, SkTileMode::kClamp));
+        SkColor4f gradColors[] = {SkColor4f::FromColor(c1), SkColor4f::FromColor(c2)};
+        paint.setShader(SkShaders::LinearGradient(
+            gradPts, SkGradient({gradColors, SkTileMode::kClamp}, {})));
         canvas->drawCircle(cx, cy, radius, paint);
     }
 

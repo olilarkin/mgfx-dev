@@ -120,6 +120,45 @@ if(MGFX_ENABLE_JS)
     endif()
   endif()
   add_subdirectory(modules/jsengine)
+
+  # When using the V8 backend with the sealed shared dylib (danielraffel/v8-builder),
+  # libv8 has install name @rpath/libv8.dylib and jsengine adds an @loader_path rpath.
+  # Because jsengine is static and mgfx is the shared lib that actually links it, the
+  # @rpath dependency lands in mgfx.dylib, so libv8 must sit next to mgfx.dylib at
+  # runtime. jsengine's own jsengine_copy_v8_runtime() can't be reused here (its
+  # JSENGINE_V8_RUNTIME_LIBRARY var lives in the submodule scope), so detect the
+  # runtime library ourselves and provide a copy helper mirroring target_copy_mgfx_binaries.
+  set(MGFX_V8_RUNTIME_LIBRARY "")
+  if(MGFX_ENABLE_JS_V8)
+    set(_v8_libdir "${CMAKE_CURRENT_SOURCE_DIR}/modules/jsengine/third_party/v8/lib")
+    if(APPLE AND EXISTS "${_v8_libdir}/libv8.dylib")
+      set(MGFX_V8_RUNTIME_LIBRARY "${_v8_libdir}/libv8.dylib")
+    elseif(WIN32 AND EXISTS "${_v8_libdir}/v8.dll")
+      set(MGFX_V8_RUNTIME_LIBRARY "${_v8_libdir}/v8.dll")
+    elseif(UNIX AND EXISTS "${_v8_libdir}/libv8.so")
+      set(MGFX_V8_RUNTIME_LIBRARY "${_v8_libdir}/libv8.so")
+    endif()
+    if(MGFX_V8_RUNTIME_LIBRARY)
+      message(STATUS "mgfx: V8 shared runtime: ${MGFX_V8_RUNTIME_LIBRARY}")
+    endif()
+  endif()
+
+  # Copy the V8 runtime dylib into a directory (defaults to the target's output dir,
+  # i.e. next to mgfx.dylib). No-op for the static V8 monolith / non-V8 backends.
+  function(target_copy_v8_binaries Target)
+    if(NOT MGFX_V8_RUNTIME_LIBRARY)
+      return()
+    endif()
+    set(_dest "$<TARGET_FILE_DIR:${Target}>")
+    if(ARGC GREATER 1)
+      set(_dest "${ARGV1}")
+    endif()
+    add_custom_command(TARGET ${Target} POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${MGFX_V8_RUNTIME_LIBRARY}" "${_dest}"
+      VERBATIM
+    )
+  endfunction()
 endif()
 
 # CHOC library (header-only, still used for JSON parsing and other utilities)
@@ -728,6 +767,9 @@ target_treat_all_warnings_as_errors(particle_shapes_demo)
 target_copy_webgpu_binaries(particle_shapes_demo)
 target_copy_sdl3_binaries(particle_shapes_demo)
 target_copy_mgfx_binaries(particle_shapes_demo)
+if(MGFX_ENABLE_JS)
+  target_copy_v8_binaries(particle_shapes_demo)
+endif()
 configure_emscripten_target(particle_shapes_demo)
 
 # Copy web content for editor panel
@@ -1311,6 +1353,8 @@ if(MGFX_ENABLE_JS)
         $<TARGET_FILE_DIR:js_canvas_demo>/../Resources/AppIcon.icns
       COMMENT "Copying shared libraries and icon to js_canvas_demo bundle"
     )
+    # Copy the V8 runtime dylib next to mgfx.dylib in Frameworks (it loads @rpath/libv8)
+    target_copy_v8_binaries(js_canvas_demo "$<TARGET_FILE_DIR:js_canvas_demo>/../Frameworks")
     # Set rpath for bundle
     set_target_properties(js_canvas_demo PROPERTIES
       BUILD_RPATH "@executable_path/../Frameworks"
@@ -1327,6 +1371,7 @@ if(MGFX_ENABLE_JS)
     # Non-bundle: Copy shared libraries next to executable
     target_copy_sdl3_binaries(js_canvas_demo)
     target_copy_mgfx_binaries(js_canvas_demo)
+    target_copy_v8_binaries(js_canvas_demo)
     # Copy JavaScript scripts to build directory
     add_custom_command(TARGET js_canvas_demo POST_BUILD
       COMMAND ${CMAKE_COMMAND} -E copy_directory

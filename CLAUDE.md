@@ -9,6 +9,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 make release    # Configure and build release
 make debug      # Configure and build debug (build debug builds when trying to debug crashes)
 
+# JavaScript engine backend (default is QuickJS; use V8 for the high-performance JIT)
+make v8release  # Release build with the V8 backend (logs "[JS] Engine: V8")
+make v8debug    # Debug build with the V8 backend
+make release V8=1   # Equivalent flag form; works on debug/release targets
+
 # Using CMake Presets
 cmake --preset release        # Configure release build
 cmake --build --preset release # Build
@@ -140,7 +145,9 @@ For JavaScript scripting documentation, see the **mgfx-js** skill.
 - `SKIA_USE_GRAPHITE` - Use Skia Graphite GPU backend with Dawn (default: ON)
 - `MGFX_ENABLE_SVG` - Enable SVG support (default: ON)
 - `MGFX_ENABLE_SKPARAGRAPH` - Enable SkParagraph rich text layout (default: ON)
-- `MGFX_ENABLE_JS` - Enable JavaScript support via QuickJS (default: ON)
+- `MGFX_ENABLE_JS` - Enable JavaScript support via jsengine (default: ON)
+- `MGFX_ENABLE_JS_V8` - Use the V8 JavaScript engine backend instead of QuickJS (default: OFF; see `make v8release`)
+- `MGFX_ENABLE_JS_JSC` - Use the JavaScriptCore backend (Apple platforms only) (default: OFF)
 - `MGFX_ENABLE_CAMERA` - Enable camera capture via SDL3 (default: ON)
 - `MGFX_ENABLE_SFX` - Enable simple sound effects via SDL3 audio (default: ON)
 - `MGFX_ENABLE_TRACING` - Enable Perfetto tracing for performance profiling (default: OFF)

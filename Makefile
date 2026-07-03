@@ -23,16 +23,30 @@ else
 	CAMERA_ARGS =
 endif
 
+# JavaScript engine backend (use V8=1 for the V8 backend instead of the QuickJS default)
+ifdef V8
+	V8_ARGS = -DMGFX_ENABLE_JS_V8=ON
+else
+	V8_ARGS =
+endif
+
 # Native builds
-.PHONY: debug release
+.PHONY: debug release v8debug v8release
 
 debug:
-	cmake -B build/debug$(LINK_SUFFIX) $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_MAC) $(LINK_ARGS) $(CAMERA_ARGS) -DCMAKE_BUILD_TYPE=Debug
+	cmake -B build/debug$(LINK_SUFFIX) $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_MAC) $(LINK_ARGS) $(CAMERA_ARGS) $(V8_ARGS) -DCMAKE_BUILD_TYPE=Debug
 	cmake --build build/debug$(LINK_SUFFIX)
 
 release:
-	cmake -B build/release$(LINK_SUFFIX) $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_MAC) $(LINK_ARGS) $(CAMERA_ARGS) -DCMAKE_BUILD_TYPE=Release
+	cmake -B build/release$(LINK_SUFFIX) $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_MAC) $(LINK_ARGS) $(CAMERA_ARGS) $(V8_ARGS) -DCMAKE_BUILD_TYPE=Release
 	cmake --build build/release$(LINK_SUFFIX)
+
+# Convenience targets: build with the V8 JavaScript engine backend
+v8debug:
+	$(MAKE) debug V8=1
+
+v8release:
+	$(MAKE) release V8=1
 
 # Web builds (Emscripten)
 .PHONY: web-debug web-release web-lib-release

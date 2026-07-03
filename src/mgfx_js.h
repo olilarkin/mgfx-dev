@@ -91,6 +91,11 @@ public:
     /// Get the current default engine type
     static JsEngineType defaultEngineType();
 
+    /// Name of the JavaScript engine actually in use ("QuickJS", "V8",
+    /// "JavaScriptCore"). Authoritative: reflects the compiled-in backend that was
+    /// created, which may differ from the requested type if it fell back.
+    const char* engineName() const;
+
     /// Create JS context with a single window (uses global default engine type)
     explicit JsContext(Window* window);
 

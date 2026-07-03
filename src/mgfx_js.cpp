@@ -414,6 +414,17 @@ struct JsContext::Impl {
         jsEngine = jsengine::createEngine(engineType);
         jsContext = jsEngine->createContext();
 
+        // Report the JavaScript engine actually in use. This is authoritative:
+        // jsengine::createEngine() falls back to the compiled-in backend if the
+        // requested type isn't available, so this reflects the real engine rather
+        // than the requested one. Logged once per process to avoid spam from
+        // multiple windows / hot reloads.
+        static bool s_loggedEngine = false;
+        if (!s_loggedEngine) {
+            log::info("[JS] Engine: {}", jsEngine->name());
+            s_loggedEngine = true;
+        }
+
         // Register native classes with finalizers for automatic cleanup
         path2dClass = jsContext->registerClass("Path2D", [](void* data) {
             delete static_cast<Path2D*>(data);
@@ -8801,6 +8812,11 @@ JsContext::~JsContext()
 
 JsContext::JsContext(JsContext&&) noexcept = default;
 JsContext& JsContext::operator=(JsContext&&) noexcept = default;
+
+const char* JsContext::engineName() const
+{
+    return (impl_ && impl_->jsEngine) ? impl_->jsEngine->name() : "none";
+}
 
 bool JsContext::loadModule(const std::string& path)
 {

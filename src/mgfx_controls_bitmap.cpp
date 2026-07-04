@@ -37,7 +37,14 @@ void BitmapKnob::draw(Canvas2D& canvas)
         float dotX = r.midX() + std::sin(angle) * dist;
         float dotY = r.midY() - std::cos(angle) * dist;
 
-        canvas.setFillStyle(mIndicatorColor);
+        // brighten the dot on hover (blend each channel ~40% toward white)
+        uint32_t color = mIndicatorColor;
+        if (isMouseOver() && !isDisabled()) {
+            uint32_t r8 = (color >> 16) & 0xFF, g8 = (color >> 8) & 0xFF, b8 = color & 0xFF;
+            r8 += (255 - r8) * 2 / 5; g8 += (255 - g8) * 2 / 5; b8 += (255 - b8) * 2 / 5;
+            color = (color & 0xFF000000) | (r8 << 16) | (g8 << 8) | b8;
+        }
+        canvas.setFillStyle(color);
         canvas.beginPath();
         canvas.arc(dotX, dotY, mIndicatorRadius, 0, 2.f * 3.14159f, false);
         canvas.fill();

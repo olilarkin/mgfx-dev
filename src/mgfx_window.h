@@ -112,6 +112,9 @@ public:
     // Cursor control
     void setCursor(CursorType type);
     CursorType cursor() const;
+    /// Move the pointer to window-local (logical) coordinates — e.g. warping
+    /// it back to a knob after a hidden-cursor drag.
+    void warpPointer(float x, float y);
 
     // Platform handles
     SDL_Window* sdlWindow() const;

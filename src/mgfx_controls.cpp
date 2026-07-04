@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <SDL3/SDL.h>  // For SDL_WarpMouseInWindow
 
 namespace mgfx {
 
@@ -185,13 +184,11 @@ bool KnobBase::onMouseUp(float x, float y, MouseButton btn, Modifiers /*mods*/)
     if (mCursorWasHidden) {
         setCursor(CursorType::Arrow);
         if (mContext && mContext->window()) {
-            // Convert local coordinates to window coordinates for SDL
+            // Convert local coordinates to window coordinates
             float windowX = mDragStartX;
             float windowY = mDragStartY;
             localToWindow(windowX, windowY);
-            SDL_WarpMouseInWindow(mContext->window()->sdlWindow(),
-                                  static_cast<int>(windowX),
-                                  static_cast<int>(windowY));
+            mContext->window()->warpPointer(windowX, windowY);
         }
         mCursorWasHidden = false;
     }
@@ -388,9 +385,7 @@ bool SliderBase::onMouseUp(float x, float y, MouseButton btn, Modifiers /*mods*/
     if (mCursorWasHidden) {
         setCursor(CursorType::Arrow);
         if (mContext && mContext->window()) {
-            SDL_WarpMouseInWindow(mContext->window()->sdlWindow(),
-                                  static_cast<int>(mDragStartX),
-                                  static_cast<int>(mDragStartY));
+            mContext->window()->warpPointer(mDragStartX, mDragStartY);
         }
         mCursorWasHidden = false;
     }

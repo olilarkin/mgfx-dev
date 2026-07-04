@@ -1085,6 +1085,12 @@ CursorType Window::cursor() const {
     return impl_->currentCursor_;
 }
 
+void Window::warpPointer(float x, float y) {
+    if (impl_->window) {
+        SDL_WarpMouseInWindow(impl_->window, x, y);
+    }
+}
+
 SDL_Window* Window::sdlWindow() const {
     return impl_->window;
 }

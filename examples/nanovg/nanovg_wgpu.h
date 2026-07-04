@@ -672,6 +672,45 @@ static int wgpunvg__renderCreate(void* uptr) {
     WGPUExtent3D extent = {1, 1, 1};
     wgpuQueueWriteTexture(wgpu->queue, &destInfo, white, 4, &layout, &extent);
 
+    // Create uniform buffer (will be resized as needed)
+    wgpu->uniformBufferSize = 1024 * 1024;  // 1MB initial
+    WGPUBufferDescriptor uniformBufDesc = {};
+    uniformBufDesc.size = wgpu->uniformBufferSize;
+    uniformBufDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+    wgpu->uniformBuffer = wgpuDeviceCreateBuffer(wgpu->device, &uniformBufDesc);
+
+    // Create vertex buffer (will be resized as needed)
+    wgpu->vertexBufferSize = 4 * 1024 * 1024;  // 4MB initial
+    WGPUBufferDescriptor vertexBufDesc = {};
+    vertexBufDesc.size = wgpu->vertexBufferSize;
+    vertexBufDesc.usage = WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst;
+    wgpu->vertexBuffer = wgpuDeviceCreateBuffer(wgpu->device, &vertexBufDesc);
+
+    // Create uniform bind group
+    WGPUBindGroupEntry uniformBindEntries[2] = {};
+    uniformBindEntries[0].binding = 0;
+    uniformBindEntries[0].buffer = wgpu->uniformBuffer;
+    uniformBindEntries[0].offset = 0;
+    uniformBindEntries[0].size = 16;
+    uniformBindEntries[1].binding = 1;
+    uniformBindEntries[1].buffer = wgpu->uniformBuffer;
+    uniformBindEntries[1].offset = 256;  // Start of frag uniforms (will use dynamic offset)
+    uniformBindEntries[1].size = sizeof(WGPUNVGfragUniforms);
+
+    WGPUBindGroupDescriptor uniformBindDesc = {};
+    uniformBindDesc.layout = wgpu->uniformBindGroupLayout;
+    uniformBindDesc.entryCount = 2;
+    uniformBindDesc.entries = uniformBindEntries;
+    wgpu->uniformBindGroup = wgpuDeviceCreateBindGroup(wgpu->device, &uniformBindDesc);
+
+    return 1;
+}
+
+// Create the render pipelines. Deferred until the first flush (NOT part of
+// renderCreate, which runs inside nvgCreateWGPU) so that a
+// nvgSetSurfaceFormat() call after context creation actually takes effect —
+// the color target format is baked into every pipeline.
+static void wgpunvg__createPipelines(WGPUNVGcontext* wgpu) {
     // Vertex buffer layout
     WGPUVertexAttribute vertexAttrs[2] = {};
     vertexAttrs[0].format = WGPUVertexFormat_Float32x2;
@@ -875,39 +914,6 @@ static int wgpunvg__renderCreate(void* uptr) {
     stencilPipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
 
     wgpu->fillFromStencilPipeline = wgpuDeviceCreateRenderPipeline(wgpu->device, &stencilPipelineDesc);
-
-    // Create uniform buffer (will be resized as needed)
-    wgpu->uniformBufferSize = 1024 * 1024;  // 1MB initial
-    WGPUBufferDescriptor uniformBufDesc = {};
-    uniformBufDesc.size = wgpu->uniformBufferSize;
-    uniformBufDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
-    wgpu->uniformBuffer = wgpuDeviceCreateBuffer(wgpu->device, &uniformBufDesc);
-
-    // Create vertex buffer (will be resized as needed)
-    wgpu->vertexBufferSize = 4 * 1024 * 1024;  // 4MB initial
-    WGPUBufferDescriptor vertexBufDesc = {};
-    vertexBufDesc.size = wgpu->vertexBufferSize;
-    vertexBufDesc.usage = WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst;
-    wgpu->vertexBuffer = wgpuDeviceCreateBuffer(wgpu->device, &vertexBufDesc);
-
-    // Create uniform bind group
-    WGPUBindGroupEntry uniformBindEntries[2] = {};
-    uniformBindEntries[0].binding = 0;
-    uniformBindEntries[0].buffer = wgpu->uniformBuffer;
-    uniformBindEntries[0].offset = 0;
-    uniformBindEntries[0].size = 16;
-    uniformBindEntries[1].binding = 1;
-    uniformBindEntries[1].buffer = wgpu->uniformBuffer;
-    uniformBindEntries[1].offset = 256;  // Start of frag uniforms (will use dynamic offset)
-    uniformBindEntries[1].size = sizeof(WGPUNVGfragUniforms);
-
-    WGPUBindGroupDescriptor uniformBindDesc = {};
-    uniformBindDesc.layout = wgpu->uniformBindGroupLayout;
-    uniformBindDesc.entryCount = 2;
-    uniformBindDesc.entries = uniformBindEntries;
-    wgpu->uniformBindGroup = wgpuDeviceCreateBindGroup(wgpu->device, &uniformBindDesc);
-
-    return 1;
 }
 
 static int wgpunvg__renderCreateTexture(void* uptr, int type, int w, int h, int imageFlags, const unsigned char* data) {
@@ -1152,6 +1158,9 @@ static void wgpunvg__executeCall(WGPUNVGcontext* wgpu, WGPURenderPassEncoder pas
             }
         }
     } else if (call.type == WGPUNVG_TRIANGLES) {
+        // Skip empty calls: wgpu-native's C wrapper treats a zero
+        // setVertexBuffer size as invalid (panic), unlike Dawn.
+        if (call.triangleCount <= 0) return;
         wgpuRenderPassEncoderSetPipeline(pass, useStencil ? wgpu->trianglesPipelineStencil : wgpu->trianglesPipeline);
         wgpuRenderPassEncoderSetVertexBuffer(pass, 0, wgpu->vertexBuffer,
                                              call.triangleOffset * sizeof(NVGvertex),
@@ -1176,6 +1185,9 @@ static void wgpunvg__renderFlush(void* uptr) {
         wgpunvg__renderCancel(uptr);
         return;
     }
+
+    // Deferred so nvgSetSurfaceFormat() (after nvgCreateWGPU) takes effect
+    if (!wgpu->fillPipeline) wgpunvg__createPipelines(wgpu);
 
     // Check if any calls require stencil
     bool needsStencil = false;

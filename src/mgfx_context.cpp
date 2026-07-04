@@ -411,6 +411,18 @@ struct Context::Impl {
         // Handle resize events during live resize
         if (event->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
             event->type == SDL_EVENT_WINDOW_RESIZED) {
+            // Embedded (plugin) mode: this watcher fires synchronously on
+            // whatever thread changed the view frame (e.g. the DAW's live
+            // resize on the main thread) while the render THREAD owns all
+            // drawing — handleResize()/renderFrame() here would race it on
+            // one Dawn device (observed crash: main thread inside
+            // DawnCommandBuffer::addDrawPass during an Ableton live resize).
+            // The embedder reconfigures the surface with the render thread
+            // paused, and the queued event still reaches callbacks via the
+            // normal pump — so skip the live-resize special handling.
+            if (impl->isEmbedded) {
+                return true;
+            }
             WindowID windowId = event->window.windowID;
             if (auto it = impl->windowMap.find(windowId); it != impl->windowMap.end()) {
                 Window* window = it->second;

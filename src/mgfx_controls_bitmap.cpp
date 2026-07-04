@@ -13,8 +13,40 @@ BitmapKnob::BitmapKnob(const Rect& bounds, int paramIdx)
 {
 }
 
+void BitmapKnob::setIndicator(bool enabled, float frac, float radius, uint32_t color)
+{
+    mIndicatorEnabled = enabled;
+    mIndicatorFrac = frac;
+    mIndicatorRadius = radius;
+    mIndicatorColor = color;
+    setDirty(false);
+}
+
 void BitmapKnob::draw(Canvas2D& canvas)
 {
+    if (hasBitmap() && mIndicatorEnabled) {
+        // Static artwork + pointer dot (the bitmap does not rotate)
+        drawFrameFit(canvas, currentFrame());
+
+        Rect r = bounds();
+        float knobRadius = std::min(r.width(), r.height()) * 0.5f;
+        float dist = mIndicatorFrac * knobRadius;
+
+        // -135° at value 0 to +135° at value 1, measured from 12 o'clock
+        float angle = (-135.f + static_cast<float>(value()) * 270.f) * 3.14159f / 180.f;
+        float dotX = r.midX() + std::sin(angle) * dist;
+        float dotY = r.midY() - std::cos(angle) * dist;
+
+        canvas.setFillStyle(mIndicatorColor);
+        canvas.beginPath();
+        canvas.arc(dotX, dotY, mIndicatorRadius, 0, 2.f * 3.14159f, false);
+        canvas.fill();
+        canvas.setStrokeStyle(0xFF000000);
+        canvas.setLineWidth(1.f);
+        canvas.stroke();
+        return;
+    }
+
     if (hasBitmap()) {
         if (numFrames() == 1) {
             // Single frame: rotate the image based on value

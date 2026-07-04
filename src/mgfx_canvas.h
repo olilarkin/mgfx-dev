@@ -477,6 +477,15 @@ public:
     std::string font() const;
     void setFont(const char* font);
 
+    /// Register an in-memory font (TTF/OTF bytes) under a family name, so
+    /// setFont("17px MyFamily") resolves to it instead of a system font.
+    /// The registry is process-global (all Canvas2D instances) and a family
+    /// can be re-registered to replace its typeface. Bold/italic keywords in
+    /// the font shorthand are ignored for registered families (one face per
+    /// name — register "MyFamily Bold" separately if needed).
+    /// @return false if the bytes could not be decoded as a font.
+    static bool registerFont(const void* data, size_t length, const char* familyName);
+
     TextAlign textAlign() const;
     void setTextAlign(TextAlign align);
 

@@ -195,7 +195,25 @@ class MGFX_API BitmapKnob : public BitmapMixin<KnobBase> {
 public:
     explicit BitmapKnob(const Rect& bounds, int paramIdx = kNoParameter);
 
+    /// Optional pointer-dot indicator for STATIC single-frame artwork
+    /// (iPlug2-style knobs whose bitmap does not rotate). When enabled, the
+    /// single-frame bitmap is drawn unrotated and a filled dot is drawn at the
+    /// value angle (-135deg at 0 to +135deg at 1, measured from 12 o'clock).
+    /// @param enabled Draw the dot (and stop rotating the bitmap)
+    /// @param frac    Dot centre distance from knob centre, as a fraction of
+    ///                the knob radius (min(bounds.w, bounds.h) / 2)
+    /// @param radius  Dot radius in logical px
+    /// @param color   Dot fill color (0xAARRGGBB); outlined 1px black
+    void setIndicator(bool enabled, float frac = 0.55f, float radius = 3.0f,
+                      uint32_t color = 0xFFFF9200);
+
     void draw(Canvas2D& canvas) override;
+
+private:
+    bool mIndicatorEnabled = false;
+    float mIndicatorFrac = 0.55f;
+    float mIndicatorRadius = 3.0f;
+    uint32_t mIndicatorColor = 0xFFFF9200;
 };
 
 /// Bitmap-rendered linear slider control.

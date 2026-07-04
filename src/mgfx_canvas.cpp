@@ -16,6 +16,7 @@
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColor.h"
+#include "include/core/SkData.h"
 #include "include/core/SkFont.h"
 #include "include/core/SkFontMetrics.h"
 #include "include/core/SkImage.h"
@@ -44,6 +45,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <map>
+#include <mutex>
 #include <span>
 #include <stack>
 #include <unordered_map>
@@ -1049,6 +1052,44 @@ inline sk_sp<SkTypeface> makeDefaultTypeface() {
     return getFontManager()->matchFamilyStyle(nullptr, SkFontStyle::Normal());
 }
 
+// Process-global registry for fonts registered via Canvas2D::registerFont.
+// Consulted by parseFont() before the system font manager, keyed by the
+// normalized (lowercased, unquoted, first comma-separated entry) family name.
+namespace {
+
+std::mutex& fontRegistryMutex() {
+    static std::mutex m;
+    return m;
+}
+
+std::map<std::string, sk_sp<SkTypeface>>& fontRegistry() {
+    static std::map<std::string, sk_sp<SkTypeface>> reg;
+    return reg;
+}
+
+std::string normalizeFamilyName(const char* family) {
+    std::string s = family ? family : "";
+    if (size_t comma = s.find(','); comma != std::string::npos) {
+        s.resize(comma);  // first entry of a fallback list
+    }
+    std::erase_if(s, [](char c) { return c == '"' || c == '\''; });
+    // trim
+    size_t b = s.find_first_not_of(" \t");
+    size_t e = s.find_last_not_of(" \t");
+    s = (b == std::string::npos) ? std::string() : s.substr(b, e - b + 1);
+    std::transform(s.begin(), s.end(), s.begin(), ::tolower);
+    return s;
+}
+
+sk_sp<SkTypeface> findRegisteredTypeface(const std::string& family) {
+    std::lock_guard<std::mutex> lock(fontRegistryMutex());
+    auto& reg = fontRegistry();
+    auto it = reg.find(normalizeFamilyName(family.c_str()));
+    return it != reg.end() ? it->second : nullptr;
+}
+
+} // namespace
+
 struct Canvas2D::Impl {
     SkCanvas* canvas = nullptr;
     SkMatrix baseTransform;  // Initial transform (for HiDPI scaling)
@@ -1154,6 +1195,13 @@ struct Canvas2D::Impl {
             }
         } else {
             state.fontFamily = "sans-serif";
+        }
+
+        // Fonts registered via Canvas2D::registerFont win over system fonts
+        // (one face per family — style keywords don't select a variant).
+        if (auto registered = findRegisteredTypeface(state.fontFamily)) {
+            state.typeface = std::move(registered);
+            return;
         }
 
         // Create typeface from font family using cached font manager
@@ -1500,6 +1548,24 @@ std::string Canvas2D::font() const {
 
 void Canvas2D::setFont(const char* font) {
     impl_->parseFont(font);
+}
+
+bool Canvas2D::registerFont(const void* data, size_t length, const char* familyName) {
+    if (!data || !length) {
+        return false;
+    }
+    std::string key = normalizeFamilyName(familyName);
+    if (key.empty()) {
+        return false;
+    }
+    sk_sp<SkData> bytes = SkData::MakeWithCopy(data, length);
+    sk_sp<SkTypeface> typeface = getFontManager()->makeFromData(std::move(bytes));
+    if (!typeface) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(fontRegistryMutex());
+    fontRegistry()[key] = std::move(typeface);
+    return true;
 }
 
 TextAlign Canvas2D::textAlign() const {

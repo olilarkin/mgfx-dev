@@ -540,13 +540,24 @@ bool DialogContext::beginFileDrag(
 
         NSDraggingItem* draggingItem = [[NSDraggingItem alloc] initWithPasteboardWriter:pasteboardItem];
 
-        NSRect draggingFrame = NSMakeRect(iconBounds.x, iconBounds.y, iconBounds.width, iconBounds.height);
-        NSImage* iconImage = [[NSWorkspace sharedWorkspace] iconForFile:fileURL.path];
-        [iconImage setSize:NSMakeSize(64, 64)];
-        [draggingItem setDraggingFrame:draggingFrame contents:iconImage];
-
         NSEvent* currentEvent = [NSApp currentEvent];
         if (!currentEvent) return false;
+
+        // Anchor the drag image to the pointer. `setDraggingFrame:` takes the
+        // frame in this view's AppKit coordinates (bottom-left origin), but a
+        // caller's iconBounds are typically in its own canvas space (top-left
+        // origin) — passing them verbatim pins the image to a window corner. So
+        // position from the live event location (converted into the view) and use
+        // iconBounds only for the image size. Matches the Windows/iOS impls,
+        // which ignore iconBounds and drag at the cursor.
+        CGFloat iw = iconBounds.width  > 0 ? iconBounds.width  : 64;
+        CGFloat ih = iconBounds.height > 0 ? iconBounds.height : 64;
+        NSPoint loc = [view convertPoint:currentEvent.locationInWindow fromView:nil];
+        NSRect draggingFrame = NSMakeRect(loc.x - iw / 2, loc.y - ih / 2, iw, ih);
+
+        NSImage* iconImage = [[NSWorkspace sharedWorkspace] iconForFile:fileURL.path];
+        [iconImage setSize:NSMakeSize(iw, ih)];
+        [draggingItem setDraggingFrame:draggingFrame contents:iconImage];
 
         [view beginDraggingSessionWithItems:@[draggingItem]
                                       event:currentEvent

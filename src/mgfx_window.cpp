@@ -123,6 +123,8 @@ struct Window::Impl {
     std::atomic<bool> redrawRequested_{false};  // Set by invalidate() during render
     bool isRenderingFrame_ = false;  // True while inside renderFrame()
     bool pendingResize_ = false;  // True if setSize() was called during renderFrame()
+    int pendingPixelWidth_ = 0;   // If >0, explicit pixel size for the deferred reconfigure
+    int pendingPixelHeight_ = 0;  // (setSizePixels while mid-frame; bypasses SDL scale)
     bool presentsWithTransaction_ = false;  // macOS: current CAMetalLayer presentsWithTransaction state
 
     // Callbacks
@@ -452,7 +454,15 @@ struct Window::Impl {
         // Handle pending resize from setSize() called during previous frame's callbacks
         if (pendingResize_) {
             pendingResize_ = false;
-            configureSurface();
+            // setSizePixels() supplies an explicit pixel size (embedded windows can't
+            // trust SDL's frozen display scale); plain setSize() leaves these 0 and
+            // reconfigures from SDL's current size.
+            if (pendingPixelWidth_ > 0 && pendingPixelHeight_ > 0) {
+                configureSurface(pendingPixelWidth_, pendingPixelHeight_);
+                pendingPixelWidth_ = pendingPixelHeight_ = 0;
+            } else {
+                configureSurface();
+            }
         }
 
         // Mark that we're rendering (callbacks shouldn't reconfigure surface mid-frame)
@@ -906,6 +916,31 @@ void Window::setSize(int width, int height) {
         }
 #endif
     }
+}
+
+void Window::setSizePixels(int width, int height, int pixelWidth, int pixelHeight) {
+    if (!impl_->window) return;
+    if (pixelWidth <= 0 || pixelHeight <= 0) { setSize(width, height); return; }
+
+    impl_->logicalWidth_ = width;
+    impl_->logicalHeight_ = height;
+    impl_->pixelWidth_ = pixelWidth;
+    impl_->pixelHeight_ = pixelHeight;
+
+    // Keep SDL's logical size in sync (no-op for embedded windows, but harmless);
+    // do NOT derive pixels from SDL's display scale — that's the frozen value we're
+    // routing around. The caller supplies the true backing pixel size.
+    SDL_SetWindowSize(impl_->window, width, height);
+
+#ifdef MGFX_HAS_GRAPHITE
+    if (impl_->isRenderingFrame_) {
+        impl_->pendingResize_ = true;
+        impl_->pendingPixelWidth_ = pixelWidth;
+        impl_->pendingPixelHeight_ = pixelHeight;
+    } else {
+        impl_->configureSurface(pixelWidth, pixelHeight);
+    }
+#endif
 }
 
 void Window::setAspectRatio(int numerator, int denominator) {

@@ -73,6 +73,14 @@ public:
     // Window control
     void setTitle(const char* title);
     void setSize(int width, int height);
+    // Resize the drawable using an explicitly supplied pixel size instead of
+    // deriving it from SDL's display scale. Embedded (parent-view) windows have
+    // no live NSWindow, so SDL_SetWindowSize is a no-op and SDL's cached pixel
+    // size (hence SDL_GetWindowDisplayScale) freezes at the creation size — which
+    // pins the swapchain drawable and makes host resizes render blurry/stretched.
+    // The embedder passes the real backing pixels (e.g. from the parent NSView's
+    // convertSizeToBacking:) so the surface reconfigures to the correct resolution.
+    void setSizePixels(int logicalWidth, int logicalHeight, int pixelWidth, int pixelHeight);
     void setAspectRatio(int numerator, int denominator);  // 0,0 to disable constraint
     void close();
     bool shouldClose() const;

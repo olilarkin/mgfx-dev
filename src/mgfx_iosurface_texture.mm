@@ -16,7 +16,12 @@
 #endif
 
 #import <CoreVideo/CoreVideo.h>
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+#import <IOSurface/IOSurfaceRef.h>  // iOS has no IOSurface.h umbrella header
+#else
 #import <IOSurface/IOSurface.h>
+#endif
 
 namespace mgfx {
 

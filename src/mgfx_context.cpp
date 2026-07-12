@@ -4,6 +4,11 @@
 
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
+#define SDL_MAIN_HANDLED // declarations only — the host app owns main()
+#include <SDL3/SDL_main.h>
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
 
 #ifdef MGFX_HAS_IMGUI
 #include <imgui.h>
@@ -561,6 +566,10 @@ struct Context::Impl {
         if (pluginMode) {
             // Prevent SDL from installing signal handlers that conflict with the host
             SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+            // On SDL_MAIN_NEEDED platforms (iOS) SDL_Init refuses to run unless
+            // SDL owns main(). We embed into an existing host app, so mark main
+            // ready explicitly (no-op elsewhere).
+            SDL_SetMainReady();
             sdlSubsystems = SDL_INIT_VIDEO;
         } else {
             sdlSubsystems = SDL_INIT_VIDEO | SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO;
@@ -644,6 +653,22 @@ struct Context::Impl {
         WGPUDeviceDescriptor deviceDesc = {};
         deviceDesc.label = toStringView("MGFX Device");
         deviceDesc.defaultQueue.label = toStringView("MGFX Queue");
+
+#if defined(__APPLE__) && TARGET_OS_SIMULATOR
+        // iOS simulator: Dawn's Metal backend conservatively defaults
+        // disable_base_instance/disable_base_vertex ON (the MTLFeatureSet
+        // iOS_GPUFamily3 check fails under the simulator), but Skia Graphite
+        // records draws with non-zero firstInstance — every command buffer then
+        // fails validation ("First instance (N) must be zero") and windows
+        // render black. The simulator executes on the host GPU, which supports
+        // baseInstance/baseVertex, so force the toggles off there.
+        WGPUDawnTogglesDescriptor simToggles = {};
+        static const char *kSimDisabledToggles[] = {"disable_base_instance", "disable_base_vertex"};
+        simToggles.chain.sType = WGPUSType_DawnTogglesDescriptor;
+        simToggles.disabledToggleCount = 2;
+        simToggles.disabledToggles = kSimDisabledToggles;
+        deviceDesc.nextInChain = &simToggles.chain;
+#endif
 
         WGPUUncapturedErrorCallbackInfo errorCbInfo = {};
         errorCbInfo.callback = onDeviceError;

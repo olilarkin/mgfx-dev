@@ -199,7 +199,17 @@ set(SKIA_LIB_DIR_NEW "${SKIA_SOURCE_DIR}/${SKIA_PLATFORM}-${SKIA_ARCH_FOR_LIB}-$
 set(SKIA_LIB_DIR_OLD_ARCH "${SKIA_SOURCE_DIR}/${SKIA_PLATFORM}-${SKIA_VARIANT}/lib/${SKIA_LIB_BUILD_DIR}/${SKIA_ARCH_FOR_LIB}")
 set(SKIA_LIB_DIR_OLD "${SKIA_SOURCE_DIR}/${SKIA_PLATFORM}-${SKIA_VARIANT}/lib/${SKIA_LIB_BUILD_DIR}")
 
-if(EXISTS "${SKIA_LIB_DIR_NEW}")
+# iOS/visionOS archives use <os>-gpu/lib/<BuildType>/<device|simulator>-<arch>
+# (e.g. ios-gpu/lib/Release/simulator-arm64) — the zip has no arch in its name
+# and one archive carries both device and simulator slices.
+if(SKIA_PLATFORM MATCHES "^(ios|visionos)-(device|simulator)$")
+    set(SKIA_LIB_DIR_APPLE_MOBILE "${SKIA_SOURCE_DIR}/${CMAKE_MATCH_1}-${SKIA_VARIANT}/lib/${SKIA_LIB_BUILD_DIR}/${CMAKE_MATCH_2}-${SKIA_LIB_ARCH}")
+endif()
+
+if(SKIA_LIB_DIR_APPLE_MOBILE AND EXISTS "${SKIA_LIB_DIR_APPLE_MOBILE}")
+    set(SKIA_LIB_DIR "${SKIA_LIB_DIR_APPLE_MOBILE}")
+    message(STATUS "Using iOS/visionOS naming: ${SKIA_LIB_DIR}")
+elseif(EXISTS "${SKIA_LIB_DIR_NEW}")
     set(SKIA_LIB_DIR "${SKIA_LIB_DIR_NEW}")
     message(STATUS "Using new naming: ${SKIA_LIB_DIR}")
 elseif(EXISTS "${SKIA_LIB_DIR_OLD_ARCH}")
@@ -209,8 +219,12 @@ elseif(EXISTS "${SKIA_LIB_DIR_OLD}")
     set(SKIA_LIB_DIR "${SKIA_LIB_DIR_OLD}")
     message(STATUS "Using old naming: ${SKIA_LIB_DIR}")
 else()
-    # Default to new naming (for download case where directory will be created)
-    set(SKIA_LIB_DIR "${SKIA_LIB_DIR_NEW}")
+    # Default (for download case where directory will be created)
+    if(SKIA_LIB_DIR_APPLE_MOBILE)
+        set(SKIA_LIB_DIR "${SKIA_LIB_DIR_APPLE_MOBILE}")
+    else()
+        set(SKIA_LIB_DIR "${SKIA_LIB_DIR_NEW}")
+    endif()
 endif()
 
 # Dawn headers are in the include directory (for Graphite)

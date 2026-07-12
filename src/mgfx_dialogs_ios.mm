@@ -475,6 +475,16 @@ void DialogContext::closeColorPicker() {
     }
 }
 
+std::optional<std::string> DialogContext::promptForText(
+    std::string_view /*title*/,
+    std::string_view /*message*/,
+    std::string_view /*defaultValue*/)
+{
+    // The API is synchronous/modal; iOS has no supported synchronous modal.
+    // TODO: UIAlertController-based async variant. Callers see "cancelled".
+    return std::nullopt;
+}
+
 //------------------------------------------------------------------------------
 // Drag & Drop - Not supported
 //------------------------------------------------------------------------------

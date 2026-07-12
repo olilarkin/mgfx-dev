@@ -36,6 +36,11 @@ public:
     // Window management
     Window* createWindow(const Config& config);
     void destroyWindow(Window* window);
+    // Synchronously destroy windows queued by destroyWindow(). Call from the
+    // main thread with the render thread stopped: otherwise the render loop
+    // processes the queue on its own thread, and platform window teardown
+    // (UIKit removeFromSuperview) is main-thread-only on iOS.
+    void flushPendingWindowDestruction();
     Window* windowById(WindowID id);
     const std::vector<Window*>& windows() const;
     size_t windowCount() const;

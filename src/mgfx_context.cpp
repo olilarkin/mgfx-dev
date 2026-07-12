@@ -1618,6 +1618,10 @@ void Context::destroyWindow(Window* window) {
     impl_->pendingDestroyWindows.push_back(window);
 }
 
+void Context::flushPendingWindowDestruction() {
+    impl_->processPendingDestructions();
+}
+
 Window* Context::windowById(WindowID id) {
     auto it = impl_->windowMap.find(id);
     return (it != impl_->windowMap.end()) ? it->second : nullptr;

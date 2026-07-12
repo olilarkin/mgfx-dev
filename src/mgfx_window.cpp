@@ -185,7 +185,10 @@ struct Window::Impl {
             // Plugin embedding mode - attach as subview of parent view
             SDL_PropertiesID props = SDL_CreateProperties();
 
-#ifdef __APPLE__
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+            // Use parent view embedding - SDL creates a metal-backed UIView subview
+            SDL_SetPointerProperty(props, SDL_PROP_WINDOW_CREATE_UIKIT_PARENT_VIEW_POINTER, config.nativeView);
+#elif defined(__APPLE__)
             // Use parent view embedding - SDL creates SDL3View as subview
             SDL_SetPointerProperty(props, SDL_PROP_WINDOW_CREATE_COCOA_PARENT_VIEW_POINTER, config.nativeView);
 #elif defined(_WIN32)

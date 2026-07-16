@@ -53,6 +53,7 @@
 #include <cstring>
 #include <filesystem>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <optional>
 
@@ -94,7 +95,12 @@ static std::mutex g_webgpuInitMutex;
 
 #ifdef _WIN32
 // Detect if running in Remote Desktop session
+// (MGFX_ALLOW_REMOTE_DESKTOP=1 bypasses the check, e.g. for automated testing
+// over RDP where a D3D12 adapter is still available)
 static bool isRemoteDesktopSession() {
+    if (std::getenv("MGFX_ALLOW_REMOTE_DESKTOP")) {
+        return false;
+    }
     return GetSystemMetrics(SM_REMOTESESSION) != 0;
 }
 #endif
@@ -462,6 +468,7 @@ struct Context::Impl {
                 resizeEvent.window.data2 = event->window.data2;
                 window->dispatchEvent(resizeEvent);
 
+#ifdef __APPLE__
                 // Render ALL windows to keep animations running in other windows
                 // (macOS modal resize loop blocks main run loop, so we render here).
                 // Guarded against concurrent rendering from the ModalTimer/main loop.
@@ -471,6 +478,7 @@ struct Context::Impl {
                     }
                     impl->isRendering = false;
                 }
+#endif
             }
         }
 

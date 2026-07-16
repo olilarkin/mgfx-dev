@@ -34,8 +34,10 @@ option(MGFX_ENABLE_TRACING "Enable Perfetto tracing for performance profiling" O
 option(MGFX_ENABLE_WEBVIEW "Enable WebView support (WKWebView on macOS, WebView2 on Windows)" ON)
 option(MGFX_ENABLE_RTSAN "Enable RealtimeSanitizer for audio thread safety checking" OFF)
 
-# On Windows, use static runtime to match Skia prebuilt libraries (/MT, /MTd)
-if(WIN32)
+# On Windows, default to the static runtime to match the /MT Skia prebuilts.
+# Callers that need the dynamic CRT (e.g. wclap-bridge, which must be /MD) can
+# pre-set CMAKE_MSVC_RUNTIME_LIBRARY; FetchSkia then selects the -md prebuilts.
+if(WIN32 AND NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 

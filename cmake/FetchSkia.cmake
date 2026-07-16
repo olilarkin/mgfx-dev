@@ -31,18 +31,21 @@ set(SKIA_LOCAL_DIR "" CACHE PATH "Path to local Skia build directory (skips down
 # Update these when SKIA_VERSION changes
 # Note: Archive names now include build type suffix (e.g., -release or -debug)
 # Release builds
-set(SKIA_HASH_mac-universal-gpu-release "099340f0afb10de8d8a42ca274b86e50a1a24751f02a4fa70ee17360b4080276")
-set(SKIA_HASH_mac-arm64-gpu-release "db3b47fb4e508f3f8fbaafe121d2a510480eacfa0820c0a7335f46a79ceab55b")
-set(SKIA_HASH_mac-x86_64-gpu-release "68f4564cb662de8969abd938d7763a8258ef85ab4deb35f5e4efb3e61ab39f18")
-set(SKIA_HASH_win-x64-gpu-release "5a20e2c9b7b2f26594be48b4cc11cf314fa0a3c3ef356da93dcfa3bab798e1dd")
-set(SKIA_HASH_linux-x64-gpu-release "2b3a81516b7a59cf23c4e70c396f5e5e69c0565849f048dd651ae087b19a292a")
-set(SKIA_HASH_wasm-wasm32-gpu-release "810009cacdab672ff68c9edbaed857b0c366f4bd44042eae26f8d4cfde9eb4a2")
-set(SKIA_HASH_ios-device-arm64-gpu-release "245378e15daaba9d33325b89b62c2ef5a526e2ee7c7c23fd2f354417163a503c")
-set(SKIA_HASH_ios-simulator-arm64-x86_64-gpu-release "528155a2bbfc4856b54af12d13debc7d660b4ba4da23a04c26ca24558adb58fa")
-set(SKIA_HASH_visionos-device-arm64-gpu-release "746acf5496324b28f2f36d0edd6a199430b8c5edec8ed3f50d5c91c0c7ca7204")
-set(SKIA_HASH_visionos-simulator-arm64-gpu-release "1c41c911ebe5c9e97e43f7460bdad8f61f2330f4d674af19062047107c8ecfe5")
+set(SKIA_HASH_mac-universal-gpu-release "1230ef54e0b656e91747299942ddab4b3e69bfdaa6a1feb047d806090965485a")
+set(SKIA_HASH_mac-arm64-gpu-release "afa644be9e05cb498e3ae96865594e02ba632af81cc749aa597475cf1fa92e8c")
+set(SKIA_HASH_mac-x86_64-gpu-release "b14cc29cb6ed206c890da510471ed95e3570e93f19cb689867afc1ad82374f2c")
+set(SKIA_HASH_win-x64-gpu-release "f0935746976f19e2ad3b9a75a8bdbbd40bab745b90d66e014332b233a3121cfb")
+set(SKIA_HASH_linux-x64-gpu-release "43a22804b525829d829b1b32da32a8c635c3a7fd7c257725bac48ff32258a6f0")
+set(SKIA_HASH_wasm-wasm32-gpu-release "162b595aee3777808b4781aeccfe70ee8331ee977cb2a4eff6f4f573e516e788")
+set(SKIA_HASH_ios-device-arm64-gpu-release "ba92b5321ea85e06a722fa3e0afdd836d15ff5af99bf36811ffa73a125e9f3d8")
+set(SKIA_HASH_ios-simulator-arm64-x86_64-gpu-release "4fd32becdb44fb46d12d0090de8944c8101e04269ddf040664379f13b5ed8ab3")
+set(SKIA_HASH_visionos-device-arm64-gpu-release "eedd72d99334e706bc03fffd18ec89608d7209b9ce3b79ee95f85d1f21e57ac5")
+set(SKIA_HASH_visionos-simulator-arm64-gpu-release "ee8ec2ca4d4b540c2eba97e51496ba5330c8cbab55f67fe781f7ad7d81630283")
 # Debug builds (for Windows /MTd compatibility)
-set(SKIA_HASH_win-x64-gpu-debug "b712db8328a158f810cb7bd41157204ee220905d9e5fe17a76385f53d900ae0f")
+set(SKIA_HASH_win-x64-gpu-debug "3417c63f6c1ea7014f1369c8961b4e58658f7cf57793c5dd7c6c7a3c1e9a440c")
+# Dynamic-CRT builds (for Windows /MD, /MDd — selected when CMAKE_MSVC_RUNTIME_LIBRARY is a DLL runtime)
+set(SKIA_HASH_win-x64-gpu-md-release "b6ab07feeac73d1ed9063a89bd12d81873bbb0896dd73750d1500e3e239ff020")
+set(SKIA_HASH_win-x64-gpu-md-debug "449a8a7337f46d9a3ead149b4702884e907dcc225e7e09d57df310d447d999de")
 option(SKIA_USE_GRAPHITE "Use Skia Graphite GPU backend with Dawn" ON)
 
 # Auto-select Skia build type to match project build type (for runtime library compatibility)
@@ -111,6 +114,17 @@ if(SKIA_USE_GRAPHITE)
     set(SKIA_VARIANT "gpu")
 else()
     set(SKIA_VARIANT "cpu")
+endif()
+
+# On Windows, a dynamic-CRT (/MD, /MDd) build must use the matching -md
+# prebuilts. The md token becomes part of the archive name, hash key, and
+# lib directory (e.g. win-gpu-md/lib/Release/x64), all derived from
+# SKIA_VARIANT below.
+if(WIN32 AND CMAKE_MSVC_RUNTIME_LIBRARY MATCHES "DLL")
+    if(NOT SKIA_VARIANT STREQUAL "gpu")
+        message(FATAL_ERROR "Skia: dynamic-CRT prebuilts only exist for the gpu variant (SKIA_USE_GRAPHITE=ON)")
+    endif()
+    set(SKIA_VARIANT "gpu-md")
 endif()
 
 # Use local Skia build or download from GitHub
@@ -363,11 +377,13 @@ elseif(WIN32)
         gdi32
     )
     # Dawn/D3D12 requires additional libraries on Windows
+    # (onecore provides CompareObjectHandles, used by Dawn's D3D12 SharedFence)
     if(SKIA_USE_GRAPHITE)
         target_link_libraries(skia INTERFACE
             dxguid
             d3d12
             dxgi
+            onecore
         )
     endif()
 elseif(UNIX)

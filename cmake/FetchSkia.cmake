@@ -157,9 +157,11 @@ else()
     endif()
 
     # Use platform-specific FetchContent name to avoid cache conflicts
-    # (iOS device vs simulator, Windows x64 vs arm64, etc.)
+    # (iOS device vs simulator, Windows x64 vs arm64, etc.). Keep it short:
+    # the name appears four times in FetchContent's stamp paths, and long
+    # names overflow Windows' 260-char MAX_PATH in deeper build trees.
     string(REPLACE "-" "_" SKIA_FC_SUFFIX "${SKIA_HASH_KEY}")
-    set(SKIA_FC_NAME "skia_prebuilt_${SKIA_FC_SUFFIX}")
+    set(SKIA_FC_NAME "sk_${SKIA_FC_SUFFIX}")
 
     if(DEFINED SKIA_HASH_${SKIA_HASH_KEY})
         message(STATUS "Skia hash: SHA256=${SKIA_HASH_${SKIA_HASH_KEY}}")

@@ -775,6 +775,23 @@ static HMENU buildHMenu(PopupMenu& menu, MenuIdMapper& mapper) {
 }
 
 //------------------------------------------------------------------------------
+// Text Input
+//------------------------------------------------------------------------------
+
+std::optional<std::string> DialogContext::promptForText(
+    std::string_view title,
+    std::string_view message,
+    std::string_view defaultValue)
+{
+    (void)title;
+    (void)message;
+    (void)defaultValue;
+    // TODO: Win32 has no stock text-input dialog; needs a small custom dialog
+    // template. Until then behave as if the user cancelled.
+    return std::nullopt;
+}
+
+//------------------------------------------------------------------------------
 // Popup Menu Implementation
 //------------------------------------------------------------------------------
 

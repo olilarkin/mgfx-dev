@@ -158,6 +158,23 @@ bool DialogContext::beginFileDrag(
 }
 
 //------------------------------------------------------------------------------
+// Text Input
+//------------------------------------------------------------------------------
+
+std::optional<std::string> DialogContext::promptForText(
+    std::string_view title,
+    std::string_view message,
+    std::string_view defaultValue)
+{
+    (void)title;
+    (void)message;
+    (void)defaultValue;
+    // TODO: Implement using zenity/kdialog. Until then behave as if the user
+    // cancelled.
+    return std::nullopt;
+}
+
+//------------------------------------------------------------------------------
 // Popup Menu
 //------------------------------------------------------------------------------
 

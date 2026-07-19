@@ -804,9 +804,20 @@ MenuSelection DialogContext::showPopupMenu(
     MenuIdMapper mapper;
     HMENU hMenu = buildHMenu(menu, mapper);
 
-    // Convert to screen coordinates (Windows uses integers)
+    // x,y are view-relative LOGICAL coordinates, top-left origin (the mac
+    // impl's convention). The HWND's client area is physical pixels and
+    // TrackPopupMenu wants screen coordinates: scale by the window's DPI,
+    // then convert client -> screen. Without a window, treat as screen coords.
     int screenX = static_cast<int>(x);
     int screenY = static_cast<int>(y);
+    if (impl_->hwnd) {
+        UINT dpi = GetDpiForWindow(impl_->hwnd);
+        float s = dpi > 0 ? static_cast<float>(dpi) / 96.0f : 1.0f;
+        POINT pt = { static_cast<LONG>(x * s + 0.5f), static_cast<LONG>(y * s + 0.5f) };
+        ClientToScreen(impl_->hwnd, &pt);
+        screenX = pt.x;
+        screenY = pt.y;
+    }
 
     // TrackPopupMenu returns the command ID
     UINT flags = TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY;

@@ -930,10 +930,16 @@ void Window::setSizePixels(int width, int height, int pixelWidth, int pixelHeigh
     impl_->pixelWidth_ = pixelWidth;
     impl_->pixelHeight_ = pixelHeight;
 
-    // Keep SDL's logical size in sync (no-op for embedded windows, but harmless);
-    // do NOT derive pixels from SDL's display scale — that's the frozen value we're
+    // Do NOT derive pixels from SDL's display scale — that's the frozen value we're
     // routing around. The caller supplies the true backing pixel size.
-    SDL_SetWindowSize(impl_->window, width, height);
+    // EXTERNAL windows (a wrapped DAW HWND) are the HOST's to size: win32's
+    // SetWindowSize is NOT a no-op there, and width/height are LOGICAL units
+    // while the HWND is sized in physical pixels — resizing it here echoes back
+    // as WM_SIZE -> another setSizePixels, shrinking the window by the display
+    // scale every round trip.
+    if (!(SDL_GetWindowFlags(impl_->window) & SDL_WINDOW_EXTERNAL)) {
+        SDL_SetWindowSize(impl_->window, width, height);
+    }
 
 #ifdef MGFX_HAS_GRAPHITE
     if (impl_->isRenderingFrame_) {

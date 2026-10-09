@@ -23,6 +23,7 @@
 #include <atomic>
 #include <cstring>
 #include <complex>
+#include <cstdint>
 
 // Signalsmith Linear FFT (suppress warnings from third-party header)
 #ifdef _MSC_VER
@@ -126,6 +127,16 @@ inline WGPUStringView toStringView(const char* str) {
 //      - hopSize = fftSize * (1 - overlapPercent/100)
 //      - 75% overlap = 4x time resolution, more CPU
 //
+//   5. Optional time-frequency reassignment (Auger & Flandrin 1995):
+//      - Two extra FFTs per frame with the time-ramped window t·h(t) and the
+//        derivative window h'(t)
+//      - Each bin's energy is moved to its local centre of gravity:
+//          k̂ = k - N/(2π) · Im(X_dh · X*) / |X|²   (instantaneous frequency)
+//          t̂ = t + Re(X_th · X*) / |X|²            (group delay)
+//      - Energy is accumulated into a short ring of columns, so time
+//        reassignment adds ~fftSize/2 samples of display latency
+//      - Requires a tapered window (not Rectangular)
+//
 // RENDERING (WebGPU):
 //
 //   1. Spectrogram Texture (R16Float, 512 x 4096):
@@ -175,14 +186,9 @@ public:
         , window_(ctx.windows()[0])
     {
         // Initialize FFT
-        fft_.resize(static_cast<size_t>(fftSize_));
-        fftInput_.resize(static_cast<size_t>(fftSize_));
-        fftOutput_.resize(static_cast<size_t>(fftSize_ / 2 + 1));
-        windowFunc_.resize(static_cast<size_t>(fftSize_));
-        computeWindow();
+        resizeFFT();
 
         // Initialize magnitude buffer for one analyzer column
-        magnitudes_.resize(static_cast<size_t>(fftSize_ / 2));
         columnData_.resize(static_cast<size_t>(kSpectrogramHeight));
         configureResonators(false);
 
@@ -253,6 +259,15 @@ public:
     }
 
     bool isPaused() const { return paused_; }
+
+    /// Switch to the FFT analyzer, optionally with time-frequency reassignment.
+    void setFFTMode(bool reassign) {
+        analyzerMode_ = 0;
+        reassign_ = reassign;
+        magnitudes_.resize(static_cast<size_t>(fftSize_ / 2));
+        resetAnalysisCursor();
+        clearSpectrogramTexture();
+    }
 
     void onUpdate(float deltaTime) {
         time_ += deltaTime;
@@ -439,6 +454,29 @@ public:
                 const char* windowTypes[] = {"Rectangular", "Hann", "Hamming", "Blackman-Harris"};
                 if (ImGui::Combo("Window", &windowType_, windowTypes, 4)) {
                     computeWindow();
+                    resetReassignment();
+                }
+
+                bool canReassign = windowType_ != static_cast<int>(mgfx::WindowType::Rectangular);
+                ImGui::BeginDisabled(!canReassign);
+                if (ImGui::Checkbox("Reassigned", &reassign_)) {
+                    clearSpectrogramTexture();
+                }
+                ImGui::EndDisabled();
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                    ImGui::SetTooltip(canReassign
+                        ? "Sharpen partials/transients via time-frequency reassignment (3 FFTs per frame)"
+                        : "Reassignment needs a tapered window");
+                }
+                if (reassign_ && canReassign) {
+                    ImGui::Indent();
+                    if (ImGui::Checkbox("Reassign time", &reassignTime_)) {
+                        clearSpectrogramTexture();
+                    }
+                    if (ImGui::IsItemHovered()) {
+                        ImGui::SetTooltip("Also correct each bin's time position (adds ~FFT/2 latency)");
+                    }
+                    ImGui::Unindent();
                 }
 
                 ImGui::SliderFloat("Overlap", &overlapPercent_, 0.0f, 95.0f, "%.0f%%");
@@ -608,20 +646,58 @@ private:
 
     void resetAnalysisCursor() {
         analysisReadPos_ = audioWritePos_.load(std::memory_order_acquire);
+        resetReassignment();
     }
 
     void resizeFFT() {
-        fft_.resize(static_cast<size_t>(fftSize_));
-        fftInput_.resize(static_cast<size_t>(fftSize_));
-        fftOutput_.resize(static_cast<size_t>(fftSize_ / 2 + 1));
-        windowFunc_.resize(static_cast<size_t>(fftSize_));
-        magnitudes_.resize(static_cast<size_t>(fftSize_ / 2));
+        size_t n = static_cast<size_t>(fftSize_);
+        fft_.resize(n);
+        fftInput_.resize(n);
+        rawFrame_.resize(n);
+        fftOutput_.resize(n / 2 + 1);
+        fftOutT_.resize(n / 2 + 1);
+        fftOutD_.resize(n / 2 + 1);
+        windowFunc_.resize(n);
+        windowT_.resize(n);
+        windowD_.resize(n);
+        magnitudes_.resize(n / 2);
         computeWindow();
+        resetReassignment();
     }
 
     void computeWindow() {
-        mgfx::computeWindow(windowFunc_.data(), static_cast<size_t>(fftSize_),
-                            static_cast<mgfx::WindowType>(windowType_));
+        size_t n = static_cast<size_t>(fftSize_);
+        mgfx::computeWindow(windowFunc_.data(), n, static_cast<mgfx::WindowType>(windowType_));
+
+        // Auxiliary windows for reassignment:
+        //   windowT_ = (i - centre) * h[i]   (time-ramped, in samples)
+        //   windowD_ = dh/di                 (derivative, central difference)
+        float centre = 0.5f * static_cast<float>(fftSize_ - 1);
+        for (size_t i = 0; i < n; i++) {
+            windowT_[i] = (static_cast<float>(i) - centre) * windowFunc_[i];
+            float prev = (i > 0) ? windowFunc_[i - 1] : windowFunc_[i];
+            float next = (i + 1 < n) ? windowFunc_[i + 1] : windowFunc_[i];
+            float span = (i > 0 && i + 1 < n) ? 2.0f : 1.0f;
+            windowD_[i] = (next - prev) / span;
+        }
+    }
+
+    bool reassignActive() const {
+        return reassign_ && windowType_ != static_cast<int>(mgfx::WindowType::Rectangular);
+    }
+
+    void resetReassignment() {
+        reassignAcc_.clear();
+        reassignLookbehind_ = -1;
+        reassignFrame_ = 0;
+    }
+
+    // Convert FFT bin power |X|² to the 0-1 display range
+    float powerToNormalized(float power) const {
+        float mag = std::sqrt(power) / static_cast<float>(fftSize_);
+        float db = 20.0f * std::log10(std::max(mag, 1e-10f));
+        float normalized = (db - dbFloor_) / (dbCeiling_ - dbFloor_);
+        return std::clamp(normalized, 0.0f, 1.0f);
     }
 
     bool processFFT() {
@@ -636,41 +712,121 @@ private:
         int available = static_cast<int>((writePos - readPos + kAudioRingSize) % kAudioRingSize);
         if (available < fftSize_) return false;
 
-        // Copy samples with windowing
+        // Copy raw samples
         for (int i = 0; i < fftSize_; i++) {
             size_t idx = (readPos + static_cast<size_t>(i)) % kAudioRingSize;
-            fftInput_[static_cast<size_t>(i)] = audioRingL_[idx] * windowFunc_[static_cast<size_t>(i)];
+            rawFrame_[static_cast<size_t>(i)] = audioRingL_[idx];
         }
 
         // Advance read position by hop size
         analysisReadPos_ = (readPos + static_cast<size_t>(hopSize)) % kAudioRingSize;
 
-        // Perform FFT
-        fft_.fft(fftInput_.data(), fftOutput_.data());
+        // Perform FFT with the analysis window
+        applyWindowAndFFT(windowFunc_, fftOutput_);
+
+        if (reassignActive()) {
+            processReassignedFrame(hopSize);
+            return true;
+        }
 
         // Calculate magnitudes in dB
         int numBins = fftSize_ / 2;
         for (int i = 0; i < numBins; i++) {
-            float re = fftOutput_[static_cast<size_t>(i)].real();
-            float im = fftOutput_[static_cast<size_t>(i)].imag();
-            float mag = std::sqrt(re * re + im * im);
-
-            // Normalize by FFT size
-            mag /= static_cast<float>(fftSize_);
-
-            // Convert to dB
-            float db = 20.0f * std::log10(std::max(mag, 1e-10f));
-
-            // Normalize to 0-1 range based on dB floor/ceiling
-            float normalized = (db - dbFloor_) / (dbCeiling_ - dbFloor_);
-            normalized = std::clamp(normalized, 0.0f, 1.0f);
-
-            magnitudes_[static_cast<size_t>(i)] = normalized;
+            magnitudes_[static_cast<size_t>(i)] = powerToNormalized(std::norm(fftOutput_[static_cast<size_t>(i)]));
         }
 
         // Update spectrogram texture
         updateSpectrogramColumn();
         return true;
+    }
+
+    void applyWindowAndFFT(const std::vector<float>& window, std::vector<std::complex<float>>& out) {
+        for (size_t i = 0; i < rawFrame_.size(); i++) {
+            fftInput_[i] = rawFrame_[i] * window[i];
+        }
+        fft_.fft(fftInput_.data(), out.data());
+    }
+
+    // Time-frequency reassignment: move each bin's power to its estimated
+    // instantaneous frequency and group delay, accumulating into a ring of
+    // columns. Column (frame - lookbehind) is complete once the current frame
+    // has been added, so it is emitted to the texture.
+    void processReassignedFrame(int hopSize) {
+        applyWindowAndFFT(windowT_, fftOutT_);
+        applyWindowAndFFT(windowD_, fftOutD_);
+
+        int numBins = fftSize_ / 2;
+        int lookbehind = reassignTime_ ? (fftSize_ / 2 + hopSize - 1) / hopSize + 1 : 0;
+        int ringCols = 2 * lookbehind + 1;
+        size_t ringSize = static_cast<size_t>(ringCols) * static_cast<size_t>(numBins);
+        if (lookbehind != reassignLookbehind_ || reassignAcc_.size() != ringSize) {
+            reassignAcc_.assign(ringSize, 0.0f);
+            reassignLookbehind_ = lookbehind;
+            reassignFrame_ = 0;
+        }
+
+        auto slot = [&](int64_t column) -> float* {
+            int64_t s = ((column % ringCols) + ringCols) % ringCols;
+            return reassignAcc_.data() + static_cast<size_t>(s) * static_cast<size_t>(numBins);
+        };
+
+        // Ignore bins well below the display floor: their reassignment
+        // estimates are dominated by noise and division by tiny |X|²
+        float n = static_cast<float>(fftSize_);
+        float minMag = n * std::pow(10.0f, (dbFloor_ - 20.0f) / 20.0f);
+        float minPower = minMag * minMag;
+        float binsPerRadian = n / (2.0f * static_cast<float>(M_PI));
+        float maxShift = 0.5f * n;
+        float maxCol = static_cast<float>(std::max(lookbehind - 1, 0));
+
+        for (int k = 0; k < numBins; k++) {
+            const std::complex<float>& x = fftOutput_[static_cast<size_t>(k)];
+            float power = std::norm(x);
+            if (power < minPower) continue;
+
+            // Instantaneous frequency (bins): k - N/(2π) · Im(X_dh · X*) / |X|²
+            const std::complex<float>& xd = fftOutD_[static_cast<size_t>(k)];
+            float kHat = static_cast<float>(k) - binsPerRadian * (xd * std::conj(x)).imag() / power;
+            if (!(kHat >= 0.0f && kHat <= static_cast<float>(numBins - 1))) continue;
+
+            // Group delay (samples from frame centre): Re(X_th · X*) / |X|²
+            float colPos = 0.0f;
+            if (lookbehind > 0) {
+                const std::complex<float>& xt = fftOutT_[static_cast<size_t>(k)];
+                float shift = (xt * std::conj(x)).real() / power;
+                if (!(std::abs(shift) <= maxShift)) continue;
+                colPos = std::clamp(shift / static_cast<float>(hopSize), -maxCol, maxCol);
+            }
+
+            // Bilinear splat across neighbouring bins and columns
+            float k0f = std::floor(kHat);
+            float fk = kHat - k0f;
+            size_t k0 = static_cast<size_t>(k0f);
+            size_t k1 = std::min(k0 + 1, static_cast<size_t>(numBins - 1));
+
+            float c0f = std::floor(colPos);
+            float fc = colPos - c0f;
+            int64_t c0 = reassignFrame_ + static_cast<int64_t>(c0f);
+
+            float* col0 = slot(c0);
+            col0[k0] += power * (1.0f - fk) * (1.0f - fc);
+            col0[k1] += power * fk * (1.0f - fc);
+            if (fc > 0.0f) {
+                float* col1 = slot(c0 + 1);
+                col1[k0] += power * (1.0f - fk) * fc;
+                col1[k1] += power * fk * fc;
+            }
+        }
+
+        // Emit the oldest complete column
+        float* done = slot(reassignFrame_ - lookbehind);
+        for (int k = 0; k < numBins; k++) {
+            magnitudes_[static_cast<size_t>(k)] = powerToNormalized(done[k]);
+            done[k] = 0.0f;
+        }
+        reassignFrame_++;
+
+        updateSpectrogramColumn();
     }
 
     void configureResonators(bool clearTexture) {
@@ -1053,6 +1209,7 @@ private:
                               zeros.data(), zeros.size() * sizeof(uint16_t),
                               &layout, &extent);
         writeColumn_ = 0;
+        resetReassignment();
     }
 
     void releaseSpectrogramTexture() {
@@ -1706,6 +1863,18 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
     std::vector<std::complex<float>> fftOutput_;
     std::vector<float> windowFunc_;
     std::vector<float> magnitudes_;
+    std::vector<float> rawFrame_;
+
+    // Reassignment (time-ramped / derivative window FFTs + column accumulator)
+    std::vector<float> windowT_;
+    std::vector<float> windowD_;
+    std::vector<std::complex<float>> fftOutT_;
+    std::vector<std::complex<float>> fftOutD_;
+    std::vector<float> reassignAcc_;
+    int reassignLookbehind_ = -1;
+    int64_t reassignFrame_ = 0;
+    bool reassign_ = false;
+    bool reassignTime_ = true;
     std::vector<uint16_t> columnData_;
 
     int fftSize_ = 2048;

@@ -135,7 +135,7 @@ inline WGPUStringView toStringView(const char* str) {
 //          t̂ = t + Re(X_th · X*) / |X|²            (group delay)
 //      - Energy is accumulated into a short ring of columns, so time
 //        reassignment adds ~fftSize/2 samples of display latency
-//      - Requires a tapered window (not Rectangular)
+//      - Requires a window that tapers to zero (Hann or Blackman-Harris)
 //
 // RENDERING (WebGPU):
 //
@@ -457,7 +457,7 @@ public:
                     resetReassignment();
                 }
 
-                bool canReassign = windowType_ != static_cast<int>(mgfx::WindowType::Rectangular);
+                bool canReassign = windowSupportsReassignment();
                 ImGui::BeginDisabled(!canReassign);
                 if (ImGui::Checkbox("Reassigned", &reassign_)) {
                     clearSpectrogramTexture();
@@ -466,7 +466,7 @@ public:
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
                     ImGui::SetTooltip(canReassign
                         ? "Sharpen partials/transients via time-frequency reassignment (3 FFTs per frame)"
-                        : "Reassignment needs a tapered window");
+                        : "Reassignment needs a window that tapers to zero (Hann or Blackman-Harris)");
                 }
                 if (reassign_ && canReassign) {
                     ImGui::Indent();
@@ -672,18 +672,27 @@ private:
         // Auxiliary windows for reassignment:
         //   windowT_ = (i - centre) * h[i]   (time-ramped, in samples)
         //   windowD_ = dh/di                 (derivative, central difference)
+        // Samples outside the window are treated as zero so any step at the
+        // edges is included in the derivative.
         float centre = 0.5f * static_cast<float>(fftSize_ - 1);
         for (size_t i = 0; i < n; i++) {
             windowT_[i] = (static_cast<float>(i) - centre) * windowFunc_[i];
-            float prev = (i > 0) ? windowFunc_[i - 1] : windowFunc_[i];
-            float next = (i + 1 < n) ? windowFunc_[i + 1] : windowFunc_[i];
-            float span = (i > 0 && i + 1 < n) ? 2.0f : 1.0f;
-            windowD_[i] = (next - prev) / span;
+            float prev = (i > 0) ? windowFunc_[i - 1] : 0.0f;
+            float next = (i + 1 < n) ? windowFunc_[i + 1] : 0.0f;
+            windowD_[i] = 0.5f * (next - prev);
         }
     }
 
+    // Reassignment needs a window that tapers to zero at its edges. Rectangular
+    // and Hamming both step to zero outside the window, so their derivative
+    // window spectra leak and sidelobe energy is moved to the wrong bins.
+    bool windowSupportsReassignment() const {
+        auto type = static_cast<mgfx::WindowType>(windowType_);
+        return type == mgfx::WindowType::Hann || type == mgfx::WindowType::BlackmanHarris;
+    }
+
     bool reassignActive() const {
-        return reassign_ && windowType_ != static_cast<int>(mgfx::WindowType::Rectangular);
+        return reassign_ && windowSupportsReassignment();
     }
 
     void resetReassignment() {

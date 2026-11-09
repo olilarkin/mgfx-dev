@@ -30,6 +30,7 @@ option(MGFX_ENABLE_SFX "Enable simple sound effects via SDL3 audio" ON)
 option(MGFX_ENABLE_PLAYER "Enable audio player with transport controls via SDL3 audio" ON)
 option(MGFX_ENABLE_MARKDOWN "Enable Markdown rendering support (requires SkParagraph)" ON)
 option(MGFX_BUILD_EXAMPLES "Build example applications" ON)
+option(MGFX_FETCH_SPONZA "Download the Sponza glTF scene (~53 MB) for wgpu_demo's Deferred Rendering example" ON)
 option(MGFX_ENABLE_TRACING "Enable Perfetto tracing for performance profiling" OFF)
 option(MGFX_ENABLE_WEBVIEW "Enable WebView support (WKWebView on macOS, WebView2 on Windows)" ON)
 option(MGFX_ENABLE_RTSAN "Enable RealtimeSanitizer for audio thread safety checking" OFF)
@@ -909,6 +910,15 @@ mgfx_embed_resources(TARGET wgpu_demo
         DamagedHelmet/Default_emissive.jpg
         fonts/Roboto-Medium.ttf
 )
+
+# Sponza scene for the Deferred Rendering example (downloaded, not embedded - see FetchSponza.cmake)
+if(MGFX_FETCH_SPONZA AND NOT EMSCRIPTEN AND NOT IOS)
+  include(FetchSponza)
+  mgfx_fetch_sponza(MGFX_SPONZA_GLTF)
+  if(MGFX_SPONZA_GLTF)
+    target_compile_definitions(wgpu_demo PRIVATE MGFX_SPONZA_GLTF_PATH="${MGFX_SPONZA_GLTF}")
+  endif()
+endif()
 
 # Canvas 2D demo example
 add_executable(canvas_demo

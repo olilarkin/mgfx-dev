@@ -58,9 +58,9 @@ public:
         generateSSAOKernel();
         createGeometry();  // Create uniform buffers always
         createShadowResources();
-        createShadowPipeline();
         createGBufferResources();
         createGBufferPipeline();  // Creates materialBindGroupLayout_
+        createShadowPipeline();   // Needs materialBindGroupLayout_ (alpha-tested shadows)
         createLightCullingPipeline();  // Must be after G-buffer resources (needs tile buffer)
         createLightCullingBindGroup(); // Must be after G-buffer resources (needs depth texture)
         createSSAOResources();
@@ -116,11 +116,12 @@ public:
 
     void onUpdate(float dt) override {
         time_ += dt;
+        frameDt_ = std::min(dt, 0.1f);
 
         // Load embedded Sponza on first update (deferred to ensure all init is complete)
         if (pendingEmbeddedLoad_) {
             pendingEmbeddedLoad_ = false;
-            loadEmbeddedSponza();
+            loadDefaultScene();
         }
 
         // Initialize fireflies after model is loaded (need model bounds)
@@ -152,7 +153,7 @@ public:
             glm::vec3 right = glm::normalize(glm::cross(forward, glm::vec3(0, 1, 0)));
 
             // Move based on input
-            float speed = fpsMoveSpeed_ * 0.016f;  // Approximate 60fps
+            float speed = fpsMoveSpeed_ * frameDt_;
             if (fpsForward_) fpsPosition_ += forward * speed;
             if (fpsBackward_) fpsPosition_ -= forward * speed;
             if (fpsLeft_) fpsPosition_ -= right * speed;
@@ -175,6 +176,8 @@ public:
 
         glm::mat4 invProj = glm::inverse(jitteredProj);
         glm::mat4 invView = glm::inverse(view);
+        frameView_ = view;
+        frameProj_ = jitteredProj;
 
         // Sun direction based on time of day
         // Sun angle: 6am = sunrise (0), noon = peak (π/2), 6pm = sunset (π), midnight = nadir (3π/2)
@@ -199,8 +202,10 @@ public:
             float lightDir[4];
             float cascadeSplits[4];
             float shadowMatrices[2][16];  // 2 cascade matrices
-            float prevMvp[16];            // Previous frame MVP for velocity
+            float prevMvp[16];            // Previous frame MVP (unjittered) for velocity
+            float currMvpNoJitter[16];    // Current frame MVP (unjittered) for velocity
         } uniforms;
+        static_assert(sizeof(uniforms) <= kFrameUniformSize);
 
         std::memcpy(uniforms.mvp, glm::value_ptr(mvp), 64);
         std::memcpy(uniforms.view, glm::value_ptr(view), 64);
@@ -228,8 +233,11 @@ public:
             std::memcpy(uniforms.shadowMatrices[i], glm::value_ptr(cascadeMatrices_[i]), 64);
         }
 
-        // Previous frame MVP for velocity buffer
+        // Velocity uses unjittered matrices so the TAA jitter itself isn't treated as motion
+        const glm::mat4 mvpNoJitter = proj * view;
+        if (taaFirstFrame_) prevMvp_ = mvpNoJitter;
         std::memcpy(uniforms.prevMvp, glm::value_ptr(prevMvp_), 64);
+        std::memcpy(uniforms.currMvpNoJitter, glm::value_ptr(mvpNoJitter), 64);
 
         wgpuQueueWriteBuffer(ctx_.queue(), uniformBuffer_, 0, &uniforms, sizeof(uniforms));
 
@@ -271,7 +279,6 @@ public:
 
         // TAA pass (after SSR, composites lighting + SSR with temporal blending)
         if (taaEnabled_) {
-            renderVelocityPass(viewProj, prevViewProj_);
             renderTAAPass();
         }
 
@@ -281,21 +288,29 @@ public:
         // Store current matrices for next frame's TAA and velocity
         prevViewProj_ = viewProj;
         prevView_ = view;
-        prevMvp_ = mvp;
+        prevMvp_ = mvpNoJitter;
 
         // Update blit uniforms (bloom intensity)
         // WGSL struct: { bloomIntensity: f32, padding: vec3f } = 32 bytes due to vec3f alignment
         struct BlitUniforms {
             float bloomIntensity;
-            float reserved[7];  // Padding to 32 bytes for WGSL alignment
+            float ssrWeight;
+            float exposure;
+            float tonemap;
+            float reserved[4];  // buffer is 32 bytes
         } blitUniforms = {};
+        const bool useTaaOutput = taaEnabled_ && taaBlitBindGroup_[taaHistoryIndex_];
         blitUniforms.bloomIntensity = bloomEnabled_ ? bloomIntensity_ : 0.0f;
+        // TAA output already contains SSR; disabled SSR must not show a stale texture
+        blitUniforms.ssrWeight = (ssrEnabled_ && !useTaaOutput) ? 1.0f : 0.0f;
+        blitUniforms.exposure = exposure_;
+        blitUniforms.tonemap = (visualization_ == 0) ? 1.0f : 0.0f;
         wgpuQueueWriteBuffer(ctx_.queue(), blitUniformBuffer_, 0, &blitUniforms, sizeof(blitUniforms));
 
         // Blit to screen
         wgpuRenderPassEncoderSetPipeline(encoder, blitPipeline_);
         // Use TAA output when enabled, otherwise use direct blit with SSR compositing
-        if (taaEnabled_ && taaBlitBindGroup_[taaHistoryIndex_]) {
+        if (useTaaOutput) {
             // TAA already composited SSR, just blit from history buffer
             wgpuRenderPassEncoderSetBindGroup(encoder, 0, taaBlitBindGroup_[taaHistoryIndex_], 0, nullptr);
         } else {
@@ -347,7 +362,7 @@ public:
             }
         }
         if (fpsCameraEnabled_) {
-            ImGui::SliderFloat("Move Speed", &fpsMoveSpeed_, 1.0f, 1000.0f);
+            ImGui::SliderFloat("Move Speed", &fpsMoveSpeed_, 0.1f, 1000.0f, "%.1f", ImGuiSliderFlags_Logarithmic);
             ImGui::Text("WASD: move, Space/Shift: up/down");
             ImGui::Text("Right-click + drag: look");
         }
@@ -355,6 +370,7 @@ public:
         ImGui::Text("G-Buffer Visualization:");
         const char* vizOptions[] = { "Final", "Albedo", "Normal", "Metallic", "Roughness", "Depth", "Shadow Cascade", "SSAO" };
         ImGui::Combo("View", &visualization_, vizOptions, 8);
+        ImGui::SliderFloat("Exposure", &exposure_, 0.1f, 8.0f, "%.2f", ImGuiSliderFlags_Logarithmic);
         ImGui::Separator();
         ImGui::Text("Shadows:");
         ImGui::Checkbox("Enable Shadows", &shadowsEnabled_);
@@ -379,12 +395,14 @@ public:
         ImGui::SliderInt("SSR Max Steps", &ssrMaxSteps_, 16, 128);
         ImGui::Separator();
         ImGui::Text("TAA (Temporal Anti-Aliasing):");
-        ImGui::Checkbox("Enable TAA", &taaEnabled_);
+        if (ImGui::Checkbox("Enable TAA", &taaEnabled_)) {
+            taaFirstFrame_ = true;  // history is stale after toggling
+        }
         ImGui::SliderFloat("TAA Blend Factor", &taaBlendFactor_, 0.01f, 0.5f, "%.2f");
         ImGui::Separator();
         ImGui::Text("Bloom:");
         ImGui::Checkbox("Enable Bloom", &bloomEnabled_);
-        ImGui::SliderFloat("Bloom Threshold", &bloomThreshold_, 0.0f, 2.0f);
+        ImGui::SliderFloat("Bloom Threshold", &bloomThreshold_, 0.0f, 10.0f);  // HDR luminance
         ImGui::SliderFloat("Bloom Intensity", &bloomIntensity_, 0.0f, 2.0f);
         ImGui::Separator();
         ImGui::Text("Lighting:");
@@ -453,7 +471,9 @@ public:
     }
 
     bool loadModel(const std::string& path) override {
-        return loadGltfModel(path);
+        if (!loadGltfModel(path)) return false;
+        pendingEmbeddedLoad_ = false;  // don't replace an explicitly loaded model with the default scene
+        return true;
     }
 
 private:
@@ -466,7 +486,8 @@ private:
     glm::vec3 fpsPosition_ = glm::vec3(0.0f, 2.0f, 5.0f);
     float fpsYaw_ = 0.0f;    // Horizontal angle (radians)
     float fpsPitch_ = 0.0f;  // Vertical angle (radians)
-    float fpsMoveSpeed_ = 500.0f;  // Large for Sponza scale
+    float fpsMoveSpeed_ = 5.0f;  // world units per second (rescaled to the loaded scene)
+    float frameDt_ = 1.0f / 60.0f;
     float fpsLookSensitivity_ = 0.003f;
     bool fpsForward_ = false, fpsBackward_ = false, fpsLeft_ = false, fpsRight_ = false;
     bool fpsUp_ = false, fpsDown_ = false;
@@ -476,6 +497,12 @@ private:
     uint32_t textureWidth_ = 0;
     uint32_t textureHeight_ = 0;
     int visualization_ = 0;
+    float exposure_ = 1.0f;
+    WGPUBuffer ssaoUniformBuffer_ = nullptr;
+    glm::mat4 frameView_ = glm::mat4(1.0f);  // current frame's view matrix
+    glm::mat4 frameProj_ = glm::mat4(1.0f);  // current frame's (jittered) projection
+    static constexpr WGPUTextureFormat kHdrFormat = WGPUTextureFormat_RGBA16Float;
+    static constexpr uint64_t kFrameUniformSize = 576;  // per-frame Uniforms struct (see onRender)
     int numPointLights_ = 4;
     float ambientStrength_ = 0.05f;
     float sunIntensity_ = 1.5f;
@@ -508,8 +535,8 @@ private:
 
     // Bloom parameters
     bool bloomEnabled_ = true;
-    float bloomThreshold_ = 5.0f;    // Brightness threshold for bloom extraction (HDR scenes need higher)
-    float bloomIntensity_ = 0.05f;   // Bloom contribution to final image
+    float bloomThreshold_ = 2.0f;    // HDR luminance above which pixels bloom
+    float bloomIntensity_ = 0.1f;    // Bloom contribution to final image
     static constexpr int kBloomMipLevels = 5;  // Number of downsample levels
 
     // Day/night cycle
@@ -578,6 +605,7 @@ private:
 
     // Shadow pass
     WGPURenderPipeline shadowPipeline_ = nullptr;
+    WGPURenderPipeline shadowPipelineDoubleSided_ = nullptr;
     WGPUBindGroup shadowBindGroup_ = nullptr;
     WGPUBindGroupLayout shadowBindGroupLayout_ = nullptr;
 
@@ -699,6 +727,8 @@ private:
     WGPUBindGroup bloomBlurVBindGroups_[kBloomMipLevels] = {};
     WGPUBindGroup bloomUpsampleBindGroups_[kBloomMipLevels] = {};
     WGPUBuffer bloomUniformBuffer_ = nullptr;
+    WGPUBindGroup bloomSourceBindGroups_[2] = {};  // first downsample reading TAA history [0]/[1]
+    static constexpr uint64_t kBloomUniformStride = 256;  // minUniformBufferOffsetAlignment
     WGPUSampler bloomSampler_ = nullptr;
 
     // Vertex data
@@ -711,6 +741,7 @@ private:
     mgfx::ResourceManager resources_;
     sk_sp<SkData> gltfData_;  // Keep alive for cgltf
     sk_sp<SkData> binData_;   // Keep alive for buffer data
+    std::string embeddedTextureDir_;  // "res://<dir>/" when loading an embedded model, else empty
     std::string modelPath_;
     std::string modelDir_;
     bool hasLoadedModel_ = false;
@@ -728,6 +759,15 @@ private:
     struct CachedTexture {
         WGPUTexture texture = nullptr;
         WGPUTextureView view = nullptr;
+    };
+
+    // Per-material glTF factors (matches MaterialParams in the G-buffer/shadow shaders)
+    struct MaterialParams {
+        float baseColorFactor[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+        float metallicFactor = 1.0f;
+        float roughnessFactor = 1.0f;
+        float alphaCutoff = 0.5f;               // < 0: opaque (never discard)
+        float hasMetallicRoughnessTexture = 1.0f;
     };
 
     struct Primitive {
@@ -813,6 +853,7 @@ private:
         if (shadowBindGroup_) { wgpuBindGroupRelease(shadowBindGroup_); shadowBindGroup_ = nullptr; }
         if (shadowBindGroupLayout_) { wgpuBindGroupLayoutRelease(shadowBindGroupLayout_); shadowBindGroupLayout_ = nullptr; }
         if (shadowPipeline_) { wgpuRenderPipelineRelease(shadowPipeline_); shadowPipeline_ = nullptr; }
+        if (shadowPipelineDoubleSided_) { wgpuRenderPipelineRelease(shadowPipelineDoubleSided_); shadowPipelineDoubleSided_ = nullptr; }
         if (shadowMapArrayView_) { wgpuTextureViewRelease(shadowMapArrayView_); shadowMapArrayView_ = nullptr; }
         for (auto& view : shadowMapViews_) {
             if (view) { wgpuTextureViewRelease(view); view = nullptr; }
@@ -908,9 +949,9 @@ private:
         float modelExtent = glm::length(modelMax_ - modelMin_);
         float spreadX = modelExtent > 0 ? modelExtent * 0.3f : 10.0f;
         float spreadZ = modelExtent > 0 ? modelExtent * 0.15f : 5.0f;
-        // Put fireflies at eye level (around 170 units in Sponza scale)
-        float baseHeight = modelExtent > 0 ? modelMin_.y + 100.0f : 1.5f;
-        float heightRange = modelExtent > 0 ? 200.0f : 3.0f;  // 100-300 height range
+        // Eye-level band relative to model size (~100-300 units for Sponza's ~4500 extent)
+        float baseHeight = modelExtent > 0 ? modelMin_.y + modelExtent * 0.022f : 1.5f;
+        float heightRange = modelExtent > 0 ? modelExtent * 0.044f : 3.0f;
 
         for (int i = 0; i < 10; i++) {
             Firefly f;
@@ -923,7 +964,9 @@ private:
             f.color = colors[i % 8];
             f.phase = glm::vec3(rand01(), rand01(), rand01()) * 6.28f;
             f.speed = glm::vec3(0.08f + rand01() * 0.12f, 0.06f + rand01() * 0.08f, 0.08f + rand01() * 0.12f);
-            f.amplitude = glm::vec3(1.5f + rand01() * 2.0f, 0.5f + rand01() * 1.0f, 1.5f + rand01() * 2.0f);
+            // Amplitudes in "metre-ish" units scaled to the scene (Sponza extent ~42)
+            const float s = modelExtent > 0 ? modelExtent / 42.0f : 1.0f;
+            f.amplitude = glm::vec3(1.5f + rand01() * 2.0f, 0.5f + rand01() * 1.0f, 1.5f + rand01() * 2.0f) * s;
             fireflies_.push_back(f);
         }
         firefliesInitialized_ = true;
@@ -959,7 +1002,9 @@ private:
             float iblDiffuseIntensity;
             float iblSpecularIntensity;
             int tiledLightingEnabled;
-        } lightData;
+            float skyIntensity;
+            float padding[3];
+        } lightData = {};
 
         // Calculate day/night factor based on time of day
         // Sun angle: 6am = sunrise (0), noon = peak (π/2), 6pm = sunset (π), midnight = nadir (3π/2)
@@ -976,17 +1021,24 @@ private:
             numVisibleLights = std::min(static_cast<int>(fireflies_.size()), kMaxPointLights);
         }
 
+        // Daylight factors: sky/ambient fade to a dim moonlit level at night, and the
+        // sun's direct light fades out as it reaches the horizon
+        const float dayFactor = glm::smoothstep(-0.15f, 0.25f, sunY);
+        const float skyLight = glm::mix(0.04f, 1.0f, dayFactor);
+        const float sunFactor = glm::smoothstep(-0.02f, 0.12f, sunY);
+
         lightData.numLights = numVisibleLights;
-        lightData.ambient = ambientStrength_;
+        lightData.ambient = ambientStrength_ * skyLight;
+        lightData.skyIntensity = skyLight;
         lightData.visualization = visualization_;
         lightData.shadowsEnabled = shadowsEnabled_ ? 1 : 0;
         lightData.shadowBias = shadowBias_;
-        lightData.sunIntensity = sunIntensity_;
+        lightData.sunIntensity = sunIntensity_ * sunFactor;
         lightData.ssaoEnabled = ssaoEnabled_ ? 1 : 0;
         lightData.ssaoIntensity = ssaoIntensity_;
         lightData.iblEnabled = iblEnabled_ ? 1 : 0;
-        lightData.iblDiffuseIntensity = iblDiffuseIntensity_;
-        lightData.iblSpecularIntensity = iblSpecularIntensity_;
+        lightData.iblDiffuseIntensity = iblDiffuseIntensity_ * skyLight;
+        lightData.iblSpecularIntensity = iblSpecularIntensity_ * skyLight;
         lightData.tiledLightingEnabled = tiledLightingEnabled_ ? 1 : 0;
 
         // Update firefly positions and colors
@@ -1005,13 +1057,13 @@ private:
                 lightData.lights[i].position[0] = pos.x;
                 lightData.lights[i].position[1] = pos.y;
                 lightData.lights[i].position[2] = pos.z;
-                lightData.lights[i].position[3] = 1.0f;
+                lightData.lights[i].position[3] = fireflyRange();  // light range (world units)
 
                 // Color with night intensity
                 lightData.lights[i].color[0] = f.color.r * nightFactor;
                 lightData.lights[i].color[1] = f.color.g * nightFactor;
                 lightData.lights[i].color[2] = f.color.b * nightFactor;
-                lightData.lights[i].color[3] = 8.0f * nightFactor;  // Intensity
+                lightData.lights[i].color[3] = 3.0f * nightFactor;  // Intensity at the light
             }
         }
 
@@ -1038,6 +1090,12 @@ private:
         }
     }
 
+    // Firefly light range scaled to the scene (~3.4 m in the metre-scale Sponza)
+    float fireflyRange() const {
+        const float extent = glm::length(modelMax_ - modelMin_);
+        return extent > 0.0f ? extent * 0.08f : 4.0f;
+    }
+
     void updateTiledLights() {
         // Generate lights scattered around the scene for tiled lighting
         // Using model bounds to distribute lights appropriately
@@ -1045,7 +1103,7 @@ private:
 
         float modelExtent = glm::length(modelMax_ - modelMin_);
         float sceneRadius = modelExtent > 0 ? modelExtent * 0.5f : 10.0f;
-        float sceneHeight = modelExtent > 0 ? modelExtent * 0.3f : 5.0f;
+        float sceneHeight = modelExtent > 0 ? (modelMax_.y - modelMin_.y) : 5.0f;
 
         for (int i = 0; i < numTiledLights_; ++i) {
             // Distribute lights in a grid pattern with some animation
@@ -1058,13 +1116,14 @@ private:
 
             // Position with some vertical variation
             float x = modelCenter_.x + std::cos(phi) * r;
-            float y = modelCenter_.y + (std::sin(static_cast<float>(i) * 0.5f + time_ * 0.3f) + 1.0f) * sceneHeight * 0.5f;
+            // From just above the floor up to ~half the scene height (where the camera is)
+            float y = modelMin_.y + sceneHeight * (0.1f + 0.4f * (std::sin(static_cast<float>(i) * 0.5f + time_ * 0.3f) + 1.0f) * 0.5f);
             float z = modelCenter_.z + std::sin(phi) * r;
 
             tiledLightsData[i * 8 + 0] = x;
             tiledLightsData[i * 8 + 1] = y;
             tiledLightsData[i * 8 + 2] = z;
-            tiledLightsData[i * 8 + 3] = 1.0f;
+            tiledLightsData[i * 8 + 3] = modelExtent > 0 ? modelExtent * 0.08f : 4.0f;  // range
 
             // Color with rainbow variation
             float hue = t + time_ * 0.05f;
@@ -1199,6 +1258,7 @@ private:
 
     void releaseSSAOResources() {
         if (ssaoBindGroup_) { wgpuBindGroupRelease(ssaoBindGroup_); ssaoBindGroup_ = nullptr; }
+        if (ssaoUniformBuffer_) { wgpuBufferRelease(ssaoUniformBuffer_); ssaoUniformBuffer_ = nullptr; }
         if (ssaoBindGroupLayout_) { wgpuBindGroupLayoutRelease(ssaoBindGroupLayout_); ssaoBindGroupLayout_ = nullptr; }
         if (ssaoPipeline_) { wgpuRenderPipelineRelease(ssaoPipeline_); ssaoPipeline_ = nullptr; }
         if (ssaoTextureView_) { wgpuTextureViewRelease(ssaoTextureView_); ssaoTextureView_ = nullptr; }
@@ -1685,10 +1745,17 @@ struct SSRUniforms {
 @group(0) @binding(4) var outputTex: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(5) var texSampler: sampler;
 
-fn decodeNormal(enc: vec2f) -> vec3f {
-    let n = enc * 2.0 - 1.0;
-    let z = sqrt(max(0.0, 1.0 - n.x * n.x - n.y * n.y));
-    return normalize(vec3f(n.x, n.y, z));
+// Octahedral decode - must match the G-buffer encoding (same as lighting/SSAO)
+fn decodeNormal(encoded: vec2f) -> vec3f {
+    var n = vec3f(encoded.xy, 1.0 - abs(encoded.x) - abs(encoded.y));
+    if (n.z < 0.0) {
+        n = vec3f(
+            (1.0 - abs(n.y)) * select(-1.0, 1.0, n.x >= 0.0),
+            (1.0 - abs(n.x)) * select(-1.0, 1.0, n.y >= 0.0),
+            n.z
+        );
+    }
+    return normalize(n);
 }
 
 fn getViewPos(uv: vec2f, depth: f32) -> vec3f {
@@ -1767,7 +1834,9 @@ fn main(@builtin(global_invocation_id) globalId: vec3u) {
 
         // Get view space depth of the scene at this pixel
         let sceneViewPos = getViewPos(screenPos.xy, sampleDepth);
-        let depthDiff = rayPos.z - sceneViewPos.z;
+        // View space looks down -Z: the ray is behind the surface when it is further
+        // away (more negative z) than the scene depth at that pixel
+        let depthDiff = sceneViewPos.z - rayPos.z;
 
         // Check for intersection (ray is behind scene geometry)
         if (depthDiff > 0.0 && depthDiff < uniforms.thickness) {
@@ -2052,6 +2121,7 @@ struct TAAUniforms {
     screenSize: vec2f,
     blendFactor: f32,
     firstFrame: i32,
+    ssrWeight: f32,   // 0 when SSR is disabled (its texture would be stale)
 }
 
 @group(0) @binding(0) var<uniform> uniforms: TAAUniforms;
@@ -2079,6 +2149,16 @@ fn YCoCgToRGB(ycocg: vec3f) -> vec3f {
     );
 }
 
+// Reversible tonemap (Karis) so HDR highlights don't dominate the clamp/blend
+fn tonemapTAA(c: vec3f) -> vec3f { return c / (1.0 + max(c.r, max(c.g, c.b))); }
+fn untonemapTAA(c: vec3f) -> vec3f { return c / max(1.0 - max(c.r, max(c.g, c.b)), 1e-4); }
+
+fn currentAt(coord: vec2i) -> vec3f {
+    let lighting = textureLoad(lightingTex, coord, 0).rgb;
+    let ssr = textureLoad(ssrTex, coord, 0);
+    return tonemapTAA(mix(lighting, ssr.rgb, ssr.a * uniforms.ssrWeight));
+}
+
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) globalId: vec3u) {
     let screenSize = vec2u(u32(uniforms.screenSize.x), u32(uniforms.screenSize.y));
@@ -2088,62 +2168,34 @@ fn main(@builtin(global_invocation_id) globalId: vec3u) {
 
     let texCoord = vec2i(globalId.xy);
     let uv = (vec2f(globalId.xy) + 0.5) / uniforms.screenSize;
+    let maxCoord = vec2i(screenSize) - 1;
 
-    // Sample lighting and SSR, composite current frame
-    let lighting = textureLoad(lightingTex, texCoord, 0);
-    let ssr = textureLoad(ssrTex, texCoord, 0);
-    let currentColor = vec4f(mix(lighting.rgb, ssr.rgb, ssr.a), 1.0);
-
-    // First frame - just copy current
-    if (uniforms.firstFrame == 1) {
-        textureStore(outputTex, texCoord, currentColor);
-        return;
-    }
-
-    // Get velocity for reprojection
-    let velocity = textureLoad(velocityTex, texCoord, 0).xy;
-    let historyUV = uv - velocity;
-
-    // Check if history UV is valid
-    if (historyUV.x < 0.0 || historyUV.x > 1.0 || historyUV.y < 0.0 || historyUV.y > 1.0) {
-        textureStore(outputTex, texCoord, currentColor);
-        return;
-    }
-
-    // Sample history with bilinear filtering
-    let historyColor = textureSampleLevel(historyFrame, texSampler, historyUV, 0.0);
-
-    // Neighborhood clamping to reduce ghosting
-    // Sample 3x3 neighborhood of current frame
-    var minColor = currentColor.rgb;
-    var maxColor = currentColor.rgb;
-
+    // Current frame (lighting + SSR) and its 3x3 neighbourhood bounds in YCoCg
+    let current = currentAt(texCoord);
+    var minC = RGBToYCoCg(current);
+    var maxC = minC;
     for (var dy = -1; dy <= 1; dy++) {
         for (var dx = -1; dx <= 1; dx++) {
-            let sampleCoord = texCoord + vec2i(dx, dy);
-            if (sampleCoord.x >= 0 && sampleCoord.x < i32(screenSize.x) &&
-                sampleCoord.y >= 0 && sampleCoord.y < i32(screenSize.y)) {
-                let neighborLighting = textureLoad(lightingTex, sampleCoord, 0);
-                let neighborSsr = textureLoad(ssrTex, sampleCoord, 0);
-                let neighborColor = mix(neighborLighting.rgb, neighborSsr.rgb, neighborSsr.a);
-                minColor = min(minColor, neighborColor);
-                maxColor = max(maxColor, neighborColor);
-            }
+            let c = RGBToYCoCg(currentAt(clamp(texCoord + vec2i(dx, dy), vec2i(0), maxCoord)));
+            minC = min(minC, c);
+            maxC = max(maxC, c);
         }
     }
 
-    // Clamp history to neighborhood bounds (in YCoCg space for better results)
-    let historyYCoCg = RGBToYCoCg(historyColor.rgb);
-    let minYCoCg = RGBToYCoCg(minColor);
-    let maxYCoCg = RGBToYCoCg(maxColor);
-    let clampedYCoCg = clamp(historyYCoCg, minYCoCg, maxYCoCg);
-    let clampedHistory = YCoCgToRGB(clampedYCoCg);
+    // Reproject: velocity is in UV units (current - previous)
+    let velocity = textureLoad(velocityTex, texCoord, 0).xy;
+    let historyUV = uv - velocity;
 
-    // Blend current and history
-    let blendFactor = uniforms.blendFactor;
-    let finalColor = mix(clampedHistory, currentColor.rgb, blendFactor);
+    var result = current;
+    let historyValid = all(historyUV >= vec2f(0.0)) && all(historyUV <= vec2f(1.0));
+    if (uniforms.firstFrame == 0 && historyValid) {
+        // History is stored un-tonemapped (HDR); bilinear reprojection
+        let history = tonemapTAA(textureSampleLevel(historyFrame, texSampler, historyUV, 0.0).rgb);
+        let clampedHistory = YCoCgToRGB(clamp(RGBToYCoCg(history), minC, maxC));
+        result = mix(clampedHistory, current, uniforms.blendFactor);
+    }
 
-    textureStore(outputTex, texCoord, vec4f(finalColor, 1.0));
+    textureStore(outputTex, texCoord, vec4f(untonemapTAA(result), 1.0));
 }
 )";
 
@@ -2230,7 +2282,7 @@ fn main(@builtin(global_invocation_id) globalId: vec3u) {
             bindEntries[4].textureView = taaHistoryView_[1-i];  // Write to history[1-i]
 
             bindEntries[5].binding = 5;
-            bindEntries[5].sampler = sampler_;
+            bindEntries[5].sampler = blitSampler_;  // linear + clamp for history reprojection
 
             bindEntries[6].binding = 6;
             bindEntries[6].textureView = ssrTextureView_;  // SSR texture
@@ -2308,40 +2360,6 @@ fn main(@builtin(global_invocation_id) globalId: vec3u) {
         wgpuTextureRelease(dummyTexture);
     }
 
-    void renderVelocityPass([[maybe_unused]] const glm::mat4& viewProj,
-                            [[maybe_unused]] const glm::mat4& prevViewProj) {
-        // For a static scene with only camera movement, velocity is computed from
-        // the difference between current and previous viewProj matrices
-        // For now, we'll do a simple fullscreen pass that clears velocity to zero
-
-        WGPUDevice device = ctx_.device();
-        WGPUCommandEncoder commandEncoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
-
-        WGPURenderPassColorAttachment colorAttachment = {};
-        colorAttachment.view = velocityTextureView_;
-        colorAttachment.loadOp = WGPULoadOp_Clear;
-        colorAttachment.storeOp = WGPUStoreOp_Store;
-        colorAttachment.clearValue = {0, 0, 0, 0};
-        colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
-
-        WGPURenderPassDescriptor passDesc = {};
-        passDesc.colorAttachmentCount = 1;
-        passDesc.colorAttachments = &colorAttachment;
-
-        // For simplicity, we'll output zero velocity (static scene)
-        // Full velocity buffer would require per-vertex previous position
-        // or computing it from depth + camera matrices
-        WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(commandEncoder, &passDesc);
-        // Just clear to zero - static scene approximation
-        wgpuRenderPassEncoderEnd(pass);
-        wgpuRenderPassEncoderRelease(pass);
-
-        WGPUCommandBuffer commands = wgpuCommandEncoderFinish(commandEncoder, nullptr);
-        wgpuQueueSubmit(ctx_.queue(), 1, &commands);
-        wgpuCommandBufferRelease(commands);
-        wgpuCommandEncoderRelease(commandEncoder);
-    }
-
     void renderTAAPass() {
         if (!taaEnabled_) return;
 
@@ -2352,12 +2370,15 @@ fn main(@builtin(global_invocation_id) globalId: vec3u) {
             float screenSize[2];
             float blendFactor;
             int firstFrame;
-        } uniforms;
+            float ssrWeight;
+            float padding[3];
+        } uniforms = {};
 
         uniforms.screenSize[0] = static_cast<float>(textureWidth_);
         uniforms.screenSize[1] = static_cast<float>(textureHeight_);
         uniforms.blendFactor = taaBlendFactor_;
         uniforms.firstFrame = taaFirstFrame_ ? 1 : 0;
+        uniforms.ssrWeight = ssrEnabled_ ? 1.0f : 0.0f;
 
         wgpuQueueWriteBuffer(ctx_.queue(), taaUniformBuffer_, 0, &uniforms, sizeof(uniforms));
 
@@ -2402,6 +2423,9 @@ fn main(@builtin(global_invocation_id) globalId: vec3u) {
         if (bloomBlurPipeline_) { wgpuComputePipelineRelease(bloomBlurPipeline_); bloomBlurPipeline_ = nullptr; }
         if (bloomUpsamplePipeline_) { wgpuComputePipelineRelease(bloomUpsamplePipeline_); bloomUpsamplePipeline_ = nullptr; }
         if (bloomUniformBuffer_) { wgpuBufferRelease(bloomUniformBuffer_); bloomUniformBuffer_ = nullptr; }
+        for (auto& bg : bloomSourceBindGroups_) {
+            if (bg) { wgpuBindGroupRelease(bg); bg = nullptr; }
+        }
         if (bloomSampler_) { wgpuSamplerRelease(bloomSampler_); bloomSampler_ = nullptr; }
     }
 
@@ -2431,9 +2455,10 @@ fn main(@builtin(global_invocation_id) globalId: vec3u) {
             mipHeight = std::max(1u, mipHeight / 2);
         }
 
-        // Uniform buffer for bloom parameters
+        // Uniform buffer for bloom parameters: one 256-byte slot per pass, because all
+        // passes are recorded into one submit (a single shared slot would be overwritten)
         WGPUBufferDescriptor uniformDesc = {};
-        uniformDesc.size = 32;
+        uniformDesc.size = kBloomUniformStride * 2 * kBloomMipLevels;
         uniformDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
         bloomUniformBuffer_ = wgpuDeviceCreateBuffer(device, &uniformDesc);
 
@@ -2625,9 +2650,30 @@ fn main(@builtin(global_invocation_id) globalId: vec3u) {
         pipelineDesc.compute.module = upsampleModule;
         bloomUpsamplePipeline_ = wgpuDeviceCreateComputePipeline(device, &pipelineDesc);
 
-        // Create downsample bind groups
-        // First pass reads from TAA output (or lighting if TAA disabled)
-        WGPUTextureView sourceView = taaEnabled_ ? taaHistoryView_[0] : outputTextureView_;
+        // Create downsample bind groups.
+        // The first pass reads the lighting output; bloomSourceBindGroups_ are variants
+        // that read the current TAA history buffer (picked per frame - it ping-pongs).
+        auto makeDownsampleGroup = [&](int level, WGPUTextureView input) {
+            WGPUBindGroupEntry entries[4] = {};
+            entries[0].binding = 0;
+            entries[0].buffer = bloomUniformBuffer_;
+            entries[0].offset = kBloomUniformStride * static_cast<uint64_t>(level);
+            entries[0].size = 32;
+            entries[1].binding = 1;
+            entries[1].textureView = input;
+            entries[2].binding = 2;
+            entries[2].textureView = bloomViews_[level];
+            entries[3].binding = 3;
+            entries[3].sampler = bloomSampler_;
+            WGPUBindGroupDescriptor bgDesc = {};
+            bgDesc.layout = bloomBindGroupLayout_;
+            bgDesc.entryCount = 4;
+            bgDesc.entries = entries;
+            return wgpuDeviceCreateBindGroup(device, &bgDesc);
+        };
+        for (int h = 0; h < 2; h++) {
+            bloomSourceBindGroups_[h] = makeDownsampleGroup(0, taaHistoryView_[h]);
+        }
 
         mipWidth = textureWidth_ / 2;
         mipHeight = textureHeight_ / 2;
@@ -2635,9 +2681,10 @@ fn main(@builtin(global_invocation_id) globalId: vec3u) {
             WGPUBindGroupEntry entries[4] = {};
             entries[0].binding = 0;
             entries[0].buffer = bloomUniformBuffer_;
+            entries[0].offset = kBloomUniformStride * static_cast<uint64_t>(i);
             entries[0].size = 32;
             entries[1].binding = 1;
-            entries[1].textureView = (i == 0) ? sourceView : bloomTextures_[i-1] ? bloomViews_[i-1] : sourceView;
+            entries[1].textureView = (i == 0) ? outputTextureView_ : bloomViews_[i-1];
             entries[2].binding = 2;
             entries[2].textureView = bloomViews_[i];
             entries[3].binding = 3;
@@ -2658,6 +2705,7 @@ fn main(@builtin(global_invocation_id) globalId: vec3u) {
             WGPUBindGroupEntry entries[5] = {};
             entries[0].binding = 0;
             entries[0].buffer = bloomUniformBuffer_;
+            entries[0].offset = kBloomUniformStride * static_cast<uint64_t>(kBloomMipLevels + i);
             entries[0].size = 32;
             entries[1].binding = 1;
             // Read from smaller mip (or previous upsample result stored in blur texture)
@@ -2757,11 +2805,18 @@ fn main(@builtin(global_invocation_id) globalId: vec3u) {
             uniforms.threshold = bloomThreshold_;
             uniforms.firstPass = (i == 0) ? 1 : 0;
 
-            wgpuQueueWriteBuffer(ctx_.queue(), bloomUniformBuffer_, 0, &uniforms, sizeof(uniforms));
+            wgpuQueueWriteBuffer(ctx_.queue(), bloomUniformBuffer_, kBloomUniformStride * static_cast<uint64_t>(i),
+                                 &uniforms, sizeof(uniforms));
+
+            // First pass reads the latest TAA output (index already swapped by renderTAAPass)
+            WGPUBindGroup group = bloomDownsampleBindGroups_[i];
+            if (i == 0 && taaEnabled_ && bloomSourceBindGroups_[taaHistoryIndex_]) {
+                group = bloomSourceBindGroups_[taaHistoryIndex_];
+            }
 
             WGPUComputePassEncoder computePass = wgpuCommandEncoderBeginComputePass(commandEncoder, nullptr);
             wgpuComputePassEncoderSetPipeline(computePass, bloomDownsamplePipeline_);
-            wgpuComputePassEncoderSetBindGroup(computePass, 0, bloomDownsampleBindGroups_[i], 0, nullptr);
+            wgpuComputePassEncoderSetBindGroup(computePass, 0, group, 0, nullptr);
 
             uint32_t workgroupsX = (std::max(1u, mipWidth) + 7) / 8;
             uint32_t workgroupsY = (std::max(1u, mipHeight) + 7) / 8;
@@ -2793,7 +2848,9 @@ fn main(@builtin(global_invocation_id) globalId: vec3u) {
             uniforms.threshold = 0.0f;
             uniforms.firstPass = 0;
 
-            wgpuQueueWriteBuffer(ctx_.queue(), bloomUniformBuffer_, 0, &uniforms, sizeof(uniforms));
+            wgpuQueueWriteBuffer(ctx_.queue(), bloomUniformBuffer_,
+                                 kBloomUniformStride * static_cast<uint64_t>(kBloomMipLevels + i),
+                                 &uniforms, sizeof(uniforms));
 
             WGPUComputePassEncoder computePass = wgpuCommandEncoderBeginComputePass(commandEncoder, nullptr);
             wgpuComputePassEncoderSetPipeline(computePass, bloomUpsamplePipeline_);
@@ -2819,6 +2876,7 @@ fn main(@builtin(global_invocation_id) globalId: vec3u) {
 struct SSAOUniforms {
     invProj: mat4x4f,
     proj: mat4x4f,
+    view: mat4x4f,   // G-buffer normals are world-space; SSAO works in view space
     radius: f32,
     bias: f32,
     intensity: f32,
@@ -2891,7 +2949,7 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
     }
 
     let normalData = textureLoad(gBufferNormal, texCoord, 0);
-    let normal = decodeNormal(normalData.xy);
+    let normal = normalize((uniforms.view * vec4f(decodeNormal(normalData.xy), 0.0)).xyz);
     let fragPos = getViewPos(in.uv, depth);
 
     // Create TBN matrix from noise
@@ -2995,11 +3053,13 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
 
         ssaoPipeline_ = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
 
-        // Create SSAO uniform buffer
-        WGPUBufferDescriptor ssaoUniformDesc = {};
-        ssaoUniformDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
-        ssaoUniformDesc.size = 256;  // Padded for alignment
-        WGPUBuffer ssaoUniformBuffer = wgpuDeviceCreateBuffer(device, &ssaoUniformDesc);
+        // Persistent SSAO uniform buffer (bound here, written every frame in renderSSAOPass)
+        if (!ssaoUniformBuffer_) {
+            WGPUBufferDescriptor ssaoUniformDesc = {};
+            ssaoUniformDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+            ssaoUniformDesc.size = 256;  // Padded for alignment
+            ssaoUniformBuffer_ = wgpuDeviceCreateBuffer(device, &ssaoUniformDesc);
+        }
 
         // Depth-only view
         WGPUTextureViewDescriptor depthOnlyViewDesc = {};
@@ -3022,7 +3082,7 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
         // Bind group
         WGPUBindGroupEntry bindEntries[6] = {};
         bindEntries[0].binding = 0;
-        bindEntries[0].buffer = ssaoUniformBuffer;
+        bindEntries[0].buffer = ssaoUniformBuffer_;
         bindEntries[0].size = 256;
 
         bindEntries[1].binding = 1;
@@ -3180,6 +3240,7 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
         struct SSAOUniforms {
             float invProj[16];
             float proj[16];
+            float view[16];
             float radius;
             float bias;
             float intensity;
@@ -3188,26 +3249,20 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
             float padding2[2];
         } ssaoUniforms;
 
-        glm::mat4 proj = glm::perspectiveZO(glm::radians(45.0f),
-            static_cast<float>(textureWidth_) / static_cast<float>(textureHeight_),
-            nearPlane_, farPlane_);
+        // Same (jittered) projection the G-buffer depth was rendered with
+        const glm::mat4& proj = frameProj_;
         glm::mat4 invProj = glm::inverse(proj);
 
         std::memcpy(ssaoUniforms.invProj, glm::value_ptr(invProj), 64);
         std::memcpy(ssaoUniforms.proj, glm::value_ptr(proj), 64);
+        std::memcpy(ssaoUniforms.view, glm::value_ptr(frameView_), 64);
         ssaoUniforms.radius = ssaoRadius_;
         ssaoUniforms.bias = ssaoBias_;
         ssaoUniforms.intensity = ssaoIntensity_;
         ssaoUniforms.noiseScale[0] = static_cast<float>(textureWidth_) / static_cast<float>(kSSAONoiseSize);
         ssaoUniforms.noiseScale[1] = static_cast<float>(textureHeight_) / static_cast<float>(kSSAONoiseSize);
 
-        // Get the uniform buffer from bind group (we need to recreate or store it)
-        // For simplicity, we'll write to a staging area
-        WGPUBufferDescriptor bufDesc = {};
-        bufDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
-        bufDesc.size = 256;
-        WGPUBuffer ssaoUniformBuffer = wgpuDeviceCreateBuffer(device, &bufDesc);
-        wgpuQueueWriteBuffer(ctx_.queue(), ssaoUniformBuffer, 0, &ssaoUniforms, sizeof(ssaoUniforms));
+        wgpuQueueWriteBuffer(ctx_.queue(), ssaoUniformBuffer_, 0, &ssaoUniforms, sizeof(ssaoUniforms));
 
         WGPUCommandEncoder commandEncoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
 
@@ -3233,7 +3288,6 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
         wgpuQueueSubmit(ctx_.queue(), 1, &commands);
         wgpuCommandBufferRelease(commands);
         wgpuCommandEncoderRelease(commandEncoder);
-        wgpuBufferRelease(ssaoUniformBuffer);
     }
 
     void renderSSAOBlurPass() {
@@ -3342,7 +3396,7 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
 
         // Uniform buffer (larger for shadow matrices)
         WGPUBufferDescriptor uniformDesc = {};
-        uniformDesc.size = 512;  // MVP + View + InvProj + InvView + CamPos + LightDir + CascadeSplits + 2 shadow matrices
+        uniformDesc.size = kFrameUniformSize;  // see Uniforms struct in onRender
         uniformDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
         uniformBuffer_ = wgpuDeviceCreateBuffer(device, &uniformDesc);
 
@@ -3351,7 +3405,7 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
         // 16 point lights * 8 floats + 12 control floats (numLights, ambient, visualization,
         // shadowsEnabled, shadowBias, sunIntensity, ssaoEnabled, ssaoIntensity,
         // iblEnabled, iblDiffuseIntensity, iblSpecularIntensity, padding)
-        lightDesc.size = sizeof(float) * (kMaxPointLights * 8 + 12);
+        lightDesc.size = sizeof(float) * (kMaxPointLights * 8 + 16);
         lightDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
         lightBuffer_ = wgpuDeviceCreateBuffer(device, &lightDesc);
 
@@ -3443,33 +3497,69 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
             return false;
         }
 
+        // Full mip chain: without mips, distant floors/walls alias and shimmer
+        uint32_t mipCount = 1;
+        for (int d = std::max(width, height); d > 1; d >>= 1) mipCount++;
+
         WGPUTextureDescriptor texDesc = {};
         texDesc.size = {static_cast<uint32_t>(width), static_cast<uint32_t>(height), 1};
-        texDesc.mipLevelCount = 1;
+        texDesc.mipLevelCount = mipCount;
         texDesc.sampleCount = 1;
         texDesc.dimension = WGPUTextureDimension_2D;
         texDesc.format = WGPUTextureFormat_RGBA8Unorm;
         texDesc.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
         *outTexture = wgpuDeviceCreateTexture(ctx_.device(), &texDesc);
 
-        WGPUTexelCopyTextureInfo destTexture = {};
-        destTexture.texture = *outTexture;
+        int w = width, h = height;
+        std::vector<uint8_t> level = std::move(pixels);
+        for (uint32_t mip = 0; mip < mipCount; mip++) {
+            WGPUTexelCopyTextureInfo destTexture = {};
+            destTexture.texture = *outTexture;
+            destTexture.mipLevel = mip;
 
-        WGPUTexelCopyBufferLayout dataLayout = {};
-        dataLayout.bytesPerRow = static_cast<uint32_t>(width * 4);
-        dataLayout.rowsPerImage = static_cast<uint32_t>(height);
+            WGPUTexelCopyBufferLayout dataLayout = {};
+            dataLayout.bytesPerRow = static_cast<uint32_t>(w * 4);
+            dataLayout.rowsPerImage = static_cast<uint32_t>(h);
 
-        WGPUExtent3D writeSize = {static_cast<uint32_t>(width), static_cast<uint32_t>(height), 1};
-        wgpuQueueWriteTexture(ctx_.queue(), &destTexture, pixels.data(), pixels.size(), &dataLayout, &writeSize);
+            WGPUExtent3D writeSize = {static_cast<uint32_t>(w), static_cast<uint32_t>(h), 1};
+            wgpuQueueWriteTexture(ctx_.queue(), &destTexture, level.data(), level.size(), &dataLayout, &writeSize);
+
+            if (mip + 1 < mipCount) {
+                level = downsample2x(level, w, h);
+                w = std::max(1, w / 2);
+                h = std::max(1, h / 2);
+            }
+        }
 
         WGPUTextureViewDescriptor viewDesc = {};
         viewDesc.format = WGPUTextureFormat_RGBA8Unorm;
         viewDesc.dimension = WGPUTextureViewDimension_2D;
-        viewDesc.mipLevelCount = 1;
+        viewDesc.mipLevelCount = mipCount;
         viewDesc.arrayLayerCount = 1;
         *outView = wgpuTextureCreateView(*outTexture, &viewDesc);
 
         return true;
+    }
+
+    // 2x2 box filter for RGBA8 mip generation (handles odd sizes by clamping)
+    static std::vector<uint8_t> downsample2x(const std::vector<uint8_t>& src, int w, int h) {
+        const int dw = std::max(1, w / 2);
+        const int dh = std::max(1, h / 2);
+        std::vector<uint8_t> dst(static_cast<size_t>(dw) * static_cast<size_t>(dh) * 4);
+        for (int y = 0; y < dh; y++) {
+            const int y0 = std::min(y * 2, h - 1), y1 = std::min(y * 2 + 1, h - 1);
+            for (int x = 0; x < dw; x++) {
+                const int x0 = std::min(x * 2, w - 1), x1 = std::min(x * 2 + 1, w - 1);
+                for (int c = 0; c < 4; c++) {
+                    const int sum = src[(static_cast<size_t>(y0) * w + x0) * 4 + c] +
+                                    src[(static_cast<size_t>(y0) * w + x1) * 4 + c] +
+                                    src[(static_cast<size_t>(y1) * w + x0) * 4 + c] +
+                                    src[(static_cast<size_t>(y1) * w + x1) * 4 + c];
+                    dst[(static_cast<size_t>(y) * dw + x) * 4 + c] = static_cast<uint8_t>((sum + 2) / 4);
+                }
+            }
+        }
+        return dst;
     }
 
     void createSinglePixelTexture(uint8_t r, uint8_t g, uint8_t b, uint8_t a, WGPUTexture* outTexture, WGPUTextureView* outView) {
@@ -3534,7 +3624,8 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
             samplerDesc.magFilter = WGPUFilterMode_Linear;
             samplerDesc.minFilter = WGPUFilterMode_Linear;
             samplerDesc.mipmapFilter = WGPUMipmapFilterMode_Linear;
-            samplerDesc.maxAnisotropy = 1;
+            samplerDesc.lodMaxClamp = 32.0f;
+            samplerDesc.maxAnisotropy = 8;  // sharp floors at grazing angles
             modelSampler_ = wgpuDeviceCreateSampler(ctx_.device(), &samplerDesc);
         }
     }
@@ -3574,18 +3665,32 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
             }
         }
 
-        return createMaterialBindGroup(albedoView, normalView, mrView);
+        // glTF factors multiply the textures; with no MR texture the factors apply directly
+        MaterialParams params;
+        if (mat) {
+            if (mat->has_pbr_metallic_roughness) {
+                const auto& pbr = mat->pbr_metallic_roughness;
+                for (int i = 0; i < 4; i++) params.baseColorFactor[i] = pbr.base_color_factor[i];
+                params.metallicFactor = pbr.metallic_factor;
+                params.roughnessFactor = pbr.roughness_factor;
+            }
+            params.alphaCutoff = (mat->alpha_mode == cgltf_alpha_mode_opaque) ? -1.0f
+                               : (mat->alpha_mode == cgltf_alpha_mode_mask) ? mat->alpha_cutoff : 0.5f;
+        }
+        params.hasMetallicRoughnessTexture = mrView ? 1.0f : 0.0f;
+        return createMaterialBindGroup(albedoView, normalView, mrView, params);
     }
 
     // Create a material bind group (Group 1) for the given textures
-    WGPUBindGroup createMaterialBindGroup(WGPUTextureView albedo, WGPUTextureView normal, WGPUTextureView metallicRoughness) {
+    WGPUBindGroup createMaterialBindGroup(WGPUTextureView albedo, WGPUTextureView normal, WGPUTextureView metallicRoughness,
+                                          const MaterialParams& params) {
         WGPUDevice device = ctx_.device();
 
         // Ensure we have fallback resources
         ensureSamplerExists();
         ensureDefaultTexturesExist();
 
-        WGPUBindGroupEntry bindEntries[4] = {};
+        WGPUBindGroupEntry bindEntries[5] = {};
         // Binding 0: Sampler
         bindEntries[0].binding = 0;
         bindEntries[0].sampler = modelSampler_;
@@ -3599,11 +3704,23 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
         bindEntries[3].binding = 3;
         bindEntries[3].textureView = metallicRoughness ? metallicRoughness : defaultMetallicRoughness_.view;
 
+        // Binding 4: material factors (the bind group keeps the buffer alive)
+        WGPUBufferDescriptor paramsDesc = {};
+        paramsDesc.size = sizeof(MaterialParams);
+        paramsDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+        WGPUBuffer paramsBuffer = wgpuDeviceCreateBuffer(device, &paramsDesc);
+        wgpuQueueWriteBuffer(ctx_.queue(), paramsBuffer, 0, &params, sizeof(params));
+        bindEntries[4].binding = 4;
+        bindEntries[4].buffer = paramsBuffer;
+        bindEntries[4].size = sizeof(MaterialParams);
+
         WGPUBindGroupDescriptor bindGroupDesc = {};
         bindGroupDesc.layout = materialBindGroupLayout_;
-        bindGroupDesc.entryCount = 4;
+        bindGroupDesc.entryCount = 5;
         bindGroupDesc.entries = bindEntries;
-        return wgpuDeviceCreateBindGroup(device, &bindGroupDesc);
+        WGPUBindGroup group = wgpuDeviceCreateBindGroup(device, &bindGroupDesc);
+        wgpuBufferRelease(paramsBuffer);
+        return group;
     }
 
     // Ensure default textures exist
@@ -3630,12 +3747,15 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
         defaultPrim.indexCount = 0;  // Will use vertex count instead
         defaultPrim.baseVertex = 0;
         defaultPrim.materialBindGroup = createMaterialBindGroup(
-            defaultAlbedo_.view, defaultNormal_.view, defaultMetallicRoughness_.view);
+            defaultAlbedo_.view, defaultNormal_.view, defaultMetallicRoughness_.view, MaterialParams{});
         primitives_.push_back(defaultPrim);
     }
 
     // Load or get a cached texture
-    CachedTexture* getOrLoadTexture(const std::string& path) {
+    CachedTexture* getOrLoadTexture(const std::string& uri) {
+        // ResourceManager's base path only applies to filesystem lookups, so relative
+        // glTF image URIs must be prefixed explicitly to resolve embedded (res://) files
+        const std::string path = embeddedTextureDir_ + uri;
         auto it = textureCache_.find(path);
         if (it != textureCache_.end()) {
             return &it->second;
@@ -3652,148 +3772,141 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
         return nullptr;
     }
 
-    bool loadGltfModel(const std::string& path) {
+    // Append one triangle primitive with the node's world transform baked in.
+    // Vertex layout: pos(3) normal(3) uv(2) tangent(3) = 11 floats.
+    static void appendGltfPrimitive(const cgltf_primitive& prim, const glm::mat4& world,
+                                    std::vector<float>& vertices, std::vector<uint32_t>& indices,
+                                    glm::vec3& boundsMin, glm::vec3& boundsMax) {
+        const cgltf_accessor* posAccessor = nullptr;
+        const cgltf_accessor* normAccessor = nullptr;
+        const cgltf_accessor* uvAccessor = nullptr;
+        const cgltf_accessor* tangentAccessor = nullptr;
+
+        for (size_t ai = 0; ai < prim.attributes_count; ai++) {
+            const cgltf_attribute& attr = prim.attributes[ai];
+            if (attr.type == cgltf_attribute_type_position) {
+                posAccessor = attr.data;
+            } else if (attr.type == cgltf_attribute_type_normal) {
+                normAccessor = attr.data;
+            } else if (attr.type == cgltf_attribute_type_texcoord && uvAccessor == nullptr) {
+                uvAccessor = attr.data;
+            } else if (attr.type == cgltf_attribute_type_tangent) {
+                tangentAccessor = attr.data;
+            }
+        }
+        if (!posAccessor) return;
+
+        const glm::mat3 linear = glm::mat3(world);
+        const glm::mat3 normalMatrix = glm::transpose(glm::inverse(linear));
+        const size_t baseVertex = vertices.size() / 11;
+
+        for (size_t vi = 0; vi < posAccessor->count; vi++) {
+            float pos[3] = {0, 0, 0};
+            float norm[3] = {0, 1, 0};
+            float uv[2] = {0, 0};
+            float tangent[4] = {1, 0, 0, 1};
+
+            cgltf_accessor_read_float(posAccessor, vi, pos, 3);
+            if (normAccessor) cgltf_accessor_read_float(normAccessor, vi, norm, 3);
+            if (uvAccessor) cgltf_accessor_read_float(uvAccessor, vi, uv, 2);
+            if (tangentAccessor) cgltf_accessor_read_float(tangentAccessor, vi, tangent, 4);
+
+            const glm::vec3 wp = glm::vec3(world * glm::vec4(pos[0], pos[1], pos[2], 1.0f));
+            const glm::vec3 wn = glm::normalize(normalMatrix * glm::vec3(norm[0], norm[1], norm[2]));
+            // Keep the (1,0,0) "no tangent" sentinel intact so tangents get generated later
+            glm::vec3 wt(tangent[0], tangent[1], tangent[2]);
+            if (tangentAccessor) wt = glm::normalize(linear * wt);
+
+            boundsMin = glm::min(boundsMin, wp);
+            boundsMax = glm::max(boundsMax, wp);
+
+            const float v[11] = {wp.x, wp.y, wp.z, wn.x, wn.y, wn.z, uv[0], uv[1], wt.x, wt.y, wt.z};
+            vertices.insert(vertices.end(), v, v + 11);
+        }
+
+        // A mirroring transform (negative determinant) flips triangle winding
+        const bool flip = glm::determinant(linear) < 0.0f;
+        const size_t indexCount = prim.indices ? prim.indices->count : posAccessor->count;
+        for (size_t ii = 0; ii + 2 < indexCount; ii += 3) {
+            uint32_t tri[3];
+            for (size_t k = 0; k < 3; k++) {
+                const size_t idx = prim.indices ? cgltf_accessor_read_index(prim.indices, ii + k) : ii + k;
+                tri[k] = static_cast<uint32_t>(baseVertex + idx);
+            }
+            indices.push_back(tri[0]);
+            indices.push_back(flip ? tri[2] : tri[1]);
+            indices.push_back(flip ? tri[1] : tri[2]);
+        }
+    }
+
+    // Build GPU geometry + materials from parsed glTF data (takes ownership of `data`).
+    // Walks the default scene's node hierarchy so node transforms are applied.
+    // The ResourceManager base path must already point at the model's directory.
+    bool buildModelFromGltf(cgltf_data* data) {
         WGPUDevice device = ctx_.device();
 
-        cgltf_options options = {};
-        cgltf_data* data = nullptr;
-        cgltf_result result;
-
-        // Try to parse the file
-        result = cgltf_parse_file(&options, path.c_str(), &data);
-        if (result != cgltf_result_success) {
-            printf("Failed to parse glTF: %s\n", path.c_str());
-            return false;
-        }
-
-        // Load buffers
-        result = cgltf_load_buffers(&options, data, path.c_str());
-        if (result != cgltf_result_success) {
-            printf("Failed to load glTF buffers\n");
-            cgltf_free(data);
-            return false;
-        }
-
-        // Get model directory for texture loading
-        std::filesystem::path modelPath(path);
-        std::string modelDir = modelPath.parent_path().string();
-
-        // Set ResourceManager base path to model directory for texture loading
-        resources_.setBasePath(modelDir);
-
-        // Clear existing primitives and textures
         releaseModelTextures();
 
-        // Extract vertices and indices
         std::vector<float> vertices;
         std::vector<uint32_t> indices;
 
-        // Temporary storage for per-primitive material info
         struct PrimitiveInfo {
             uint32_t firstIndex;
             uint32_t indexCount;
-            int32_t baseVertex;
             const cgltf_material* material;
             bool doubleSided;
         };
         std::vector<PrimitiveInfo> primitiveInfos;
 
-        // Track bounds
         modelMin_ = glm::vec3(FLT_MAX);
         modelMax_ = glm::vec3(-FLT_MAX);
 
-        for (size_t mi = 0; mi < data->meshes_count; mi++) {
-            const cgltf_mesh& mesh = data->meshes[mi];
-
+        auto addMesh = [&](const cgltf_mesh& mesh, const glm::mat4& world) {
             for (size_t pi = 0; pi < mesh.primitives_count; pi++) {
                 const cgltf_primitive& prim = mesh.primitives[pi];
-
-                // Only handle triangles
                 if (prim.type != cgltf_primitive_type_triangles) continue;
 
-                // Find accessors
-                const cgltf_accessor* posAccessor = nullptr;
-                const cgltf_accessor* normAccessor = nullptr;
-                const cgltf_accessor* uvAccessor = nullptr;
-                const cgltf_accessor* tangentAccessor = nullptr;
+                const uint32_t firstIndex = static_cast<uint32_t>(indices.size());
+                appendGltfPrimitive(prim, world, vertices, indices, modelMin_, modelMax_);
+                const uint32_t indexCount = static_cast<uint32_t>(indices.size()) - firstIndex;
+                if (indexCount == 0) continue;
 
-                for (size_t ai = 0; ai < prim.attributes_count; ai++) {
-                    const cgltf_attribute& attr = prim.attributes[ai];
-                    if (attr.type == cgltf_attribute_type_position) {
-                        posAccessor = attr.data;
-                    } else if (attr.type == cgltf_attribute_type_normal) {
-                        normAccessor = attr.data;
-                    } else if (attr.type == cgltf_attribute_type_texcoord && uvAccessor == nullptr) {
-                        uvAccessor = attr.data;
-                    } else if (attr.type == cgltf_attribute_type_tangent) {
-                        tangentAccessor = attr.data;
-                    }
+                const bool doubleSided = prim.material && prim.material->double_sided;
+                primitiveInfos.push_back({firstIndex, indexCount, prim.material, doubleSided});
+            }
+        };
+
+        const cgltf_scene* scene = data->scene ? data->scene
+                                 : (data->scenes_count > 0 ? &data->scenes[0] : nullptr);
+        if (scene) {
+            auto visit = [&](auto& self, const cgltf_node* node) -> void {
+                if (node->mesh) {
+                    float m[16];
+                    cgltf_node_transform_world(node, m);
+                    addMesh(*node->mesh, glm::make_mat4(m));
                 }
-
-                if (!posAccessor) continue;
-
-                size_t baseVertex = vertices.size() / 11;  // 11 floats per vertex
-
-                // Read vertex data
-                for (size_t vi = 0; vi < posAccessor->count; vi++) {
-                    float pos[3] = {0, 0, 0};
-                    float norm[3] = {0, 1, 0};
-                    float uv[2] = {0, 0};
-                    float tangent[4] = {1, 0, 0, 1};
-
-                    cgltf_accessor_read_float(posAccessor, vi, pos, 3);
-                    if (normAccessor) cgltf_accessor_read_float(normAccessor, vi, norm, 3);
-                    if (uvAccessor) cgltf_accessor_read_float(uvAccessor, vi, uv, 2);
-                    if (tangentAccessor) cgltf_accessor_read_float(tangentAccessor, vi, tangent, 4);
-
-                    // Update bounds
-                    modelMin_ = glm::min(modelMin_, glm::vec3(pos[0], pos[1], pos[2]));
-                    modelMax_ = glm::max(modelMax_, glm::vec3(pos[0], pos[1], pos[2]));
-
-                    // Store vertex (pos, normal, uv, tangent xyz)
-                    vertices.push_back(pos[0]);
-                    vertices.push_back(pos[1]);
-                    vertices.push_back(pos[2]);
-                    vertices.push_back(norm[0]);
-                    vertices.push_back(norm[1]);
-                    vertices.push_back(norm[2]);
-                    vertices.push_back(uv[0]);
-                    vertices.push_back(uv[1]);
-                    vertices.push_back(tangent[0]);
-                    vertices.push_back(tangent[1]);
-                    vertices.push_back(tangent[2]);
+                for (size_t ci = 0; ci < node->children_count; ci++) {
+                    self(self, node->children[ci]);
                 }
-
-                // Track primitive info before reading indices
-                uint32_t firstIndex = static_cast<uint32_t>(indices.size());
-
-                // Read indices
-                if (prim.indices) {
-                    for (size_t ii = 0; ii < prim.indices->count; ii++) {
-                        size_t idx = cgltf_accessor_read_index(prim.indices, ii);
-                        indices.push_back(static_cast<uint32_t>(baseVertex + idx));
-                    }
-                } else {
-                    // No index buffer, generate sequential indices
-                    for (size_t vi = 0; vi < posAccessor->count; vi++) {
-                        indices.push_back(static_cast<uint32_t>(baseVertex + vi));
-                    }
-                }
-
-                // Store primitive info
-                uint32_t indexCount = static_cast<uint32_t>(indices.size()) - firstIndex;
-                bool doubleSided = prim.material && prim.material->double_sided;
-                primitiveInfos.push_back({firstIndex, indexCount, static_cast<int32_t>(baseVertex), prim.material, doubleSided});
+            };
+            for (size_t ni = 0; ni < scene->nodes_count; ni++) {
+                visit(visit, scene->nodes[ni]);
+            }
+        } else {
+            // No scene graph: raw meshes with identity transform
+            for (size_t mi = 0; mi < data->meshes_count; mi++) {
+                addMesh(data->meshes[mi], glm::mat4(1.0f));
             }
         }
 
-        // Create material bind groups for all primitives (before freeing cgltf data)
+        // Create material bind groups (before freeing cgltf data - materials point into it).
+        // Indices already include the vertex offset, so baseVertex is 0.
         printf("Loading %zu primitives with materials...\n", primitiveInfos.size());
         for (const auto& info : primitiveInfos) {
             Primitive p;
             p.firstIndex = info.firstIndex;
             p.indexCount = info.indexCount;
-            p.baseVertex = info.baseVertex;
+            p.baseVertex = 0;
             p.materialBindGroup = createMaterialBindGroupForMaterial(info.material);
             p.doubleSided = info.doubleSided;
             primitives_.push_back(p);
@@ -3809,253 +3922,9 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
         }
 
         // Calculate tangents if not provided (for models without tangent data)
-        // Skip if we already have good tangent data
         bool needsTangents = false;
         for (size_t i = 8; i < vertices.size(); i += 11) {
-            float tx = vertices[i], ty = vertices[i+1], tz = vertices[i+2];
-            if (tx == 1.0f && ty == 0.0f && tz == 0.0f) {
-                needsTangents = true;
-                break;
-            }
-        }
-
-        if (needsTangents) {
-            // Calculate tangents per triangle and average
-            std::vector<glm::vec3> tangents(vertices.size() / 11, glm::vec3(0));
-            std::vector<int> tangentCounts(vertices.size() / 11, 0);
-
-            for (size_t i = 0; i < indices.size(); i += 3) {
-                uint32_t i0 = indices[i], i1 = indices[i+1], i2 = indices[i+2];
-
-                glm::vec3 p0(vertices[i0*11+0], vertices[i0*11+1], vertices[i0*11+2]);
-                glm::vec3 p1(vertices[i1*11+0], vertices[i1*11+1], vertices[i1*11+2]);
-                glm::vec3 p2(vertices[i2*11+0], vertices[i2*11+1], vertices[i2*11+2]);
-
-                glm::vec2 uv0(vertices[i0*11+6], vertices[i0*11+7]);
-                glm::vec2 uv1(vertices[i1*11+6], vertices[i1*11+7]);
-                glm::vec2 uv2(vertices[i2*11+6], vertices[i2*11+7]);
-
-                glm::vec3 t = calculateTangent(p0, p1, p2, uv0, uv1, uv2);
-                tangents[i0] += t; tangentCounts[i0]++;
-                tangents[i1] += t; tangentCounts[i1]++;
-                tangents[i2] += t; tangentCounts[i2]++;
-            }
-
-            // Write averaged tangents back
-            for (size_t i = 0; i < tangents.size(); i++) {
-                if (tangentCounts[i] > 0) {
-                    glm::vec3 t = glm::normalize(tangents[i]);
-                    vertices[i*11+8] = t.x;
-                    vertices[i*11+9] = t.y;
-                    vertices[i*11+10] = t.z;
-                }
-            }
-        }
-
-        // Calculate model center and scale
-        modelCenter_ = (modelMin_ + modelMax_) * 0.5f;
-        float extent = glm::length(modelMax_ - modelMin_);
-        modelScale_ = 5.0f / extent;  // Scale to fit in view
-
-        printf("Loaded model: %zu vertices, %zu indices\n", vertices.size() / 11, indices.size());
-        printf("Bounds: (%.2f, %.2f, %.2f) to (%.2f, %.2f, %.2f)\n",
-               modelMin_.x, modelMin_.y, modelMin_.z, modelMax_.x, modelMax_.y, modelMax_.z);
-
-        // Release old buffers
-        if (vertexBuffer_) wgpuBufferRelease(vertexBuffer_);
-        if (indexBuffer_) wgpuBufferRelease(indexBuffer_);
-
-        // Create vertex buffer
-        WGPUBufferDescriptor vbDesc = {};
-        vbDesc.size = vertices.size() * sizeof(float);
-        vbDesc.usage = WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst;
-        vertexBuffer_ = wgpuDeviceCreateBuffer(device, &vbDesc);
-        wgpuQueueWriteBuffer(ctx_.queue(), vertexBuffer_, 0, vertices.data(), vbDesc.size);
-
-        // Create index buffer
-        WGPUBufferDescriptor ibDesc = {};
-        ibDesc.size = indices.size() * sizeof(uint32_t);
-        ibDesc.usage = WGPUBufferUsage_Index | WGPUBufferUsage_CopyDst;
-        indexBuffer_ = wgpuDeviceCreateBuffer(device, &ibDesc);
-        wgpuQueueWriteBuffer(ctx_.queue(), indexBuffer_, 0, indices.data(), ibDesc.size);
-
-        totalVertices_ = vertices.size() / 11;
-        indexCount_ = indices.size();
-        useIndexBuffer_ = true;
-        hasLoadedModel_ = true;
-
-        // Adjust camera to fit model
-        orbitControls_.setTarget(modelCenter_);
-        orbitControls_.setDistance(extent * 0.5f);
-        orbitControls_.setPitch(0.3f);  // Slight downward angle
-        orbitControls_.setYaw(0.5f);    // Angled view
-
-        // Initialize FPS camera at eye level in the scene
-        float eyeHeight = extent * 0.05f;  // ~5% of model height as eye level
-        fpsPosition_ = glm::vec3(modelCenter_.x, modelMin_.y + eyeHeight, modelCenter_.z);
-        fpsYaw_ = 0.0f;
-        fpsPitch_ = 0.0f;
-
-        // Adjust near/far planes for large models
-        nearPlane_ = extent * 0.001f;
-        farPlane_ = extent * 10.0f;
-
-        return true;
-    }
-
-    // Load Sponza from embedded resources
-    bool loadEmbeddedSponza() {
-        WGPUDevice device = ctx_.device();
-
-        cgltf_options options = {};
-        cgltf_data* data = nullptr;
-        cgltf_result result;
-
-        // Try to load Sponza from embedded resources
-        gltfData_ = resources_.loadData("res://Sponza/Sponza.gltf");
-        if (!gltfData_) {
-            return false;
-        }
-
-        result = cgltf_parse(&options, gltfData_->data(), gltfData_->size(), &data);
-        if (result != cgltf_result_success) {
-            return false;
-        }
-
-        // Load the .bin buffer from embedded resources
-        binData_ = resources_.loadData("res://Sponza/Sponza.bin");
-        if (!binData_ || data->buffers_count == 0) {
-            cgltf_free(data);
-            return false;
-        }
-
-        // Point cgltf to our embedded buffer data
-        data->buffers[0].data = const_cast<void*>(binData_->data());
-        data->buffers[0].data_free_method = cgltf_data_free_method_none;
-
-        // Set ResourceManager base path for texture loading
-        resources_.setBasePath("res://Sponza/");
-        printf("loadEmbeddedSponza: base path set to 'res://Sponza/', loading model...\n");
-
-        // Clear existing primitives and textures
-        releaseModelTextures();
-
-        // Extract vertices and indices
-        std::vector<float> vertices;
-        std::vector<uint32_t> indices;
-
-        struct PrimitiveInfo {
-            uint32_t firstIndex;
-            uint32_t indexCount;
-            int32_t baseVertex;
-            const cgltf_material* material;
-        };
-        std::vector<PrimitiveInfo> primitiveInfos;
-
-        modelMin_ = glm::vec3(FLT_MAX);
-        modelMax_ = glm::vec3(-FLT_MAX);
-
-        for (size_t mi = 0; mi < data->meshes_count; mi++) {
-            const cgltf_mesh& mesh = data->meshes[mi];
-
-            for (size_t pi = 0; pi < mesh.primitives_count; pi++) {
-                const cgltf_primitive& prim = mesh.primitives[pi];
-                if (prim.type != cgltf_primitive_type_triangles) continue;
-
-                const cgltf_accessor* posAccessor = nullptr;
-                const cgltf_accessor* normAccessor = nullptr;
-                const cgltf_accessor* uvAccessor = nullptr;
-                const cgltf_accessor* tangentAccessor = nullptr;
-
-                for (size_t ai = 0; ai < prim.attributes_count; ai++) {
-                    const cgltf_attribute& attr = prim.attributes[ai];
-                    if (attr.type == cgltf_attribute_type_position) {
-                        posAccessor = attr.data;
-                    } else if (attr.type == cgltf_attribute_type_normal) {
-                        normAccessor = attr.data;
-                    } else if (attr.type == cgltf_attribute_type_texcoord && uvAccessor == nullptr) {
-                        uvAccessor = attr.data;
-                    } else if (attr.type == cgltf_attribute_type_tangent) {
-                        tangentAccessor = attr.data;
-                    }
-                }
-
-                if (!posAccessor) continue;
-
-                size_t baseVertex = vertices.size() / 11;
-                uint32_t firstIndex = static_cast<uint32_t>(indices.size());
-
-                for (size_t vi = 0; vi < posAccessor->count; vi++) {
-                    float pos[3] = {0, 0, 0};
-                    float norm[3] = {0, 1, 0};
-                    float uv[2] = {0, 0};
-                    float tangent[4] = {1, 0, 0, 1};
-
-                    cgltf_accessor_read_float(posAccessor, vi, pos, 3);
-                    if (normAccessor) cgltf_accessor_read_float(normAccessor, vi, norm, 3);
-                    if (uvAccessor) cgltf_accessor_read_float(uvAccessor, vi, uv, 2);
-                    if (tangentAccessor) cgltf_accessor_read_float(tangentAccessor, vi, tangent, 4);
-
-                    modelMin_ = glm::min(modelMin_, glm::vec3(pos[0], pos[1], pos[2]));
-                    modelMax_ = glm::max(modelMax_, glm::vec3(pos[0], pos[1], pos[2]));
-
-                    vertices.push_back(pos[0]);
-                    vertices.push_back(pos[1]);
-                    vertices.push_back(pos[2]);
-                    vertices.push_back(norm[0]);
-                    vertices.push_back(norm[1]);
-                    vertices.push_back(norm[2]);
-                    vertices.push_back(uv[0]);
-                    vertices.push_back(uv[1]);
-                    vertices.push_back(tangent[0]);
-                    vertices.push_back(tangent[1]);
-                    vertices.push_back(tangent[2]);
-                }
-
-                if (prim.indices) {
-                    for (size_t ii = 0; ii < prim.indices->count; ii++) {
-                        size_t idx = cgltf_accessor_read_index(prim.indices, ii);
-                        indices.push_back(static_cast<uint32_t>(baseVertex + idx));
-                    }
-                } else {
-                    for (size_t vi = 0; vi < posAccessor->count; vi++) {
-                        indices.push_back(static_cast<uint32_t>(baseVertex + vi));
-                    }
-                }
-
-                uint32_t indexCount = static_cast<uint32_t>(indices.size()) - firstIndex;
-                primitiveInfos.push_back({firstIndex, indexCount, static_cast<int32_t>(baseVertex), prim.material});
-            }
-        }
-
-        printf("Extracted %zu vertices, %zu indices from embedded Sponza\n", vertices.size() / 11, indices.size());
-        printf("Bounds: (%.2f, %.2f, %.2f) to (%.2f, %.2f, %.2f)\n",
-               modelMin_.x, modelMin_.y, modelMin_.z, modelMax_.x, modelMax_.y, modelMax_.z);
-        printf("Creating %zu material bind groups...\n", primitiveInfos.size());
-
-        // Create material bind groups
-        for (const auto& info : primitiveInfos) {
-            Primitive p;
-            p.firstIndex = info.firstIndex;
-            p.indexCount = info.indexCount;
-            p.baseVertex = info.baseVertex;
-            p.materialBindGroup = createMaterialBindGroupForMaterial(info.material);
-            primitives_.push_back(p);
-        }
-        printf("Loaded %zu textures into cache\n", textureCache_.size());
-        hasModelTextures_ = true;
-
-        cgltf_free(data);
-
-        if (vertices.empty() || indices.empty()) {
-            return false;
-        }
-
-        // Calculate tangents if needed
-        bool needsTangents = false;
-        for (size_t i = 8; i < vertices.size(); i += 11) {
-            float tx = vertices[i], ty = vertices[i+1], tz = vertices[i+2];
-            if (tx == 1.0f && ty == 0.0f && tz == 0.0f) {
+            if (vertices[i] == 1.0f && vertices[i+1] == 0.0f && vertices[i+2] == 0.0f) {
                 needsTangents = true;
                 break;
             }
@@ -4065,7 +3934,7 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
             std::vector<glm::vec3> tangents(vertices.size() / 11, glm::vec3(0));
             std::vector<int> tangentCounts(vertices.size() / 11, 0);
 
-            for (size_t i = 0; i < indices.size(); i += 3) {
+            for (size_t i = 0; i + 2 < indices.size(); i += 3) {
                 uint32_t i0 = indices[i], i1 = indices[i+1], i2 = indices[i+2];
 
                 glm::vec3 p0(vertices[i0*11+0], vertices[i0*11+1], vertices[i0*11+2]);
@@ -4096,48 +3965,152 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
         float extent = glm::length(modelMax_ - modelMin_);
         modelScale_ = 5.0f / extent;
 
-        // Release old buffers
+        printf("Loaded model: %zu vertices, %zu indices\n", vertices.size() / 11, indices.size());
+        printf("Bounds: (%.2f, %.2f, %.2f) to (%.2f, %.2f, %.2f)\n",
+               modelMin_.x, modelMin_.y, modelMin_.z, modelMax_.x, modelMax_.y, modelMax_.z);
+
         if (vertexBuffer_) wgpuBufferRelease(vertexBuffer_);
         if (indexBuffer_) wgpuBufferRelease(indexBuffer_);
 
-        // Create vertex buffer
         WGPUBufferDescriptor vbDesc = {};
         vbDesc.size = vertices.size() * sizeof(float);
         vbDesc.usage = WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst;
         vertexBuffer_ = wgpuDeviceCreateBuffer(device, &vbDesc);
         wgpuQueueWriteBuffer(ctx_.queue(), vertexBuffer_, 0, vertices.data(), vbDesc.size);
 
-        // Create index buffer
         WGPUBufferDescriptor ibDesc = {};
         ibDesc.size = indices.size() * sizeof(uint32_t);
         ibDesc.usage = WGPUBufferUsage_Index | WGPUBufferUsage_CopyDst;
         indexBuffer_ = wgpuDeviceCreateBuffer(device, &ibDesc);
         wgpuQueueWriteBuffer(ctx_.queue(), indexBuffer_, 0, indices.data(), ibDesc.size);
 
-        // Uniform buffers are already created by createGeometry()
-
         totalVertices_ = vertices.size() / 11;
         indexCount_ = indices.size();
         useIndexBuffer_ = true;
         hasLoadedModel_ = true;
+        firefliesInitialized_ = false;  // re-place fireflies for the new bounds
 
-        // Adjust camera to fit model - match loadGltfModel settings
-        orbitControls_.setTarget(modelCenter_);
-        orbitControls_.setDistance(extent * 0.5f);
-        orbitControls_.setPitch(0.3f);  // Slight downward angle
-        orbitControls_.setYaw(0.5f);    // Angled view
-
-        // Initialize FPS camera at eye level in the scene
-        float eyeHeight = 170.0f;  // Approximate human eye height in Sponza's scale
-        fpsPosition_ = glm::vec3(modelCenter_.x, modelMin_.y + eyeHeight, modelCenter_.z);
-        fpsYaw_ = 1.57f;  // Look along X axis (down the length of the atrium)
-        fpsPitch_ = 0.0f;
-
-        // Adjust near/far planes for large models
+        // Near/far planes relative to model size
         nearPlane_ = extent * 0.001f;
         farPlane_ = extent * 10.0f;
-
         return true;
+    }
+
+    // Orbit camera framing the whole model (used for objects such as the helmet)
+    void frameModelWithOrbitCamera() {
+        const float extent = glm::length(modelMax_ - modelMin_);
+        fpsCameraEnabled_ = false;
+        orbitControls_.setTarget(modelCenter_);
+        orbitControls_.setDistance(extent * 1.2f);
+        orbitControls_.setPitch(0.2f);
+        orbitControls_.setYaw(0.0f);
+    }
+
+    bool loadGltfModel(const std::string& path) {
+        cgltf_options options = {};
+        cgltf_data* data = nullptr;
+
+        if (cgltf_parse_file(&options, path.c_str(), &data) != cgltf_result_success) {
+            printf("Failed to parse glTF: %s\n", path.c_str());
+            return false;
+        }
+        if (cgltf_load_buffers(&options, data, path.c_str()) != cgltf_result_success) {
+            printf("Failed to load glTF buffers\n");
+            cgltf_free(data);
+            return false;
+        }
+
+        // Textures are resolved relative to the model directory
+        resources_.setBasePath(std::filesystem::path(path).parent_path().string());
+        embeddedTextureDir_.clear();
+
+        if (!buildModelFromGltf(data)) return false;
+
+        const float extent = glm::length(modelMax_ - modelMin_);
+        // Small single objects (e.g. a helmet) are viewed from outside with the orbit
+        // camera; a walk-through FPS camera only makes sense for scene-sized models
+        constexpr float kSceneExtentThreshold = 20.0f;
+        if (extent < kSceneExtentThreshold) {
+            frameModelWithOrbitCamera();
+            return true;
+        }
+
+        orbitControls_.setTarget(modelCenter_);
+        orbitControls_.setDistance(extent * 0.5f);
+        orbitControls_.setPitch(0.3f);
+        orbitControls_.setYaw(0.5f);
+
+        // FPS camera at eye level inside the scene
+        fpsPosition_ = glm::vec3(modelCenter_.x, modelMin_.y + extent * 0.05f, modelCenter_.z);
+        fpsYaw_ = 0.0f;
+        fpsPitch_ = 0.0f;
+        return true;
+    }
+
+    // Load a glTF model + its .bin buffer from embedded resources (res://<dir>/...)
+    bool loadEmbeddedGltf(const std::string& dir, const std::string& gltfName, const std::string& binName) {
+        gltfData_ = resources_.loadData("res://" + dir + "/" + gltfName);
+        if (!gltfData_) return false;
+
+        cgltf_options options = {};
+        cgltf_data* data = nullptr;
+        if (cgltf_parse(&options, gltfData_->data(), gltfData_->size(), &data) != cgltf_result_success) {
+            return false;
+        }
+
+        binData_ = resources_.loadData("res://" + dir + "/" + binName);
+        if (!binData_ || data->buffers_count == 0) {
+            cgltf_free(data);
+            return false;
+        }
+        // Point cgltf at the embedded buffer data
+        data->buffers[0].data = const_cast<void*>(binData_->data());
+        data->buffers[0].data_free_method = cgltf_data_free_method_none;
+
+        // Textures resolve relative to the embedded directory
+        // (.basis URIs fall back to embedded .jpg via loadTextureWithFallback)
+        embeddedTextureDir_ = "res://" + dir + "/";
+        return buildModelFromGltf(data);
+    }
+
+    // Sponza: downloaded at configure time (cmake/FetchSponza.cmake), or embedded if present
+    bool loadSponza() {
+#ifdef MGFX_SPONZA_GLTF_PATH
+        if (std::filesystem::exists(MGFX_SPONZA_GLTF_PATH) && loadGltfModel(MGFX_SPONZA_GLTF_PATH)) {
+            return true;
+        }
+#endif
+        return loadEmbeddedGltf("Sponza", "Sponza.gltf", "Sponza.bin");
+    }
+
+    // Default scene: Sponza if available, otherwise the embedded DamagedHelmet
+    bool loadDefaultScene() {
+        if (loadSponza()) {
+            fpsCameraEnabled_ = true;
+            const float extent = glm::length(modelMax_ - modelMin_);
+            orbitControls_.setTarget(modelCenter_);
+            orbitControls_.setDistance(extent * 0.5f);
+            orbitControls_.setPitch(0.3f);
+            orbitControls_.setYaw(0.5f);
+
+            // FPS camera at eye level, looking down the length of the atrium.
+            // Scale-independent: the Khronos Sponza is in metres (~12.5 tall), the
+            // original Crytek release in centimetres.
+            const float eyeHeight = (modelMax_.y - modelMin_.y) * 0.14f;  // ~1.7 m
+            fpsMoveSpeed_ = extent * 0.12f;                                  // ~5 m/s
+            fpsPosition_ = glm::vec3(modelCenter_.x, modelMin_.y + eyeHeight, modelCenter_.z);
+            fpsYaw_ = 1.57f;
+            fpsPitch_ = 0.0f;
+            return true;
+        }
+
+        if (loadEmbeddedGltf("DamagedHelmet", "DamagedHelmet.gltf", "DamagedHelmet.bin")) {
+            frameModelWithOrbitCamera();
+            return true;
+        }
+
+        printf("Deferred Rendering: no embedded scene available\n");
+        return false;
     }
 
     void openModelDialog() {
@@ -4210,6 +4183,19 @@ struct Uniforms {
 
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
 
+// Same per-material group as the G-buffer pass (only albedo alpha is used)
+@group(1) @binding(0) var texSampler: sampler;
+@group(1) @binding(1) var albedoTex: texture_2d<f32>;
+
+struct MaterialParams {
+    baseColorFactor: vec4f,
+    metallicFactor: f32,
+    roughnessFactor: f32,
+    alphaCutoff: f32,     // < 0 for opaque materials
+    hasMetallicRoughnessTexture: f32,
+}
+@group(1) @binding(4) var<uniform> material: MaterialParams;
+
 struct VertexInput {
     @location(0) position: vec3f,
     @location(1) normal: vec3f,
@@ -4217,14 +4203,25 @@ struct VertexInput {
     @location(3) tangent: vec3f,
 }
 
+struct VertexOutput {
+    @builtin(position) position: vec4f,
+    @location(0) uv: vec2f,
+}
+
 @vertex
-fn vs_main(in: VertexInput) -> @builtin(position) vec4f {
-    return uniforms.mvp * vec4f(in.position, 1.0);
+fn vs_main(in: VertexInput) -> VertexOutput {
+    var out: VertexOutput;
+    out.position = uniforms.mvp * vec4f(in.position, 1.0);
+    out.uv = in.uv;
+    return out;
 }
 
 @fragment
-fn fs_main() {
-    // Depth-only pass
+fn fs_main(in: VertexOutput) {
+    // Alpha-masked geometry (foliage) must not cast solid shadows
+    if (textureSample(albedoTex, texSampler, in.uv).a * material.baseColorFactor.a < material.alphaCutoff) {
+        discard;
+    }
 }
 )";
 
@@ -4266,10 +4263,16 @@ fn fs_main() {
         layoutDesc.entries = &layoutEntry;
         shadowBindGroupLayout_ = wgpuDeviceCreateBindGroupLayout(device, &layoutDesc);
 
+        WGPUBindGroupLayout shadowLayouts[2] = {shadowBindGroupLayout_, materialBindGroupLayout_};
         WGPUPipelineLayoutDescriptor pipelineLayoutDesc = {};
-        pipelineLayoutDesc.bindGroupLayoutCount = 1;
-        pipelineLayoutDesc.bindGroupLayouts = &shadowBindGroupLayout_;
+        pipelineLayoutDesc.bindGroupLayoutCount = 2;
+        pipelineLayoutDesc.bindGroupLayouts = shadowLayouts;
         WGPUPipelineLayout pipelineLayout = wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc);
+
+        WGPUFragmentState shadowFragment = {};
+        shadowFragment.module = shaderModule;
+        shadowFragment.entryPoint = toStringView("fs_main");
+        shadowFragment.targetCount = 0;
 
         WGPUDepthStencilState depthStencil = {};
         depthStencil.format = WGPUTextureFormat_Depth32Float;
@@ -4287,8 +4290,13 @@ fn fs_main() {
         pipelineDesc.depthStencil = &depthStencil;
         pipelineDesc.multisample.count = 1;
         pipelineDesc.multisample.mask = ~0u;
+        pipelineDesc.fragment = &shadowFragment;
 
         shadowPipeline_ = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
+
+        // Double-sided materials (e.g. foliage cards) cast shadows from both faces
+        pipelineDesc.primitive.cullMode = WGPUCullMode_None;
+        shadowPipelineDoubleSided_ = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
 
         WGPUBindGroupEntry bindEntry = {};
         bindEntry.binding = 0;
@@ -4331,13 +4339,22 @@ fn fs_main() {
 
         if (useIndexBuffer_ && indexBuffer_) {
             wgpuRenderPassEncoderSetIndexBuffer(pass, indexBuffer_, WGPUIndexFormat_Uint32, 0, indexCount_ * sizeof(uint32_t));
-            // Draw each primitive (shadows don't need material bind groups)
+            // Material bind group supplies albedo alpha for alpha-tested shadows
             // Note: baseVertex is already baked into indices, so pass 0
+            WGPURenderPipeline current = shadowPipeline_;
             for (const auto& prim : primitives_) {
+                if (!prim.materialBindGroup) continue;
+                WGPURenderPipeline pipeline = prim.doubleSided ? shadowPipelineDoubleSided_ : shadowPipeline_;
+                if (pipeline != current) {
+                    wgpuRenderPassEncoderSetPipeline(pass, pipeline);
+                    current = pipeline;
+                }
+                wgpuRenderPassEncoderSetBindGroup(pass, 1, prim.materialBindGroup, 0, nullptr);
                 wgpuRenderPassEncoderDrawIndexed(pass, prim.indexCount, 1, prim.firstIndex, 0, 0);
             }
-        } else {
+        } else if (!primitives_.empty() && primitives_[0].materialBindGroup) {
             // Only render shadow casters (cube, not plane for clearer shadows)
+            wgpuRenderPassEncoderSetBindGroup(pass, 1, primitives_[0].materialBindGroup, 0, nullptr);
             wgpuRenderPassEncoderDraw(pass, kNumCubeVertices, 1, 0, 0);
         }
         wgpuRenderPassEncoderEnd(pass);
@@ -4377,7 +4394,7 @@ fn fs_main() {
         // G-Buffer: Albedo
         WGPUTextureDescriptor albedoDesc = {};
         albedoDesc.size = {textureWidth_, textureHeight_, 1};
-        albedoDesc.format = WGPUTextureFormat_RGBA8Unorm;
+        albedoDesc.format = WGPUTextureFormat_RGBA8UnormSrgb;  // avoids banding in dark linear values
         albedoDesc.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
         albedoDesc.dimension = WGPUTextureDimension_2D;
         albedoDesc.mipLevelCount = 1;
@@ -4385,7 +4402,7 @@ fn fs_main() {
         gBufferAlbedo_ = wgpuDeviceCreateTexture(device, &albedoDesc);
 
         WGPUTextureViewDescriptor albedoViewDesc = {};
-        albedoViewDesc.format = WGPUTextureFormat_RGBA8Unorm;
+        albedoViewDesc.format = WGPUTextureFormat_RGBA8UnormSrgb;
         albedoViewDesc.dimension = WGPUTextureViewDimension_2D;
         albedoViewDesc.mipLevelCount = 1;
         albedoViewDesc.arrayLayerCount = 1;
@@ -4412,7 +4429,7 @@ fn fs_main() {
         // Output texture
         WGPUTextureDescriptor outputDesc = {};
         outputDesc.size = {textureWidth_, textureHeight_, 1};
-        outputDesc.format = WGPUTextureFormat_RGBA8Unorm;
+        outputDesc.format = kHdrFormat;  // HDR: tonemapped + gamma-encoded in the final blit
         outputDesc.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
         outputDesc.dimension = WGPUTextureDimension_2D;
         outputDesc.mipLevelCount = 1;
@@ -4420,7 +4437,7 @@ fn fs_main() {
         outputTexture_ = wgpuDeviceCreateTexture(device, &outputDesc);
 
         WGPUTextureViewDescriptor outputViewDesc = {};
-        outputViewDesc.format = WGPUTextureFormat_RGBA8Unorm;
+        outputViewDesc.format = kHdrFormat;
         outputViewDesc.dimension = WGPUTextureViewDimension_2D;
         outputViewDesc.mipLevelCount = 1;
         outputViewDesc.arrayLayerCount = 1;
@@ -4471,7 +4488,8 @@ struct Uniforms {
     cascadeSplits: vec4f,
     shadowMatrix0: mat4x4f,
     shadowMatrix1: mat4x4f,
-    prevMvp: mat4x4f,  // Previous frame MVP for velocity
+    prevMvp: mat4x4f,          // Previous frame MVP (unjittered) for velocity
+    currMvpNoJitter: mat4x4f,  // Current frame MVP (unjittered) for velocity
 }
 
 // Group 0: Per-frame data (shared)
@@ -4482,6 +4500,15 @@ struct Uniforms {
 @group(1) @binding(1) var albedoTex: texture_2d<f32>;
 @group(1) @binding(2) var normalTex: texture_2d<f32>;
 @group(1) @binding(3) var metallicRoughnessTex: texture_2d<f32>;
+
+struct MaterialParams {
+    baseColorFactor: vec4f,
+    metallicFactor: f32,
+    roughnessFactor: f32,
+    alphaCutoff: f32,     // < 0 for opaque materials
+    hasMetallicRoughnessTexture: f32,
+}
+@group(1) @binding(4) var<uniform> material: MaterialParams;
 
 struct VertexInput {
     @location(0) position: vec3f,
@@ -4523,11 +4550,12 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     let currClip = uniforms.mvp * vec4f(in.position, 1.0);
     let prevClip = uniforms.prevMvp * vec4f(in.position, 1.0);
     out.position = currClip;
+    let currClipNoJitter = uniforms.currMvpNoJitter * vec4f(in.position, 1.0);
     out.worldPos = in.position;
     out.normal = normalize(in.normal);
     out.uv = in.uv;
     out.tangent = normalize(in.tangent);
-    out.currClipPos = currClip;
+    out.currClipPos = currClipNoJitter;
     out.prevClipPos = prevClip;
     return out;
 }
@@ -4539,8 +4567,8 @@ fn fs_main(in: VertexOutput) -> GBufferOutput {
     // Sample textures
     let albedoSample = textureSample(albedoTex, texSampler, in.uv);
 
-    // Alpha masking - discard transparent pixels (for foliage/plants)
-    if (albedoSample.a < 0.5) {
+    // Alpha masking (glTF alphaMode MASK) - discard transparent pixels (foliage/plants)
+    if (albedoSample.a * material.baseColorFactor.a < material.alphaCutoff) {
         discard;
     }
 
@@ -4548,7 +4576,7 @@ fn fs_main(in: VertexOutput) -> GBufferOutput {
     let mrSample = textureSample(metallicRoughnessTex, texSampler, in.uv);
 
     // Use albedo from texture (gamma correct from sRGB)
-    let albedo = pow(albedoSample.rgb, vec3f(2.2));
+    let albedo = pow(albedoSample.rgb, vec3f(2.2)) * material.baseColorFactor.rgb;
 
     // Normal mapping with TBN
     let N = normalize(in.normal);
@@ -4564,8 +4592,9 @@ fn fs_main(in: VertexOutput) -> GBufferOutput {
     let encodedNormal = encodeNormal(worldNormal);
 
     // glTF metallic-roughness: B=metallic, G=roughness
-    let metallic = mrSample.b;
-    let roughness = mrSample.g;
+    let hasMR = material.hasMetallicRoughnessTexture > 0.5;
+    let metallic = select(1.0, mrSample.b, hasMR) * material.metallicFactor;
+    let roughness = clamp(select(1.0, mrSample.g, hasMR) * material.roughnessFactor, 0.04, 1.0);
 
     out.normalMetallicRoughness = vec4f(encodedNormal, metallic, roughness);
     out.albedo = vec4f(albedo, 1.0);
@@ -4574,9 +4603,8 @@ fn fs_main(in: VertexOutput) -> GBufferOutput {
     // Convert clip space to NDC (divide by w)
     let currNDC = in.currClipPos.xy / in.currClipPos.w;
     let prevNDC = in.prevClipPos.xy / in.prevClipPos.w;
-    // Velocity is the difference in screen space (NDC is -1 to 1)
-    // Scale to texture coordinates (0 to 1 range, divided by 2)
-    out.velocity = (currNDC - prevNDC) * 0.5;
+    // Velocity in texture UV units (NDC y is up, UV v is down)
+    out.velocity = (currNDC - prevNDC) * vec2f(0.5, -0.5);
 
     return out;
 }
@@ -4622,7 +4650,7 @@ fn fs_main(in: VertexOutput) -> GBufferOutput {
         gBufferBindGroupLayout_ = wgpuDeviceCreateBindGroupLayout(device, &uniformLayoutDesc);
 
         // Group 1 layout: Per-material textures
-        WGPUBindGroupLayoutEntry materialLayoutEntries[4] = {};
+        WGPUBindGroupLayoutEntry materialLayoutEntries[5] = {};
         // Binding 0: Sampler
         materialLayoutEntries[0].binding = 0;
         materialLayoutEntries[0].visibility = WGPUShaderStage_Fragment;
@@ -4642,9 +4670,14 @@ fn fs_main(in: VertexOutput) -> GBufferOutput {
         materialLayoutEntries[3].visibility = WGPUShaderStage_Fragment;
         materialLayoutEntries[3].texture.sampleType = WGPUTextureSampleType_Float;
         materialLayoutEntries[3].texture.viewDimension = WGPUTextureViewDimension_2D;
+        // Binding 4: glTF material factors (base color, metallic, roughness, alpha cutoff)
+        materialLayoutEntries[4].binding = 4;
+        materialLayoutEntries[4].visibility = WGPUShaderStage_Fragment;
+        materialLayoutEntries[4].buffer.type = WGPUBufferBindingType_Uniform;
+        materialLayoutEntries[4].buffer.minBindingSize = sizeof(MaterialParams);
 
         WGPUBindGroupLayoutDescriptor materialLayoutDesc = {};
-        materialLayoutDesc.entryCount = 4;
+        materialLayoutDesc.entryCount = 5;
         materialLayoutDesc.entries = materialLayoutEntries;
         materialBindGroupLayout_ = wgpuDeviceCreateBindGroupLayout(device, &materialLayoutDesc);
 
@@ -4658,7 +4691,7 @@ fn fs_main(in: VertexOutput) -> GBufferOutput {
         WGPUColorTargetState colorTargets[3] = {};
         colorTargets[0].format = WGPUTextureFormat_RGBA16Float;  // normalMetallicRoughness
         colorTargets[0].writeMask = WGPUColorWriteMask_All;
-        colorTargets[1].format = WGPUTextureFormat_RGBA8Unorm;   // albedo
+        colorTargets[1].format = WGPUTextureFormat_RGBA8UnormSrgb;   // albedo (linear in shader)
         colorTargets[1].writeMask = WGPUColorWriteMask_All;
         colorTargets[2].format = WGPUTextureFormat_RG16Float;    // velocity
         colorTargets[2].writeMask = WGPUColorWriteMask_All;
@@ -4712,7 +4745,7 @@ fn fs_main(in: VertexOutput) -> GBufferOutput {
         WGPUBindGroupEntry uniformEntry = {};
         uniformEntry.binding = 0;
         uniformEntry.buffer = uniformBuffer_;
-        uniformEntry.size = 512;
+        uniformEntry.size = kFrameUniformSize;
 
         WGPUBindGroupDescriptor uniformBindGroupDesc = {};
         uniformBindGroupDesc.layout = gBufferBindGroupLayout_;
@@ -4733,6 +4766,7 @@ fn fs_main(in: VertexOutput) -> GBufferOutput {
         const char* shaderSource = R"(
 struct CullingUniforms {
     invProj: mat4x4f,
+    view: mat4x4f,
     screenSize: vec2f,
     tileCount: vec2u,
     nearPlane: f32,
@@ -4779,12 +4813,12 @@ fn computeTileFrustum(tileX: u32, tileY: u32) -> array<vec4f, 4> {
     let bl = screenToView(vec2f(minX, maxY), 1.0);
     let br = screenToView(vec2f(maxX, maxY), 1.0);
 
-    // Compute plane normals (pointing inward)
+    // Plane normals pointing into the tile (right-handed view space, camera looks down -Z)
     var planes: array<vec4f, 4>;
-    planes[0] = vec4f(normalize(cross(tl, bl)), 0.0);  // Left
-    planes[1] = vec4f(normalize(cross(br, tr)), 0.0);  // Right
-    planes[2] = vec4f(normalize(cross(tr, tl)), 0.0);  // Top
-    planes[3] = vec4f(normalize(cross(bl, br)), 0.0);  // Bottom
+    planes[0] = vec4f(normalize(cross(bl, tl)), 0.0);  // Left
+    planes[1] = vec4f(normalize(cross(tr, br)), 0.0);  // Right
+    planes[2] = vec4f(normalize(cross(tl, tr)), 0.0);  // Top
+    planes[3] = vec4f(normalize(cross(br, bl)), 0.0);  // Bottom
     return planes;
 }
 
@@ -4818,11 +4852,13 @@ fn main(@builtin(global_invocation_id) globalId: vec3u) {
     var lightCount: u32 = 0u;
     for (var i = 0u; i < uniforms.numLights && lightCount < MAX_LIGHTS_PER_TILE; i++) {
         let light = lights[i];
-        let lightRadius = light.color.w * 2.0;  // color.w is intensity, estimate radius
+        let lightRadius = light.position.w;  // light range (attenuation reaches 0 there)
 
-        // Transform light to view space (assuming light.position is in world space)
-        // For simplicity, we're using world-space culling here
-        let lightViewPos = light.position.xyz;
+        // Tile planes are in view space, so test the light in view space too
+        let lightViewPos = (uniforms.view * vec4f(light.position.xyz, 1.0)).xyz;
+        if (lightViewPos.z - lightRadius > 0.0) {
+            continue;  // entirely behind the camera
+        }
 
         if (sphereInFrustum(lightViewPos, lightRadius, frustum)) {
             tileLightIndices[tileOffset + 1u + lightCount] = i;
@@ -4942,6 +4978,7 @@ fn main(@builtin(global_invocation_id) globalId: vec3u) {
         // Update culling uniforms
         struct CullingUniforms {
             float invProj[16];
+            float view[16];
             float screenSize[2];
             uint32_t tileCount[2];
             float nearPlane;
@@ -4951,6 +4988,7 @@ fn main(@builtin(global_invocation_id) globalId: vec3u) {
         } cullingUniforms;
 
         std::memcpy(cullingUniforms.invProj, glm::value_ptr(invProj), 64);
+        std::memcpy(cullingUniforms.view, glm::value_ptr(frameView_), 64);
         cullingUniforms.screenSize[0] = static_cast<float>(textureWidth_);
         cullingUniforms.screenSize[1] = static_cast<float>(textureHeight_);
         cullingUniforms.tileCount[0] = numTilesX_;
@@ -5019,6 +5057,7 @@ struct LightData {
     iblDiffuseIntensity: f32,
     iblSpecularIntensity: f32,
     tiledLightingEnabled: i32,
+    skyIntensity: f32,   // scales sky background with time of day
 }
 
 struct TiledLightingUniforms {
@@ -5121,6 +5160,26 @@ fn sampleShadowPCF(worldPos: vec3f, cascade: i32) -> f32 {
     return shadow / 9.0;
 }
 
+// Scale-independent point light falloff: position.w holds the light's range.
+// Smooth window reaches exactly 0 at the range (so tile culling by range is exact).
+fn lightAttenuation(distance: f32, range: f32) -> f32 {
+    let x = distance / max(range, 1e-4);
+    let x2 = x * x;
+    let window = clamp(1.0 - x2 * x2, 0.0, 1.0);
+    return window * window / (1.0 + 25.0 * x2);
+}
+
+// Analytic approximation of the split-sum environment BRDF (Karis, "Physically
+// Based Shading on Mobile")
+fn envBRDFApprox(F0: vec3f, roughness: f32, NdotV: f32) -> vec3f {
+    let c0 = vec4f(-1.0, -0.0275, -0.572, 0.022);
+    let c1 = vec4f(1.0, 0.0425, 1.04, -0.04);
+    let r = roughness * c0 + c1;
+    let a004 = min(r.x * r.x, exp2(-9.28 * NdotV)) * r.x + r.y;
+    let AB = vec2f(-1.04, 1.04) * a004 + r.zw;
+    return F0 * AB.x + AB.y;
+}
+
 // Fresnel-Schlick approximation
 fn fresnelSchlick(cosTheta: f32, F0: vec3f) -> vec3f {
     return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
@@ -5192,7 +5251,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
 
     // Render skybox for background pixels
     if (depth >= 1.0) {
-        var finalSky = skyColor;
+        var finalSky = skyColor * lightData.skyIntensity;
 
         // Add sun disk
         let sunDir = -uniforms.lightDir.xyz;  // lightDir points toward light, sun is opposite
@@ -5245,11 +5304,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
         let kD = (1.0 - metallic);  // Metals have no diffuse
         let diffuseIBL = kD * albedo * iblDiffuseSample * lightData.iblDiffuseIntensity;
 
-        // Specular IBL (using pre-sampled environment, R already computed)
+        // Specular IBL (using pre-sampled environment, R already computed).
+        // Roughness-aware split-sum approximation: rough surfaces don't get the
+        // full grazing-angle Fresnel boost (which made rough stone sparkle with sky).
         let NdotV = max(dot(normal, viewDir), 0.0);
-        let F = fresnelSchlick(NdotV, F0);
-        // Simple BRDF approximation
-        let specularIBL = F * iblSpecularSample * (1.0 - roughness * 0.5) * lightData.iblSpecularIntensity;
+        let specularIBL = envBRDFApprox(F0, roughness, NdotV) * iblSpecularSample * lightData.iblSpecularIntensity;
 
         totalLight += (diffuseIBL + specularIBL) * aoFactor;
     }
@@ -5263,7 +5322,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
     let H = normalize(L + viewDir);
     let NdotH = max(dot(normal, H), 0.0);
     let specPower = max(2.0 / (roughness * roughness) - 2.0, 1.0);
-    let sunSpecular = pow(NdotH, specPower) * (1.0 - roughness) * lightData.sunIntensity * shadow;
+    let sunSpecular = pow(NdotH, specPower) * (1.0 - roughness) * NdotL * lightData.sunIntensity * shadow;
 
     totalLight += sunDiffuse + vec3f(sunSpecular);
 
@@ -5283,13 +5342,13 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
             let distance = length(lightDir);
             let Lp = normalize(lightDir);
 
-            let attenuation = 1.0 / (1.0 + 0.09 * distance + 0.032 * distance * distance);
+            let attenuation = lightAttenuation(distance, light.position.w);
             let NdotLp = max(dot(normal, Lp), 0.0);
             let diffuse = albedo * NdotLp;
 
             let Hp = normalize(Lp + viewDir);
             let NdotHp = max(dot(normal, Hp), 0.0);
-            let specular = pow(NdotHp, specPower) * (1.0 - roughness);
+            let specular = pow(NdotHp, specPower) * (1.0 - roughness) * NdotLp;
 
             totalLight += (diffuse + vec3f(specular)) * light.color.rgb * light.color.a * attenuation;
         }
@@ -5301,21 +5360,20 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
             let distance = length(lightDir);
             let Lp = normalize(lightDir);
 
-            let attenuation = 1.0 / (1.0 + 0.09 * distance + 0.032 * distance * distance);
+            let attenuation = lightAttenuation(distance, light.position.w);
             let NdotLp = max(dot(normal, Lp), 0.0);
             let diffuse = albedo * NdotLp;
 
             let Hp = normalize(Lp + viewDir);
             let NdotHp = max(dot(normal, Hp), 0.0);
-            let specular = pow(NdotHp, specPower) * (1.0 - roughness);
+            let specular = pow(NdotHp, specPower) * (1.0 - roughness) * NdotLp;
 
             totalLight += (diffuse + vec3f(specular)) * light.color.rgb * light.color.a * attenuation;
         }
     }
 
-    // Tone mapping
-    let mapped = totalLight / (totalLight + vec3f(1.0));
-    return vec4f(mapped, 1.0);
+    // Output linear HDR; tonemapping + sRGB encoding happen once in the final blit
+    return vec4f(totalLight, 1.0);
 }
 )";
 
@@ -5406,7 +5464,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
         WGPUPipelineLayout pipelineLayout = wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc);
 
         WGPUColorTargetState colorTarget = {};
-        colorTarget.format = WGPUTextureFormat_RGBA8Unorm;
+        colorTarget.format = kHdrFormat;
         colorTarget.writeMask = WGPUColorWriteMask_All;
 
         WGPUFragmentState fragment = {};
@@ -5438,11 +5496,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
         WGPUBindGroupEntry bindEntries[14] = {};
         bindEntries[0].binding = 0;
         bindEntries[0].buffer = uniformBuffer_;
-        bindEntries[0].size = 512;
+        bindEntries[0].size = kFrameUniformSize;
 
         bindEntries[1].binding = 1;
         bindEntries[1].buffer = lightBuffer_;
-        bindEntries[1].size = sizeof(float) * (kMaxPointLights * 8 + 12);
+        bindEntries[1].size = sizeof(float) * (kMaxPointLights * 8 + 16);
 
         bindEntries[2].binding = 2;
         bindEntries[2].textureView = gBufferNormalMetallicView_;
@@ -5505,7 +5563,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
         const char* shaderSource = R"(
 struct BlitUniforms {
     bloomIntensity: f32,
-    padding: vec3f,
+    ssrWeight: f32,   // 0 when the source already contains SSR (TAA output)
+    exposure: f32,
+    tonemap: f32,     // 0 for debug visualizations (show raw values)
 }
 
 struct VertexOutput {
@@ -5542,12 +5602,33 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
     let bloom = textureSample(bloomTexture, blitSampler, uv);
 
     // Blend SSR based on alpha (reflectivity)
-    var finalColor = mix(baseColor.rgb, ssr.rgb, ssr.a);
+    var finalColor = mix(baseColor.rgb, ssr.rgb, ssr.a * uniforms.ssrWeight);
 
-    // Add bloom
+    // Add bloom (HDR)
     finalColor += bloom.rgb * uniforms.bloomIntensity;
 
-    return vec4f(finalColor, 1.0);
+    if (uniforms.tonemap > 0.5) {
+        finalColor = acesFilm(finalColor * uniforms.exposure);
+    }
+
+    // The surface is a linear (non-sRGB) format, so encode here
+    return vec4f(linearToSrgb(clamp(finalColor, vec3f(0.0), vec3f(1.0))), 1.0);
+}
+
+// Narkowicz ACES filmic approximation
+fn acesFilm(x: vec3f) -> vec3f {
+    let a = 2.51;
+    let b = 0.03;
+    let c = 2.43;
+    let d = 0.59;
+    let e = 0.14;
+    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3f(0.0), vec3f(1.0));
+}
+
+fn linearToSrgb(c: vec3f) -> vec3f {
+    let lo = c * 12.92;
+    let hi = 1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055;
+    return select(hi, lo, c <= vec3f(0.0031308));
 }
 )";
 
@@ -5708,10 +5789,11 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
 
                 let lightPos = lightData.lights[instanceIndex].position.xyz;
                 let lightColor = lightData.lights[instanceIndex].color;
-                // Scale orb size - visible at Sponza scale distances
+                // Orb size from the light's range (scale independent), with a minimum
+                // on-screen size so distant fireflies stay visible
                 let camPos = uniforms.camPos.xyz;
                 let dist = length(lightPos - camPos);
-                let size = max(dist * 0.015, 1.5);  // Smaller orbs for firefly look
+                let size = max(lightData.lights[instanceIndex].position.w * 0.03, dist * 0.004);
 
                 // Billboard: use camera right/up vectors
                 let right = vec3f(uniforms.view[0][0], uniforms.view[1][0], uniforms.view[2][0]);
@@ -5737,7 +5819,7 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
                 // Core: small bright center
                 let core = exp(-dist * dist * 80.0);  // Sharp bright center
                 // Glow: soft outer halo
-                let glow = exp(-dist * dist * 8.0);   // Soft falloff
+                let glow = exp(-dist * dist * 24.0);  // Soft falloff (fades out before the quad edge)
 
                 // Combine: white-ish core + colored glow
                 let coreColor = vec3f(1.0, 0.95, 0.9);  // Warm white core
@@ -5792,7 +5874,7 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
         blendState.alpha.operation = WGPUBlendOperation_Add;
 
         WGPUColorTargetState colorTarget = {};
-        colorTarget.format = WGPUTextureFormat_RGBA8Unorm;  // Match outputTexture_ format
+        colorTarget.format = kHdrFormat;  // Match outputTexture_ format
         colorTarget.blend = &blendState;
         colorTarget.writeMask = WGPUColorWriteMask_All;
 
@@ -5812,17 +5894,28 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
         pipelineDesc.multisample.count = 1;
         pipelineDesc.multisample.mask = ~0u;
 
+        // Depth-test against the G-buffer so orbs are hidden behind geometry
+        WGPUDepthStencilState orbDepth = {};
+        orbDepth.format = WGPUTextureFormat_Depth24PlusStencil8;
+        orbDepth.depthWriteEnabled = WGPUOptionalBool_False;
+        orbDepth.depthCompare = WGPUCompareFunction_Less;
+        orbDepth.stencilFront.compare = WGPUCompareFunction_Always;
+        orbDepth.stencilBack.compare = WGPUCompareFunction_Always;
+        orbDepth.stencilReadMask = 0;
+        orbDepth.stencilWriteMask = 0;
+        pipelineDesc.depthStencil = &orbDepth;
+
         lightOrbPipeline_ = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
 
         // Create bind group
         WGPUBindGroupEntry bindEntries[2] = {};
         bindEntries[0].binding = 0;
         bindEntries[0].buffer = uniformBuffer_;
-        bindEntries[0].size = 512;
+        bindEntries[0].size = kFrameUniformSize;
 
         bindEntries[1].binding = 1;
         bindEntries[1].buffer = lightBuffer_;
-        bindEntries[1].size = sizeof(float) * (kMaxPointLights * 8 + 12);
+        bindEntries[1].size = sizeof(float) * (kMaxPointLights * 8 + 16);
 
         WGPUBindGroupDescriptor bindGroupDesc = {};
         bindGroupDesc.layout = lightOrbBindGroupLayout_;
@@ -5852,9 +5945,15 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
         colorAttachment.storeOp = WGPUStoreOp_Store;
         colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
 
+        WGPURenderPassDepthStencilAttachment depthAttachment = {};
+        depthAttachment.view = gBufferDepthStencilView_;
+        depthAttachment.depthReadOnly = true;
+        depthAttachment.stencilReadOnly = true;
+
         WGPURenderPassDescriptor passDesc = {};
         passDesc.colorAttachmentCount = 1;
         passDesc.colorAttachments = &colorAttachment;
+        passDesc.depthStencilAttachment = &depthAttachment;
 
         WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(commandEncoder, &passDesc);
         wgpuRenderPassEncoderSetPipeline(pass, lightOrbPipeline_);

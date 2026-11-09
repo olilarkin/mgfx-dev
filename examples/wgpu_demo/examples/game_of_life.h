@@ -42,14 +42,25 @@ public:
     }
 
     void onUpdate(float deltaTime) override {
+        // Fixed-rate stepping that keeps the remainder, so the actual rate
+        // matches the slider. Cap catch-up steps to avoid a spiral after stalls.
+        const float step = 1.0f / static_cast<float>(stepsPerSecond_);
         frameAccum_ += deltaTime;
-        if (frameAccum_ >= 1.0f / static_cast<float>(stepsPerSecond_)) {
-            frameAccum_ = 0.0f;
+        int steps = 0;
+        while (frameAccum_ >= step && steps < 4) {
+            frameAccum_ -= step;
             stepSimulation();
+            steps++;
         }
+        if (steps == 4) frameAccum_ = 0.0f;
     }
 
     void onRender(WGPURenderPassEncoder encoder) override {
+        // Square, centered viewport so cells stay square in non-square windows
+        const auto pw = static_cast<uint32_t>(window_->pixelWidth());
+        const auto ph = static_cast<uint32_t>(window_->pixelHeight());
+        setSquareViewport(encoder, pw, ph);
+
         wgpuRenderPassEncoderSetPipeline(encoder, renderPipeline_);
         wgpuRenderPassEncoderSetBindGroup(encoder, 0, renderBindGroup_, 0, nullptr);
         wgpuRenderPassEncoderSetVertexBuffer(encoder, 0, cellBuffers_[currentBuffer_], 0,
@@ -57,6 +68,10 @@ public:
         wgpuRenderPassEncoderSetVertexBuffer(encoder, 1, vertexBuffer_, 0,
                                               4 * 2 * sizeof(uint32_t));
         wgpuRenderPassEncoderDraw(encoder, 4, gridWidth_ * gridHeight_, 0, 0);
+
+        // Restore the full viewport for anything drawn after us in this pass
+        wgpuRenderPassEncoderSetViewport(encoder, 0.0f, 0.0f, static_cast<float>(pw),
+                                         static_cast<float>(ph), 0.0f, 1.0f);
     }
 
     void onImGui() override {

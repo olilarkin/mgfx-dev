@@ -448,7 +448,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
 
     // Major grid (every N units)
     let majorUV = uv / uniforms.majorGridEvery;
-    let majorGrid = pristineGrid(majorUV, vec2f(uniforms.majorLineWidth));
+    // majorLineWidth is expressed in minor-cell units; convert to major-cell fraction
+    let majorGrid = pristineGrid(majorUV, vec2f(uniforms.majorLineWidth / uniforms.majorGridEvery));
 
     // Distance-based fade
     let dist = length(in.worldPos.xz - uniforms.cameraPos.xz);

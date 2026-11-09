@@ -507,10 +507,8 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     let head = i32(uniforms.writeHead);
     let cap = i32(uniforms.trailCapacity);
     let count = i32(uniforms.trailCount);
-    var ageTicks = (head - idx + cap) % cap;
-    if (ageTicks == 0 && idx != head) {
-        ageTicks = cap;
-    }
+    // newest (head-1) = 1 tick, oldest (head) = cap ticks
+    let ageTicks = (head - idx - 1 + cap) % cap + 1;
     let age = f32(ageTicks) / f32(count);
     out.age = age;
 
@@ -552,7 +550,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
     }
 
     // Age-based fade: newest = bright, oldest = dim
-    let ageFade = pow(1.0 - in.age, 1.5);
+    // a^1.5 without pow(): pow(0, y) can produce NaN under fast-math, and a single
+    // NaN pixel spreads through the bloom pyramid as a black block
+    let a = clamp(1.0 - in.age, 0.0, 1.0);
+    let ageFade = a * sqrt(a);
 
     let color = applyColormap(in.heat, uniforms.colormap);
     let emissive = color * (0.5 + in.heat * 2.0) * ageFade;

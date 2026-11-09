@@ -4,6 +4,7 @@
 #include "../view_controls_2d.h"
 #include <glm/glm.hpp>
 #include <imgui.h>
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -128,6 +129,7 @@ private:
     float clearColor_[3] = {0.05f, 0.05f, 0.1f};
     static constexpr int maxVertices_ = 2000;
     int vertexCount_ = 0;
+    int stripLength_ = 0;  // vertices per strip (0 = single strip of vertexCount_)
     float time_ = 0.0f;
     float speed_ = 1.0f;
     int segments_ = 200;
@@ -148,6 +150,7 @@ private:
     void updateLines() {
         std::vector<LineVertex> vertices;
         vertices.reserve(maxVertices_);
+        stripLength_ = 0;
 
         switch (pattern_) {
             case 0: generateLissajous(vertices); break;
@@ -164,8 +167,8 @@ private:
     }
 
     void generateLissajous(std::vector<LineVertex>& vertices) {
-        for (int i = 0; i < segments_; i++) {
-            float t = static_cast<float>(i) / static_cast<float>(segments_) * 3.14159f * 2.0f;
+        for (int i = 0; i <= segments_; i++) {
+            float t = static_cast<float>(i) / static_cast<float>(segments_) * 6.28318531f;
 
             LineVertex v;
             v.position[0] = sinf(paramA_ * t + time_) * 0.8f;
@@ -225,13 +228,15 @@ private:
     void generateWaveGrid(std::vector<LineVertex>& vertices) {
         int gridSize = static_cast<int>(paramA_);
         if (gridSize < 2) gridSize = 2;
+        const int perRow = std::max(2, segments_ / gridSize);
+        stripLength_ = perRow;
 
         // Horizontal lines
         for (int row = 0; row < gridSize; row++) {
             float y = -0.8f + 1.6f * static_cast<float>(row) / static_cast<float>(gridSize - 1);
 
-            for (int i = 0; i < segments_ / gridSize; i++) {
-                float t = static_cast<float>(i) / static_cast<float>(segments_ / gridSize - 1);
+            for (int i = 0; i < perRow; i++) {
+                float t = static_cast<float>(i) / static_cast<float>(perRow - 1);
                 float x = -0.8f + 1.6f * t;
 
                 LineVertex v;
@@ -573,11 +578,20 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
 
         WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(ctx_.device(), nullptr);
         WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(encoder, &renderPassDesc);
+        setSquareViewport(pass, textureWidth_, textureHeight_);  // keep 1:1 aspect for NDC geometry
 
         wgpuRenderPassEncoderSetPipeline(pass, pipeline_);
         wgpuRenderPassEncoderSetVertexBuffer(pass, 0, vertexBuffer_, 0,
                                               sizeof(LineVertex) * static_cast<size_t>(vertexCount_));
-        wgpuRenderPassEncoderDraw(pass, static_cast<uint32_t>(vertexCount_), 1, 0, 0);
+        if (stripLength_ > 0) {
+            // Separate strips (e.g. wave grid rows) so rows aren't joined by retrace lines
+            for (int first = 0; first + stripLength_ <= vertexCount_; first += stripLength_) {
+                wgpuRenderPassEncoderDraw(pass, static_cast<uint32_t>(stripLength_), 1,
+                                          static_cast<uint32_t>(first), 0);
+            }
+        } else {
+            wgpuRenderPassEncoderDraw(pass, static_cast<uint32_t>(vertexCount_), 1, 0, 0);
+        }
 
         wgpuRenderPassEncoderEnd(pass);
         wgpuRenderPassEncoderRelease(pass);

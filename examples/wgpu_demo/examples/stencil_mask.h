@@ -175,6 +175,7 @@ private:
         passDesc.depthStencilAttachment = &depthStencilAttachment;
 
         WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(commandEncoder, &passDesc);
+        setSquareViewport(pass, textureWidth_, textureHeight_);  // keep 1:1 aspect for NDC geometry
 
         // Pass 1: Draw mask shape (star) - writes 1 to stencil
         wgpuRenderPassEncoderSetPipeline(pass, maskPipeline_);
@@ -331,8 +332,8 @@ private:
         float angleStep = 3.14159f / static_cast<float>(points);
 
         for (int i = 0; i < points * 2; i++) {
-            float angle1 = static_cast<float>(i) * angleStep - 3.14159f / 2;
-            float angle2 = static_cast<float>(i + 1) * angleStep - 3.14159f / 2;
+            float angle1 = static_cast<float>(i) * angleStep + 3.14159f / 2;
+            float angle2 = static_cast<float>(i + 1) * angleStep + 3.14159f / 2;
 
             float r1 = (i % 2 == 0) ? outerR : innerR;
             float r2 = ((i + 1) % 2 == 0) ? outerR : innerR;

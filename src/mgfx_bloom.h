@@ -123,6 +123,16 @@ private:
     void updateCompositeBindGroup(WGPUTextureFormat outputFormat);
     void ensureCompositePipeline(WGPUTextureFormat outputFormat);
 
+    // Blur pyramid level dimensions (level 0 = half resolution), preserving aspect ratio
+    uint32_t levelWidth(int level) const {
+        uint32_t w = static_cast<uint32_t>(width_) >> (level + 1);
+        return w < 1 ? 1 : w;
+    }
+    uint32_t levelHeight(int level) const {
+        uint32_t h = static_cast<uint32_t>(height_) >> (level + 1);
+        return h < 1 ? 1 : h;
+    }
+
     WGPUDevice device_ = nullptr;
     WGPUQueue queue_ = nullptr;
     int width_ = 0;

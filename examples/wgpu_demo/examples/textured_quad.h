@@ -255,6 +255,7 @@ private:
 
         WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(ctx_.device(), nullptr);
         WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(encoder, &renderPassDesc);
+        setSquareViewport(pass, textureWidth_, textureHeight_);  // keep 1:1 aspect for NDC geometry
 
         wgpuRenderPassEncoderSetPipeline(pass, pipeline_);
         wgpuRenderPassEncoderSetBindGroup(pass, 0, bindGroup_, 0, nullptr);
@@ -275,13 +276,12 @@ private:
     void regenerateTexture() {
         // Generate checkerboard pattern
         std::vector<uint8_t> pixels(static_cast<size_t>(textureSize_ * textureSize_ * 4));
-        int tileSize = textureSize_ / checkerSize_;
-        if (tileSize < 1) tileSize = 1;
-
+        // Map each texel to its tile proportionally so tiles are evenly sized
+        // even when checkerSize_ doesn't divide textureSize_ (no sliver tiles)
         for (int y = 0; y < textureSize_; y++) {
             for (int x = 0; x < textureSize_; x++) {
-                int tx = x / tileSize;
-                int ty = y / tileSize;
+                int tx = x * checkerSize_ / textureSize_;
+                int ty = y * checkerSize_ / textureSize_;
                 bool isWhite = ((tx + ty) % 2) == 0;
                 size_t idx = static_cast<size_t>((y * textureSize_ + x) * 4);
                 uint8_t color = isWhite ? 255 : 50;
@@ -316,9 +316,11 @@ private:
         samplerDesc.magFilter = filterMode_ == 0 ? WGPUFilterMode_Nearest : WGPUFilterMode_Linear;
         samplerDesc.minFilter = filterMode_ == 0 ? WGPUFilterMode_Nearest : WGPUFilterMode_Linear;
         samplerDesc.mipmapFilter = WGPUMipmapFilterMode_Nearest;
-        samplerDesc.addressModeU = WGPUAddressMode_Repeat;
-        samplerDesc.addressModeV = WGPUAddressMode_Repeat;
-        samplerDesc.addressModeW = WGPUAddressMode_Repeat;
+        // Clamp so linear filtering at the quad border doesn't bleed in texels
+        // from the opposite edge of the texture
+        samplerDesc.addressModeU = WGPUAddressMode_ClampToEdge;
+        samplerDesc.addressModeV = WGPUAddressMode_ClampToEdge;
+        samplerDesc.addressModeW = WGPUAddressMode_ClampToEdge;
         samplerDesc.maxAnisotropy = 1;
         quadSampler_ = wgpuDeviceCreateSampler(ctx_.device(), &samplerDesc);
 

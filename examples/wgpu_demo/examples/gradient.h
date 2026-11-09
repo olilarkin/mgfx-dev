@@ -149,8 +149,9 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
         t = uv.y + sin(uv.x * 10.0 + uniforms.time * 2.0) * 0.1;
     }
 
-    // Wrap t to create smooth cycling
-    t = fract(t);
+    // Mirror-wrap t (triangle wave) so values outside [0,1] fold back smoothly
+    // instead of jumping from color2 to color1 with a hard seam
+    t = 1.0 - abs(fract(t * 0.5) * 2.0 - 1.0);
 
     // Smooth interpolation
     let smooth_t = t * t * (3.0 - 2.0 * t);

@@ -313,9 +313,8 @@ bool BloomEffect::createPostProcessResources() {
 
     // Blur pyramid textures (progressively smaller)
     for (int i = 0; i < kMaxBlurLevels; i++) {
-        uint32_t size = static_cast<uint32_t>(width_) >> (i + 1);
-        if (size < 1) size = 1;
-        texDesc.size = {size, size, 1};
+        // Each level keeps the source aspect ratio (square levels would stretch the halo)
+        texDesc.size = {levelWidth(i), levelHeight(i), 1};
 
         blurTexturesA_[static_cast<size_t>(i)] = wgpuDeviceCreateTexture(device_, &texDesc);
         if (!blurTexturesA_[static_cast<size_t>(i)]) return false;
@@ -789,14 +788,13 @@ void BloomEffect::renderThresholdPass() {
 
 void BloomEffect::renderBlurPasses() {
     for (int level = 0; level < config_.blurPasses; level++) {
-        uint32_t size = static_cast<uint32_t>(width_) >> (level + 1);
-        if (size < 1) size = 1;
-        float pixelSize = 1.0f / static_cast<float>(size);
+        const float texelW = 1.0f / static_cast<float>(levelWidth(level));
+        const float texelH = 1.0f / static_cast<float>(levelHeight(level));
 
         // Horizontal blur
         {
             struct BlurUniforms { float direction[2]; float padding[2]; } uniforms;
-            uniforms.direction[0] = pixelSize;
+            uniforms.direction[0] = texelW;
             uniforms.direction[1] = 0.0f;
             wgpuQueueWriteBuffer(queue_, blurUniform_, 0, &uniforms, sizeof(uniforms));
 
@@ -830,7 +828,7 @@ void BloomEffect::renderBlurPasses() {
         {
             struct BlurUniforms { float direction[2]; float padding[2]; } uniforms;
             uniforms.direction[0] = 0.0f;
-            uniforms.direction[1] = pixelSize;
+            uniforms.direction[1] = texelH;
             wgpuQueueWriteBuffer(queue_, blurUniform_, 0, &uniforms, sizeof(uniforms));
 
             WGPUCommandEncoder commandEncoder = wgpuDeviceCreateCommandEncoder(device_, nullptr);
@@ -961,10 +959,12 @@ void BloomEffect::renderComposite(WGPURenderPassEncoder encoder, WGPUTextureForm
 
     uniforms.intensity = config_.intensity;
     uniforms._pad0[0] = uniforms._pad0[1] = uniforms._pad0[2] = 0.0f;
+    // Inactive levels are bound to the last active level; zero their weights so
+    // reducing blurPasses narrows the bloom instead of re-weighting it
     for (int i = 0; i < 4; i++) {
-        uniforms.weights[i] = config_.blurWeights[i];
+        uniforms.weights[i] = (i < config_.blurPasses) ? config_.blurWeights[i] : 0.0f;
     }
-    uniforms.weight4 = config_.blurWeights[4];
+    uniforms.weight4 = (4 < config_.blurPasses) ? config_.blurWeights[4] : 0.0f;
     uniforms.enableToneMapping = config_.enableToneMapping ? 1 : 0;
     uniforms.enableGamma = config_.enableGammaCorrection ? 1 : 0;
     uniforms._pad1 = 0.0f;

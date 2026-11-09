@@ -388,6 +388,90 @@ private:
         float uv[2];
     };
 
+    // Append one triangle primitive, baking the node's world transform into the vertices
+    static void appendPrimitive(const cgltf_primitive& prim, const glm::mat4& world,
+                                std::vector<Vertex>& vertices, std::vector<uint32_t>& indices) {
+        if (prim.type != cgltf_primitive_type_triangles) return;
+
+        const cgltf_accessor* posAccessor = nullptr;
+        const cgltf_accessor* normAccessor = nullptr;
+        const cgltf_accessor* uvAccessor = nullptr;
+        for (size_t ai = 0; ai < prim.attributes_count; ai++) {
+            const auto& attr = prim.attributes[ai];
+            if (attr.type == cgltf_attribute_type_position) posAccessor = attr.data;
+            else if (attr.type == cgltf_attribute_type_normal) normAccessor = attr.data;
+            else if (attr.type == cgltf_attribute_type_texcoord && attr.index == 0) uvAccessor = attr.data;
+        }
+        if (!posAccessor) return;
+
+        const glm::mat3 normalMatrix = glm::transpose(glm::inverse(glm::mat3(world)));
+        const size_t baseVertex = vertices.size();
+
+        for (size_t vi = 0; vi < posAccessor->count; vi++) {
+            Vertex v = {};
+            float p[3] = {0.0f, 0.0f, 0.0f};
+            cgltf_accessor_read_float(posAccessor, vi, p, 3);
+            const glm::vec3 wp = glm::vec3(world * glm::vec4(p[0], p[1], p[2], 1.0f));
+            v.position[0] = wp.x; v.position[1] = wp.y; v.position[2] = wp.z;
+
+            float n[3] = {0.0f, 1.0f, 0.0f};
+            if (normAccessor) cgltf_accessor_read_float(normAccessor, vi, n, 3);
+            const glm::vec3 wn = glm::normalize(normalMatrix * glm::vec3(n[0], n[1], n[2]));
+            v.normal[0] = wn.x; v.normal[1] = wn.y; v.normal[2] = wn.z;
+
+            if (uvAccessor) cgltf_accessor_read_float(uvAccessor, vi, v.uv, 2);
+            vertices.push_back(v);
+        }
+
+        // A mirroring transform (negative determinant) flips triangle winding
+        const bool flip = glm::determinant(glm::mat3(world)) < 0.0f;
+        const size_t indexCount = prim.indices ? prim.indices->count : posAccessor->count;
+        for (size_t ii = 0; ii + 2 < indexCount; ii += 3) {
+            uint32_t tri[3];
+            for (size_t k = 0; k < 3; k++) {
+                const size_t idx = prim.indices ? cgltf_accessor_read_index(prim.indices, ii + k) : ii + k;
+                tri[k] = static_cast<uint32_t>(baseVertex + idx);
+            }
+            indices.push_back(tri[0]);
+            indices.push_back(flip ? tri[2] : tri[1]);
+            indices.push_back(flip ? tri[1] : tri[2]);
+        }
+    }
+
+    // Walk the default scene's node hierarchy so node transforms (rotation/scale/
+    // translation) are applied, and meshes instanced by several nodes are drawn for each.
+    static void extractSceneGeometry(const cgltf_data* data,
+                                     std::vector<Vertex>& vertices, std::vector<uint32_t>& indices) {
+        const cgltf_scene* scene = data->scene ? data->scene
+                                 : (data->scenes_count > 0 ? &data->scenes[0] : nullptr);
+        if (!scene) {
+            // No scene graph: fall back to raw meshes with identity transform
+            for (size_t mi = 0; mi < data->meshes_count; mi++) {
+                for (size_t pi = 0; pi < data->meshes[mi].primitives_count; pi++) {
+                    appendPrimitive(data->meshes[mi].primitives[pi], glm::mat4(1.0f), vertices, indices);
+                }
+            }
+            return;
+        }
+
+        auto visit = [&](auto& self, const cgltf_node* node) -> void {
+            if (node->mesh) {
+                float m[16];
+                cgltf_node_transform_world(node, m);
+                const glm::mat4 world = glm::make_mat4(m);
+                for (size_t pi = 0; pi < node->mesh->primitives_count; pi++) {
+                    appendPrimitive(node->mesh->primitives[pi], world, vertices, indices);
+                }
+            }
+            for (size_t ci = 0; ci < node->children_count; ci++) {
+                self(self, node->children[ci]);
+            }
+        };
+        for (size_t ni = 0; ni < scene->nodes_count; ni++) {
+            visit(visit, scene->nodes[ni]);
+        }
+    }
+
     void releaseModelResources() {
         if (vertexBuffer_) { wgpuBufferRelease(vertexBuffer_); vertexBuffer_ = nullptr; }
         if (indexBuffer_) { wgpuBufferRelease(indexBuffer_); indexBuffer_ = nullptr; }
@@ -872,74 +956,11 @@ private:
             }
         }
 
-        // Extract geometry from the first mesh
         std::vector<Vertex> vertices;
         std::vector<uint32_t> indices;
 
         meshCount_ = data->meshes_count;
-
-        for (size_t mi = 0; mi < data->meshes_count; mi++) {
-            const cgltf_mesh& mesh = data->meshes[mi];
-
-            for (size_t pi = 0; pi < mesh.primitives_count; pi++) {
-                const cgltf_primitive& prim = mesh.primitives[pi];
-
-                // Get position, normal, and UV accessors
-                const cgltf_accessor* posAccessor = nullptr;
-                const cgltf_accessor* normAccessor = nullptr;
-                const cgltf_accessor* uvAccessor = nullptr;
-
-                for (size_t ai = 0; ai < prim.attributes_count; ai++) {
-                    if (prim.attributes[ai].type == cgltf_attribute_type_position) {
-                        posAccessor = prim.attributes[ai].data;
-                    } else if (prim.attributes[ai].type == cgltf_attribute_type_normal) {
-                        normAccessor = prim.attributes[ai].data;
-                    } else if (prim.attributes[ai].type == cgltf_attribute_type_texcoord) {
-                        uvAccessor = prim.attributes[ai].data;
-                    }
-                }
-
-                if (!posAccessor) continue;
-
-                size_t baseVertex = vertices.size();
-
-                // Extract vertices
-                for (size_t vi = 0; vi < posAccessor->count; vi++) {
-                    Vertex v = {};
-
-                    cgltf_accessor_read_float(posAccessor, vi, v.position, 3);
-
-                    if (normAccessor) {
-                        cgltf_accessor_read_float(normAccessor, vi, v.normal, 3);
-                    } else {
-                        // Default normal pointing up
-                        v.normal[1] = 1.0f;
-                    }
-
-                    if (uvAccessor) {
-                        cgltf_accessor_read_float(uvAccessor, vi, v.uv, 2);
-                    } else {
-                        v.uv[0] = 0.0f;
-                        v.uv[1] = 0.0f;
-                    }
-
-                    vertices.push_back(v);
-                }
-
-                // Extract indices
-                if (prim.indices) {
-                    for (size_t ii = 0; ii < prim.indices->count; ii++) {
-                        size_t idx = cgltf_accessor_read_index(prim.indices, ii);
-                        indices.push_back(static_cast<uint32_t>(baseVertex + idx));
-                    }
-                } else {
-                    // Non-indexed geometry
-                    for (size_t vi = 0; vi < posAccessor->count; vi++) {
-                        indices.push_back(static_cast<uint32_t>(baseVertex + vi));
-                    }
-                }
-            }
-        }
+        extractSceneGeometry(data, vertices, indices);
 
         cgltf_free(data);
 
@@ -1032,62 +1053,11 @@ private:
         modelName_ = path.filename().string();
         hasTextures_ = true;  // Assume textures exist, loadTextures will handle missing ones
 
-        // Extract geometry
         std::vector<Vertex> vertices;
         std::vector<uint32_t> indices;
 
         meshCount_ = data->meshes_count;
-
-        for (size_t mi = 0; mi < data->meshes_count; mi++) {
-            const cgltf_mesh& mesh = data->meshes[mi];
-
-            for (size_t pi = 0; pi < mesh.primitives_count; pi++) {
-                const cgltf_primitive& prim = mesh.primitives[pi];
-
-                const cgltf_accessor* posAccessor = nullptr;
-                const cgltf_accessor* normAccessor = nullptr;
-                const cgltf_accessor* uvAccessor = nullptr;
-
-                for (size_t ai = 0; ai < prim.attributes_count; ai++) {
-                    if (prim.attributes[ai].type == cgltf_attribute_type_position) {
-                        posAccessor = prim.attributes[ai].data;
-                    } else if (prim.attributes[ai].type == cgltf_attribute_type_normal) {
-                        normAccessor = prim.attributes[ai].data;
-                    } else if (prim.attributes[ai].type == cgltf_attribute_type_texcoord) {
-                        uvAccessor = prim.attributes[ai].data;
-                    }
-                }
-
-                if (!posAccessor) continue;
-
-                size_t baseVertex = vertices.size();
-
-                for (size_t vi = 0; vi < posAccessor->count; vi++) {
-                    Vertex v = {};
-                    cgltf_accessor_read_float(posAccessor, vi, v.position, 3);
-                    if (normAccessor) {
-                        cgltf_accessor_read_float(normAccessor, vi, v.normal, 3);
-                    } else {
-                        v.normal[1] = 1.0f;
-                    }
-                    if (uvAccessor) {
-                        cgltf_accessor_read_float(uvAccessor, vi, v.uv, 2);
-                    }
-                    vertices.push_back(v);
-                }
-
-                if (prim.indices) {
-                    for (size_t ii = 0; ii < prim.indices->count; ii++) {
-                        size_t idx = cgltf_accessor_read_index(prim.indices, ii);
-                        indices.push_back(static_cast<uint32_t>(baseVertex + idx));
-                    }
-                } else {
-                    for (size_t vi = 0; vi < posAccessor->count; vi++) {
-                        indices.push_back(static_cast<uint32_t>(baseVertex + vi));
-                    }
-                }
-            }
-        }
+        extractSceneGeometry(data, vertices, indices);
 
         cgltf_free(data);
 

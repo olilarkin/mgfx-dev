@@ -20,6 +20,16 @@ inline WGPUStringView toStringView(const char* str) {
     return sv;
 }
 
+// Set a centered square viewport covering the largest square that fits in a
+// width x height render target. Lets 2D examples author geometry in NDC
+// [-1,1]^2 without being stretched by the window's aspect ratio.
+inline void setSquareViewport(WGPURenderPassEncoder pass, uint32_t width, uint32_t height) {
+    const float w = static_cast<float>(width);
+    const float h = static_cast<float>(height);
+    const float side = w < h ? w : h;
+    wgpuRenderPassEncoderSetViewport(pass, (w - side) * 0.5f, (h - side) * 0.5f, side, side, 0.0f, 1.0f);
+}
+
 // Base class for all WebGPU examples
 class Example {
 public:

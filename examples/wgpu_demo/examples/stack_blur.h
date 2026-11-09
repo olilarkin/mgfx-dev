@@ -76,9 +76,18 @@ public:
     }
 
     void onRender(WGPURenderPassEncoder encoder) override {
+        // Letterbox/pillarbox the square image so it isn't stretched to the window
+        const auto pw = static_cast<uint32_t>(window_->pixelWidth());
+        const auto ph = static_cast<uint32_t>(window_->pixelHeight());
+        setSquareViewport(encoder, pw, ph);
+
         wgpuRenderPassEncoderSetPipeline(encoder, renderPipeline_);
         wgpuRenderPassEncoderSetBindGroup(encoder, 0, renderBindGroup_, 0, nullptr);
         wgpuRenderPassEncoderDraw(encoder, 6, 1, 0, 0);
+
+        // Restore the full viewport for anything drawn after us in this pass
+        wgpuRenderPassEncoderSetViewport(encoder, 0.0f, 0.0f, static_cast<float>(pw),
+                                         static_cast<float>(ph), 0.0f, 1.0f);
     }
 
     void onImGui() override {

@@ -21,8 +21,8 @@
 class BloomExample : public Example {
 public:
     explicit BloomExample(mgfx::Context& ctx) : ctx_(ctx), window_(ctx.windows()[0]) {
-        renderWidth_ = static_cast<uint32_t>(window_->width());
-        renderHeight_ = static_cast<uint32_t>(window_->height());
+        renderWidth_ = static_cast<uint32_t>(window_->pixelWidth());
+        renderHeight_ = static_cast<uint32_t>(window_->pixelHeight());
         createVertexBuffer();
         createUniformBuffers();
         createSampler();
@@ -68,7 +68,9 @@ public:
 
     void onRender(WGPURenderPassEncoder encoder) override {
         // Update composite uniform with current intensity
-        wgpuQueueWriteBuffer(ctx_.queue(), compositeUniformBuffer_, 0, &bloomIntensity_, sizeof(float));
+        struct { float intensity; float activeLevels; float pad[2]; } compositeUniforms = {
+            bloomIntensity_, static_cast<float>(blurPasses_), {0.0f, 0.0f}};
+        wgpuQueueWriteBuffer(ctx_.queue(), compositeUniformBuffer_, 0, &compositeUniforms, sizeof(compositeUniforms));
 
         // Pass 1: Render scene with bright emissive objects (with MSAA)
         renderScenePass();
@@ -97,7 +99,7 @@ public:
         ImGui::Separator();
         ImGui::SliderFloat("Threshold", &threshold_, 0.0f, 2.0f);
         ImGui::SliderFloat("Bloom Intensity", &bloomIntensity_, 0.0f, 3.0f);
-        ImGui::SliderInt("Blur Passes", &blurPasses_, 1, kMaxBlurLevels);
+        ImGui::SliderInt("Blur Passes", &blurPasses_, 1, 4);  // composite samples 4 levels
 
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("Number of downsample/blur levels (more = wider bloom)");
@@ -105,7 +107,10 @@ public:
 #endif
     }
 
-    void onResize(int width, int height) override {
+    void onResize(int, int) override {
+        // Resize event carries logical size; render targets use pixel size (HiDPI)
+        const int width = window_->pixelWidth();
+        const int height = window_->pixelHeight();
         if (width > 0 && height > 0 &&
             (static_cast<uint32_t>(width) != renderWidth_ ||
              static_cast<uint32_t>(height) != renderHeight_)) {
@@ -834,6 +839,7 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
         const char* shaderSource = R"(
 struct Uniforms {
     intensity: f32,
+    activeLevels: f32,
 }
 
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
@@ -872,7 +878,10 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
     let b1 = textureSample(bloom1, inputSampler, uv);
     let b2 = textureSample(bloom2, inputSampler, uv);
     let b3 = textureSample(bloom3, inputSampler, uv);
-    let bloom = (b0 * 0.5 + b1 * 0.3 + b2 * 0.2 + b3 * 0.1) * uniforms.intensity;
+    // Levels >= activeLevels weren't blurred this frame (stale) - exclude them
+    let n = uniforms.activeLevels;
+    let bloom = (b0 * 0.5 + b1 * 0.3 * step(1.5, n) + b2 * 0.2 * step(2.5, n) + b3 * 0.1 * step(3.5, n))
+                * uniforms.intensity;
     var result = scene.rgb + bloom.rgb;
     result = result / (result + vec3f(1.0));
     result = pow(result, vec3f(1.0 / 2.2));

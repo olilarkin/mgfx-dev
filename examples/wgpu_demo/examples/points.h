@@ -4,6 +4,7 @@
 #include "../view_controls_2d.h"
 #include <glm/glm.hpp>
 #include <imgui.h>
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -22,6 +23,8 @@ public:
         releaseBlitResources();
         releaseOffscreenResources();
         if (vertexBuffer_) wgpuBufferRelease(vertexBuffer_);
+        if (pointBindGroup_) wgpuBindGroupRelease(pointBindGroup_);
+        if (pointUniformBuffer_) wgpuBufferRelease(pointUniformBuffer_);
         if (pipeline_) wgpuRenderPipelineRelease(pipeline_);
         if (shaderModule_) wgpuShaderModuleRelease(shaderModule_);
     }
@@ -30,7 +33,8 @@ public:
 
     const char* description() const override {
         return "Point primitive rendering:\n"
-               "- Renders point primitives\n"
+               "- Points drawn as instanced quads (WebGPU point\n"
+               "  primitives are always 1px)\n"
                "- Animated particle-like effect\n"
                "- Per-point colors\n"
                "- Simple physics simulation\n"
@@ -79,6 +83,7 @@ public:
         if (ImGui::SliderInt("Point Count", &pointCount_, 10, maxPoints_)) {
             updatePoints();
         }
+        ImGui::SliderFloat("Point Size", &pointSize_, 1.0f, 20.0f, "%.1f px");
         ImGui::SliderFloat("Animation Speed", &animSpeed_, 0.0f, 3.0f);
         ImGui::SliderFloat("Spiral Tightness", &spiralTightness_, 0.5f, 5.0f);
         ImGui::Checkbox("Rainbow Mode", &rainbowMode_);
@@ -105,6 +110,8 @@ private:
     WGPUShaderModule shaderModule_ = nullptr;
     WGPURenderPipeline pipeline_ = nullptr;
     WGPUBuffer vertexBuffer_ = nullptr;
+    WGPUBuffer pointUniformBuffer_ = nullptr;
+    WGPUBindGroup pointBindGroup_ = nullptr;
 
     // Offscreen resources
     WGPUTexture msaaTexture_ = nullptr;
@@ -130,6 +137,7 @@ private:
     float animSpeed_ = 1.0f;
     float spiralTightness_ = 2.0f;
     bool rainbowMode_ = true;
+    float pointSize_ = 6.0f;  // diameter in logical (point) pixels
 
     uint32_t sampleCount_ = 4;
     uint32_t pendingSampleCount_ = 4;
@@ -190,8 +198,18 @@ private:
     void createPipeline() {
         WGPUDevice device = ctx_.device();
 
+        // WebGPU point-list primitives are always exactly 1px, so each point is
+        // drawn as an instanced quad with a circular, anti-aliased cutout.
         const char* shaderSource = R"(
-struct VertexInput {
+struct PointUniforms {
+    halfSizeNdc: f32,   // point radius in NDC units
+    featherUv: f32,     // 1 pixel expressed in local quad units ([-1,1])
+    _pad0: f32,
+    _pad1: f32,
+}
+@group(0) @binding(0) var<uniform> pointUniforms: PointUniforms;
+
+struct InstanceInput {
     @location(0) position: vec2f,
     @location(1) color: vec3f,
 }
@@ -199,19 +217,31 @@ struct VertexInput {
 struct VertexOutput {
     @builtin(position) position: vec4f,
     @location(0) color: vec3f,
+    @location(1) local: vec2f,
 }
 
 @vertex
-fn vs_main(in: VertexInput) -> VertexOutput {
+fn vs_main(@builtin(vertex_index) vertexIndex: u32, in: InstanceInput) -> VertexOutput {
+    var corners = array<vec2f, 6>(
+        vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0),
+        vec2f(-1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, 1.0)
+    );
+    let corner = corners[vertexIndex];
     var output: VertexOutput;
-    output.position = vec4f(in.position, 0.0, 1.0);
+    output.position = vec4f(in.position + corner * pointUniforms.halfSizeNdc, 0.0, 1.0);
     output.color = in.color;
+    output.local = corner;
     return output;
 }
 
 @fragment
-fn fs_main(@location(0) color: vec3f) -> @location(0) vec4f {
-    return vec4f(color, 1.0);
+fn fs_main(in: VertexOutput) -> @location(0) vec4f {
+    let d = length(in.local);
+    let alpha = 1.0 - smoothstep(1.0 - pointUniforms.featherUv, 1.0, d);
+    if (alpha <= 0.0) {
+        discard;
+    }
+    return vec4f(in.color, alpha);
 }
 )";
 
@@ -235,12 +265,21 @@ fn fs_main(@location(0) color: vec3f) -> @location(0) vec4f {
 
         WGPUVertexBufferLayout vertexLayout = {};
         vertexLayout.arrayStride = sizeof(PointVertex);
-        vertexLayout.stepMode = WGPUVertexStepMode_Vertex;
+        vertexLayout.stepMode = WGPUVertexStepMode_Instance;
         vertexLayout.attributeCount = 2;
         vertexLayout.attributes = attrs;
 
+        WGPUBlendState blend = {};
+        blend.color.operation = WGPUBlendOperation_Add;
+        blend.color.srcFactor = WGPUBlendFactor_SrcAlpha;
+        blend.color.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha;
+        blend.alpha.operation = WGPUBlendOperation_Add;
+        blend.alpha.srcFactor = WGPUBlendFactor_One;
+        blend.alpha.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha;
+
         WGPUColorTargetState colorTarget = {};
         colorTarget.format = WGPUTextureFormat_BGRA8Unorm;
+        colorTarget.blend = &blend;
         colorTarget.writeMask = WGPUColorWriteMask_All;
 
         WGPUFragmentState fragmentState = {};
@@ -255,7 +294,7 @@ fn fs_main(@location(0) color: vec3f) -> @location(0) vec4f {
         pipelineDesc.vertex.entryPoint = toStringView("vs_main");
         pipelineDesc.vertex.bufferCount = 1;
         pipelineDesc.vertex.buffers = &vertexLayout;
-        pipelineDesc.primitive.topology = WGPUPrimitiveTopology_PointList;
+        pipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
         pipelineDesc.primitive.frontFace = WGPUFrontFace_CCW;
         pipelineDesc.primitive.cullMode = WGPUCullMode_None;
         pipelineDesc.multisample.count = sampleCount_;
@@ -263,6 +302,40 @@ fn fs_main(@location(0) color: vec3f) -> @location(0) vec4f {
         pipelineDesc.fragment = &fragmentState;
 
         pipeline_ = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
+
+        // Point size uniform + bind group (auto layout, so rebuild with the pipeline)
+        if (!pointUniformBuffer_) {
+            WGPUBufferDescriptor ubDesc = {};
+            ubDesc.size = 16;
+            ubDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+            pointUniformBuffer_ = wgpuDeviceCreateBuffer(device, &ubDesc);
+        }
+        if (pointBindGroup_) { wgpuBindGroupRelease(pointBindGroup_); pointBindGroup_ = nullptr; }
+        WGPUBindGroupLayout layout = wgpuRenderPipelineGetBindGroupLayout(pipeline_, 0);
+        WGPUBindGroupEntry entry = {};
+        entry.binding = 0;
+        entry.buffer = pointUniformBuffer_;
+        entry.size = 16;
+        WGPUBindGroupDescriptor bgDesc = {};
+        bgDesc.layout = layout;
+        bgDesc.entryCount = 1;
+        bgDesc.entries = &entry;
+        pointBindGroup_ = wgpuDeviceCreateBindGroup(device, &bgDesc);
+        wgpuBindGroupLayoutRelease(layout);
+    }
+
+    void updatePointUniforms() {
+        // Square viewport side in pixels (see setSquareViewport)
+        const float side = static_cast<float>(std::min(textureWidth_, textureHeight_));
+        const float logicalW = static_cast<float>(window_->width());
+        const float pixelScale = logicalW > 0.0f ? static_cast<float>(textureWidth_) / logicalW : 1.0f;
+        const float diameterPx = std::max(1.0f, pointSize_ * pixelScale);
+        float data[4] = {
+            diameterPx / side,                 // radius in NDC = (d/2) / (side/2)
+            std::min(1.0f, 2.0f / diameterPx), // 1px feather in local [-1,1] units
+            0.0f, 0.0f
+        };
+        wgpuQueueWriteBuffer(ctx_.queue(), pointUniformBuffer_, 0, data, sizeof(data));
     }
 
     void createBuffers() {
@@ -495,13 +568,17 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
         renderPassDesc.colorAttachmentCount = 1;
         renderPassDesc.colorAttachments = &colorAttachment;
 
+        updatePointUniforms();
+
         WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(ctx_.device(), nullptr);
         WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(encoder, &renderPassDesc);
+        setSquareViewport(pass, textureWidth_, textureHeight_);  // keep 1:1 aspect for NDC geometry
 
         wgpuRenderPassEncoderSetPipeline(pass, pipeline_);
+        wgpuRenderPassEncoderSetBindGroup(pass, 0, pointBindGroup_, 0, nullptr);
         wgpuRenderPassEncoderSetVertexBuffer(pass, 0, vertexBuffer_, 0,
                                               sizeof(PointVertex) * static_cast<size_t>(pointCount_));
-        wgpuRenderPassEncoderDraw(pass, static_cast<uint32_t>(pointCount_), 1, 0, 0);
+        wgpuRenderPassEncoderDraw(pass, 6, static_cast<uint32_t>(pointCount_), 0, 0);
 
         wgpuRenderPassEncoderEnd(pass);
         wgpuRenderPassEncoderRelease(pass);

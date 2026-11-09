@@ -22,6 +22,7 @@ public:
         if (computeBindGroupLayout_) wgpuBindGroupLayoutRelease(computeBindGroupLayout_);
         if (renderBindGroupLayout_) wgpuBindGroupLayoutRelease(renderBindGroupLayout_);
         if (simParamsBuffer_) wgpuBufferRelease(simParamsBuffer_);
+        if (viewScaleBuffer_) wgpuBufferRelease(viewScaleBuffer_);
         if (particleBuffers_[0]) wgpuBufferRelease(particleBuffers_[0]);
         if (particleBuffers_[1]) wgpuBufferRelease(particleBuffers_[1]);
         if (spriteVertexBuffer_) wgpuBufferRelease(spriteVertexBuffer_);
@@ -49,6 +50,7 @@ public:
     }
 
     void onRender(WGPURenderPassEncoder encoder) override {
+        updateViewScale();
         wgpuRenderPassEncoderSetPipeline(encoder, renderPipeline_);
         wgpuRenderPassEncoderSetVertexBuffer(encoder, 0, particleBuffers_[step_], 0, kNumParticles * sizeof(Particle));
         wgpuRenderPassEncoderSetVertexBuffer(encoder, 1, spriteVertexBuffer_, 0, 3 * sizeof(float) * 2);
@@ -90,6 +92,7 @@ private:
     WGPUBuffer spriteVertexBuffer_ = nullptr;
     WGPUBuffer particleBuffers_[2] = {nullptr, nullptr};
     WGPUBuffer simParamsBuffer_ = nullptr;
+    WGPUBuffer viewScaleBuffer_ = nullptr;
 
     WGPUBindGroupLayout computeBindGroupLayout_ = nullptr;
     WGPUBindGroupLayout renderBindGroupLayout_ = nullptr;
@@ -316,7 +319,9 @@ struct VertexOutput {
     @location(0) color: vec4f,
 }
 
-@group(0) @binding(0) var<uniform> aspect: f32;
+// Scale that fits the [-1,1]^2 simulation domain inside the window
+// while keeping a 1:1 aspect (x shrinks in landscape, y in portrait)
+@group(0) @binding(0) var<uniform> viewScale: vec2f;
 
 @vertex
 fn vs_main(
@@ -334,12 +339,7 @@ fn vs_main(
     );
 
     var output: VertexOutput;
-    output.position = vec4f(
-        (particlePos.x + rotatedPos.x * 0.03),
-        (particlePos.y + rotatedPos.y * 0.03) * aspect,
-        0.0,
-        1.0
-    );
+    output.position = vec4f((particlePos + rotatedPos * 0.03) * viewScale, 0.0, 1.0);
 
     // Color based on velocity
     let speed = length(particleVel) * 10.0;
@@ -367,12 +367,12 @@ fn fs_main(@location(0) color: vec4f) -> @location(0) vec4f {
         shaderDesc.label = toStringView("Boids Render Shader");
         renderShader_ = wgpuDeviceCreateShaderModule(device, &shaderDesc);
 
-        // Bind group layout for render (just aspect ratio)
+        // Bind group layout for render (just the aspect-fit view scale)
         WGPUBindGroupLayoutEntry entry = {};
         entry.binding = 0;
         entry.visibility = WGPUShaderStage_Vertex;
         entry.buffer.type = WGPUBufferBindingType_Uniform;
-        entry.buffer.minBindingSize = sizeof(float);
+        entry.buffer.minBindingSize = 2 * sizeof(float);
 
         WGPUBindGroupLayoutDescriptor bglDesc = {};
         bglDesc.entryCount = 1;
@@ -468,13 +468,12 @@ fn fs_main(@location(0) color: vec4f) -> @location(0) vec4f {
         simParamsBuffer_ = wgpuDeviceCreateBuffer(device, &simParamsDesc);
         updateSimParams();
 
-        // Aspect ratio buffer for render
-        WGPUBufferDescriptor aspectDesc = {};
-        aspectDesc.size = sizeof(float);
-        aspectDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
-        WGPUBuffer aspectBuffer = wgpuDeviceCreateBuffer(device, &aspectDesc);
-        float aspect = static_cast<float>(window_->width()) / static_cast<float>(window_->height());
-        wgpuQueueWriteBuffer(ctx_.queue(), aspectBuffer, 0, &aspect, sizeof(float));
+        // View scale buffer for render (updated every frame to track resizes)
+        WGPUBufferDescriptor viewScaleDesc = {};
+        viewScaleDesc.size = 2 * sizeof(float);
+        viewScaleDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+        viewScaleBuffer_ = wgpuDeviceCreateBuffer(device, &viewScaleDesc);
+        updateViewScale();
 
         // Compute bind groups (ping-pong)
         WGPUBindGroupEntry computeEntries[3] = {};
@@ -504,15 +503,25 @@ fn fs_main(@location(0) color: vec4f) -> @location(0) vec4f {
         // Render bind group
         WGPUBindGroupEntry renderEntry = {};
         renderEntry.binding = 0;
-        renderEntry.buffer = aspectBuffer;
-        renderEntry.size = sizeof(float);
+        renderEntry.buffer = viewScaleBuffer_;
+        renderEntry.size = 2 * sizeof(float);
 
         WGPUBindGroupDescriptor renderBgDesc = {};
         renderBgDesc.layout = renderBindGroupLayout_;
         renderBgDesc.entryCount = 1;
         renderBgDesc.entries = &renderEntry;
         renderBindGroup_ = wgpuDeviceCreateBindGroup(device, &renderBgDesc);
+    }
 
-        wgpuBufferRelease(aspectBuffer);  // Bind group holds reference
+    void updateViewScale() {
+        const float w = static_cast<float>(window_->pixelWidth());
+        const float h = static_cast<float>(window_->pixelHeight());
+        float scale[2] = {1.0f, 1.0f};
+        if (w > 0.0f && h > 0.0f) {
+            const float aspect = w / h;
+            if (aspect > 1.0f) scale[0] = 1.0f / aspect;
+            else scale[1] = aspect;
+        }
+        wgpuQueueWriteBuffer(ctx_.queue(), viewScaleBuffer_, 0, scale, sizeof(scale));
     }
 };

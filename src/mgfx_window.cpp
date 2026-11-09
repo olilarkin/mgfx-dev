@@ -129,6 +129,7 @@ struct Window::Impl {
     int pendingPixelHeight_ = 0;  // (setSizePixels while mid-frame; bypasses SDL scale)
     bool presentsWithTransaction_ = false;  // macOS: current CAMetalLayer presentsWithTransaction state
     std::chrono::steady_clock::time_point lastReconfigure_{};  // Last surface size change
+    bool hiddenForFullscreenTransition_ = false;  // macOS: layer hidden during a fullscreen transition
 
     // True for a short while after the surface changed size (see renderFrame)
     bool recentlyReconfigured() const {
@@ -280,6 +281,12 @@ struct Window::Impl {
             log::error("MGFX: Failed to create WebGPU surface");
             return;
         }
+
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+        // Keep content out of AppKit's fullscreen transition snapshots (see
+        // renderFrame); no-op when embedded
+        SDL_HideWGPUSurfaceOnFullscreenTransition(window);
+#endif
 
         // Determine surface format and alpha mode from capabilities
         WGPUSurfaceCapabilities caps = {};
@@ -500,18 +507,30 @@ struct Window::Impl {
         }
 
 #if defined(__APPLE__) && !TARGET_OS_IPHONE
-        // Animating into/out of a fullscreen Space: the window server holds the
-        // presented drawables for the animation, so acquiring one blocks in
-        // -[CAMetalLayer nextDrawable] for its 1s timeout — a visible freeze that
-        // also stalls the animation itself. The window server scales the last
-        // frame for the duration instead; SDL sends a resize once the transition
-        // completes, which renders at the final size.
+        // Animating into/out of a fullscreen Space (green button / Toggle Full
+        // Screen). AppKit's animation crossfades window-server snapshots, so
+        // nothing drawn during it can show properly: the view is resized right at
+        // the start while the window is still shown at its old size (a frame at
+        // the new size appears cropped), and presenting during the transition
+        // stalls -[CAMetalLayer nextDrawable] for its 1s timeout. SDL also reports
+        // the old size until the transition ends. So hide the content for the
+        // transition: the window shows just its background while it animates,
+        // and the first frame after the transition (rendered at the final size by
+        // SDL's resize) brings it back. The layer is normally already hidden by
+        // the time we get here (SDL_HideWGPUSurfaceOnFullscreenTransition hides it
+        // before AppKit's snapshot); hiding here too covers anything else.
         if (SDL_GetWGPUSurfaceInFullscreenTransition(window)) {
+            if (!hiddenForFullscreenTransition_) {
+                SDL_SetWGPUSurfaceContentHidden(window, true);
+                hiddenForFullscreenTransition_ = true;
+            }
             // No present means no vsync wait; stand in for it so the run loop
             // doesn't spin at 100% CPU for the length of the animation.
             SDL_DelayNS(SDL_NS_PER_SECOND / 120);
             return;
         }
+        // Unhidden after this frame is presented (see below)
+        const bool revealAfterPresent = hiddenForFullscreenTransition_;
 #endif
 
         // Mark that we're rendering (callbacks shouldn't reconfigure surface mid-frame)
@@ -850,6 +869,12 @@ struct Window::Impl {
         if (!skipPresent) {
             MGFX_TRACE_SCOPE("mgfx.gpu", "present");
             wgpuSurfacePresent(surface);
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+            if (revealAfterPresent) {
+                SDL_SetWGPUSurfaceContentHidden(window, false);
+                hiddenForFullscreenTransition_ = false;
+            }
+#endif
         }
 #endif
 

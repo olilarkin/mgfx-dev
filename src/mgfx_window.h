@@ -129,7 +129,7 @@ public:
     WGPUSurface surface() const;
 
     // Internal use by Context
-    void handleResize();
+    bool handleResize();  // Returns true if the surface was reconfigured (size changed)
     void renderFrame();
     void dispatchEvent(const Event& event);
     bool hasEventCallback() const;

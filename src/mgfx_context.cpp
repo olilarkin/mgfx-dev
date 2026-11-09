@@ -48,6 +48,7 @@
 #include <condition_variable>
 #include <queue>
 #include <atomic>
+#include <chrono>
 #include <unordered_map>
 #include <vector>
 #include <cstring>
@@ -438,14 +439,19 @@ struct Context::Impl {
             if (auto it = impl->windowMap.find(windowId); it != impl->windowMap.end()) {
                 Window* window = it->second;
 
+                // Handle resize for the target window. SDL sends RESIZED and then
+                // PIXEL_SIZE_CHANGED for the same step; only the first one actually
+                // reconfigures the surface, so only that one triggers a render below.
+                const bool reconfigured = window->handleResize();
+
                 // presentsWithTransaction handling. CAMetalLayer.presentsWithTransaction
-                // synchronizes presentation with Core Animation transactions, which is what
-                // keeps content glued to the window edge during an interactive resize. But
+                // synchronizes presentation with Core Animation transactions, which keeps
+                // content glued to the window edge during an interactive resize. But
                 // Dawn's Metal swapchain has no support for it: it calls a bare
-                // [drawable present] with no waitUntilScheduled and no CATransaction, and
-                // presented drawables are only recycled when a transaction commits. During a
-                // fullscreen Space animation no per-present transaction commits, so the
-                // 3-drawable pool exhausts and the main thread deadlocks inside
+                // [drawable present] with no CATransaction, and presented drawables are
+                // only recycled when a transaction commits. During a fullscreen Space
+                // animation no per-present transaction commits, so the 3-drawable pool
+                // exhausts and the main thread deadlocks inside
                 // -[CAMetalLayer nextDrawable] (holding the layer's os_unfair_lock that the
                 // compositor's present-completion thread also needs).
                 //
@@ -453,11 +459,11 @@ struct Context::Impl {
                 // is true (user dragging an edge/corner) — AppKit's modal resize loop commits
                 // an implicit transaction every tick, recycling drawables — and never for
                 // fullscreen transitions, zoom/maximize, minimize, programmatic resizes, or
-                // threaded/embedded mode (present must stay on the main thread).
+                // threaded/embedded mode (present must stay on the main thread). Frames
+                // presented around a resize wait for their GPU work first (see
+                // Window renderFrame), which also satisfies Apple's scheduled-before-present
+                // requirement for presentsWithTransaction.
                 impl->updatePresentsWithTransaction(window);
-
-                // Handle resize for the target window
-                window->handleResize();
 
                 // Dispatch resize event to callbacks during live resize
                 // Note: data1/data2 are the NEW logical window dimensions from SDL
@@ -469,15 +475,27 @@ struct Context::Impl {
                 window->dispatchEvent(resizeEvent);
 
 #ifdef __APPLE__
-                // Render ALL windows to keep animations running in other windows
-                // (macOS modal resize loop blocks main run loop, so we render here).
-                // Guarded against concurrent rendering from the ModalTimer/main loop.
-                if (!impl->isRendering.exchange(true)) {
-                    for (auto* w : impl->windowPtrs) {
-                        w->renderFrame();
-                    }
-                    impl->isRendering = false;
+                // Render immediately at the new size. AppKit performs interactive
+                // live resize AND the animated zoom/maximize (title-bar double-click,
+                // Window > Zoom, option-click green button) synchronously inside
+                // SDL_PumpEvents, so the main loop is blocked for the whole gesture.
+                // Without rendering here the layer keeps showing the last drawable,
+                // stretched to the new bounds, until the gesture ends.
+                //
+                // Render ALL windows to keep animations running in other windows.
+                // Skipped when nested inside a render or a user callback (re-entrancy,
+                // e.g. setSize() called from an event handler — the main loop renders
+                // the new size right after), and in threaded mode where the render
+                // thread owns all drawing.
+                if (reconfigured && !impl->renderThread.joinable() &&
+                    !impl->mainThreadBusy.exchange(true)) {
+                    impl->renderAllWindows();
+                    impl->lastRenderEnd = std::chrono::steady_clock::now();
+                    impl->lastResizeRender = impl->lastRenderEnd;
+                    impl->mainThreadBusy = false;
                 }
+#else
+                (void)reconfigured;
 #endif
             }
         }
@@ -552,7 +570,33 @@ struct Context::Impl {
 #ifdef __APPLE__
     // Modal timer for rendering during macOS modal loops (menu tracking, window dragging)
     std::unique_ptr<ModalTimer> modalTimer;
-    std::atomic<bool> isRendering{false};  // Guard against concurrent rendering
+
+    // Main-thread re-entrancy guard. True while rendering or while running user
+    // code (update lambdas, event callbacks). Deliberately NOT held while SDL pumps
+    // the Cocoa event loop: AppKit runs modal loops (live resize, animated zoom,
+    // menu tracking) inside the pump, and those are exactly when the resize
+    // watcher / ModalTimer must be able to render.
+    std::atomic<bool> mainThreadBusy{false};
+
+    // When the last frame finished rendering on the main thread (main loop, resize
+    // watcher or ModalTimer). The ModalTimer only renders once this is stale, i.e.
+    // the main loop is stuck in a modal loop.
+    std::chrono::steady_clock::time_point lastRenderEnd{};
+
+    // When the resize watcher last rendered. While resize events are driving frames
+    // the ModalTimer stays out of it, so it doesn't add extra frames in the tail of
+    // AppKit's zoom animation (after the final setFrame: step) that only compete
+    // for drawables with the frames that matter.
+    std::chrono::steady_clock::time_point lastResizeRender{};
+
+    struct ScopedBusy {
+        std::atomic<bool>& flag;
+        bool prev;
+        explicit ScopedBusy(std::atomic<bool>& f) : flag(f), prev(f.exchange(true)) {}
+        ~ScopedBusy() { flag = prev; }
+        ScopedBusy(const ScopedBusy&) = delete;
+        ScopedBusy& operator=(const ScopedBusy&) = delete;
+    };
 #endif
 
     explicit Impl(bool pluginMode = false) {
@@ -833,6 +877,11 @@ struct Context::Impl {
         MGFX_TRACE_SCOPE("mgfx.events", "processEvents");
         SDL_Event sdlEvent;
         while (SDL_PollEvent(&sdlEvent)) {
+#ifdef __APPLE__
+            // Dispatching runs user callbacks; don't let a nested resize render
+            // interrupt them (the pump itself, inside SDL_PollEvent, stays unguarded)
+            ScopedBusy busy(mainThreadBusy);
+#endif
             Event event = {};
             event.timestamp = sdlEvent.common.timestamp;
             bool shouldDispatch = true;
@@ -1875,12 +1924,23 @@ void Context::run(const RunOptions& options) {
 #else
 #ifdef __APPLE__
     // Start modal timer for rendering during macOS modal loops (menu tracking, etc.)
+    impl_->lastRenderEnd = std::chrono::steady_clock::now();
     impl_->modalTimer = std::make_unique<ModalTimer>();
     impl_->modalTimer->start([this]() {
-        // Skip if main loop is already rendering (prevents concurrent render during fullscreen)
-        if (impl_->isRendering.exchange(true)) return;
+        // NSTimer in common modes also fires during ordinary event pumps; only
+        // render when the main loop hasn't produced a frame recently, i.e. it is
+        // blocked in a modal loop (menu tracking, window drag, etc.)
+        constexpr auto kStallThreshold = std::chrono::milliseconds(20);
+        constexpr auto kResizeQuietPeriod = std::chrono::milliseconds(200);
+        const auto now = std::chrono::steady_clock::now();
+        if (now - impl_->lastRenderEnd < kStallThreshold) return;
+        // Resize events are driving frames (see lastResizeRender)
+        if (now - impl_->lastResizeRender < kResizeQuietPeriod) return;
+        // Never re-enter a render or a user callback
+        if (impl_->mainThreadBusy.exchange(true)) return;
         impl_->renderAllWindows();
-        impl_->isRendering = false;
+        impl_->lastRenderEnd = std::chrono::steady_clock::now();
+        impl_->mainThreadBusy = false;
     });
 #endif
 
@@ -1888,10 +1948,12 @@ void Context::run(const RunOptions& options) {
         MGFX_TRACE_SCOPE("mgfx.frame", "frame");
         MGFX_TRACE_COUNTER("mgfx.frame", "frameCount", frameCount);
 
+        {
 #ifdef __APPLE__
-        impl_->isRendering = true;
+            Impl::ScopedBusy busy(impl_->mainThreadBusy);
 #endif
-        impl_->processUpdates();
+            impl_->processUpdates();
+        }
         impl_->processEvents();
 
         // Live resize over? Disable presentsWithTransaction before rendering any
@@ -1922,9 +1984,14 @@ void Context::run(const RunOptions& options) {
         }
 #endif
 
-        impl_->renderAllWindows();
+        {
 #ifdef __APPLE__
-        impl_->isRendering = false;
+            Impl::ScopedBusy busy(impl_->mainThreadBusy);
+#endif
+            impl_->renderAllWindows();
+        }
+#ifdef __APPLE__
+        impl_->lastRenderEnd = std::chrono::steady_clock::now();
 #endif
 
 #ifdef MGFX_HAS_IMGUI

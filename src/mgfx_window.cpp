@@ -6,6 +6,8 @@
 #include <SDL3/SDL.h>
 #ifdef MGFX_HAS_GRAPHITE
 #include "sdl3webgpu.h"
+#include <thread>
+#include <chrono>
 #endif
 
 #ifdef MGFX_HAS_IMGUI
@@ -126,6 +128,29 @@ struct Window::Impl {
     int pendingPixelWidth_ = 0;   // If >0, explicit pixel size for the deferred reconfigure
     int pendingPixelHeight_ = 0;  // (setSizePixels while mid-frame; bypasses SDL scale)
     bool presentsWithTransaction_ = false;  // macOS: current CAMetalLayer presentsWithTransaction state
+    std::chrono::steady_clock::time_point lastReconfigure_{};  // Last surface size change
+
+    // True for a short while after the surface changed size (see renderFrame)
+    bool recentlyReconfigured() const {
+        constexpr auto kSettleTime = std::chrono::milliseconds(500);
+        return std::chrono::steady_clock::now() - lastReconfigure_ < kSettleTime;
+    }
+
+    // Block until all work submitted to the queue so far has completed
+    void waitForSubmittedWork() {
+        bool done = false;
+        WGPUQueueWorkDoneCallbackInfo info{};
+        info.mode = WGPUCallbackMode_AllowProcessEvents;
+        info.callback = [](WGPUQueueWorkDoneStatus, WGPUStringView, void* userdata1, void*) {
+            *static_cast<bool*>(userdata1) = true;
+        };
+        info.userdata1 = &done;
+        wgpuQueueOnSubmittedWorkDone(context.queue(), info);
+        while (!done) {
+            wgpuInstanceProcessEvents(context.instance());
+            if (!done) std::this_thread::yield();
+        }
+    }
 
     // Callbacks
     RenderCallback renderCallback;
@@ -298,8 +323,9 @@ struct Window::Impl {
         configureSurface();
     }
 
-    void configureSurface(int explicitPixelWidth = 0, int explicitPixelHeight = 0) {
-        if (!surface || !context.device()) return;
+    // Returns true if the surface was (re)configured, false if unchanged/skipped
+    bool configureSurface(int explicitPixelWidth = 0, int explicitPixelHeight = 0) {
+        if (!surface || !context.device()) return false;
 
         int w, h;
         if (explicitPixelWidth > 0 && explicitPixelHeight > 0) {
@@ -315,7 +341,7 @@ struct Window::Impl {
         if (w == static_cast<int>(surfaceConfig.width) &&
             h == static_cast<int>(surfaceConfig.height) &&
             surfaceConfig.device != nullptr) {
-            return;
+            return false;
         }
 
         pixelWidth_ = w;
@@ -337,6 +363,9 @@ struct Window::Impl {
         surfaceConfig.presentMode = WGPUPresentMode_Fifo;  // Vsync
         surfaceConfig.alphaMode = preferredAlphaMode;
         wgpuSurfaceConfigure(surface, &surfaceConfig);
+        SDL_SyncWGPUSurfaceContentsScale(window);
+        lastReconfigure_ = std::chrono::steady_clock::now();
+        return true;
     }
 #endif  // MGFX_HAS_GRAPHITE
 
@@ -441,9 +470,11 @@ struct Window::Impl {
         window = nullptr;
     }
 
-    void handleResize() {
+    bool handleResize() {
 #ifdef MGFX_HAS_GRAPHITE
-        configureSurface();
+        return configureSurface();
+#else
+        return false;
 #endif
     }
 
@@ -467,6 +498,21 @@ struct Window::Impl {
                 configureSurface();
             }
         }
+
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+        // Animating into/out of a fullscreen Space: the window server holds the
+        // presented drawables for the animation, so acquiring one blocks in
+        // -[CAMetalLayer nextDrawable] for its 1s timeout — a visible freeze that
+        // also stalls the animation itself. The window server scales the last
+        // frame for the duration instead; SDL sends a resize once the transition
+        // completes, which renders at the final size.
+        if (SDL_GetWGPUSurfaceInFullscreenTransition(window)) {
+            // No present means no vsync wait; stand in for it so the run loop
+            // doesn't spin at 100% CPU for the length of the animation.
+            SDL_DelayNS(SDL_NS_PER_SECOND / 120);
+            return;
+        }
+#endif
 
         // Mark that we're rendering (callbacks shouldn't reconfigure surface mid-frame)
         isRenderingFrame_ = true;
@@ -787,6 +833,20 @@ struct Window::Impl {
         // Skip present for offline rendering (video recording) to avoid vsync blocking
         // On Emscripten, the browser handles presentation via requestAnimationFrame
 #ifndef __EMSCRIPTEN__
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+        // Around a resize, wait for this frame's GPU work before presenting. Dawn
+        // presents with a bare [drawable present]; while the window is changing size
+        // (live resize, animated zoom) and for a moment after, a drawable presented
+        // before its command buffers complete can leave the CAMetalLayer pool
+        // exhausted, so a later -[CAMetalLayer nextDrawable] blocks for its full 1s
+        // timeout. With presentsWithTransaction on, Apple also requires the work to
+        // be scheduled before present. Outside resizes, frames are not synced so
+        // CPU and GPU keep overlapping.
+        if (!skipPresent && (presentsWithTransaction_ || recentlyReconfigured())) {
+            MGFX_TRACE_SCOPE("mgfx.gpu", "waitForGpuBeforePresent");
+            waitForSubmittedWork();
+        }
+#endif
         if (!skipPresent) {
             MGFX_TRACE_SCOPE("mgfx.gpu", "present");
             wgpuSurfacePresent(surface);
@@ -1250,8 +1310,8 @@ void Window::setOverlayRenderCallback(SkiaRenderCallback callback) {
 #endif
 
 // Internal methods for Context
-void Window::handleResize() {
-    impl_->handleResize();
+bool Window::handleResize() {
+    return impl_->handleResize();
 }
 
 void Window::renderFrame() {

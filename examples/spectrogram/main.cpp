@@ -14,6 +14,10 @@ int main(int argc, char* argv[]) {
 #endif
     // Parse command line
     mgfx::ArgParser args("spectrogram_demo", "Audio Spectrogram Visualization");
+    bool fftMode = false;
+    bool reassign = false;
+    args.addFlag("fft", '\0', "Start in FFT analyzer mode", &fftMode);
+    args.addFlag("reassign", '\0', "Start in FFT mode with time-frequency reassignment", &reassign);
     if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
 
     // Window config
@@ -35,6 +39,9 @@ int main(int argc, char* argv[]) {
 
     // Create spectrogram
     Spectrogram spectrogram(*ctx);
+    if (fftMode || reassign) {
+        spectrogram.setFFTMode(reassign);
+    }
 
     // Track time for delta calculation
     auto lastTime = std::chrono::high_resolution_clock::now();

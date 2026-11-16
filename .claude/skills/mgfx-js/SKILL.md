@@ -514,6 +514,7 @@ Located in `examples/js_canvas/scripts/`:
 
 | Script | Description |
 |--------|-------------|
+| `alpaca_tunnel.js` | Psychedelic tunnel shooter: bloom/chromatic effects, trails, overlay HUD, sound |
 | `crt_space_invaders.js` | Space Invaders with CRT effects and overlay HUD |
 | `imgui_demo.js` | ImGui widgets controlling canvas rendering |
 | `multiwindow_demo.js` | Multi-window with per-window keyboard events |

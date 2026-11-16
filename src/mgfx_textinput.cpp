@@ -1,4 +1,5 @@
 #include "mgfx_textinput.h"
+#include "mgfx_fonts.h"
 #include "texteditor/editor.h"
 
 #include "include/core/SkCanvas.h"
@@ -38,13 +39,7 @@ inline Editor::TextPosition maxPos(
 namespace {
 
 sk_sp<SkFontMgr> getDefaultFontMgr() {
-#if defined(__APPLE__)
-    return SkFontMgr_New_CoreText(nullptr);
-#elif defined(_WIN32)
-    return SkFontMgr_New_DirectWrite();
-#else
-    return SkFontMgr_New_Custom_Empty();
-#endif
+    return getFontManager();
 }
 
 SkColor argbToSkColor(uint32_t argb) {

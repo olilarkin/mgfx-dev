@@ -2,6 +2,7 @@
 
 #include "mgfx_paragraph.h"
 #include "mgfx_canvas.h"
+#include "mgfx_fonts.h"
 #include "mgfx_resources.h"
 
 // SkParagraph headers
@@ -87,16 +88,9 @@ private:
     void initCollection() {
         collection_ = sk_make_sp<skia::textlayout::FontCollection>();
 
-        // Set up default font manager (system fonts)
-#if defined(__APPLE__)
-        auto defaultFontMgr = SkFontMgr_New_CoreText(nullptr);
-#elif defined(_WIN32)
-        auto defaultFontMgr = SkFontMgr_New_DirectWrite();
-#else
-        // Linux and other platforms: Use empty font manager
-        auto defaultFontMgr = SkFontMgr_New_Custom_Empty();
-#endif
-        collection_->setDefaultFontManager(defaultFontMgr);
+        // Default font manager (system fonts): share the process-wide one rather
+        // than building a second (enumerating system fonts takes ~10ms)
+        collection_->setDefaultFontManager(getFontManager());
 
         // Set up asset font manager for custom fonts
         if (!fontProvider_) {

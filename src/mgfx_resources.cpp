@@ -1,6 +1,7 @@
 #include "mgfx_resources.h"
 #include "mgfx_resources_bundle.h"
 #include "mgfx_shader.h"
+#include "mgfx_fonts.h"
 #include "mgfx_audio_decode.h"
 
 #include <format>
@@ -210,16 +211,9 @@ struct ResourceManager::Impl {
             return nullptr;
         }
 
-        // Create typeface from data using font manager
-#if defined(__APPLE__)
-        auto fontMgr = SkFontMgr_New_CoreText(nullptr);
-#elif defined(_WIN32)
-        auto fontMgr = SkFontMgr_New_DirectWrite();
-#else
-        // Linux and other platforms: Use empty font manager
-        auto fontMgr = SkFontMgr_New_Custom_Empty();
-#endif
-        sk_sp<SkTypeface> typeface = fontMgr->makeFromData(data);
+        // Create typeface from data using the shared font manager (building a
+        // platform font manager enumerates the system fonts, ~10ms a time)
+        sk_sp<SkTypeface> typeface = getFontManager()->makeFromData(data);
 
         // Cache result (exclusive lock)
         if (typeface) {

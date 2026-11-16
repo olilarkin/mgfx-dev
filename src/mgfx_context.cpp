@@ -18,6 +18,7 @@
 
 #ifdef MGFX_HAS_GRAPHITE
 #include "mgfx_graphite.h"
+#include "mgfx_fonts.h"
 // Dawn native initialization (not needed for Emscripten - uses browser WebGPU)
 #ifndef __EMSCRIPTEN__
 #include <dawn/dawn_proc.h>
@@ -25,6 +26,7 @@
 #endif
 // Skia image encoding for screenshots
 #include "include/core/SkBitmap.h"
+#include "include/core/SkFontMgr.h"
 #include "include/core/SkPixmap.h"
 #include "include/core/SkStream.h"
 #include "include/encode/SkJpegEncoder.h"
@@ -65,6 +67,9 @@
 
 #ifdef __APPLE__
 #include "mgfx_modal_timer.h"
+#if !TARGET_OS_IPHONE
+#include <CoreAudio/CoreAudio.h>
+#endif
 #endif
 
 namespace mgfx {
@@ -111,6 +116,28 @@ static bool isRemoteDesktopSession() {
         return false;
     }
     return GetSystemMetrics(SM_REMOTESESSION) != 0;
+}
+#endif
+
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+// The first CoreAudio HAL call in a process connects to coreaudiod and builds the
+// device list, which blocks for ~100ms. SDL_Init(SDL_INIT_AUDIO) would pay that
+// on the main thread before the first window can be created. Make that first
+// call on a background thread instead, so it overlaps with video init (itself
+// ~100ms of unavoidable AppKit startup). The HAL initializes once per process
+// under its own lock: by the time SDL's audio init runs it is either done or
+// SDL just waits out the remainder.
+static void prewarmCoreAudio() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        std::thread([] {
+            AudioObjectPropertyAddress addr = {kAudioHardwarePropertyDevices,
+                                               kAudioObjectPropertyScopeGlobal,
+                                               kAudioObjectPropertyElementMain};
+            UInt32 size = 0;
+            AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &addr, 0, nullptr, &size);
+        }).detach();
+    });
 }
 #endif
 
@@ -568,6 +595,9 @@ struct Context::Impl {
     // SDL initialized flag
     bool sdlInitialized = false;
     Uint32 sdlSubsystems = 0;  // Track which subsystems we actually initialized
+    // Subsystems whose init is put off until the first frame is on screen (see
+    // initDeferredSubsystems)
+    Uint32 deferredSubsystems = 0;
 
     // Per-context theme override (when set, takes priority over global theme during rendering)
     std::optional<theme::Colors> themeOverride;
@@ -608,11 +638,25 @@ struct Context::Impl {
 #endif
 
     explicit Impl(bool pluginMode = false) {
+#if defined(MGFX_HAS_GRAPHITE) && !defined(__EMSCRIPTEN__)
+        // Bring up the GPU device on a worker while SDL initializes on this
+        // thread: neither depends on the other, and SDL's video init dominates
+        // (on macOS it is ~100ms of AppKit startup).
+        // The worker also builds the system font manager (font enumeration,
+        // ~10ms), which practically every first frame with text needs.
+        std::thread gpuInit([this] {
+            initWebGPU();
+            getFontManager();
+        });
         initSDL(pluginMode);
-#ifdef MGFX_HAS_GRAPHITE
-        // Only initialize WebGPU for Graphite builds
+        gpuInit.join();
+        initGraphite();
+#elif defined(MGFX_HAS_GRAPHITE)
+        initSDL(pluginMode);
         initWebGPU();
         initGraphite();
+#else
+        initSDL(pluginMode);
 #endif
     }
 
@@ -632,13 +676,33 @@ struct Context::Impl {
             SDL_SetMainReady();
             sdlSubsystems = SDL_INIT_VIDEO;
         } else {
-            sdlSubsystems = SDL_INIT_VIDEO | SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO;
+            sdlSubsystems = SDL_INIT_VIDEO | SDL_INIT_AUDIO;
+            // Enumerating HID devices and game controllers takes ~20ms that
+            // nothing needs before the first frame; connected devices are
+            // announced through the usual added events once this is initialized.
+            deferredSubsystems = SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD;
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+            prewarmCoreAudio();
+#endif
         }
 
         SDL_Init(sdlSubsystems);
         // Register event watcher for live resize handling
         SDL_AddEventWatch(&Impl::eventWatcherCallback, this);
         sdlInitialized = true;
+    }
+
+    // Main thread only (joystick init attaches to the calling thread's run loop
+    // on macOS). Called once the first frame has been presented.
+    void initDeferredSubsystems() {
+        if (!deferredSubsystems || !sdlInitialized) return;
+        const Uint32 flags = deferredSubsystems;
+        deferredSubsystems = 0;
+        if (SDL_InitSubSystem(flags)) {
+            sdlSubsystems |= flags;
+        } else {
+            log::warn("MGFX: Failed to initialize input devices: {}", SDL_GetError());
+        }
     }
 
     void initWebGPU() {
@@ -1969,6 +2033,7 @@ void Context::run(const RunOptions& options) {
             g_emscriptenLoop.tick = nullptr;
         }
     };
+    impl_->initDeferredSubsystems();
     // 0 = use requestAnimationFrame, 1 = simulate infinite loop
     emscripten_set_main_loop(emscriptenMainLoop, 0, 1);
 #else
@@ -2004,7 +2069,12 @@ void Context::run(const RunOptions& options) {
 #endif
             impl_->processUpdates();
         }
-        impl_->processEvents();
+        // Draw the first frame before the first event pump: on macOS that pump
+        // is what puts the new window on screen (and takes ~35ms doing it), so
+        // this way the window appears with its content instead of blank.
+        if (frameCount > 0) {
+            impl_->processEvents();
+        }
 
         // Live resize over? Disable presentsWithTransaction before rendering any
         // frame outside AppKit's per-tick transaction commits (see eventWatcherCallback).
@@ -2049,6 +2119,11 @@ void Context::run(const RunOptions& options) {
 #endif
 
         impl_->processPendingDestructions();
+        // Second frame: the first one is on screen by now (it was drawn before
+        // the first event pump, which is what shows the window)
+        if (frameCount == 1) {
+            impl_->initDeferredSubsystems();
+        }
         frameCount++;
 
         if (options.maxFrames > 0 && frameCount >= options.maxFrames) {
@@ -2095,6 +2170,7 @@ void Context::quit() {
 
 void Context::pollEvents() {
     // Call from main thread in plugin mode to poll SDL events
+    impl_->initDeferredSubsystems();
     impl_->processEvents();
 }
 
@@ -2105,6 +2181,7 @@ void Context::start() {
     return;
 #else
     if (impl_->running) return;
+    impl_->initDeferredSubsystems();
     // presentsWithTransaction requires main-thread presentation; make sure it's
     // off before the render thread starts presenting (see eventWatcherCallback)
     if (impl_->pwtWindow) {

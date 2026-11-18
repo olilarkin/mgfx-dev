@@ -136,6 +136,12 @@ public:
     void setPresentsWithTransaction(bool enabled);  // macOS: toggle smooth resize mode
     bool inLiveResize() const;  // macOS: true while the user drags a window edge/corner
 
+    // SDL window units per MGFX logical unit. MGFX sizes and mouse coordinates
+    // are logical (DPI-independent) on every platform. On macOS SDL already works
+    // in logical points, so this is 1.0. On Windows SDL works in physical pixels,
+    // so for standalone highDPI windows it is the display scale (e.g. 2.0 at 200%).
+    float sdlUnitsPerLogical() const;
+
 #ifdef MGFX_HAS_IMGUI
     void processSDLEvent(const SDL_Event& sdlEvent);
     bool isMouseEvent(Event::Type type) const;

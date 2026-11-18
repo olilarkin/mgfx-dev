@@ -4,6 +4,7 @@
 
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
+#include <cmath>
 #ifdef MGFX_HAS_GRAPHITE
 #include "sdl3webgpu.h"
 #include <thread>
@@ -206,6 +207,36 @@ struct Window::Impl {
         cleanup();
     }
 
+    // See Window::sdlUnitsPerLogical(). Embedded (nativeView) windows are excluded:
+    // their host sizes them via setSizePixels() and owns the coordinate mapping.
+    bool usesScaledSdlUnits() const {
+#ifdef _WIN32
+        return window && !config.nativeView && config.highDPI;
+#else
+        return false;
+#endif
+    }
+
+    float sdlUnitsPerLogical() const {
+        if (!usesScaledSdlUnits()) return 1.0f;
+        const float density = SDL_GetWindowPixelDensity(window);
+        float s = SDL_GetWindowDisplayScale(window) / (density > 0.0f ? density : 1.0f);
+        return (s > 0.0f) ? s : 1.0f;
+    }
+
+    int toSdlUnits(int logical) const {
+        return static_cast<int>(std::lround(logical * sdlUnitsPerLogical()));
+    }
+
+    // Logical size from SDL's current window size
+    void updateLogicalSize() {
+        int w = 0, h = 0;
+        SDL_GetWindowSize(window, &w, &h);
+        const float s = sdlUnitsPerLogical();
+        logicalWidth_ = static_cast<int>(std::lround(w / s));
+        logicalHeight_ = static_cast<int>(std::lround(h / s));
+    }
+
     void initSDL() {
         if (config.nativeView) {
             // Plugin embedding mode - attach as subview of parent view
@@ -245,7 +276,21 @@ struct Window::Impl {
             if (config.fullscreen) flags |= SDL_WINDOW_FULLSCREEN;
             if (config.notFocusable) flags |= SDL_WINDOW_NOT_FOCUSABLE;
 
-            window = SDL_CreateWindow(config.title, config.width, config.height, flags);
+            // config.width/height are logical. On Windows SDL sizes windows in
+            // physical pixels, so scale by the display scale up front (the window's
+            // display isn't known yet: assume primary, corrected below).
+            int createWidth = config.width;
+            int createHeight = config.height;
+#ifdef _WIN32
+            if (config.highDPI) {
+                const float s = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
+                if (s > 0.0f) {
+                    createWidth = static_cast<int>(std::lround(config.width * s));
+                    createHeight = static_cast<int>(std::lround(config.height * s));
+                }
+            }
+#endif
+            window = SDL_CreateWindow(config.title, createWidth, createHeight, flags);
         }
 
         if (!window) {
@@ -264,11 +309,27 @@ struct Window::Impl {
             SDL_SetWindowPosition(window, px, py);
         }
 
+        // If the window landed on a display with a different scale than the one
+        // assumed at creation, resize so the logical size matches the request.
+        if (usesScaledSdlUnits() && !config.fullscreen && !config.maximized) {
+            int w = 0, h = 0;
+            SDL_GetWindowSize(window, &w, &h);
+            const int wantW = toSdlUnits(config.width);
+            const int wantH = toSdlUnits(config.height);
+            if (w != wantW || h != wantH) {
+                SDL_SetWindowSize(window, wantW, wantH);
+                if (config.centered) {
+                    SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+                }
+            }
+        }
+
         // Get initial dimensions
-        SDL_GetWindowSizeInPixels(window, &logicalWidth_, &logicalHeight_);
-        pixelWidth_ = logicalWidth_;
-        pixelHeight_ = logicalHeight_;
-        SDL_GetWindowSize(window, &logicalWidth_, &logicalHeight_);
+        int pw = 0, ph = 0;
+        SDL_GetWindowSizeInPixels(window, &pw, &ph);
+        pixelWidth_ = pw;
+        pixelHeight_ = ph;
+        updateLogicalSize();
     }
 
 #ifdef MGFX_HAS_GRAPHITE
@@ -354,7 +415,7 @@ struct Window::Impl {
         pixelWidth_ = w;
         pixelHeight_ = h;
         if (explicitPixelWidth == 0) {
-            SDL_GetWindowSize(window, &logicalWidth_, &logicalHeight_);
+            updateLogicalSize();
         }
 
         surfaceConfig = {};
@@ -944,6 +1005,10 @@ float Window::displayScale() const {
 #endif
 }
 
+float Window::sdlUnitsPerLogical() const {
+    return impl_->sdlUnitsPerLogical();
+}
+
 float Window::effectiveScale() const {
     const float ratio = width() > 0
         ? static_cast<float>(pixelWidth()) / static_cast<float>(width())
@@ -991,8 +1056,8 @@ void Window::setSize(int width, int height) {
         impl_->pixelWidth_ = pixelWidth;
         impl_->pixelHeight_ = pixelHeight;
 
-        // Set the window size
-        SDL_SetWindowSize(impl_->window, width, height);
+        // Set the window size (SDL units: physical pixels on Windows)
+        SDL_SetWindowSize(impl_->window, impl_->toSdlUnits(width), impl_->toSdlUnits(height));
 
 #ifdef MGFX_HAS_GRAPHITE
         // Reconfigure the surface with the new dimensions
@@ -1023,7 +1088,7 @@ void Window::setSizePixels(int width, int height, int pixelWidth, int pixelHeigh
     // as WM_SIZE -> another setSizePixels, shrinking the window by the display
     // scale every round trip.
     if (!(SDL_GetWindowFlags(impl_->window) & SDL_WINDOW_EXTERNAL)) {
-        SDL_SetWindowSize(impl_->window, width, height);
+        SDL_SetWindowSize(impl_->window, impl_->toSdlUnits(width), impl_->toSdlUnits(height));
     }
 
 #ifdef MGFX_HAS_GRAPHITE
@@ -1216,7 +1281,8 @@ CursorType Window::cursor() const {
 
 void Window::warpPointer(float x, float y) {
     if (impl_->window) {
-        SDL_WarpMouseInWindow(impl_->window, x, y);
+        const float s = impl_->sdlUnitsPerLogical();
+        SDL_WarpMouseInWindow(impl_->window, x * s, y * s);
     }
 }
 
@@ -1260,6 +1326,30 @@ bool Window::imguiWantCaptureKeyboard() const {
 void Window::processSDLEvent(const SDL_Event& sdlEvent) {
     if (!impl_->imguiEnabled) return;
     ImGui::SetCurrentContext(impl_->imguiContext);
+
+    // ImGui runs in logical coordinates (io.DisplaySize is the logical size), so
+    // convert SDL mouse positions when SDL works in physical pixels (Windows).
+    const float s = impl_->sdlUnitsPerLogical();
+    if (s != 1.0f) {
+        SDL_Event e = sdlEvent;
+        switch (e.type) {
+            case SDL_EVENT_MOUSE_MOTION:
+                e.motion.x /= s; e.motion.y /= s;
+                e.motion.xrel /= s; e.motion.yrel /= s;
+                break;
+            case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            case SDL_EVENT_MOUSE_BUTTON_UP:
+                e.button.x /= s; e.button.y /= s;
+                break;
+            case SDL_EVENT_MOUSE_WHEEL:
+                e.wheel.mouse_x /= s; e.wheel.mouse_y /= s;
+                break;
+            default:
+                break;
+        }
+        ImGui_ImplSDL3_ProcessEvent(&e);
+        return;
+    }
     ImGui_ImplSDL3_ProcessEvent(&sdlEvent);
 }
 

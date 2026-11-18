@@ -4,6 +4,7 @@
 
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
+#include <cmath>
 #define SDL_MAIN_HANDLED // declarations only — the host app owns main()
 #include <SDL3/SDL_main.h>
 #ifdef __APPLE__
@@ -1515,6 +1516,48 @@ struct Context::Impl {
                 targetWindow->rebuildImGuiFonts();
             }
 #endif
+
+            // SDL reports window-relative positions and sizes in SDL units, which
+            // are physical pixels on Windows; MGFX events are logical.
+            if (targetWindow) {
+                const float s = targetWindow->sdlUnitsPerLogical();
+                if (s != 1.0f) {
+                    auto toLogical = [s](int v) { return static_cast<int>(std::lround(v / s)); };
+                    switch (event.type) {
+                        case Event::Type::MouseMotion:
+                            event.motion.x /= s; event.motion.y /= s;
+                            event.motion.xrel /= s; event.motion.yrel /= s;
+                            break;
+                        case Event::Type::MouseButtonDown:
+                        case Event::Type::MouseButtonUp:
+                            event.button.x /= s; event.button.y /= s;
+                            break;
+                        case Event::Type::MouseWheel:
+                            event.wheel.mouseX /= s; event.wheel.mouseY /= s;
+                            break;
+                        case Event::Type::PenDown:
+                        case Event::Type::PenUp:
+                            event.penTouch.x /= s; event.penTouch.y /= s;
+                            break;
+                        case Event::Type::PenMotion:
+                            event.penMotion.x /= s; event.penMotion.y /= s;
+                            break;
+                        case Event::Type::PenButtonDown:
+                        case Event::Type::PenButtonUp:
+                            event.penButton.x /= s; event.penButton.y /= s;
+                            break;
+                        case Event::Type::PenAxis:
+                            event.penAxis.x /= s; event.penAxis.y /= s;
+                            break;
+                        case Event::Type::WindowResized:
+                            event.window.data1 = toLogical(event.window.data1);
+                            event.window.data2 = toLogical(event.window.data2);
+                            break;
+                        default:
+                            break;
+                    }
+                }
+            }
 
 #ifdef MGFX_HAS_IMGUI
             // Send to ImGui for the target window

@@ -574,7 +574,7 @@ public:
 
 private:
     static constexpr int kMaxSamples = 16384;
-    static constexpr int kMaxLineVertices = kMaxSamples * 6; // 2 triangles per segment
+    static constexpr int kMaxLineVertices = kMaxSamples * 6 * 2; // 2 triangles per segment, up to 2 channels
 
     mgfx::Context& ctx_;
     mgfx::Window* window_;
@@ -1395,7 +1395,7 @@ private:
             hasPrev = true;
         }
 
-        lineVertexCount_ = static_cast<int>(vertices.size());
+        lineVertexCount_ = std::min(static_cast<int>(vertices.size()), kMaxLineVertices);
 
         if (lineVertexCount_ > 0) {
             wgpuQueueWriteBuffer(ctx_.queue(), lineVertexBuffer_, 0,

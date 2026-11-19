@@ -1,6 +1,7 @@
 #include "gpu_synthesizer.h"
 #include <SDL3/SDL_log.h>
 #include <cmath>
+#include <cstring>
 #include <chrono>
 
 namespace mgfx {

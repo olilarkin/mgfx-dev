@@ -33,6 +33,9 @@
 #include "examples/pristine_grid.h"
 #include "examples/deferred_rendering.h"
 #include "examples/slug_text.h"
+#include "examples/ink_fluid.h"
+#include "examples/water_pool.h"
+#include "examples/particle_liquid.h"
 
 WgpuDemo::WgpuDemo(mgfx::Context& ctx) : ctx_(ctx) {
     lastFrameTime_ = std::chrono::high_resolution_clock::now();
@@ -106,6 +109,14 @@ void WgpuDemo::initializeExamples() {
         [](mgfx::Context& ctx) { return std::make_unique<ComputeBoidsExample>(ctx); });
     registry.addExample("Compute", "Stack Blur",
         [](mgfx::Context& ctx) { return std::make_unique<StackBlurExample>(ctx); });
+
+    registry.addCategory("Fluids");
+    registry.addExample("Fluids", "Ink Fluid",
+        [](mgfx::Context& ctx) { return std::make_unique<InkFluidExample>(ctx); });
+    registry.addExample("Fluids", "Water Pool",
+        [](mgfx::Context& ctx) { return std::make_unique<WaterPoolExample>(ctx); });
+    registry.addExample("Fluids", "Particle Liquid",
+        [](mgfx::Context& ctx) { return std::make_unique<ParticleLiquidExample>(ctx); });
 
     registry.addCategory("Primitives");
     registry.addExample("Primitives", "Points",

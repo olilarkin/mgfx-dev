@@ -884,6 +884,7 @@ add_executable(wgpu_demo
     examples/wgpu_demo/wgpu_demo.cpp
     examples/wgpu_demo/wgpu_demo.h
     examples/wgpu_demo/example.h
+    examples/wgpu_demo/gpu_util.h
     examples/wgpu_demo/cgltf_impl.cpp
     examples/wgpu_demo/examples/clear_screen.h
     examples/wgpu_demo/examples/triangle.h
@@ -909,6 +910,9 @@ add_executable(wgpu_demo
     examples/wgpu_demo/examples/gltf_model.h
     examples/wgpu_demo/examples/pristine_grid.h
     examples/wgpu_demo/examples/slug_text.h
+    examples/wgpu_demo/examples/ink_fluid.h
+    examples/wgpu_demo/examples/water_pool.h
+    examples/wgpu_demo/examples/particle_liquid.h
 )
 target_include_directories(wgpu_demo PRIVATE
     ${CMAKE_SOURCE_DIR}/modules/cgltf

@@ -671,11 +671,18 @@ struct Window::Impl {
             // Use actual pixel/logical ratio instead of displayScale to handle
             // Windows DPI virtualization (where pixel size == logical size)
             ImGuiIO& io = ImGui::GetIO();
-            float actualScale = static_cast<float>(textureWidth) / static_cast<float>(logicalWidth_);
-            if (actualScale <= 0.0f || logicalWidth_ <= 0) actualScale = 1.0f;
+            // Scale is computed per-axis: logical sizes are rounded integers, so a
+            // single width-derived scale can make logicalHeight * scale exceed the
+            // texture height by a pixel, producing an out-of-bounds scissor rect.
+            float scaleX = logicalWidth_ > 0
+                ? static_cast<float>(textureWidth) / static_cast<float>(logicalWidth_) : 1.0f;
+            float scaleY = logicalHeight_ > 0
+                ? static_cast<float>(textureHeight) / static_cast<float>(logicalHeight_) : 1.0f;
+            if (scaleX <= 0.0f) scaleX = 1.0f;
+            if (scaleY <= 0.0f) scaleY = 1.0f;
             io.DisplaySize = ImVec2(static_cast<float>(logicalWidth_),
                                     static_cast<float>(logicalHeight_));
-            io.DisplayFramebufferScale = ImVec2(actualScale, actualScale);
+            io.DisplayFramebufferScale = ImVec2(scaleX, scaleY);
 
             ImGui::NewFrame();
             if (imguiCallback) {

@@ -1517,13 +1517,6 @@ struct Context::Impl {
                 }
             }
 
-#if defined(MGFX_HAS_IMGUI) && defined(MGFX_HAS_GRAPHITE)
-            // Rebuild ImGui fonts when display scale changes (for HiDPI support)
-            if (event.type == Event::Type::WindowDisplayScaleChanged && targetWindow && targetWindow->imguiEnabled()) {
-                targetWindow->rebuildImGuiFonts();
-            }
-#endif
-
             // SDL reports window-relative positions and sizes in SDL units, which
             // are physical pixels on Windows; MGFX events are logical.
             if (targetWindow) {
@@ -1565,6 +1558,13 @@ struct Context::Impl {
                     }
                 }
             }
+
+#if defined(MGFX_HAS_IMGUI) && defined(MGFX_HAS_GRAPHITE)
+            // Rebuild ImGui fonts when display scale changes (for HiDPI support)
+            if (event.type == Event::Type::WindowDisplayScaleChanged && targetWindow && targetWindow->imguiEnabled()) {
+                targetWindow->rebuildImGuiFonts();
+            }
+#endif
 
 #ifdef MGFX_HAS_IMGUI
             // Send to ImGui for the target window

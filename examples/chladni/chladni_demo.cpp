@@ -97,7 +97,9 @@ ChladniDemo::ChladniDemo(Context& ctx, Window* window)
     , visualizer_(std::make_unique<PlateVisualizer>(ctx, window, *plate_))
 {
     applyPreset(0);
-    plate_->setDriveFrequency(plate_->modeFrequency(4, 2));
+    // Start with the driver on so the plate sounds (and forms a figure)
+    // straight away; Space turns it off.
+    plate_->setDriveEnabled(true);
     audio_->setVolume(volume_);
 }
 
@@ -113,6 +115,10 @@ void ChladniDemo::applyPreset(int index) {
     s.damping = p.damping;
     s.dampingHF = p.dampingHF;
     s.hardness = p.hardness;
+
+    // Every preset has different resonances, and a driver left between two of
+    // them is close to silent, so retune it to the same mode of the new plate.
+    plate_->setDriveFrequency(plate_->modeFrequency(4, 2));
 }
 
 void ChladniDemo::setTour(bool enabled) {

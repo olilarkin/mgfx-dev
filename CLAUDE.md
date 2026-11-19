@@ -61,6 +61,7 @@ All presets use Ninja generator and ccache for fast rebuilds.
 ./build/release/js_canvas_demo     # JavaScript canvas scripting
 ./build/release/wgpu_demo          # WebGPU example browser
 ./build/release/camera_demo        # Camera capture to WebGPU texture
+./build/release/chladni_demo       # Chladni plate: GPU modal synthesis + sand simulation
 ./build/release/postprocess_demo   # Post-processing effects demo
 ```
 

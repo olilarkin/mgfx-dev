@@ -1580,6 +1580,33 @@ if(MGFX_ENABLE_SFX AND MGFX_ENABLE_IMGUI)
   target_copy_mgfx_binaries(wgpu_synth)
 endif()
 
+# Chladni plate demo: GPU modal synthesis + sand simulation
+# (requires Skia for the UI, ImGui for controls, SFX for SDL audio)
+if(SKIA_USE_GRAPHITE AND MGFX_ENABLE_SFX AND MGFX_ENABLE_IMGUI)
+  add_executable(chladni_demo
+      examples/chladni/main.cpp
+      examples/chladni/chladni_demo.cpp
+      examples/chladni/chladni_demo.h
+      examples/chladni/modal_plate.cpp
+      examples/chladni/modal_plate.h
+      examples/chladni/plate_visualizer.cpp
+      examples/chladni/plate_visualizer.h
+      # Shares the SDL audio output with wgpu_synth
+      examples/wgpu_synth/audio_generator.cpp
+      examples/wgpu_synth/audio_generator.h
+  )
+  target_link_libraries(chladni_demo PRIVATE mgfx example_common)
+  target_include_directories(chladni_demo PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/examples/chladni
+      ${CMAKE_CURRENT_SOURCE_DIR}/examples/wgpu_synth
+  )
+  set_target_properties(chladni_demo PROPERTIES CXX_STANDARD 20)
+  target_treat_all_warnings_as_errors(chladni_demo)
+  target_copy_webgpu_binaries(chladni_demo)
+  target_copy_sdl3_binaries(chladni_demo)
+  target_copy_mgfx_binaries(chladni_demo)
+endif()
+
 # NanoVG WebGPU demo example
 add_executable(nanovg_demo
     examples/nanovg/main.cpp

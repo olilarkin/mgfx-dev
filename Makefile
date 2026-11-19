@@ -2,8 +2,22 @@
 NINJA_ARGS = -G Ninja
 CCACHE_ARGS = -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
+# Host platform name for the native FetchContent cache
+ifeq ($(OS),Windows_NT)
+	HOST_PLATFORM = win
+else
+	UNAME_S := $(shell uname -s)
+	ifeq ($(UNAME_S),Darwin)
+		HOST_PLATFORM = mac
+	else ifeq ($(UNAME_S),Linux)
+		HOST_PLATFORM = linux
+	else
+		HOST_PLATFORM = $(UNAME_S)
+	endif
+endif
+
 # Platform-specific FetchContent caches (Skia binaries differ per platform)
-FETCHCONTENT_CACHE_MAC = -DFETCHCONTENT_BASE_DIR=$(CURDIR)/../mgfx-cache/mac
+FETCHCONTENT_CACHE_NATIVE = -DFETCHCONTENT_BASE_DIR=$(CURDIR)/../mgfx-cache/$(HOST_PLATFORM)
 FETCHCONTENT_CACHE_WEB = -DFETCHCONTENT_BASE_DIR=$(CURDIR)/../mgfx-cache/web
 FETCHCONTENT_CACHE_IOS = -DFETCHCONTENT_BASE_DIR=$(CURDIR)/../mgfx-cache/ios
 
@@ -27,11 +41,11 @@ endif
 .PHONY: debug release
 
 debug:
-	cmake -B build/debug$(LINK_SUFFIX) $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_MAC) $(LINK_ARGS) $(CAMERA_ARGS) -DCMAKE_BUILD_TYPE=Debug
+	cmake -B build/debug$(LINK_SUFFIX) $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_NATIVE) $(LINK_ARGS) $(CAMERA_ARGS) -DCMAKE_BUILD_TYPE=Debug
 	cmake --build build/debug$(LINK_SUFFIX)
 
 release:
-	cmake -B build/release$(LINK_SUFFIX) $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_MAC) $(LINK_ARGS) $(CAMERA_ARGS) -DCMAKE_BUILD_TYPE=Release
+	cmake -B build/release$(LINK_SUFFIX) $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_NATIVE) $(LINK_ARGS) $(CAMERA_ARGS) -DCMAKE_BUILD_TYPE=Release
 	cmake --build build/release$(LINK_SUFFIX)
 
 # Web builds (Emscripten)

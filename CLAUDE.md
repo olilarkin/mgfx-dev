@@ -178,7 +178,10 @@ The Makefile automatically caches all FetchContent downloads (Skia, cmark, etc.)
 
 ```bash
 # Cache structure:
-# ../mgfx-cache/mac/   - macOS builds (debug, release)
+# ../mgfx-cache/mac/   - macOS native builds (debug, release)
+# ../mgfx-cache/win/   - Windows native builds (debug, release)
+# ../mgfx-cache/linux/ - Linux native builds (debug, release)
+# ../mgfx-cache/web/   - Emscripten builds (web-*)
 # ../mgfx-cache/ios/   - iOS builds (ios-release, ios-simulator-release)
 
 # First build downloads dependencies

@@ -12,6 +12,7 @@
 #include "mgfx_webview_subview.h"
 #endif
 
+#ifdef MGFX_HAS_WEBVIEW
 namespace {
 
 // Base64 decode for receiving binary shape data from WebView
@@ -79,6 +80,7 @@ std::string escapeJS(const std::string& s) {
 }
 
 } // namespace
+#endif // MGFX_HAS_WEBVIEW
 
 int main(int argc, char* argv[]) {
     mgfx::ArgParser args("particle_shapes_demo", "GPU particle shape morphing with AI code generation");
@@ -92,7 +94,7 @@ int main(int argc, char* argv[]) {
 
     // Deferred pointers - tools are registered now but callbacks check these
     ParticleShapes* demoPtr = nullptr;
-    mgfx::Context* ctxPtr = nullptr;
+    [[maybe_unused]] mgfx::Context* ctxPtr = nullptr;  // only read by WebView sync
 #ifdef MGFX_HAS_WEBVIEW
     mgfx::WebViewSubView* webViewPtr_mcp = nullptr;
 #endif

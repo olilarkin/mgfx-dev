@@ -9,10 +9,65 @@
 #include <iostream>
 #include <sstream>
 #include <cstdio>
+#include <cstdint>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <io.h>
+#include <fcntl.h>
+#else
 #include <unistd.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
+#endif
+
+// Thin portability layer over POSIX fds/sockets and their Windows equivalents
+namespace mcp_compat {
+#ifdef _WIN32
+using Socket = SOCKET;
+using SockLen = int;
+inline const Socket kInvalidSocket = INVALID_SOCKET;
+constexpr int kShutdownBoth = SD_BOTH;
+inline bool initSockets() { WSADATA d; return WSAStartup(MAKEWORD(2, 2), &d) == 0; }
+inline void cleanupSockets() { WSACleanup(); }
+inline void closeSocket(Socket s) { closesocket(s); }
+inline long sockRead(Socket s, char* buf, size_t n) { return recv(s, buf, static_cast<int>(n), 0); }
+inline long sockWrite(Socket s, const char* buf, size_t n) { return send(s, buf, static_cast<int>(n), 0); }
+inline int stdoutFd() { return _fileno(stdout); }
+inline int stderrFd() { return _fileno(stderr); }
+inline int dupFd(int fd) { return _dup(fd); }
+inline void dup2Fd(int from, int to) { _dup2(from, to); }
+inline void closeFd(int fd) { _close(fd); }
+inline long writeFd(int fd, const char* buf, size_t n) { return _write(fd, buf, static_cast<unsigned>(n)); }
+// Content-Length framing counts raw bytes, so disable CRLF translation
+inline void setBinaryStdio(int outFd) { _setmode(_fileno(stdin), _O_BINARY); _setmode(outFd, _O_BINARY); }
+#else
+using Socket = int;
+using SockLen = socklen_t;
+constexpr Socket kInvalidSocket = -1;
+constexpr int kShutdownBoth = SHUT_RDWR;
+inline bool initSockets() { return true; }
+inline void cleanupSockets() {}
+inline void closeSocket(Socket s) { close(s); }
+inline long sockRead(Socket s, char* buf, size_t n) { return read(s, buf, n); }
+inline long sockWrite(Socket s, const char* buf, size_t n) { return write(s, buf, n); }
+inline int stdoutFd() { return STDOUT_FILENO; }
+inline int stderrFd() { return STDERR_FILENO; }
+inline int dupFd(int fd) { return dup(fd); }
+inline void dup2Fd(int from, int to) { dup2(from, to); }
+inline void closeFd(int fd) { close(fd); }
+inline long writeFd(int fd, const char* buf, size_t n) { return write(fd, buf, n); }
+inline void setBinaryStdio(int) {}
+#endif
+} // namespace mcp_compat
 
 // Minimal MCP server supporting stdio and HTTP transports
 class McpServer {
@@ -30,15 +85,17 @@ public:
         : transport_(transport), port_(port)
     {
         if (transport_ == Transport::Stdio) {
-            mcpOutFd_ = dup(STDOUT_FILENO);
-            dup2(STDERR_FILENO, STDOUT_FILENO);
+            mcpOutFd_ = mcp_compat::dupFd(mcp_compat::stdoutFd());
+            mcp_compat::dup2Fd(mcp_compat::stderrFd(), mcp_compat::stdoutFd());
+            mcp_compat::setBinaryStdio(mcpOutFd_);
         }
     }
 
     ~McpServer() {
         stop();
-        if (mcpOutFd_ >= 0) close(mcpOutFd_);
-        if (listenFd_ >= 0) close(listenFd_);
+        if (mcpOutFd_ >= 0) mcp_compat::closeFd(mcpOutFd_);
+        if (listenFd_ != mcp_compat::kInvalidSocket) mcp_compat::closeSocket(listenFd_);
+        if (socketsInitialized_) mcp_compat::cleanupSockets();
     }
 
     void addTool(const std::string& name, const std::string& description,
@@ -62,10 +119,10 @@ public:
 
     void stop() {
         running_ = false;
-        if (listenFd_ >= 0) {
-            shutdown(listenFd_, SHUT_RDWR);
-            close(listenFd_);
-            listenFd_ = -1;
+        if (listenFd_ != mcp_compat::kInvalidSocket) {
+            shutdown(listenFd_, mcp_compat::kShutdownBoth);
+            mcp_compat::closeSocket(listenFd_);
+            listenFd_ = mcp_compat::kInvalidSocket;
         }
         if (thread_.joinable()) thread_.detach();
     }
@@ -77,7 +134,8 @@ private:
     Transport transport_;
     int port_ = 0;
     int mcpOutFd_ = -1;
-    int listenFd_ = -1;
+    mcp_compat::Socket listenFd_ = mcp_compat::kInvalidSocket;
+    bool socketsInitialized_ = false;
     std::thread thread_;
     std::atomic<bool> running_{false};
     std::mutex writeMutex_;
@@ -106,8 +164,8 @@ private:
             if (!isNotification) {
                 std::lock_guard<std::mutex> lock(writeMutex_);
                 std::string header = "Content-Length: " + std::to_string(response.size()) + "\r\n\r\n";
-                auto w = write(mcpOutFd_, header.data(), header.size());
-                w += write(mcpOutFd_, response.data(), response.size());
+                auto w = mcp_compat::writeFd(mcpOutFd_, header.data(), header.size());
+                w += mcp_compat::writeFd(mcpOutFd_, response.data(), response.size());
                 (void)w;
             }
         }
@@ -118,11 +176,15 @@ private:
     // =========================================================================
 
     bool startHttpListener() {
+        if (!socketsInitialized_) {
+            if (!mcp_compat::initSockets()) return false;
+            socketsInitialized_ = true;
+        }
         listenFd_ = socket(AF_INET, SOCK_STREAM, 0);
-        if (listenFd_ < 0) return false;
+        if (listenFd_ == mcp_compat::kInvalidSocket) return false;
 
         int opt = 1;
-        setsockopt(listenFd_, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+        setsockopt(listenFd_, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&opt), sizeof(opt));
 
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
@@ -132,7 +194,7 @@ private:
         if (bind(listenFd_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) return false;
 
         // Get actual port if 0 was requested
-        socklen_t len = sizeof(addr);
+        mcp_compat::SockLen len = sizeof(addr);
         getsockname(listenFd_, reinterpret_cast<sockaddr*>(&addr), &len);
         port_ = ntohs(addr.sin_port);
 
@@ -142,23 +204,23 @@ private:
 
     void httpLoop() {
         while (running_) {
-            int clientFd = accept(listenFd_, nullptr, nullptr);
-            if (clientFd < 0) break;
+            mcp_compat::Socket clientFd = accept(listenFd_, nullptr, nullptr);
+            if (clientFd == mcp_compat::kInvalidSocket) break;
 
             // Handle each connection in a detached thread
             std::thread([this, clientFd]() {
                 handleHttpConnection(clientFd);
-                close(clientFd);
+                mcp_compat::closeSocket(clientFd);
             }).detach();
         }
     }
 
-    void handleHttpConnection(int fd) {
+    void handleHttpConnection(mcp_compat::Socket fd) {
         // Read full HTTP request
         std::string raw;
         char buf[4096];
         while (true) {
-            auto n = read(fd, buf, sizeof(buf));
+            auto n = mcp_compat::sockRead(fd, buf, sizeof(buf));
             if (n <= 0) return;
             raw.append(buf, static_cast<size_t>(n));
             // Check if we have the full request
@@ -174,7 +236,7 @@ private:
                 size_t bodyStart = headerEnd + 4;
                 // Read remaining body if needed
                 while (raw.size() - bodyStart < static_cast<size_t>(cl)) {
-                    n = read(fd, buf, sizeof(buf));
+                    n = mcp_compat::sockRead(fd, buf, sizeof(buf));
                     if (n <= 0) return;
                     raw.append(buf, static_cast<size_t>(n));
                 }
@@ -219,7 +281,7 @@ private:
         }
     }
 
-    void sendHttp(int fd, int status, const std::string& contentType, const std::string& body) {
+    void sendHttp(mcp_compat::Socket fd, int status, const std::string& contentType, const std::string& body) {
         std::string statusText;
         switch (status) {
             case 200: statusText = "OK"; break;
@@ -240,7 +302,7 @@ private:
         resp << "\r\n" << body;
 
         std::string out = resp.str();
-        auto w = write(fd, out.data(), out.size());
+        auto w = mcp_compat::sockWrite(fd, out.data(), out.size());
         (void)w;
     }
 

@@ -20,6 +20,7 @@
 #include "mgfx_webview.h"
 #endif
 
+#ifdef MGFX_HAS_WEBVIEW
 namespace {
 
 // Get native window handle from SDL window for WebView attachment
@@ -46,6 +47,7 @@ void* getNativeWindowHandle(SDL_Window* sdlWindow) {
 }
 
 } // namespace
+#endif // MGFX_HAS_WEBVIEW
 
 int main(int argc, char* argv[]) {
     mgfx::ArgParser args("webview_demo", "WebView integration demo");

@@ -34,6 +34,7 @@
 #include "mgfx_shader.h"
 #endif
 
+#if defined(MGFX_HAS_WEBVIEW) && defined(MGFX_HAS_JS) && defined(MGFX_HAS_GRAPHITE)
 namespace {
 
 // Read file content
@@ -117,6 +118,7 @@ std::string extractJsonString(const std::string& json, const std::string& key) {
 }
 
 } // namespace
+#endif
 
 int main([[maybe_unused]] int argc, [[maybe_unused]] char* argv[]) {
 #if !defined(MGFX_HAS_WEBVIEW) || !defined(MGFX_HAS_JS) || !defined(MGFX_HAS_GRAPHITE)

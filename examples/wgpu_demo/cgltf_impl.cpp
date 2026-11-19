@@ -7,8 +7,18 @@
 #pragma warning(disable: 4996)  // Suppress deprecation warnings
 #endif
 
+#ifdef __clang__
+#pragma clang diagnostic push
+// clang on Windows defines _MSC_VER, so cgltf uses the MSVC-only __int64
+#pragma clang diagnostic ignored "-Wlanguage-extension-token"
+#endif
+
 #define CGLTF_IMPLEMENTATION
 #include "cgltf.h"
+
+#ifdef __clang__
+#pragma clang diagnostic pop
+#endif
 
 #ifdef _MSC_VER
 #pragma warning(pop)

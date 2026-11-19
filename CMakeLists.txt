@@ -747,6 +747,9 @@ add_executable(particle_shapes_demo
     examples/particles/main.cpp
 )
 target_link_libraries(particle_shapes_demo PRIVATE mgfx example_common glm::glm)
+if(WIN32)
+  target_link_libraries(particle_shapes_demo PRIVATE ws2_32)  # MCP HTTP server sockets
+endif()
 if(MGFX_ENABLE_JS)
   target_link_libraries(particle_shapes_demo PRIVATE jsengine)
 endif()

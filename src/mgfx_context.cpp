@@ -69,6 +69,13 @@
 
 namespace mgfx {
 
+#if defined(_WIN32) && defined(MGFX_HAS_GRAPHITE) && !defined(__EMSCRIPTEN__)
+// See mgfx_types.h: lets the exe bind its Dawn proc table to this DLL's Dawn.
+MGFX_API const DawnProcTable* getDawnProcs() {
+    return &dawn::native::GetProcs();
+}
+#endif
+
 // Helper to convert const char* to WGPUStringView
 static WGPUStringView toStringView(const char* str) {
     WGPUStringView sv;

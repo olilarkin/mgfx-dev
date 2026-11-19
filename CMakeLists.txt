@@ -189,7 +189,15 @@ endfunction()
 
 # Dear ImGui library (optional)
 if(MGFX_ENABLE_IMGUI)
-  add_library(imgui STATIC
+  # Windows shared builds: ImGui must live in exactly one module, otherwise the
+  # exe gets its own copy with a null GImGui. Build it as an OBJECT library so its
+  # objects go into mgfx.dll only, and export the API via IMGUI_API.
+  if(WIN32 AND NOT MGFX_STATIC)
+    set(MGFX_IMGUI_LIB_TYPE OBJECT)
+  else()
+    set(MGFX_IMGUI_LIB_TYPE STATIC)
+  endif()
+  add_library(imgui ${MGFX_IMGUI_LIB_TYPE}
     modules/imgui/imgui.cpp
     modules/imgui/imgui_draw.cpp
     modules/imgui/imgui_tables.cpp
@@ -210,6 +218,11 @@ if(MGFX_ENABLE_IMGUI)
     target_link_libraries(imgui PUBLIC SDL3::SDL3 webgpu)
   endif()
   set_target_properties(imgui PROPERTIES CXX_STANDARD 17)
+  if(WIN32 AND NOT MGFX_STATIC)
+    target_compile_definitions(imgui
+      PUBLIC IMGUI_USER_CONFIG="${CMAKE_CURRENT_SOURCE_DIR}/src/mgfx_imconfig.h"
+      PRIVATE MGFX_EXPORTS)
+  endif()
   if(APPLE)
     set_source_files_properties(
       modules/imgui/backends/imgui_impl_wgpu.cpp
@@ -505,6 +518,15 @@ else()
     VISIBILITY_INLINES_HIDDEN ON
   )
   target_compile_definitions(mgfx PRIVATE MGFX_EXPORTS)
+  if(WIN32)
+    target_compile_definitions(mgfx PUBLIC MGFX_DLL)
+  endif()
+endif()
+
+# Skia's ICU-based SkUnicode (SkParagraph, text shaping) loads icudtl.dat from
+# the executable's directory on Windows; without it SkParagraph aborts.
+if(WIN32 AND EXISTS "${SKIA_SOURCE_DIR}/share/icudtl.dat")
+  configure_file("${SKIA_SOURCE_DIR}/share/icudtl.dat" "${CMAKE_BINARY_DIR}/icudtl.dat" COPYONLY)
 endif()
 target_include_directories(mgfx PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>

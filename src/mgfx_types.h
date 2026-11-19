@@ -31,6 +31,21 @@ struct ImGuiContext;
 class SkCanvas;
 #endif
 
+// Windows + shared mgfx.dll: Dawn is linked statically into both mgfx.dll and the
+// consuming exe, and Dawn's wgpu* functions dispatch through a per-module proc
+// table. Only mgfx.dll's table gets filled in (Context init), so wgpu* calls made
+// from the exe would jump through null pointers. Bind the exe's table to the
+// DLL's Dawn implementation during static initialization.
+#if defined(_WIN32) && defined(MGFX_DLL) && !defined(MGFX_EXPORTS) &&     defined(MGFX_HAS_GRAPHITE) && !defined(__EMSCRIPTEN__)
+#include <dawn/dawn_proc.h>
+namespace mgfx {
+__declspec(dllimport) const DawnProcTable* getDawnProcs();
+namespace detail {
+inline const bool dawnProcsBound = (dawnProcSetProcs(getDawnProcs()), true);
+} // namespace detail
+} // namespace mgfx
+#endif
+
 /**
  * @defgroup Core Core Framework
  * @brief Core classes for window management and WebGPU context

@@ -914,6 +914,7 @@ add_executable(wgpu_demo
     examples/wgpu_demo/examples/ink_fluid.h
     examples/wgpu_demo/examples/water_pool.h
     examples/wgpu_demo/examples/particle_liquid.h
+    examples/wgpu_demo/examples/fft_ocean.h
 )
 target_include_directories(wgpu_demo PRIVATE
     ${CMAKE_SOURCE_DIR}/modules/cgltf
@@ -1731,4 +1732,56 @@ if(SKIA_USE_GRAPHITE AND MGFX_BUILD_EXAMPLES)
   target_copy_sdl3_binaries(node_editor_demo)
   target_copy_mgfx_binaries(node_editor_demo)
   configure_emscripten_target(node_editor_demo)
+endif()
+
+# AURA 3D Wavetable Synthesizer plugin UI demo (requires Graphite)
+if(SKIA_USE_GRAPHITE AND MGFX_BUILD_EXAMPLES)
+  add_executable(wavetable_synth_demo
+      examples/wavetable_synth/main.cpp
+      examples/wavetable_synth/wavetable_synth_demo.cpp
+      examples/wavetable_synth/wavetable_synth_demo.h
+      examples/wavetable_synth/wavetable_dsp.h
+      examples/wavetable_synth/wavetable_3d.h
+  )
+  target_link_libraries(wavetable_synth_demo PRIVATE
+      mgfx example_common glm::glm signalsmith-linear)
+  set_target_properties(wavetable_synth_demo PROPERTIES CXX_STANDARD 20)
+  target_treat_all_warnings_as_errors(wavetable_synth_demo)
+  target_copy_webgpu_binaries(wavetable_synth_demo)
+  target_copy_sdl3_binaries(wavetable_synth_demo)
+  target_copy_mgfx_binaries(wavetable_synth_demo)
+endif()
+
+# CLARITY Studio Parametric EQ & Stereo Field Suite demo (requires Graphite)
+if(SKIA_USE_GRAPHITE AND MGFX_BUILD_EXAMPLES)
+  add_executable(parametric_eq_demo
+      examples/parametric_eq/main.cpp
+      examples/parametric_eq/parametric_eq_demo.cpp
+      examples/parametric_eq/parametric_eq_demo.h
+      examples/parametric_eq/eq_dsp.h
+  )
+  target_link_libraries(parametric_eq_demo PRIVATE
+      mgfx example_common signalsmith-linear)
+  set_target_properties(parametric_eq_demo PROPERTIES CXX_STANDARD 20)
+  target_treat_all_warnings_as_errors(parametric_eq_demo)
+  target_copy_webgpu_binaries(parametric_eq_demo)
+  target_copy_sdl3_binaries(parametric_eq_demo)
+  target_copy_mgfx_binaries(parametric_eq_demo)
+endif()
+
+# CYMATICS Audio-Reactive 131K GPU Compute Particle Visualizer (requires Graphite)
+if(SKIA_USE_GRAPHITE AND MGFX_BUILD_EXAMPLES)
+  add_executable(cymatics_gpu_demo
+      examples/cymatics_gpu/main.cpp
+      examples/cymatics_gpu/cymatics_gpu_demo.cpp
+      examples/cymatics_gpu/cymatics_gpu_demo.h
+      examples/cymatics_gpu/cymatics_audio.h
+  )
+  target_link_libraries(cymatics_gpu_demo PRIVATE
+      mgfx example_common signalsmith-linear)
+  set_target_properties(cymatics_gpu_demo PROPERTIES CXX_STANDARD 20)
+  target_treat_all_warnings_as_errors(cymatics_gpu_demo)
+  target_copy_webgpu_binaries(cymatics_gpu_demo)
+  target_copy_sdl3_binaries(cymatics_gpu_demo)
+  target_copy_mgfx_binaries(cymatics_gpu_demo)
 endif()

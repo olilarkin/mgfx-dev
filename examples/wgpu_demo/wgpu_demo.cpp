@@ -36,6 +36,7 @@
 #include "examples/ink_fluid.h"
 #include "examples/water_pool.h"
 #include "examples/particle_liquid.h"
+#include "examples/fft_ocean.h"
 
 WgpuDemo::WgpuDemo(mgfx::Context& ctx) : ctx_(ctx) {
     lastFrameTime_ = std::chrono::high_resolution_clock::now();
@@ -117,6 +118,8 @@ void WgpuDemo::initializeExamples() {
         [](mgfx::Context& ctx) { return std::make_unique<WaterPoolExample>(ctx); });
     registry.addExample("Fluids", "Particle Liquid",
         [](mgfx::Context& ctx) { return std::make_unique<ParticleLiquidExample>(ctx); });
+    registry.addExample("Fluids", "FFT Ocean",
+        [](mgfx::Context& ctx) { return std::make_unique<FftOceanExample>(ctx); });
 
     registry.addCategory("Primitives");
     registry.addExample("Primitives", "Points",

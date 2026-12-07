@@ -670,6 +670,13 @@ struct Context::Impl {
         if (pluginMode) {
             // Prevent SDL from installing signal handlers that conflict with the host
             SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+            // Never take mouse buttons from GameController (GCMouse) inside a host:
+            // with a GCMouse connected SDL drops the NSEvent button path and sends
+            // every click in the host app to its mouse-focus window instead, which
+            // for an embedded view means clicks with no window at stale coordinates.
+#ifdef SDL_HINT_MAC_USE_GCMOUSE // SDL >= 3.6
+            SDL_SetHint(SDL_HINT_MAC_USE_GCMOUSE, "0");
+#endif
             // On SDL_MAIN_NEEDED platforms (iOS) SDL_Init refuses to run unless
             // SDL owns main(). We embed into an existing host app, so mark main
             // ready explicitly (no-op elsewhere).

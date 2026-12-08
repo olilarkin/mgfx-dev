@@ -260,6 +260,12 @@ struct Window::Impl {
             window = SDL_CreateWindowWithProperties(props);
             SDL_DestroyProperties(props);
         } else {
+#ifdef __EMSCRIPTEN__
+            // The window is an existing <canvas>; tell SDL which one before it
+            // is created.
+            SDL_SetHint(SDL_HINT_EMSCRIPTEN_CANVAS_SELECTOR,
+                        config.canvasSelector ? config.canvasSelector : "#canvas");
+#endif
             // Create standalone window
             Uint32 flags = 0;
             if (config.highDPI) flags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
@@ -336,8 +342,22 @@ struct Window::Impl {
     void initSurface() {
         if (!window) return;
 
+#ifdef __EMSCRIPTEN__
+        // The surface is the window's <canvas>, found by its CSS selector.
+        {
+            const char* selector = config.canvasSelector ? config.canvasSelector : "#canvas";
+            WGPUEmscriptenSurfaceSourceCanvasHTMLSelector canvasSource = {};
+            canvasSource.chain.sType = WGPUSType_EmscriptenSurfaceSourceCanvasHTMLSelector;
+            canvasSource.selector.data = selector;
+            canvasSource.selector.length = std::strlen(selector);
+            WGPUSurfaceDescriptor surfaceDesc = {};
+            surfaceDesc.nextInChain = &canvasSource.chain;
+            surface = wgpuInstanceCreateSurface(context.instance(), &surfaceDesc);
+        }
+#else
         // Get surface from SDL window using shared instance
         surface = SDL_GetWGPUSurface(context.instance(), window);
+#endif
         if (!surface) {
             log::error("MGFX: Failed to create WebGPU surface");
             return;
@@ -1056,8 +1076,7 @@ void Window::setSize(int width, int height) {
         impl_->logicalHeight_ = height;
 
         // Calculate pixel dimensions based on display scale
-        float scale = SDL_GetWindowDisplayScale(impl_->window);
-        if (scale <= 0.0f) scale = 1.0f;
+        const float scale = displayScale();
         int pixelWidth = static_cast<int>(width * scale);
         int pixelHeight = static_cast<int>(height * scale);
         impl_->pixelWidth_ = pixelWidth;

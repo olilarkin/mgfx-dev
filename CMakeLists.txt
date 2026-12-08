@@ -6,9 +6,15 @@ if(CMAKE_SYSTEM_NAME STREQUAL "visionOS")
     set(VISIONOS TRUE)
 endif()
 
-# Emscripten/web builds temporarily disabled - Ganesh backend has been removed
+# Emscripten/web builds: Skia Graphite on the browser's WebGPU (emdawnwebgpu).
+# Everything links statically into one wasm module.
 if(EMSCRIPTEN)
-    message(FATAL_ERROR "Emscripten/web builds temporarily disabled. Ganesh backend has been removed. WebGPU/emdawnwebgpu support coming in a future PR.")
+    set(MGFX_STATIC ON CACHE BOOL "" FORCE)
+    # One exception and setjmp ABI for every object in the module. The Skia
+    # archives use wasm SjLj (-sSUPPORT_LONGJMP=wasm), which rules out
+    # Emscripten's JS-based exceptions, so C++ exceptions are wasm exceptions.
+    add_compile_options(-fwasm-exceptions -sSUPPORT_LONGJMP=wasm)
+    add_link_options(-fwasm-exceptions -sSUPPORT_LONGJMP=wasm)
 endif()
 
 include(FetchContent)
@@ -179,11 +185,31 @@ add_subdirectory(modules/signalsmith-linear)
 function(configure_emscripten_target Target)
   if(EMSCRIPTEN)
     set_target_properties(${Target} PROPERTIES SUFFIX ".html")
+    set_property(GLOBAL APPEND PROPERTY MGFX_WEB_EXAMPLES ${Target})
+    # No Asyncify: wasm/mgfx_pre.js (linked in through the mgfx target) has the
+    # GPU device ready before main() runs, and run() waits for the browser
+    # between frames with JSPI (linked in through example_common).
     target_link_options(${Target} PRIVATE
-      -sASYNCIFY
       -sALLOW_MEMORY_GROWTH=1
       --shell-file ${CMAKE_SOURCE_DIR}/cmake/shell.html
     )
+  endif()
+endfunction()
+
+# Web builds: package a file or a directory into an example's virtual
+# filesystem. (On the native platforms the examples find such files next to the
+# executable or in the source tree; a page cannot read the server's folders.)
+function(mgfx_web_embed Target Source MountPoint)
+  if(EMSCRIPTEN)
+    target_link_options(${Target} PRIVATE
+      "SHELL:--embed-file ${Source}@${MountPoint}"
+      "--exclude-file=*.DS_Store")
+    if(IS_DIRECTORY "${Source}")
+      file(GLOB_RECURSE MGFX_WEB_EMBEDDED_FILES CONFIGURE_DEPENDS "${Source}/*")
+    else()
+      set(MGFX_WEB_EMBEDDED_FILES "${Source}")
+    endif()
+    set_property(TARGET ${Target} APPEND PROPERTY LINK_DEPENDS ${MGFX_WEB_EMBEDDED_FILES})
   endif()
 endfunction()
 
@@ -384,9 +410,12 @@ if(SKIA_USE_GRAPHITE)
     src/mgfx_textinput.h
     src/mgfx_textinput.cpp
   )
-  # Enable ICU for word boundary detection (uses Skia's bundled ICU)
-  set_source_files_properties(src/texteditor/word_boundaries.cpp
-    PROPERTIES COMPILE_DEFINITIONS "SK_UNICODE_ICU_IMPLEMENTATION")
+  # Enable ICU for word boundary detection (uses Skia's bundled ICU). The web
+  # Skia uses libgrapheme instead, selected by the defines in its metadata.
+  if(NOT EMSCRIPTEN)
+    set_source_files_properties(src/texteditor/word_boundaries.cpp
+      PROPERTIES COMPILE_DEFINITIONS "SK_UNICODE_ICU_IMPLEMENTATION")
+  endif()
 
   # Offscreen 3D to Skia integration
   list(APPEND MGFX_SOURCES
@@ -543,6 +572,34 @@ endif()
 
 # WebGPU libraries (Graphite/Dawn)
 target_link_libraries(mgfx PUBLIC sdl3webgpu webgpu)
+
+# Web: everything that links mgfx also gets the JS that has a WebGPU device
+# ready before the module runs (see wasm/mgfx_pre.js).
+if(EMSCRIPTEN)
+  set(MGFX_WEB_PRE_JS "${CMAKE_CURRENT_SOURCE_DIR}/wasm/mgfx_pre.js")
+  target_link_options(mgfx PUBLIC "SHELL:--pre-js ${MGFX_WEB_PRE_JS}")
+  # Emscripten's default stack is 64 KB, and in an optimized build overflowing
+  # it silently overwrites static data. Programs written for the native
+  # platforms expect a main-thread stack of 1 MB (Windows) or more.
+  target_link_options(mgfx PUBLIC -sSTACK_SIZE=1048576)
+  set_property(TARGET mgfx APPEND PROPERTY INTERFACE_LINK_DEPENDS "${MGFX_WEB_PRE_JS}")
+
+  # A page has no system fonts: these are embedded in the module's filesystem
+  # under /mgfx/fonts and become getFontManager()'s families. The first one,
+  # by file name, is the default family.
+  set(MGFX_WEB_FONTS
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/js_canvas/fonts/Roboto/Roboto-Regular.ttf"
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/js_canvas/fonts/Roboto/Roboto-Bold.ttf"
+      CACHE STRING "Font files embedded as the default fonts of web builds")
+  foreach(MGFX_WEB_FONT ${MGFX_WEB_FONTS})
+    get_filename_component(MGFX_WEB_FONT_NAME "${MGFX_WEB_FONT}" NAME)
+    target_link_options(mgfx PUBLIC
+      "SHELL:--embed-file ${MGFX_WEB_FONT}@/mgfx/fonts/${MGFX_WEB_FONT_NAME}")
+    set_property(TARGET mgfx APPEND PROPERTY INTERFACE_LINK_DEPENDS "${MGFX_WEB_FONT}")
+  endforeach()
+  # The web font manager is a subclass of SkFontMgr, and Skia has no RTTI
+  set_source_files_properties(src/mgfx_fonts.cpp PROPERTIES COMPILE_OPTIONS -fno-rtti)
+endif()
 
 # Apple frameworks needed by mgfx_iosurface_texture.mm (CVPixelBuffer, IOSurface)
 if(APPLE)
@@ -727,6 +784,12 @@ add_library(example_common STATIC
 )
 target_include_directories(example_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/examples/common)
 target_link_libraries(example_common PUBLIC mgfx)
+if(EMSCRIPTEN)
+  # The examples keep their state in main() and call Context::run(), which can
+  # only block in a browser with JSPI (WebAssembly stack switching). Emscripten
+  # still labels its JSPI support experimental.
+  target_link_options(example_common PUBLIC -sJSPI -Wno-experimental)
+endif()
 set_target_properties(example_common PROPERTIES CXX_STANDARD 20)
 
 # Triangle demo example
@@ -782,7 +845,7 @@ target_treat_all_warnings_as_errors(skia_demo)
 target_copy_webgpu_binaries(skia_demo)
 target_copy_sdl3_binaries(skia_demo)
 target_copy_mgfx_binaries(skia_demo)
-# configure_emscripten_target(skia_demo)  # TODO: Fix Skia WASM ABI issues
+configure_emscripten_target(skia_demo)
 
 # Preset Interpolator demo (int.lib style preset interpolation)
 add_executable(preset_interpolator
@@ -796,6 +859,7 @@ target_treat_all_warnings_as_errors(preset_interpolator)
 target_copy_webgpu_binaries(preset_interpolator)
 target_copy_sdl3_binaries(preset_interpolator)
 target_copy_mgfx_binaries(preset_interpolator)
+configure_emscripten_target(preset_interpolator)
 
 # Backdrop filters demo (SkImageFilters)
 add_executable(backdrop_demo
@@ -809,7 +873,7 @@ target_treat_all_warnings_as_errors(backdrop_demo)
 target_copy_webgpu_binaries(backdrop_demo)
 target_copy_sdl3_binaries(backdrop_demo)
 target_copy_mgfx_binaries(backdrop_demo)
-# configure_emscripten_target(backdrop_demo)  # TODO: Fix Skia WASM ABI issues
+configure_emscripten_target(backdrop_demo)
 
 # Event viewer example
 add_executable(event_viewer
@@ -1059,6 +1123,10 @@ target_copy_sdl3_binaries(glass_widgets_demo)
 target_copy_mgfx_binaries(glass_widgets_demo)
 if(SKIA_USE_GRAPHITE)
   configure_emscripten_target(glass_widgets_demo)
+  # (it reads its shaders from the folder of its source file)
+  mgfx_web_embed(glass_widgets_demo
+    ${CMAKE_SOURCE_DIR}/examples/glass_widgets/shaders
+    ${CMAKE_SOURCE_DIR}/examples/glass_widgets/shaders)
 endif()
 endif()
 
@@ -1199,6 +1267,7 @@ if(SKIA_USE_GRAPHITE)
   target_copy_webgpu_binaries(postprocess_demo)
   target_copy_sdl3_binaries(postprocess_demo)
   target_copy_mgfx_binaries(postprocess_demo)
+  configure_emscripten_target(postprocess_demo)
 endif()
 
 # Showcase demo for marketing video (requires Graphite)
@@ -1214,6 +1283,7 @@ if(SKIA_USE_GRAPHITE)
   target_copy_webgpu_binaries(showcase_demo)
   target_copy_sdl3_binaries(showcase_demo)
   target_copy_mgfx_binaries(showcase_demo)
+  configure_emscripten_target(showcase_demo)
 
   # Embed shaders for showcase
   mgfx_embed_resources(TARGET showcase_demo
@@ -1253,6 +1323,7 @@ if(SKIA_USE_GRAPHITE)
   target_copy_webgpu_binaries(showcase_json_demo)
   target_copy_sdl3_binaries(showcase_json_demo)
   target_copy_mgfx_binaries(showcase_json_demo)
+  configure_emscripten_target(showcase_json_demo)
 
   # Embed default showcase config and content
   mgfx_embed_resources(TARGET showcase_json_demo
@@ -1292,6 +1363,7 @@ if(SKIA_USE_GRAPHITE)
   target_copy_webgpu_binaries(offscreen3d_demo)
   target_copy_sdl3_binaries(offscreen3d_demo)
   target_copy_mgfx_binaries(offscreen3d_demo)
+  configure_emscripten_target(offscreen3d_demo)
 
   # Embed SVG resource into executable
   mgfx_embed_resources(TARGET offscreen3d_demo
@@ -1375,6 +1447,11 @@ if(MGFX_ENABLE_JS)
     # Non-bundle: Copy shared libraries next to executable
     target_copy_sdl3_binaries(js_canvas_demo)
     target_copy_mgfx_binaries(js_canvas_demo)
+    configure_emscripten_target(js_canvas_demo)
+    mgfx_web_embed(js_canvas_demo
+      ${CMAKE_SOURCE_DIR}/examples/js_canvas/scripts /js_canvas_scripts)
+    mgfx_web_embed(js_canvas_demo
+      ${CMAKE_SOURCE_DIR}/examples/webgpu_js_demo /js_canvas_scripts/webgpu)
     # Copy JavaScript scripts to build directory
     add_custom_command(TARGET js_canvas_demo POST_BUILD
       COMMAND ${CMAKE_COMMAND} -E copy_directory
@@ -1430,6 +1507,7 @@ if(MGFX_ENABLE_CAMERA)
     # Non-bundle: Copy shared libraries next to executable
     target_copy_sdl3_binaries(camera_demo)
     target_copy_mgfx_binaries(camera_demo)
+    configure_emscripten_target(camera_demo)
   endif()
 endif()
 
@@ -1515,6 +1593,7 @@ if(MGFX_ENABLE_PLAYER AND SKIA_USE_GRAPHITE AND MGFX_ENABLE_IMGUI)
   target_copy_webgpu_binaries(audio_visualizer)
   target_copy_sdl3_binaries(audio_visualizer)
   target_copy_mgfx_binaries(audio_visualizer)
+  configure_emscripten_target(audio_visualizer)
 endif()
 
 # JS Audio Visualizer (requires AudioPlayer, JS, and Graphite)
@@ -1526,6 +1605,9 @@ if(MGFX_ENABLE_PLAYER AND MGFX_ENABLE_JS AND SKIA_USE_GRAPHITE)
   target_copy_webgpu_binaries(js_audio_visualizer)
   target_copy_sdl3_binaries(js_audio_visualizer)
   target_copy_mgfx_binaries(js_audio_visualizer)
+  configure_emscripten_target(js_audio_visualizer)
+  mgfx_web_embed(js_audio_visualizer
+    ${CMAKE_SOURCE_DIR}/examples/js_audio_visualizer/scripts /js_audio_visualizer_scripts)
   add_custom_command(TARGET js_audio_visualizer POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
       ${CMAKE_SOURCE_DIR}/examples/js_audio_visualizer/scripts
@@ -1547,6 +1629,7 @@ if(MGFX_ENABLE_PLAYER AND MGFX_ENABLE_IMGUI)
   target_copy_webgpu_binaries(oscilloscope_demo)
   target_copy_sdl3_binaries(oscilloscope_demo)
   target_copy_mgfx_binaries(oscilloscope_demo)
+  configure_emscripten_target(oscilloscope_demo)
 endif()
 
 # Spectrogram demo (requires AudioPlayer for audio, ImGui for controls)
@@ -1569,6 +1652,7 @@ if(MGFX_ENABLE_PLAYER AND MGFX_ENABLE_IMGUI)
   target_copy_webgpu_binaries(spectrogram_demo)
   target_copy_sdl3_binaries(spectrogram_demo)
   target_copy_mgfx_binaries(spectrogram_demo)
+  configure_emscripten_target(spectrogram_demo)
 endif()
 
 # Spectral 3D demo (requires AudioPlayer for audio, ImGui for controls)
@@ -1587,6 +1671,7 @@ if(MGFX_ENABLE_PLAYER AND MGFX_ENABLE_IMGUI)
   target_copy_webgpu_binaries(spectral3d_demo)
   target_copy_sdl3_binaries(spectral3d_demo)
   target_copy_mgfx_binaries(spectral3d_demo)
+  configure_emscripten_target(spectral3d_demo)
 endif()
 
 # WebGPU Audio Synthesis demo (requires ImGui for controls, SFX for SDL audio)
@@ -1609,6 +1694,7 @@ if(MGFX_ENABLE_SFX AND MGFX_ENABLE_IMGUI)
   target_copy_webgpu_binaries(wgpu_synth)
   target_copy_sdl3_binaries(wgpu_synth)
   target_copy_mgfx_binaries(wgpu_synth)
+  configure_emscripten_target(wgpu_synth)
 endif()
 
 # Chladni plate demo: GPU modal synthesis + sand simulation
@@ -1636,6 +1722,7 @@ if(SKIA_USE_GRAPHITE AND MGFX_ENABLE_SFX AND MGFX_ENABLE_IMGUI)
   target_copy_webgpu_binaries(chladni_demo)
   target_copy_sdl3_binaries(chladni_demo)
   target_copy_mgfx_binaries(chladni_demo)
+  configure_emscripten_target(chladni_demo)
 endif()
 
 # NanoVG WebGPU demo example
@@ -1659,6 +1746,14 @@ target_copy_webgpu_binaries(nanovg_demo)
 target_copy_sdl3_binaries(nanovg_demo)
 target_copy_mgfx_binaries(nanovg_demo)
 configure_emscripten_target(nanovg_demo)
+# (it reads NanoVG's own example data, by a path relative to the project root;
+# a page's working directory is /)
+set(MGFX_NANOVG_EXAMPLE_DATA images entypo.ttf Roboto-Regular.ttf Roboto-Bold.ttf NotoEmoji-Regular.ttf)
+foreach(MGFX_NANOVG_EXAMPLE_FILE ${MGFX_NANOVG_EXAMPLE_DATA})
+  mgfx_web_embed(nanovg_demo
+    ${CMAKE_SOURCE_DIR}/modules/nanovg/example/${MGFX_NANOVG_EXAMPLE_FILE}
+    /modules/nanovg/example/${MGFX_NANOVG_EXAMPLE_FILE})
+endforeach()
 
 # Suppress warnings from nanovg sources (third-party code and demo helpers)
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
@@ -1676,7 +1771,10 @@ endif()
 
 endif() # MGFX_BUILD_EXAMPLES
 
-# MGFX Web Module (Emscripten-only, for browser-based editor)
+# MGFX browser runtime (Emscripten only): mgfx.js + mgfx.wasm, which run MGFX
+# JavaScript UIs in a web page. Built into <build>/web together with a host
+# page (wasm/index.html) and the js_canvas_demo scripts as a demo project:
+#   python3 -m http.server -d build/web-release/web   # then open localhost:8000
 if(EMSCRIPTEN AND MGFX_ENABLE_JS)
   add_executable(mgfx_web
       wasm/mgfx_web.cpp
@@ -1684,22 +1782,32 @@ if(EMSCRIPTEN AND MGFX_ENABLE_JS)
   target_link_libraries(mgfx_web PRIVATE mgfx)
   set_target_properties(mgfx_web PROPERTIES CXX_STANDARD 20)
 
-  # Emscripten-specific link options for the web module
   # Note: NOT using -sEXPORT_ES6 so the module can be loaded via script tag
   target_link_options(mgfx_web PRIVATE
-    -sASYNCIFY
     -sALLOW_MEMORY_GROWTH=1
     -sMODULARIZE=1
-    -sEXPORT_NAME="MgfxModule"
+    -sEXPORT_NAME=MgfxModule
     -sENVIRONMENT=web
     -lembind
-    --bind
   )
 
   # Output as .js (the .wasm is generated alongside)
+  set(MGFX_WEB_OUTPUT_DIR "${CMAKE_BINARY_DIR}/web")
   set_target_properties(mgfx_web PROPERTIES
     SUFFIX ".js"
     OUTPUT_NAME "mgfx"
+    RUNTIME_OUTPUT_DIRECTORY "${MGFX_WEB_OUTPUT_DIR}"
+  )
+
+  add_custom_command(TARGET mgfx_web POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      ${CMAKE_CURRENT_SOURCE_DIR}/wasm/index.html ${MGFX_WEB_OUTPUT_DIR}/index.html
+    COMMAND ${CMAKE_COMMAND}
+      -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+      -DOUTPUT_DIR=${MGFX_WEB_OUTPUT_DIR}
+      -DHAS_CAMERA=${MGFX_ENABLE_CAMERA}
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/wasm/stage_project.cmake
+    COMMENT "Staging the browser runtime's host page and demo project"
   )
 endif()
 
@@ -1735,7 +1843,9 @@ if(SKIA_USE_GRAPHITE AND MGFX_BUILD_EXAMPLES)
 endif()
 
 # AURA 3D Wavetable Synthesizer plugin UI demo (requires Graphite)
-if(SKIA_USE_GRAPHITE AND MGFX_BUILD_EXAMPLES)
+# (the sources are not in the repository: built only where they exist)
+if(SKIA_USE_GRAPHITE AND MGFX_BUILD_EXAMPLES
+   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/examples/wavetable_synth/main.cpp")
   add_executable(wavetable_synth_demo
       examples/wavetable_synth/main.cpp
       examples/wavetable_synth/wavetable_synth_demo.cpp
@@ -1753,7 +1863,9 @@ if(SKIA_USE_GRAPHITE AND MGFX_BUILD_EXAMPLES)
 endif()
 
 # CLARITY Studio Parametric EQ & Stereo Field Suite demo (requires Graphite)
-if(SKIA_USE_GRAPHITE AND MGFX_BUILD_EXAMPLES)
+# (the sources are not in the repository: built only where they exist)
+if(SKIA_USE_GRAPHITE AND MGFX_BUILD_EXAMPLES
+   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/examples/parametric_eq/main.cpp")
   add_executable(parametric_eq_demo
       examples/parametric_eq/main.cpp
       examples/parametric_eq/parametric_eq_demo.cpp
@@ -1770,7 +1882,9 @@ if(SKIA_USE_GRAPHITE AND MGFX_BUILD_EXAMPLES)
 endif()
 
 # CYMATICS Audio-Reactive 131K GPU Compute Particle Visualizer (requires Graphite)
-if(SKIA_USE_GRAPHITE AND MGFX_BUILD_EXAMPLES)
+# (the sources are not in the repository: built only where they exist)
+if(SKIA_USE_GRAPHITE AND MGFX_BUILD_EXAMPLES
+   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/examples/cymatics_gpu/main.cpp")
   add_executable(cymatics_gpu_demo
       examples/cymatics_gpu/main.cpp
       examples/cymatics_gpu/cymatics_gpu_demo.cpp
@@ -1784,4 +1898,16 @@ if(SKIA_USE_GRAPHITE AND MGFX_BUILD_EXAMPLES)
   target_copy_webgpu_binaries(cymatics_gpu_demo)
   target_copy_sdl3_binaries(cymatics_gpu_demo)
   target_copy_mgfx_binaries(cymatics_gpu_demo)
+endif()
+
+# Web builds: an index of the example pages, next to them
+if(EMSCRIPTEN AND MGFX_BUILD_EXAMPLES)
+  get_property(MGFX_WEB_EXAMPLES GLOBAL PROPERTY MGFX_WEB_EXAMPLES)
+  list(SORT MGFX_WEB_EXAMPLES)
+  set(MGFX_WEB_INDEX_LINKS "")
+  foreach(MGFX_WEB_EXAMPLE ${MGFX_WEB_EXAMPLES})
+    string(APPEND MGFX_WEB_INDEX_LINKS
+           "    <li><a href=\"${MGFX_WEB_EXAMPLE}.html\">${MGFX_WEB_EXAMPLE}</a></li>\n")
+  endforeach()
+  configure_file(cmake/examples_index.html.in ${CMAKE_BINARY_DIR}/index.html @ONLY)
 endif()

@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MGFX examples</title>
+  <style>
+    :root { color-scheme: dark; }
+    body { margin: 0; padding: 32px; background: #1a1a1a; color: #ddd;
+           font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    h1 { margin: 0 0 4px; font-size: 22px; font-weight: 600; color: #fff; }
+    p { margin: 0 0 24px; color: #999; }
+    ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px;
+         grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+    a { display: block; padding: 10px 14px; border-radius: 6px; background: #262626;
+        color: #8ecbff; text-decoration: none; }
+    a:hover, a:focus-visible { background: #333; }
+  </style>
+</head>
+<body>
+  <h1>MGFX examples</h1>
+  <p>The C++ examples, compiled to WebAssembly. They need a browser with WebGPU and JSPI.
+     The JavaScript runtime is <a href="web/index.html" style="display:inline;padding:0;background:none">here</a>.</p>
+  <ul>
+@MGFX_WEB_INDEX_LINKS@  </ul>
+</body>
+</html>

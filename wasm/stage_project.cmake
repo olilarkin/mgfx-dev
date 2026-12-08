@@ -1,0 +1,49 @@
+# Stages the demo project for wasm/index.html: copies the js_canvas_demo scripts
+# and their assets into <OUTPUT_DIR>/project and writes project/manifest.json,
+# which lists every file (the page copies them into the runtime's filesystem)
+# and the scripts to offer.
+#
+#   cmake -DSOURCE_DIR=<repo> -DOUTPUT_DIR=<dir> [-DHAS_CAMERA=ON] -P stage_project.cmake
+
+set(PROJECT_DIR "${OUTPUT_DIR}/project")
+file(REMOVE_RECURSE "${PROJECT_DIR}")
+file(COPY "${SOURCE_DIR}/examples/js_canvas/scripts" DESTINATION "${PROJECT_DIR}")
+file(COPY "${SOURCE_DIR}/examples/js_canvas/fonts" DESTINATION "${PROJECT_DIR}")
+file(COPY "${SOURCE_DIR}/examples/js_canvas/images" DESTINATION "${PROJECT_DIR}")
+file(COPY "${SOURCE_DIR}/examples/webgpu_js_demo/" DESTINATION "${PROJECT_DIR}/scripts/webgpu")
+
+file(GLOB_RECURSE FILES RELATIVE "${PROJECT_DIR}" "${PROJECT_DIR}/*")
+list(FILTER FILES EXCLUDE REGEX "(^|/)\\.[^/]*$")   # .DS_Store and friends
+list(FILTER FILES EXCLUDE REGEX "\\.md$")
+list(SORT FILES)
+
+# Entry scripts: the top level of scripts/ and scripts/webgpu/, minus helpers
+# and demos of features a page does not have (native webviews, extra windows),
+# or that this build does not have (the camera).
+set(SCRIPTS ${FILES})
+list(FILTER SCRIPTS INCLUDE REGEX "^scripts/(webgpu/)?[^/]+\\.js$")
+list(FILTER SCRIPTS EXCLUDE REGEX "^scripts/(utils|webview_demo|multiwindow_demo)\\.js$")
+if(NOT HAS_CAMERA)
+  list(FILTER SCRIPTS EXCLUDE REGEX "^scripts/camera_effects\\.js$")
+endif()
+
+function(json_array out)
+  set(json "")
+  foreach(item ${ARGN})
+    string(APPEND json "    \"${item}\",\n")
+  endforeach()
+  string(REGEX REPLACE ",\n$" "\n" json "${json}")
+  set(${out} "${json}" PARENT_SCOPE)
+endfunction()
+
+json_array(FILES_JSON ${FILES})
+json_array(SCRIPTS_JSON ${SCRIPTS})
+file(WRITE "${PROJECT_DIR}/manifest.json"
+"{
+  \"default\": \"scripts/audiopluginui.js\",
+  \"scripts\": [
+${SCRIPTS_JSON}  ],
+  \"files\": [
+${FILES_JSON}  ]
+}
+")

@@ -285,7 +285,10 @@ int main(int argc, char* argv[]) {
         };
 
         // Resolve the stable scripts root adjacent to the executable
-        std::filesystem::path exePath = std::filesystem::canonical(argv[0]);
+        // (in a browser there is no executable file: argv[0] is a name only)
+        std::error_code exeEc;
+        std::filesystem::path exePath = std::filesystem::canonical(argv[0], exeEc);
+        if (exeEc) exePath = std::filesystem::absolute(argv[0], exeEc).lexically_normal();
         std::filesystem::path scriptsDir = exePath.parent_path() / "js_canvas_scripts";
 
         // macOS app bundle: look in Resources folder

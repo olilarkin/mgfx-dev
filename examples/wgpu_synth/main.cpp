@@ -1,6 +1,7 @@
 #include "example_app.h"
 #include "wgpu_synth.h"
 #include <chrono>
+#include <functional>
 #include <memory>
 
 #ifdef MGFX_HAS_RTSAN
@@ -38,15 +39,33 @@ int main(int argc, char* argv[]) {
     // Store last frame time for delta calculation
     auto lastTime = std::chrono::steady_clock::now();
 
-    // Set up callbacks
-    window->setSkiaRenderCallback([&demo, &window, &lastTime](SkCanvas* canvas) {
+    auto updateDemo = [&demo, &lastTime]() {
         // Calculate delta time
         auto now = std::chrono::steady_clock::now();
         float dt = std::chrono::duration<float>(now - lastTime).count();
         lastTime = now;
-
-        // Update and render (use pixel dimensions for high DPI)
         demo->update(dt);
+    };
+
+#ifdef __EMSCRIPTEN__
+    // The synthesizer's audio is read back from the GPU with a blocking wait, and
+    // in a browser the frame's canvas texture does not outlive a wait: the update
+    // runs ahead of the frame, as a queued update that queues itself again.
+    std::function<void()> updateBeforeFrame = [&]() {
+        updateDemo();
+        ctx->postUpdate(updateBeforeFrame);
+    };
+    ctx->postUpdate(updateBeforeFrame);
+#endif
+
+    // Set up callbacks
+    window->setSkiaRenderCallback([&demo, &window, &updateDemo](SkCanvas* canvas) {
+        // Update and render (use pixel dimensions for high DPI)
+#ifdef __EMSCRIPTEN__
+        (void)updateDemo;
+#else
+        updateDemo();
+#endif
         demo->render(canvas, window->pixelWidth(), window->pixelHeight());
     });
 

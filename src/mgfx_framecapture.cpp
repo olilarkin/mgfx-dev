@@ -229,6 +229,13 @@ struct FrameCapture::Impl {
     }
 
     void captureTexture(WGPUTexture texture, int width, int height) {
+#ifdef __EMSCRIPTEN__
+        // The readback below maps the staging buffer and waits for it, which
+        // the browser's main thread cannot do.
+        (void)texture; (void)width; (void)height;
+        log::error("FrameCapture: frame readback is not supported on the web");
+        finishCapture(false);
+#else
         ensureStagingBuffer(width, height);
         if (!stagingBuffer) {
             log::error("FrameCapture: Failed to create staging buffer");
@@ -365,6 +372,7 @@ struct FrameCapture::Impl {
             log::error("FrameCapture: Buffer map failed or timed out");
             finishCapture(false);
         }
+#endif // !__EMSCRIPTEN__
 
         // Re-enable ImGui
         #if defined(MGFX_HAS_IMGUI) && defined(MGFX_HAS_GRAPHITE)

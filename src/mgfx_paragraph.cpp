@@ -13,9 +13,13 @@
 #include "modules/skparagraph/include/TextStyle.h"
 #include "modules/skparagraph/include/TypefaceFontProvider.h"
 
-// SkUnicode - ICU implementation
+// SkUnicode: ICU, or libgrapheme where the Skia build uses it (web)
 #include "modules/skunicode/include/SkUnicode.h"
+#if defined(SK_UNICODE_LIBGRAPHEME_IMPLEMENTATION)
+#include "modules/skunicode/include/SkUnicode_libgrapheme.h"
+#else
 #include "modules/skunicode/include/SkUnicode_icu.h"
+#endif
 
 // Core Skia headers
 #include "include/core/SkCanvas.h"
@@ -76,8 +80,11 @@ public:
     sk_sp<SkUnicode> unicode() {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!unicode_) {
-            // Create ICU unicode instance
+#if defined(SK_UNICODE_LIBGRAPHEME_IMPLEMENTATION)
+            unicode_ = SkUnicodes::Libgrapheme::Make();
+#else
             unicode_ = SkUnicodes::ICU::Make();
+#endif
         }
         return unicode_;
     }

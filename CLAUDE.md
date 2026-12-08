@@ -195,6 +195,28 @@ make ios-release
 
 Platform separation is required because Skia binaries differ per platform.
 
+## Web Builds (Emscripten)
+
+MGFX runs in the browser on Skia Graphite over the browser's WebGPU (skia-builder's `graphite` wasm variant, with emdawnwebgpu in place of Dawn).
+
+```bash
+make web-runtime   # build/web-lib-release/web/: mgfx.js + mgfx.wasm, a host page and a demo project
+make web-serve     # the same, then serve it at http://127.0.0.1:8000
+make web-release   # the example apps as well (build/web-release/*.html, with an index.html)
+make web-serve-examples  # the same, then serve them at http://127.0.0.1:8000
+```
+
+- **Emscripten version**: the Skia archives only link with the Emscripten release they were built with (`wasm-graphite/metadata.json` in the archive; `cmake/FetchSkia.cmake` checks it). The make targets keep that release in `../mgfx-cache/web/emsdk` (`WEB_EMSCRIPTEN_VERSION` in the Makefile) and do not use the `emcc` on `PATH`.
+- **Browser runtime** (`wasm/mgfx_web.cpp`, target `mgfx_web`): an Embind module, `MgfxModule()`, that runs the scripts `js_canvas_demo` runs, on a `<canvas>`. Its API: `init(width, height, canvasSelector)`, `run()`/`stop()`, `writeFile(path, data)`/`removeFile(path)` for the project's files, `loadModule(path)`, `loadScript(code, filename)`, `reload()`, `resize(width, height)`, `setErrorCallback(fn)`, `setWindowSizeCallback(fn)`, `shutdown()`. `wasm/index.html` is a minimal host for it. Key events are taken from the canvas while it has the focus, so the page around it keeps its keyboard.
+- **Scripts that size their window** (`window.width = ...`): the canvas's drawing buffer takes that size, so the page has to give the canvas a box of the same shape or the drawing is stretched. The runtime tells its page through `setWindowSizeCallback` (see `wasm/index.html`); the example pages do it in `cmake/shell.html`.
+- **No Asyncify**: `wasm/mgfx_pre.js` has the GPU adapter and device ready before the module runs, and the host drives the frames (`Context::runFrame()`). The example apps, which block in `Context::run()`, are linked with `-sJSPI` instead and need a browser that has it.
+- **Example pages**: `configure_emscripten_target(<target>)` gives an example a page and lists it in the index. The examples for native-only features (webviews, popup and transparent windows) have none. A page cannot read the server's folders, so files an example reads at run time are packaged with `mgfx_web_embed(<target> <file or folder> <path in the module>)`.
+- **Waiting inside a frame**: a JSPI build can block on a GPU future (`wgpuInstanceWaitAny` with a timeout), but the browser takes the frame's canvas texture back during any wait. Do such work before the frame, in a `Context::postUpdate()` callback (see `examples/chladni/main.cpp`), not in a render callback.
+- **Stack**: web builds link with a 1 MB stack (`-sSTACK_SIZE`). Emscripten's 64 KB default is overrun by examples written for the native platforms, and an optimized build then corrupts static data silently.
+- **Not on the web**: `--screenshot`, `--video` and frame capture (they wait for the GPU), system fonts (the default fonts are embedded, see `MGFX_WEB_FONTS`; scripts can register their own), emoji and symbol fonts, native dialogs and webviews.
+- **Camera**: the web make targets configure with `-DMGFX_ENABLE_CAMERA=ON` (`WEB_CMAKE_ARGS` in the Makefile), which gives `camera_demo` and `CameraCapture` in scripts. It goes through SDL's browser backend: the browser asks for permission, there is one device ("Web browser's camera"), and each frame is copied out of a hidden 2D canvas before the upload.
+- Everything is compiled with `-fwasm-exceptions -sSUPPORT_LONGJMP=wasm`, like the Skia archive.
+
 ## Command-Line Arguments (ArgParser)
 
 All examples use `mgfx::ArgParser` for consistent CLI handling. Standard arguments (help, screenshot, width, height, frames, quality) are built-in; custom arguments can be added per-example.

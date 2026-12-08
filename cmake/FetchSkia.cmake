@@ -10,6 +10,11 @@
 #   SKIA_USE_GRAPHITE - Use Graphite GPU backend (requires Dawn)
 #   SKIA_LOCAL_DIR - Path to local Skia build (skips download if set)
 #
+# Web (Emscripten) builds use the "graphite" wasm archive: Graphite's Dawn
+# backend compiled against emdawnwebgpu. It ships its own emdawnwebgpu port and
+# a metadata.json naming the Emscripten release, flags and defines a consumer
+# must match; all three are applied to the skia::skia and webgpu targets below.
+#
 # Sharing cached downloads across git worktrees:
 #   To avoid re-downloading Skia for each worktree, extract the archive once
 #   and point to it with FETCHCONTENT_SOURCE_DIR_SKIA_PREBUILT:
@@ -36,7 +41,7 @@ set(SKIA_HASH_mac-arm64-gpu-release "819684517ec81f4fec0a7232fd737bddf193b0aa54a
 set(SKIA_HASH_mac-x86_64-gpu-release "719b39a118fff02fa7a0bb61223c8d004b04be8dd737beea16ff1a224b2728aa")
 set(SKIA_HASH_win-x64-gpu-release "6b3e6f38c811abd71500991411516bfc853a392b9fab9d81a4814f098ad5f1bd")
 set(SKIA_HASH_linux-x64-gpu-release "b8e4011b09be380ba7fd749d2b90f5d7c1117c46c59ac1be647b95321d2752ce")
-set(SKIA_HASH_wasm-wasm32-gpu-release "bc3a0d8d555e9e8c2b32c80fa9312ef243434d24899f900498a9f3922028bfe7")
+set(SKIA_HASH_wasm-wasm32-graphite-release "d5ee971d1ae88107fad8b1919c08ba250f93a281f1b3f52853c02ef1b273b998")
 set(SKIA_HASH_ios-device-arm64-gpu-release "02bc98eede5a2125df4fd1547c30ead3b7ebaf747b0c64ecb3ffea4ea8613fbe")
 set(SKIA_HASH_ios-simulator-arm64-x86_64-gpu-release "7a28ff2fff7846e2b80e100e5069ec13d4174184b920f0b3c18b3a286ed3f7d2")
 set(SKIA_HASH_visionos-device-arm64-gpu-release "98e3f6fe2248a5b58f008058f09cb27d0c0798b7021990a3c4e016dbc9eac4c8")
@@ -110,7 +115,15 @@ message(STATUS "Skia: Platform=${SKIA_PLATFORM}, Architecture=${SKIA_ARCH}")
 # Determine GPU or CPU variant
 # - Graphite (default) always needs GPU
 # - CPU-only builds possible when SKIA_USE_GRAPHITE=OFF
-if(SKIA_USE_GRAPHITE)
+if(EMSCRIPTEN)
+    # wasm: the "graphite" variant is Graphite's Dawn backend built against
+    # emdawnwebgpu (the browser provides WebGPU). The wasm "gpu" variant is
+    # Ganesh/WebGL and has no Graphite GPU backend, so it is of no use here.
+    if(NOT SKIA_USE_GRAPHITE)
+        message(FATAL_ERROR "Skia: web builds require SKIA_USE_GRAPHITE=ON (Graphite on WebGPU)")
+    endif()
+    set(SKIA_VARIANT "graphite")
+elseif(SKIA_USE_GRAPHITE)
     set(SKIA_VARIANT "gpu")
 else()
     set(SKIA_VARIANT "cpu")
@@ -280,7 +293,7 @@ endif()
 set(SKIA_ALL_LIBS skia_lib)
 
 # Add optional Skia modules if they exist
-foreach(MODULE skshaper skparagraph skunicode_core skunicode_icu sksg skottie svg)
+foreach(MODULE skshaper skparagraph skunicode_core skunicode_icu skunicode_libgrapheme sksg skottie svg)
     set(MODULE_LIB "${SKIA_LIB_DIR}/${SKIA_LIB_PREFIX}${MODULE}${SKIA_LIB_EXT}")
     if(EXISTS "${MODULE_LIB}")
         add_library(skia_${MODULE} STATIC IMPORTED GLOBAL)
@@ -336,8 +349,43 @@ endif()
 
 # Platform-specific dependencies
 if(EMSCRIPTEN)
-    # No additional system dependencies for WASM
-    # WebGL is provided by the browser
+    # The browser provides WebGPU; the JS half of the bindings comes from the
+    # emdawnwebgpu port packaged next to the archives.
+    set(SKIA_WASM_DIR "${SKIA_SOURCE_DIR}/${SKIA_PLATFORM}-${SKIA_VARIANT}")
+    set(SKIA_WASM_METADATA_FILE "${SKIA_WASM_DIR}/metadata.json")
+    set(SKIA_EMDAWNWEBGPU_PORT "${SKIA_WASM_DIR}/emdawnwebgpu/emdawnwebgpu.port.py")
+    if(NOT EXISTS "${SKIA_WASM_METADATA_FILE}" OR NOT EXISTS "${SKIA_EMDAWNWEBGPU_PORT}")
+        message(FATAL_ERROR "Skia: ${SKIA_WASM_DIR} is not a wasm graphite package "
+                            "(metadata.json and emdawnwebgpu/ expected next to lib/)")
+    endif()
+    file(READ "${SKIA_WASM_METADATA_FILE}" SKIA_WASM_METADATA)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SKIA_WASM_METADATA_FILE}")
+
+    # The archives only link with the Emscripten release they were built with.
+    string(JSON SKIA_WASM_EMSCRIPTEN GET "${SKIA_WASM_METADATA}" emscripten)
+    if(NOT EMSCRIPTEN_VERSION VERSION_EQUAL SKIA_WASM_EMSCRIPTEN)
+        message(FATAL_ERROR
+            "Skia: the wasm archives were built with Emscripten ${SKIA_WASM_EMSCRIPTEN}, "
+            "but this is Emscripten ${EMSCRIPTEN_VERSION}.\n"
+            "Install the matching release (emsdk install ${SKIA_WASM_EMSCRIPTEN}) or use "
+            "`make web-release`, which keeps one in the FetchContent cache.")
+    endif()
+
+    # Same defines as the archives: they change the layout of Skia's types.
+    # NDEBUG is left to the build type; SK_RELEASE keeps Skia's layout fixed.
+    string(JSON SKIA_WASM_DEFINE_COUNT LENGTH "${SKIA_WASM_METADATA}" defines)
+    set(SKIA_WASM_DEFINES SK_RELEASE)
+    if(SKIA_WASM_DEFINE_COUNT GREATER 0)
+        math(EXPR SKIA_WASM_DEFINE_LAST "${SKIA_WASM_DEFINE_COUNT} - 1")
+        foreach(i RANGE ${SKIA_WASM_DEFINE_LAST})
+            string(JSON SKIA_WASM_DEFINE GET "${SKIA_WASM_METADATA}" defines ${i})
+            if(NOT SKIA_WASM_DEFINE STREQUAL "NDEBUG")
+                list(APPEND SKIA_WASM_DEFINES "${SKIA_WASM_DEFINE}")
+            endif()
+        endforeach()
+    endif()
+    target_compile_definitions(skia INTERFACE ${SKIA_WASM_DEFINES})
+    message(STATUS "Skia: wasm graphite package for Emscripten ${SKIA_WASM_EMSCRIPTEN}")
 elseif(APPLE)
     find_library(COREFOUNDATION_FRAMEWORK CoreFoundation REQUIRED)
     find_library(CORETEXT_FRAMEWORK CoreText REQUIRED)
@@ -435,6 +483,23 @@ if(SKIA_USE_GRAPHITE AND NOT EMSCRIPTEN)
     endif()
 
     # No-op function since Dawn is statically linked with Skia
+    function(target_copy_webgpu_binaries Target)
+    endfunction()
+endif()
+
+# On the web the 'webgpu' target is the emdawnwebgpu port: <webgpu/webgpu.h> and
+# <webgpu/webgpu_cpp.h> when compiling, the WebGPU JS library when linking.
+if(EMSCRIPTEN)
+    if(NOT TARGET webgpu)
+        add_library(webgpu INTERFACE)
+        target_compile_options(webgpu INTERFACE "--use-port=${SKIA_EMDAWNWEBGPU_PORT}")
+        target_link_options(webgpu INTERFACE "--use-port=${SKIA_EMDAWNWEBGPU_PORT}")
+        # Selects the emdawnwebgpu struct names in sdl3webgpu and Dear ImGui.
+        target_compile_definitions(webgpu INTERFACE WEBGPU_BACKEND_EMDAWNWEBGPU)
+        message(STATUS "Using the emdawnwebgpu port from the Skia package for WebGPU")
+    endif()
+    target_link_libraries(skia INTERFACE webgpu)
+
     function(target_copy_webgpu_binaries Target)
     endfunction()
 endif()

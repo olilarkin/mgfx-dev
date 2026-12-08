@@ -51,6 +51,9 @@ public:
     // Run loop
     void run(const RunOptions& options = {});  // Blocks until conditions met or quit()
     void quit();            // Signal to stop run loop
+    // One iteration of the run loop (updates, events, render), for hosts that
+    // own the loop themselves, e.g. a browser's requestAnimationFrame.
+    void runFrame();
 
     // Plugin mode: vsync-driven render thread
     void start();           // Spawns render thread, returns immediately

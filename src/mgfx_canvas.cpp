@@ -152,6 +152,46 @@ uint32_t parseRGBColor(const char* str) {
            static_cast<uint32_t>(b);
 }
 
+uint32_t parseHSLColor(const char* str) {
+    // Parse hsl(h, s%, l%) or hsla(h, s%, l%, a)
+    float h = 0.0f, s = 0.0f, l = 0.0f;
+    float a = 1.0f;
+
+    if (strncmp(str, "hsla(", 5) == 0) {
+        sscanf(str, "hsla(%f,%f%%,%f%%,%f)", &h, &s, &l, &a);
+    } else if (strncmp(str, "hsl(", 4) == 0) {
+        sscanf(str, "hsl(%f,%f%%,%f%%)", &h, &s, &l);
+    }
+
+    h = std::fmod(h, 360.0f);
+    if (h < 0.0f) h += 360.0f;
+    s = std::clamp(s / 100.0f, 0.0f, 1.0f);
+    l = std::clamp(l / 100.0f, 0.0f, 1.0f);
+    a = std::clamp(a, 0.0f, 1.0f);
+
+    // Chroma, then the second-largest component for this sixth of the wheel
+    const float c = (1.0f - std::fabs(2.0f * l - 1.0f)) * s;
+    const float x = c * (1.0f - std::fabs(std::fmod(h / 60.0f, 2.0f) - 1.0f));
+    const float m = l - c / 2.0f;
+
+    float r = 0.0f, g = 0.0f, b = 0.0f;
+    if (h < 60.0f)       { r = c; g = x; }
+    else if (h < 120.0f) { r = x; g = c; }
+    else if (h < 180.0f) { g = c; b = x; }
+    else if (h < 240.0f) { g = x; b = c; }
+    else if (h < 300.0f) { r = x; b = c; }
+    else                 { r = c; b = x; }
+
+    auto channel = [m](float v) {
+        return static_cast<uint32_t>(std::lround(std::clamp(v + m, 0.0f, 1.0f) * 255.0f));
+    };
+
+    return (static_cast<uint32_t>(a * 255) << 24) |
+           (channel(r) << 16) |
+           (channel(g) << 8) |
+           channel(b);
+}
+
 SkBlendMode compositeOpToBlendMode(CompositeOperation op) {
     switch (op) {
         case CompositeOperation::SourceOver: return SkBlendMode::kSrcOver;
@@ -281,6 +321,11 @@ uint32_t parseCSSColor(const char* cssColor) {
     // Check for rgb/rgba
     if (strncmp(cssColor, "rgb", 3) == 0) {
         return parseRGBColor(cssColor);
+    }
+
+    // Check for hsl/hsla
+    if (strncmp(cssColor, "hsl", 3) == 0) {
+        return parseHSLColor(cssColor);
     }
 
     // Check named colors
@@ -1256,15 +1301,16 @@ struct Canvas2D::Impl {
                 break;
         }
 
-        // Adjust for baseline
+        // y is where the chosen baseline goes: dy is how far below it the
+        // alphabetic baseline is, which is `baseline` below the line's top
         float dy = 0;
         float baseline = para->alphabeticBaseline();
         switch (state.textBaseline) {
             case TextBaseline::Top:
-                dy = 0;
+                dy = baseline;
                 break;
             case TextBaseline::Hanging:
-                dy = baseline * 0.2f;
+                dy = baseline * 0.8f;
                 break;
             case TextBaseline::Middle:
                 dy = -para->height() / 2 + baseline;
@@ -1273,10 +1319,10 @@ struct Canvas2D::Impl {
                 dy = 0;
                 break;
             case TextBaseline::Ideographic:
-                dy = para->height() - baseline;
+                dy = baseline - para->height();
                 break;
             case TextBaseline::Bottom:
-                dy = para->height() - baseline;
+                dy = baseline - para->height();
                 break;
         }
 
@@ -1594,8 +1640,30 @@ CanvasGradient Canvas2D::createRadialGradient(float x0, float y0, float r0, floa
     return CanvasGradient(x0, y0, r0, x1, y1, r1);
 }
 
+// Helper to ensure image is GPU-backed for Graphite rendering
+static sk_sp<SkImage> ensureTextureImage(SkCanvas* canvas, SkImage* image) {
+    if (!image) return nullptr;
+
+    // Check if already a texture image
+    if (image->isTextureBacked()) {
+        return sk_ref_sp(image);
+    }
+
+    // Get the Graphite recorder from the canvas
+    auto* recorder = canvas->recorder();
+    if (!recorder) {
+        // No recorder available, return original image (will work for CPU canvas)
+        return sk_ref_sp(image);
+    }
+
+    // Convert to GPU texture
+    return SkImages::TextureFromImage(recorder, image);
+}
+
 CanvasPattern Canvas2D::createPattern(SkImage* image, PatternRepeat repeat) {
-    return CanvasPattern(image, repeat);
+    // Graphite draws nothing with a shader of an image that is not a texture
+    // (a decoded file is not one), so the pattern is made from a texture
+    return CanvasPattern(ensureTextureImage(impl_->canvas, image).get(), repeat);
 }
 
 // === Rectangles ===
@@ -1852,10 +1920,10 @@ void Canvas2D::fillText(const char* text, float x, float y) {
             dy = 0;
             break;
         case TextBaseline::Ideographic:
-            dy = metrics.fDescent;
+            dy = -metrics.fDescent;
             break;
         case TextBaseline::Bottom:
-            dy = metrics.fDescent;
+            dy = -metrics.fDescent;
             break;
     }
 
@@ -1919,10 +1987,10 @@ void Canvas2D::strokeText(const char* text, float x, float y) {
             dy = 0;
             break;
         case TextBaseline::Ideographic:
-            dy = metrics.fDescent;
+            dy = -metrics.fDescent;
             break;
         case TextBaseline::Bottom:
-            dy = metrics.fDescent;
+            dy = -metrics.fDescent;
             break;
     }
 
@@ -1971,26 +2039,6 @@ TextMetrics Canvas2D::measureText(const char* text) const {
 }
 
 // === Images ===
-
-// Helper to ensure image is GPU-backed for Graphite rendering
-static sk_sp<SkImage> ensureTextureImage(SkCanvas* canvas, SkImage* image) {
-    if (!image) return nullptr;
-
-    // Check if already a texture image
-    if (image->isTextureBacked()) {
-        return sk_ref_sp(image);
-    }
-
-    // Get the Graphite recorder from the canvas
-    auto* recorder = canvas->recorder();
-    if (!recorder) {
-        // No recorder available, return original image (will work for CPU canvas)
-        return sk_ref_sp(image);
-    }
-
-    // Convert to GPU texture
-    return SkImages::TextureFromImage(recorder, image);
-}
 
 void Canvas2D::drawImage(SkImage* image, float dx, float dy) {
     if (!image) return;

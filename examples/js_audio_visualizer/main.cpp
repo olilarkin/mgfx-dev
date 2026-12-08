@@ -169,7 +169,10 @@ int main(int argc, char* argv[]) {
     std::filesystem::path currentScriptPath;
 
     // Find scripts directory
-    auto exePath = std::filesystem::canonical(argv[0]);
+    // (in a browser there is no executable file: argv[0] is a name only)
+    std::error_code exeEc;
+    auto exePath = std::filesystem::canonical(argv[0], exeEc);
+    if (exeEc) exePath = std::filesystem::absolute(argv[0], exeEc).lexically_normal();
     auto scriptsDir = exePath.parent_path() / "js_audio_visualizer_scripts";
 #ifdef __APPLE__
     if (!std::filesystem::exists(scriptsDir)) {

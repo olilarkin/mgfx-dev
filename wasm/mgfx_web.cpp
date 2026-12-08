@@ -1,14 +1,24 @@
-// MGFX Web Module
-// Provides Emscripten bindings for browser-based MGFX editor
+// MGFX browser runtime
 //
-// This module exposes MGFX's JavaScript context to browser JavaScript via embind,
-// allowing a React/web app to control the MGFX runtime.
+// Runs MGFX JavaScript UIs (the same scripts js_canvas_demo runs natively) in a
+// web page: Skia Graphite on the browser's WebGPU, drawing into a <canvas>.
+// Built as mgfx.js + mgfx.wasm and driven from the page through embind:
 //
-// Supports both Graphite (WebGPU) and Ganesh (WebGL) backends.
+//   const mgfx = await MgfxModule();            // resolves once a GPU device is ready
+//   mgfx.init(800, 600, '#canvas');
+//   mgfx.writeFile('logo.png', bytes);          // project files: scripts, images, fonts
+//   mgfx.loadScript(source, 'main.js');         // entry module; may import other files
+//   mgfx.run();
+//
+// Project files live under /project in the module's in-memory filesystem. As in
+// js_canvas_demo, the entry module's directory is the base for its imports and
+// for the resources (images, fonts, sounds, shaders) it loads.
+//
+// The page owns the main loop: run() registers a requestAnimationFrame callback
+// that calls Context::runFrame(). Nothing here blocks, so no Asyncify is needed;
+// the WebGPU device is acquired by wasm/mgfx_pre.js before the module is ready.
 
 #include <mgfx.h>
-#include <mgfx_skia.h>
-#include <SDL3/SDL.h>
 
 #ifdef __EMSCRIPTEN__
 
@@ -16,376 +26,514 @@
 #include <emscripten/bind.h>
 #include <emscripten/html5.h>
 
-#ifdef MGFX_HAS_JS
-#include <mgfx_js.h>
 #include <mgfx_canvas.h>
+#include <mgfx_js.h>
 #include <mgfx_resources.h>
-#endif
+#include <mgfx_widget_context.h>
 
+#include <SDL3/SDL_hints.h>
+#include <SDL3/SDL_keycode.h>
 #include <include/core/SkCanvas.h>
 
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
-#include <chrono>
-#include <functional>
+#include <system_error>
 
 namespace {
 
-// Global state for the web module
+const char* const kProjectDir = "/project";
+
 struct WebState {
     std::unique_ptr<mgfx::Context> ctx;
     mgfx::Window* window = nullptr;
-    std::unique_ptr<mgfx::SkiaBackend> skiaBackend;
 
-#ifdef MGFX_HAS_JS
+    // Per-script state, rebuilt on every load so a reload starts clean
     std::unique_ptr<mgfx::JsContext> jsCtx;
     std::unique_ptr<mgfx::ResourceManager> resources;
-#endif
+    std::unique_ptr<mgfx::WidgetContext> widgets;
 
+    std::string canvasSelector = "#canvas";  // must outlive Config::canvasSelector
+    std::string entryModule;                 // path of the loaded entry module, relative to /project
     std::string lastError;
-    std::string canvasSelector;  // Store canvas selector for SDL hint
-    std::function<void(const std::string&, const std::string&)> errorCallback;
+    emscripten::val errorCallback = emscripten::val::undefined();
+    emscripten::val windowSizeCallback = emscripten::val::undefined();
+
+    // The window size that was last looked at (see checkWindowSize)
+    int knownWidth = 0;
+    int knownHeight = 0;
 
     std::chrono::steady_clock::time_point startTime;
-    bool initialized = false;
     bool running = false;
 };
 
 WebState g_state;
 
-// Render callback for Skia
-void renderCallback(SkCanvas* skCanvas) {
-#ifdef MGFX_HAS_JS
-    if (!g_state.jsCtx) return;
+void reportError(const std::string& message, const std::string& stack = {}) {
+    g_state.lastError = message;
+    if (g_state.errorCallback.typeOf().as<std::string>() == "function") {
+        g_state.errorCallback(message, stack);
+    } else {
+        emscripten_log(EM_LOG_ERROR, "MGFX: %s%s%s", message.c_str(), stack.empty() ? "" : "\n",
+                       stack.c_str());
+    }
+}
 
-    // Apply display scale so JS draws in logical coordinates
-    // but output is at physical pixel resolution (HiDPI sharp)
-    float scale = g_state.window ? g_state.window->displayScale() : 1.0f;
+// Resolve a project-relative path and refuse anything that escapes /project.
+bool projectPath(const std::string& path, std::filesystem::path& out) {
+    std::filesystem::path relative = std::filesystem::path(path).relative_path().lexically_normal();
+    if (relative.empty() || *relative.begin() == "..") {
+        reportError("Invalid project path: " + path);
+        return false;
+    }
+    out = std::filesystem::path(kProjectDir) / relative;
+    return true;
+}
+
+bool writeProjectFile(const std::string& path, const char* data, size_t size) {
+    std::filesystem::path fullPath;
+    if (!projectPath(path, fullPath)) return false;
+
+    std::error_code ec;
+    std::filesystem::create_directories(fullPath.parent_path(), ec);
+    std::ofstream file(fullPath, std::ios::binary | std::ios::trunc);
+    if (!file || !file.write(data, static_cast<std::streamsize>(size))) {
+        reportError("Failed to write " + fullPath.string());
+        return false;
+    }
+    file.close();
+
+    // Drop any cached decode of the previous contents
+    if (g_state.resources) {
+        g_state.resources->clearCache();
+    }
+    return true;
+}
+
+mgfx::Modifiers modifiersOf(mgfx::KeyMod mod) {
+    mgfx::Modifiers mods;
+    mods.shift = !!(mod & mgfx::KeyMod::Shift);
+    mods.ctrl = !!(mod & mgfx::KeyMod::Ctrl);
+    mods.alt = !!(mod & mgfx::KeyMod::Alt);
+    mods.gui = !!(mod & mgfx::KeyMod::Gui);
+    return mods;
+}
+
+mgfx::WidgetKey widgetKeyOf(int32_t keycode) {
+    switch (keycode) {
+        case SDLK_TAB: return mgfx::WidgetKey::Tab;
+        case SDLK_RETURN: return mgfx::WidgetKey::Enter;
+        case SDLK_SPACE: return mgfx::WidgetKey::Space;
+        case SDLK_ESCAPE: return mgfx::WidgetKey::Escape;
+        case SDLK_UP: return mgfx::WidgetKey::Up;
+        case SDLK_DOWN: return mgfx::WidgetKey::Down;
+        case SDLK_LEFT: return mgfx::WidgetKey::Left;
+        case SDLK_RIGHT: return mgfx::WidgetKey::Right;
+        case SDLK_HOME: return mgfx::WidgetKey::Home;
+        case SDLK_END: return mgfx::WidgetKey::End;
+        case SDLK_PAGEUP: return mgfx::WidgetKey::PageUp;
+        case SDLK_PAGEDOWN: return mgfx::WidgetKey::PageDown;
+        default: return mgfx::WidgetKey::Unknown;
+    }
+}
+
+void onEvent(const mgfx::Event& event) {
+    if (g_state.widgets) {
+        mgfx::WidgetContext& widgets = *g_state.widgets;
+        switch (event.type) {
+            case mgfx::Event::Type::MouseMotion:
+                widgets.dispatchMouseMove(event.motion.x, event.motion.y, mgfx::Modifiers{});
+                break;
+            case mgfx::Event::Type::MouseButtonDown:
+                widgets.dispatchMouseDown(
+                    event.button.x, event.button.y,
+                    static_cast<mgfx::MouseButton>(1 << (event.button.button - 1)), mgfx::Modifiers{});
+                break;
+            case mgfx::Event::Type::MouseButtonUp:
+                widgets.dispatchMouseUp(
+                    event.button.x, event.button.y,
+                    static_cast<mgfx::MouseButton>(1 << (event.button.button - 1)), mgfx::Modifiers{});
+                break;
+            case mgfx::Event::Type::MouseWheel:
+                widgets.dispatchMouseWheel(event.wheel.mouseX, event.wheel.mouseY, event.wheel.x,
+                                           event.wheel.y, mgfx::Modifiers{});
+                break;
+            case mgfx::Event::Type::KeyDown:
+                widgets.dispatchKeyDown(widgetKeyOf(event.key.keycode), modifiersOf(event.key.mod));
+                break;
+            case mgfx::Event::Type::KeyUp:
+                widgets.dispatchKeyUp(widgetKeyOf(event.key.keycode), modifiersOf(event.key.mod));
+                break;
+            default:
+                break;
+        }
+    }
+
+    if (g_state.jsCtx) {
+        g_state.jsCtx->dispatchEvent(event);
+    }
+}
+
+double scriptTime() {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
+                                                     g_state.startTime).count();
+}
+
+void onRender(SkCanvas* skCanvas) {
+    if (!g_state.jsCtx) {
+        skCanvas->clear(SkColorSetRGB(0x1a, 0x1a, 0x2e));
+        return;
+    }
+    mgfx::JsContext& js = *g_state.jsCtx;
+
+    // A script drawing with the WebGPU bindings renders from its own callbacks
+    if (js.isWebGPUModeActive()) {
+        js.processTimers();
+        js.processAnimationFrame(scriptTime());
+        return;
+    }
+
+    // Scripts draw in logical (CSS) pixels; the surface is in device pixels
+    const float scale = g_state.window->effectiveScale();
     skCanvas->save();
     skCanvas->scale(scale, scale);
 
     mgfx::Canvas2D canvas(skCanvas);
-    g_state.jsCtx->setCurrentCanvas(&canvas);
+    js.setCurrentCanvas(&canvas);
+    js.processTimers();
+    js.processAnimationFrame(scriptTime());
+    if (g_state.widgets) {
+        g_state.widgets->drawAll(canvas);
+    }
+    js.setCurrentCanvas(nullptr);
 
-    auto now = std::chrono::steady_clock::now();
-    double timestamp = std::chrono::duration<double, std::milli>(now - g_state.startTime).count();
-
-    g_state.jsCtx->processTimers();
-    g_state.jsCtx->processAnimationFrame(timestamp);
-
-    g_state.jsCtx->setCurrentCanvas(nullptr);
     skCanvas->restore();
-#endif
 }
 
-// Process SDL events and dispatch to JS
-void processEvents() {
+// Drawn after post-processing: HUD elements the effects should not touch
+void onOverlayRender(SkCanvas* skCanvas) {
+    if (!g_state.jsCtx) return;
+
+    const float scale = g_state.window->effectiveScale();
+    skCanvas->save();
+    skCanvas->scale(scale, scale);
+
+    mgfx::Canvas2D canvas(skCanvas);
+    g_state.jsCtx->setOverlayCanvas(&canvas);
+    g_state.jsCtx->callOverlayRender();
+    g_state.jsCtx->setOverlayCanvas(nullptr);
+
+    skCanvas->restore();
+}
+
+void unloadScript() {
+    if (g_state.window) {
+        g_state.window->setAspectRatio(0, 0);
+        g_state.window->setPostProcessPipeline(nullptr);
+    }
+    // The script context refers to the other two: destroy it first
+    g_state.jsCtx.reset();
+    g_state.widgets.reset();
+    g_state.resources.reset();
+}
+
+// A script can give its window a size (window.width = ...), which resizes the
+// canvas's drawing buffer. The page lays the canvas out, so unless it gives
+// the canvas a box of that shape the drawing is stretched over the old one:
+// tell it. A size that matches the box is the page's own doing, or SDL
+// following the box when the browser window is resized.
+void checkWindowSize() {
     if (!g_state.window) return;
 
-    SDL_Event sdlEvent;
-    while (SDL_PollEvent(&sdlEvent)) {
-        mgfx::Event event = {};
-        event.timestamp = sdlEvent.common.timestamp;
-        bool shouldDispatch = true;
+    const int width = g_state.window->width();
+    const int height = g_state.window->height();
+    if (width == g_state.knownWidth && height == g_state.knownHeight) return;
+    g_state.knownWidth = width;
+    g_state.knownHeight = height;
 
-        // Note: SDL3 Emscripten already converts mouse coordinates from CSS space
-        // to window/logical space (see SDL_emscriptenevents.c Emscripten_UpdateMouseFromEvent).
-        // No additional scaling is needed here.
+    double boxWidth = 0.0;
+    double boxHeight = 0.0;
+    emscripten_get_element_css_size(g_state.canvasSelector.c_str(), &boxWidth, &boxHeight);
+    if (std::abs(boxWidth - width) <= 1.0 && std::abs(boxHeight - height) <= 1.0) return;
 
-        switch (sdlEvent.type) {
-            case SDL_EVENT_MOUSE_MOTION:
-                event.type = mgfx::Event::Type::MouseMotion;
-                event.motion.mouseID = sdlEvent.motion.which;
-                event.motion.state = static_cast<mgfx::MouseButton>(sdlEvent.motion.state);
-                event.motion.x = sdlEvent.motion.x;
-                event.motion.y = sdlEvent.motion.y;
-                event.motion.xrel = sdlEvent.motion.xrel;
-                event.motion.yrel = sdlEvent.motion.yrel;
-                break;
-
-            case SDL_EVENT_MOUSE_BUTTON_DOWN:
-            case SDL_EVENT_MOUSE_BUTTON_UP:
-                event.type = (sdlEvent.type == SDL_EVENT_MOUSE_BUTTON_DOWN)
-                    ? mgfx::Event::Type::MouseButtonDown
-                    : mgfx::Event::Type::MouseButtonUp;
-                event.button.mouseID = sdlEvent.button.which;
-                event.button.button = sdlEvent.button.button;
-                event.button.down = sdlEvent.button.down;
-                event.button.clicks = sdlEvent.button.clicks;
-                event.button.x = sdlEvent.button.x;
-                event.button.y = sdlEvent.button.y;
-                break;
-
-            case SDL_EVENT_MOUSE_WHEEL:
-                event.type = mgfx::Event::Type::MouseWheel;
-                event.wheel.mouseID = sdlEvent.wheel.which;
-                event.wheel.x = sdlEvent.wheel.x;
-                event.wheel.y = sdlEvent.wheel.y;
-                event.wheel.mouseX = sdlEvent.wheel.mouse_x;
-                event.wheel.mouseY = sdlEvent.wheel.mouse_y;
-                event.wheel.flipped = (sdlEvent.wheel.direction == SDL_MOUSEWHEEL_FLIPPED);
-                break;
-
-            case SDL_EVENT_KEY_DOWN:
-            case SDL_EVENT_KEY_UP:
-                event.type = (sdlEvent.type == SDL_EVENT_KEY_DOWN)
-                    ? mgfx::Event::Type::KeyDown
-                    : mgfx::Event::Type::KeyUp;
-                event.key.keyboardID = sdlEvent.key.which;
-                event.key.scancode = sdlEvent.key.scancode;
-                event.key.keycode = sdlEvent.key.key;
-                event.key.mod = static_cast<mgfx::KeyMod>(sdlEvent.key.mod);
-                event.key.raw = sdlEvent.key.raw;
-                event.key.down = sdlEvent.key.down;
-                event.key.repeat = sdlEvent.key.repeat;
-                break;
-
-            case SDL_EVENT_WINDOW_MOUSE_ENTER:
-                event.type = mgfx::Event::Type::WindowMouseEnter;
-                break;
-
-            case SDL_EVENT_WINDOW_MOUSE_LEAVE:
-                event.type = mgfx::Event::Type::WindowMouseLeave;
-                break;
-
-            default:
-                shouldDispatch = false;
-                break;
-        }
-
-        // Dispatch to JS via window's event callback
-        if (shouldDispatch) {
-            g_state.window->dispatchEvent(event);
-        }
+    if (g_state.windowSizeCallback.typeOf().as<std::string>() == "function") {
+        g_state.windowSizeCallback(width, height);
     }
 }
 
-// Main loop callback for Emscripten
+bool loadEntryModule(const std::string& path) {
+    if (!g_state.ctx) {
+        reportError("Not initialized");
+        return false;
+    }
+    std::filesystem::path fullPath;
+    if (!projectPath(path, fullPath)) return false;
+
+    unloadScript();
+
+    // As in js_canvas_demo, imports and resource paths are relative to the
+    // entry module's directory
+    const std::filesystem::path baseDir = fullPath.parent_path();
+    g_state.jsCtx = std::make_unique<mgfx::JsContext>(g_state.ctx.get(), g_state.window);
+    g_state.jsCtx->setBasePath(baseDir);
+    g_state.resources = std::make_unique<mgfx::ResourceManager>(baseDir.string());
+    g_state.jsCtx->setResourceManager(g_state.resources.get());
+    g_state.widgets = std::make_unique<mgfx::WidgetContext>(g_state.window);
+    mgfx::registerWidgetBindings(*g_state.jsCtx, *g_state.widgets);
+    g_state.jsCtx->setErrorCallback(
+        [](const std::string& message, const std::string& stack) { reportError(message, stack); });
+
+    g_state.entryModule = path;
+    g_state.startTime = std::chrono::steady_clock::now();
+    g_state.lastError.clear();
+
+    const bool loaded = g_state.jsCtx->loadModule(fullPath);
+
+    // Before the first frame, for a script that sizes its window as it starts
+    checkWindowSize();
+
+    if (!loaded) {
+        if (g_state.lastError.empty()) reportError("Failed to load " + path);
+        return false;
+    }
+    return g_state.lastError.empty();
+}
+
 void mainLoop() {
-    if (!g_state.initialized || !g_state.running) return;
-
-    // Process SDL events and dispatch to JS
-    processEvents();
-
-    if (g_state.skiaBackend) {
-        // Render one frame using the Skia backend
-        g_state.skiaBackend->renderFrame(renderCallback);
+    if (g_state.running && g_state.ctx) {
+        g_state.ctx->runFrame();
+        checkWindowSize();
     }
 }
 
-} // anonymous namespace
+// The canvas has to take the keyboard focus to get key events: make sure it
+// can, and that pressing on it gives it the focus.
+EM_JS_DEPS(mgfx_web_focus, "$UTF8ToString");
+EM_JS(void, mgfxMakeCanvasFocusable, (const char* selector), {
+    var canvas = document.querySelector(UTF8ToString(selector));
+    if (!canvas || canvas.mgfxFocusOnPress) return;
+    canvas.mgfxFocusOnPress = true;
+    if (!canvas.hasAttribute('tabindex')) canvas.tabIndex = 0;
+    canvas.addEventListener('pointerdown', () => canvas.focus());
+});
 
-// Initialize the MGFX context with a canvas
+} // namespace
+
+// Create the context and attach it to a <canvas>. width/height are in CSS pixels.
 bool mgfx_init(int width, int height, const std::string& canvasSelector) {
-    if (g_state.initialized) {
-        g_state.lastError = "Already initialized";
+    if (g_state.ctx) {
+        reportError("Already initialized");
         return false;
     }
 
-    try {
-        // Store canvas selector (must persist for SDL hint)
-        g_state.canvasSelector = canvasSelector.empty() ? "#canvas" : canvasSelector;
+    g_state.canvasSelector = canvasSelector.empty() ? "#canvas" : canvasSelector;
 
-        // Configure MGFX
-        mgfx::Config config;
-        config.title = "MGFX Web";
-        config.width = width;
-        config.height = height;
-        config.resizable = true;
-        config.canvasSelector = g_state.canvasSelector.c_str();
+    // Key events are taken from the canvas, not from the whole window (SDL's
+    // default, which also stops the browser acting on them): the rest of the
+    // page, an editor next to the canvas for example, keeps its keyboard.
+    SDL_SetHint(SDL_HINT_EMSCRIPTEN_KEYBOARD_ELEMENT, g_state.canvasSelector.c_str());
+    mgfxMakeCanvasFocusable(g_state.canvasSelector.c_str());
 
-        // Create context (SDL will create canvas in Emscripten)
-        g_state.ctx = std::make_unique<mgfx::Context>(config);
-        g_state.window = g_state.ctx->windows()[0];
+    mgfx::Config config;
+    config.title = "MGFX";
+    config.width = width;
+    config.height = height;
+    config.resizable = true;
+    config.canvasSelector = g_state.canvasSelector.c_str();
+#ifdef MGFX_HAS_IMGUI
+    config.enableImGui = true;  // for scripts that use the imgui.* API
+#endif
 
-        // Create Skia backend (auto-selects Graphite or Ganesh based on build)
-        g_state.skiaBackend = mgfx::SkiaBackend::Create(*g_state.ctx, g_state.window);
-        if (!g_state.skiaBackend) {
-            g_state.lastError = "Failed to create Skia backend";
-            fprintf(stderr, "MGFX Web: %s\n", g_state.lastError.c_str());
-            return false;
+    g_state.ctx = mgfx::Context::Create(config);
+    if (!g_state.ctx || g_state.ctx->windows().empty()) {
+        g_state.ctx.reset();
+        reportError("Failed to create the MGFX context (is WebGPU available?)");
+        return false;
+    }
+    g_state.window = g_state.ctx->windows()[0];
+    g_state.knownWidth = g_state.window->width();
+    g_state.knownHeight = g_state.window->height();
+    g_state.window->setEventCallback(onEvent);
+    g_state.window->setSkiaRenderCallback(onRender);
+    g_state.window->setOverlayRenderCallback(onOverlayRender);
+#ifdef MGFX_HAS_IMGUI
+    g_state.window->setImGuiCallback([]() {
+        if (g_state.jsCtx) {
+            g_state.jsCtx->callImGuiRender();
         }
-        fprintf(stderr, "MGFX Web: Using %s backend\n", g_state.skiaBackend->backendName());
-
-#ifdef MGFX_HAS_JS
-        // Create JavaScript context
-        g_state.jsCtx = std::make_unique<mgfx::JsContext>(g_state.window);
-
-        // Create resource manager (empty base path - resources will be registered manually)
-        g_state.resources = std::make_unique<mgfx::ResourceManager>("");
-        g_state.jsCtx->setResourceManager(g_state.resources.get());
-
-        // Set error callback
-        g_state.jsCtx->setErrorCallback([](const std::string& message, const std::string& stack) {
-            g_state.lastError = message;
-            if (g_state.errorCallback) {
-                g_state.errorCallback(message, stack);
-            }
-        });
-
-        // Set up event forwarding
-        g_state.window->setEventCallback([](const mgfx::Event& event) {
-            if (g_state.jsCtx) {
-                g_state.jsCtx->dispatchEvent(event);
-            }
-        });
+    });
 #endif
 
-        g_state.startTime = std::chrono::steady_clock::now();
-        g_state.initialized = true;
-        return true;
+    // The project directory is also the working directory, so res:// paths
+    // that are not under the entry module's directory resolve against it.
+    std::error_code ec;
+    std::filesystem::create_directories(kProjectDir, ec);
+    std::filesystem::current_path(kProjectDir, ec);
 
-    } catch (const std::exception& e) {
-        g_state.lastError = e.what();
-        return false;
-    }
+    g_state.startTime = std::chrono::steady_clock::now();
+    g_state.lastError.clear();
+    return true;
 }
 
-// Shutdown MGFX
-void mgfx_shutdown() {
-    g_state.running = false;
-
-#ifdef MGFX_HAS_JS
-    g_state.jsCtx.reset();
-    g_state.resources.reset();
-#endif
-
-    // Destroy Skia backend before context
-    g_state.skiaBackend.reset();
-    g_state.window = nullptr;
-    g_state.ctx.reset();
-    g_state.initialized = false;
-}
-
-// Start the main loop
-void mgfx_run() {
-    if (!g_state.initialized) return;
-
-    g_state.running = true;
-
-    // Use Emscripten's main loop
-    emscripten_set_main_loop(mainLoop, 0, 0);
-}
-
-// Stop the main loop
 void mgfx_stop() {
+    if (!g_state.running) return;
     g_state.running = false;
     emscripten_cancel_main_loop();
 }
 
-// Load a script from string
+void mgfx_run() {
+    if (!g_state.ctx || g_state.running) return;
+    g_state.running = true;
+    // fps 0: requestAnimationFrame. No simulated infinite loop: return to the page.
+    emscripten_set_main_loop(mainLoop, 0, false);
+}
+
+void mgfx_shutdown() {
+    mgfx_stop();
+    unloadScript();
+    g_state.entryModule.clear();
+    g_state.window = nullptr;
+    g_state.ctx.reset();
+}
+
+// Write the source to /project/<filename> and load it as the entry module.
 bool mgfx_loadScript(const std::string& code, const std::string& filename) {
-#ifdef MGFX_HAS_JS
-    if (!g_state.jsCtx) {
-        g_state.lastError = "Not initialized";
+    const std::string name = filename.empty() ? "main.js" : filename;
+    if (!writeProjectFile(name, code.data(), code.size())) return false;
+    return loadEntryModule(name);
+}
+
+// Load an entry module that is already in the project filesystem.
+bool mgfx_loadModule(const std::string& path) {
+    return loadEntryModule(path);
+}
+
+// Re-run the current entry module in a fresh script context.
+bool mgfx_reload() {
+    if (g_state.entryModule.empty()) return false;
+    return loadEntryModule(std::string(g_state.entryModule));
+}
+
+// Add or replace a project file. `data` is a string, an ArrayBuffer or a typed array.
+bool mgfx_writeFile(const std::string& path, emscripten::val data) {
+    if (data.isString()) {
+        const std::string text = data.as<std::string>();
+        return writeProjectFile(path, text.data(), text.size());
+    }
+
+    // View the bytes themselves, whatever the element type of the view
+    emscripten::val ArrayBuffer = emscripten::val::global("ArrayBuffer");
+    emscripten::val Uint8Array = emscripten::val::global("Uint8Array");
+    emscripten::val bytes = emscripten::val::undefined();
+    if (data.instanceof(ArrayBuffer)) {
+        bytes = Uint8Array.new_(data);
+    } else if (ArrayBuffer.call<bool>("isView", data)) {
+        bytes = Uint8Array.new_(data["buffer"], data["byteOffset"], data["byteLength"]);
+    } else {
+        reportError("writeFile: data must be a string, an ArrayBuffer or a typed array");
         return false;
     }
 
-    return g_state.jsCtx->executeScript(code, filename);
-#else
-    g_state.lastError = "JavaScript support not enabled";
-    return false;
-#endif
+    const size_t size = bytes["length"].as<size_t>();
+    std::string buffer(size, '\0');
+    emscripten::val heapView(
+        emscripten::typed_memory_view(size, reinterpret_cast<unsigned char*>(buffer.data())));
+    heapView.call<void>("set", bytes);
+    return writeProjectFile(path, buffer.data(), buffer.size());
 }
 
-// Reload the JavaScript context (clears state, keeps resources)
-void mgfx_reload() {
-#ifdef MGFX_HAS_JS
-    if (g_state.jsCtx) {
-        g_state.jsCtx->reload();
+bool mgfx_removeFile(const std::string& path) {
+    std::filesystem::path fullPath;
+    if (!projectPath(path, fullPath)) return false;
+    std::error_code ec;
+    std::filesystem::remove_all(fullPath, ec);
+    if (g_state.resources) {
+        g_state.resources->clearCache();
     }
-#endif
+    return !ec;
 }
 
-// Get the last error message
+// Same as writeFile for callers that already copied the bytes into the wasm heap.
+bool mgfx_registerResource(const std::string& path, uintptr_t dataPtr, size_t dataSize) {
+    return writeProjectFile(path, reinterpret_cast<const char*>(dataPtr), dataSize);
+}
+
+void mgfx_unregisterResource(const std::string& path) {
+    mgfx_removeFile(path);
+}
+
+// Called with (message, stack) for script and runtime errors; pass null to clear.
+void mgfx_setErrorCallback(emscripten::val callback) {
+    g_state.errorCallback = callback;
+}
+
 std::string mgfx_getLastError() {
     return g_state.lastError;
 }
 
-// Check if initialized
 bool mgfx_isInitialized() {
-    return g_state.initialized;
+    return g_state.ctx != nullptr;
 }
 
-// Check if running
 bool mgfx_isRunning() {
     return g_state.running;
 }
 
-// Get canvas dimensions
+// Logical (CSS pixel) size of the canvas
 int mgfx_getWidth() {
-    if (g_state.window) {
-        return g_state.window->width();
-    }
-    return 0;
+    return g_state.window ? g_state.window->width() : 0;
 }
 
 int mgfx_getHeight() {
-    if (g_state.window) {
-        return g_state.window->height();
-    }
-    return 0;
+    return g_state.window ? g_state.window->height() : 0;
 }
 
-// Handle resize (call after changing canvas size via DOM/CSS)
+// Resize the canvas, in CSS pixels. Call when the page lays the canvas out at a new size.
 void mgfx_resize(int width, int height) {
-    if (!g_state.window) return;
-
-    SDL_Window* sdlWindow = g_state.window->sdlWindow();
-    if (sdlWindow) {
-        // Notify SDL of the new size - this syncs SDL's internal state with the canvas
-        SDL_SetWindowSize(sdlWindow, width, height);
-    }
-
-    // Notify the Skia backend to recreate surfaces
-    if (g_state.skiaBackend) {
-        g_state.skiaBackend->handleResize(width, height);
+    if (g_state.window && width > 0 && height > 0) {
+        // The page decides: an aspect ratio that the script locked
+        // (window.keepAspectRatio) would have SDL alter the size
+        g_state.window->setAspectRatio(0, 0);
+        g_state.window->setSize(width, height);
+        g_state.knownWidth = g_state.window->width();
+        g_state.knownHeight = g_state.window->height();
     }
 }
 
-// Register a resource (image/font) from browser memory
-bool mgfx_registerResource(const std::string& path, uintptr_t dataPtr, size_t dataSize) {
-#ifdef MGFX_HAS_JS
-    if (!g_state.resources) {
-        g_state.lastError = "Not initialized";
-        return false;
-    }
-
-    // TODO: Implement resource registration from browser memory
-    // This will need to copy data from browser ArrayBuffer to MGFX ResourceManager
-    g_state.lastError = "Resource registration not yet implemented";
-    return false;
-#else
-    g_state.lastError = "JavaScript support not enabled";
-    return false;
-#endif
+// Called with (width, height), in CSS pixels, when the script gives its window
+// a size that is not the size of the canvas's box. The canvas's drawing buffer
+// has that size already: give the canvas a box of the same shape, or the
+// drawing is stretched. If the box cannot be that big, call resize() with the
+// size it is. Pass null to clear.
+void mgfx_setWindowSizeCallback(emscripten::val callback) {
+    g_state.windowSizeCallback = callback;
 }
 
-// Unregister a resource
-void mgfx_unregisterResource(const std::string& path) {
-#ifdef MGFX_HAS_JS
-    if (g_state.resources) {
-        // TODO: Implement resource unregistration
-    }
-#endif
-}
-
-// Emscripten bindings
 EMSCRIPTEN_BINDINGS(mgfx_web) {
     emscripten::function("init", &mgfx_init);
     emscripten::function("shutdown", &mgfx_shutdown);
     emscripten::function("run", &mgfx_run);
     emscripten::function("stop", &mgfx_stop);
     emscripten::function("loadScript", &mgfx_loadScript);
+    emscripten::function("loadModule", &mgfx_loadModule);
     emscripten::function("reload", &mgfx_reload);
+    emscripten::function("writeFile", &mgfx_writeFile);
+    emscripten::function("removeFile", &mgfx_removeFile);
+    emscripten::function("registerResource", &mgfx_registerResource);
+    emscripten::function("unregisterResource", &mgfx_unregisterResource);
+    emscripten::function("setErrorCallback", &mgfx_setErrorCallback);
     emscripten::function("getLastError", &mgfx_getLastError);
     emscripten::function("isInitialized", &mgfx_isInitialized);
     emscripten::function("isRunning", &mgfx_isRunning);
     emscripten::function("getWidth", &mgfx_getWidth);
     emscripten::function("getHeight", &mgfx_getHeight);
     emscripten::function("resize", &mgfx_resize);
-    emscripten::function("registerResource", &mgfx_registerResource);
-    emscripten::function("unregisterResource", &mgfx_unregisterResource);
+    emscripten::function("setWindowSizeCallback", &mgfx_setWindowSizeCallback);
 }
 
 #endif // __EMSCRIPTEN__

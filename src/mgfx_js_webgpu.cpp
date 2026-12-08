@@ -25,12 +25,22 @@
 #include <jsengine/jsengine.h>
 #include <choc/text/choc_JSON.h>
 #include <iostream>
+#include <memory>
 #include <span>
 #include <string>
+#include <unordered_map>
 
 namespace mgfx {
 
 namespace {
+
+#ifdef __EMSCRIPTEN__
+// Buffer maps that _buffer_mapAsync() started: 0 (pending), 1 (mapped), 2 (failed)
+std::unordered_map<WGPUBuffer, std::shared_ptr<int>>& pendingBufferMaps() {
+    static std::unordered_map<WGPUBuffer, std::shared_ptr<int>> maps;
+    return maps;
+}
+#endif
 
 // Helper functions for extracting arguments from jsengine::Value with defaults
 template<typename T>
@@ -2191,6 +2201,34 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
                 return c.boolean(false);
             }
 
+#ifdef __EMSCRIPTEN__
+            // The browser's main thread cannot wait for the map to complete:
+            // start it and return undefined, for GPUBuffer.mapAsync() to poll
+            // _buffer_mapState() until it has.
+            auto state = std::make_shared<int>(0);
+            pendingBufferMaps()[bufInfo->buffer] = state;
+
+            WGPUBufferMapCallbackInfo callbackInfo = {};
+            callbackInfo.mode = WGPUCallbackMode_AllowSpontaneous;
+            callbackInfo.callback = [](WGPUMapAsyncStatus status, WGPUStringView message, void* userdata1, void* userdata2) {
+                (void)message;
+                (void)userdata2;
+                auto* pending = static_cast<std::shared_ptr<int>*>(userdata1);
+                **pending = (status == WGPUMapAsyncStatus_Success) ? 1 : 2;
+                delete pending;
+            };
+            callbackInfo.userdata1 = new std::shared_ptr<int>(state);
+            callbackInfo.userdata2 = nullptr;
+
+            wgpuBufferMapAsync(
+                bufInfo->buffer,
+                static_cast<WGPUMapMode>(mode),
+                static_cast<size_t>(offset),
+                static_cast<size_t>(size),
+                callbackInfo
+            );
+            return c.undefined();
+#else
             bool mappingSuccess = false;
 
             WGPUBufferMapCallbackInfo callbackInfo = {};
@@ -2225,6 +2263,29 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
 
             bool success = (waitStatus == WGPUWaitStatus_Success && waitInfo.completed && mappingSuccess);
             return c.boolean(success);
+#endif
+        });
+
+    // _buffer_mapState(bufferNative) -> 0 (pending), 1 (mapped) or 2 (failed):
+    // the outcome of a _buffer_mapAsync() call that returned undefined
+    registerFunc(jsContext, "_buffer_mapState",
+        [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* bufInfo = args.size() > 0 ? args[0].getPrivateData<GPUBufferInfo>() : nullptr;
+            int state = 2;
+#ifdef __EMSCRIPTEN__
+            if (bufInfo && bufInfo->buffer) {
+                auto& pending = pendingBufferMaps();
+                if (auto it = pending.find(bufInfo->buffer); it != pending.end()) {
+                    state = *it->second;
+                    if (state != 0) {
+                        pending.erase(it);
+                    }
+                }
+            }
+#else
+            (void)bufInfo;
+#endif
+            return c.number(state);
         });
 
     // _buffer_getMappedRange(bufferNative, offset, size) -> array of bytes
@@ -2572,7 +2633,22 @@ class GPUBuffer {
     async mapAsync(mode, offset = 0, size) {
         if (!this._native) throw new Error('Buffer destroyed');
         const actualSize = size !== undefined ? size : this.size - offset;
-        const success = _buffer_mapAsync(this._native, mode, offset, actualSize);
+        let success = _buffer_mapAsync(this._native, mode, offset, actualSize);
+        if (success === undefined) {
+            // Where the map cannot be waited for (in a browser) it completes
+            // on a later frame
+            success = await new Promise((resolve) => {
+                const poll = () => {
+                    const state = this._native ? _buffer_mapState(this._native) : 2;
+                    if (state === 0) {
+                        setTimeout(poll, 0);
+                    } else {
+                        resolve(state === 1);
+                    }
+                };
+                poll();
+            });
+        }
         if (!success) {
             throw new Error('Failed to map buffer');
         }

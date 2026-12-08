@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MGFX browser runtime</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #14141c; color: #ddd; font: 13px system-ui, sans-serif; }
+    body { display: flex; flex-direction: column; }
+    #bar { display: flex; gap: 10px; align-items: center; padding: 6px 10px; background: #1f1f2b; }
+    #status { opacity: 0.8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #status.error { color: #ff7a7a; opacity: 1; }
+    #stage { flex: 1; min-height: 0; position: relative; }
+    /* Fills the stage. Given a size of its own (see layout), it is centred. */
+    #canvas { position: absolute; inset: 0; margin: auto; width: 100%; height: 100%; display: block; outline: none; }
+  </style>
+</head>
+<body>
+  <div id="bar">
+    <strong>MGFX</strong>
+    <select id="script" disabled></select>
+    <button id="reload" disabled>Reload</button>
+    <span id="status">Loading…</span>
+  </div>
+  <div id="stage"><canvas id="canvas" tabindex="0"></canvas></div>
+
+  <script src="mgfx.js"></script>
+  <script type="module">
+    // Minimal host for the MGFX browser runtime (mgfx.js / mgfx.wasm):
+    // copies the project files listed in project/manifest.json into the
+    // runtime's filesystem, then runs the script chosen in the dropdown
+    // (or ?script=name.js).
+    const status = document.getElementById('status');
+    const select = document.getElementById('script');
+    const reload = document.getElementById('reload');
+    const stage = document.getElementById('stage');
+    const canvas = document.getElementById('canvas');
+    const show = (text, isError = false) => {
+      status.textContent = text;
+      status.classList.toggle('error', isError);
+    };
+
+    try {
+      const mgfx = await MgfxModule();
+      window.mgfx = mgfx;  // for the console
+      mgfx.setErrorCallback((message, stack) => {
+        console.error(message, stack);
+        show(message, true);
+      });
+
+      const size = () => [Math.max(1, stage.clientWidth), Math.max(1, stage.clientHeight)];
+      if (!mgfx.init(...size(), '#canvas')) throw new Error(mgfx.getLastError());
+
+      // The canvas fills the stage, unless the script gives its window a size
+      // of its own (window.width = ...). Then the canvas is a box of that size
+      // in the middle of the stage: smaller, in proportion, if the stage is.
+      let scriptSize = null;
+      const layout = () => {
+        const [stageWidth, stageHeight] = size();
+        let [width, height] = scriptSize ?? [stageWidth, stageHeight];
+        const fit = Math.min(1, stageWidth / width, stageHeight / height);
+        width = Math.max(1, Math.round(width * fit));
+        height = Math.max(1, Math.round(height * fit));
+        canvas.style.width = scriptSize ? `${width}px` : '';
+        canvas.style.height = scriptSize ? `${height}px` : '';
+        if (mgfx.getWidth() !== width || mgfx.getHeight() !== height) mgfx.resize(width, height);
+      };
+      mgfx.setWindowSizeCallback((width, height) => {
+        scriptSize = [width, height];
+        layout();
+      });
+      new ResizeObserver(layout).observe(stage);
+
+      // no-cache: ask the server whether a file has changed before using the
+      // browser's copy of it. Left to itself, with a server that sends no
+      // caching headers, the browser goes on using its copy of a script that
+      // has since been edited.
+      const revalidate = { cache: 'no-cache' };
+      const manifest = await (await fetch('project/manifest.json', revalidate)).json();
+      show(`Fetching ${manifest.files.length} project files…`);
+      await Promise.all(manifest.files.map(async (path) => {
+        const response = await fetch(`project/${path}`, revalidate);
+        if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
+        mgfx.writeFile(path, await response.arrayBuffer());
+      }));
+
+      for (const path of manifest.scripts) {
+        select.add(new Option(path.replace(/^scripts\//, ''), path));
+      }
+      const load = (path) => {
+        show(path);
+        scriptSize = null;  // each script starts with the whole stage
+        layout();
+        canvas.focus();  // the runtime's keys come from its canvas
+        if (mgfx.loadModule(path)) history.replaceState(null, '', `?script=${path.replace(/^scripts\//, '')}`);
+      };
+      select.onchange = () => load(select.value);
+      reload.onclick = () => load(select.value);
+      select.disabled = reload.disabled = false;
+
+      const wanted = new URLSearchParams(location.search).get('script');
+      const initial = manifest.scripts.find((p) => p === `scripts/${wanted}`) ??
+                      manifest.scripts.find((p) => p === manifest.default) ?? manifest.scripts[0];
+      select.value = initial;
+      mgfx.run();
+      load(initial);
+    } catch (e) {
+      console.error(e);
+      show(`Error: ${e.message}`, true);
+    }
+  </script>
+</body>
+</html>

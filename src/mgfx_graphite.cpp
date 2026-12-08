@@ -18,6 +18,10 @@
 
 #include <cassert>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 namespace mgfx {
 
 // =============================================================================
@@ -106,6 +110,13 @@ void GraphiteRecorder::snapAndSubmit(bool syncToCpu) {
         return;
     }
 
+#ifdef __EMSCRIPTEN__
+    // The browser never lets the main thread wait on the GPU, and it doesn't
+    // need to: WebGPU runs submitted command buffers in order, so later passes
+    // on the same queue (ImGui, post-processing) already see Skia's output.
+    syncToCpu = false;
+#endif
+
     // Submit to the Graphite context
     // Use SyncToCpu::kYes when there are subsequent render passes (like ImGui)
     // to ensure Skia work completes before they begin
@@ -120,8 +131,35 @@ void GraphiteRecorder::snapAndSubmit(bool syncToCpu) {
 // GraphiteContext Implementation
 // =============================================================================
 
+#ifdef __EMSCRIPTEN__
+namespace {
+
+// Graphite cannot wait for the GPU on the web, and its context must not be
+// destroyed with submitted work outstanding. A context that is let go of is
+// kept until the browser has reported that work as finished.
+void retireContext(void* arg) {
+    auto* context = static_cast<skgpu::graphite::Context*>(arg);
+    context->checkAsyncWorkCompletion();
+    if (context->hasUnfinishedGpuWork()) {
+        emscripten_async_call(retireContext, context, 16);
+        return;
+    }
+    delete context;
+}
+
+} // anonymous namespace
+#endif
+
 struct GraphiteContext::Impl {
     std::unique_ptr<skgpu::graphite::Context> context;
+
+#ifdef __EMSCRIPTEN__
+    ~Impl() {
+        if (context) {
+            retireContext(context.release());
+        }
+    }
+#endif
 };
 
 std::unique_ptr<GraphiteContext> GraphiteContext::Create(

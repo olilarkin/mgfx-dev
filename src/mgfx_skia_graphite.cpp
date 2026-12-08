@@ -131,8 +131,11 @@ void GraphiteBackend::renderFrame(const SkiaRenderCallback& callback) {
     // Destroy the surface
     skSurface.reset();
 
-    // Present
+    // Present. In the browser the canvas is presented when this task returns
+    // to the event loop; wgpuSurfacePresent aborts there.
+#ifndef __EMSCRIPTEN__
     wgpuSurfacePresent(surface);
+#endif
 
     wgpuTextureRelease(surfaceTexture.texture);
 }

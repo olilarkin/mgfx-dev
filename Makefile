@@ -48,20 +48,55 @@ release:
 	cmake -B build/release$(LINK_SUFFIX) $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_NATIVE) $(LINK_ARGS) $(CAMERA_ARGS) -DCMAKE_BUILD_TYPE=Release
 	cmake --build build/release$(LINK_SUFFIX)
 
-# Web builds (Emscripten)
-.PHONY: web-debug web-release web-lib-release
+# Web builds (Emscripten): Skia Graphite on the browser's WebGPU
+#
+# The wasm Skia archives only link with the Emscripten release they were built
+# with (FetchSkia.cmake checks it against the archive's metadata.json), so the
+# web targets use an emsdk of their own in the FetchContent cache instead of
+# whatever emcc is on PATH. Update WEB_EMSCRIPTEN_VERSION together with
+# SKIA_VERSION when the archive's metadata.json names a different release.
+WEB_EMSCRIPTEN_VERSION = 4.0.7
+WEB_EMSDK = $(CURDIR)/../mgfx-cache/web/emsdk
+WEB_EMSDK_STAMP = $(WEB_EMSDK)/.mgfx-emscripten-$(WEB_EMSCRIPTEN_VERSION)
+# emsdk_env.sh has to be sourced from its own directory under plain sh
+WEB_ENV = cd $(WEB_EMSDK) && . ./emsdk_env.sh >/dev/null 2>&1 && cd $(CURDIR)
+WEB_PORT = 8000
+# The camera works in a browser (SDL's getUserMedia backend), so the web builds have it
+WEB_CMAKE_ARGS = -DMGFX_ENABLE_CAMERA=ON
 
-web-debug:
-	emcmake cmake -B build/web-debug $(NINJA_ARGS) $(FETCHCONTENT_CACHE_WEB) -DCMAKE_BUILD_TYPE=Debug
-	cmake --build build/web-debug
+.PHONY: web-emsdk web-debug web-release web-lib-release web-runtime web-serve web-serve-examples
 
-web-release:
-	emcmake cmake -B build/web-release $(NINJA_ARGS) $(FETCHCONTENT_CACHE_WEB) -DCMAKE_BUILD_TYPE=Release
-	cmake --build build/web-release
+$(WEB_EMSDK_STAMP):
+	if [ -d $(WEB_EMSDK) ]; then git -C $(WEB_EMSDK) pull --ff-only; else git clone --depth 1 https://github.com/emscripten-core/emsdk.git $(WEB_EMSDK); fi
+	cd $(WEB_EMSDK) && ./emsdk install $(WEB_EMSCRIPTEN_VERSION) && ./emsdk activate $(WEB_EMSCRIPTEN_VERSION)
+	touch $@
 
-web-lib-release:
-	emcmake cmake -B build/web-lib-release $(NINJA_ARGS) $(FETCHCONTENT_CACHE_WEB) -DMGFX_BUILD_EXAMPLES=OFF -DCMAKE_BUILD_TYPE=Release
-	cmake --build build/web-lib-release
+web-emsdk: $(WEB_EMSDK_STAMP)
+
+web-debug: web-emsdk
+	$(WEB_ENV) && emcmake cmake -B build/web-debug $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_WEB) $(WEB_CMAKE_ARGS) -DCMAKE_BUILD_TYPE=Debug
+	$(WEB_ENV) && cmake --build build/web-debug
+
+web-release: web-emsdk
+	$(WEB_ENV) && emcmake cmake -B build/web-release $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_WEB) $(WEB_CMAKE_ARGS) -DCMAKE_BUILD_TYPE=Release
+	$(WEB_ENV) && cmake --build build/web-release
+
+web-lib-release: web-emsdk
+	$(WEB_ENV) && emcmake cmake -B build/web-lib-release $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_WEB) $(WEB_CMAKE_ARGS) -DMGFX_BUILD_EXAMPLES=OFF -DCMAKE_BUILD_TYPE=Release
+	$(WEB_ENV) && cmake --build build/web-lib-release
+
+# The browser runtime only (mgfx.js + mgfx.wasm, host page, demo project)
+web-runtime: web-emsdk
+	$(WEB_ENV) && emcmake cmake -B build/web-lib-release $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_WEB) $(WEB_CMAKE_ARGS) -DMGFX_BUILD_EXAMPLES=OFF -DCMAKE_BUILD_TYPE=Release
+	$(WEB_ENV) && cmake --build build/web-lib-release --target mgfx_web
+
+# WebGPU needs a secure context: localhost is one
+web-serve: web-runtime
+	python3 wasm/serve.py build/web-lib-release/web $(WEB_PORT)
+
+# The C++ examples (and the runtime, under web/), with an index page
+web-serve-examples: web-release
+	python3 wasm/serve.py build/web-release $(WEB_PORT)
 
 # iOS builds
 .PHONY: ios-release ios-simulator-release

@@ -63,6 +63,24 @@
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
+#include <emscripten/em_js.h>
+
+// The browser hands out adapters and devices through promises, and without
+// Asyncify C++ cannot wait for one. The page acquires them before the module
+// runs and leaves them on Module (wasm/mgfx_pre.js does this for every target
+// that links mgfx); here they are imported into the C API. The instance is
+// passed as parent so their futures are served by its ProcessEvents.
+EM_JS_DEPS(mgfx_webgpu_import, "$WebGPU");
+
+EM_JS(WGPUAdapter, mgfxImportPreinitializedAdapter, (WGPUInstance instance), {
+    var adapter = Module['preinitializedWebGPUAdapter'];
+    return adapter ? WebGPU.importJsAdapter(adapter, instance) : 0;
+});
+
+EM_JS(WGPUDevice, mgfxImportPreinitializedDevice, (WGPUInstance instance), {
+    var device = Module['preinitializedWebGPUDevice'];
+    return device ? WebGPU.importJsDevice(device, instance) : 0;
+});
 #endif
 
 #ifdef __APPLE__
@@ -740,8 +758,31 @@ struct Context::Impl {
         instanceDesc.requiredFeatures = &timedWaitAnyFeature;
         instance = wgpuCreateInstance(&instanceDesc);
 #else
-        // Emscripten uses browser WebGPU, create simple instance
-        instance = wgpuCreateInstance(nullptr);
+        // Browser WebGPU: import the device the page acquired (see the
+        // EM_JS helpers at the top of this file).
+        // A program linked with JSPI (or Asyncify) can wait on a future, as the
+        // native examples do for GPU readbacks; without it the request is refused.
+        WGPUInstanceDescriptor instanceDesc = {};
+        WGPUInstanceFeatureName timedWaitAnyFeature = WGPUInstanceFeatureName_TimedWaitAny;
+        if (emscripten_has_asyncify()) {
+            instanceDesc.requiredFeatureCount = 1;
+            instanceDesc.requiredFeatures = &timedWaitAnyFeature;
+        }
+        instance = wgpuCreateInstance(&instanceDesc);
+        if (!instance) {
+            log::error("MGFX: Could not create WebGPU instance");
+            return;
+        }
+        adapter = mgfxImportPreinitializedAdapter(instance);  // optional on the web
+        device = mgfxImportPreinitializedDevice(instance);
+        if (!device) {
+            log::error("MGFX: No WebGPU device. The page must set "
+                       "Module.preinitializedWebGPUDevice before the module runs "
+                       "(wasm/mgfx_pre.js does this unless the browser has no WebGPU)");
+            return;
+        }
+        queue = wgpuDeviceGetQueue(device);
+        return;
 #endif
 #else
         // Create instance
@@ -762,9 +803,6 @@ struct Context::Impl {
         adapterCbInfo.callback = onAdapterRequestEnded;
         wgpuInstanceRequestAdapter(instance, &adapterOpts, adapterCbInfo);
         while (!g_adapterRequestComplete) {
-#ifdef __EMSCRIPTEN__
-            emscripten_sleep(10);
-#endif
             wgpuInstanceProcessEvents(instance);
         }
         adapter = g_requestedAdapter;
@@ -833,9 +871,6 @@ struct Context::Impl {
         deviceCbInfo.callback = onDeviceRequestEnded;
         wgpuAdapterRequestDevice(adapter, &deviceDesc, deviceCbInfo);
         while (!g_deviceRequestComplete) {
-#ifdef __EMSCRIPTEN__
-            emscripten_sleep(10);
-#endif
             wgpuInstanceProcessEvents(instance);
         }
         device = g_requestedDevice;
@@ -1739,7 +1774,45 @@ Context::Context(const Config& config)
     createWindow(config);
 }
 
+#ifdef __EMSCRIPTEN__
+// Static state for Emscripten main loop callback
+static struct {
+    void* impl;
+    void (*tick)(void*);
+    int frameCount;
+    int maxFrames;
+} g_emscriptenLoop = {nullptr, nullptr, 0, 0};
+
+static void emscriptenMainLoop() {
+    if (g_emscriptenLoop.impl && g_emscriptenLoop.tick) {
+        g_emscriptenLoop.tick(g_emscriptenLoop.impl);
+    }
+}
+
+// Whether the program was linked with JSPI (-sJSPI), which lets wasm wait for
+// a JavaScript promise in the middle of a call.
+EM_JS(int, mgfxCanSuspend, (), {
+    return typeof Asyncify != 'undefined' ? 1 : 0;
+});
+
+// Returns at the browser's next animation frame. Only with JSPI.
+EM_ASYNC_JS(void, mgfxWaitForAnimationFrame, (), {
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+});
+#endif
+
 Context::~Context() {
+#ifdef __EMSCRIPTEN__
+    if (g_emscriptenLoop.impl == impl_.get()) {
+        // run() left its loop with the browser (see there) and the stack it
+        // was called from has been unwound
+        log::error("MGFX: Context destroyed while its run() loop is active: "
+                   "link with -sJSPI so that run() can block, or keep the Context off the stack");
+        emscripten_cancel_main_loop();
+        g_emscriptenLoop.impl = nullptr;
+        g_emscriptenLoop.tick = nullptr;
+    }
+#endif
     stop();
 }
 
@@ -1817,22 +1890,6 @@ void Context::setGlobalEventCallback(GlobalEventCallback callback) {
     impl_->globalEventCallback = std::move(callback);
 }
 
-#ifdef __EMSCRIPTEN__
-// Static state for Emscripten main loop callback
-static struct {
-    void* impl;
-    void (*tick)(void*);
-    int frameCount;
-    int maxFrames;
-} g_emscriptenLoop = {nullptr, nullptr, 0, 0};
-
-static void emscriptenMainLoop() {
-    if (g_emscriptenLoop.impl && g_emscriptenLoop.tick) {
-        g_emscriptenLoop.tick(g_emscriptenLoop.impl);
-    }
-}
-#endif
-
 void Context::run(const RunOptions& options) {
     impl_->running = true;
     impl_->shouldStop = false;
@@ -1849,6 +1906,15 @@ void Context::run(const RunOptions& options) {
 
     // Video recording state
     bool videoRecording = !options.videoPath.empty();
+#ifdef __EMSCRIPTEN__
+    // Both read the frame back with a blocking buffer map, which the browser's
+    // main thread cannot do.
+    if (screenshotPending || videoRecording) {
+        log::warn("MGFX: --screenshot and --video are not supported on the web");
+        screenshotPending = false;
+        videoRecording = false;
+    }
+#endif
     std::unique_ptr<VideoRecorderInternal> videoRecorder;
     if (videoRecording) {
         videoRecorder = std::make_unique<VideoRecorderInternal>();
@@ -2041,7 +2107,23 @@ void Context::run(const RunOptions& options) {
         }
     };
     impl_->initDeferredSubsystems();
-    // 0 = use requestAnimationFrame, 1 = simulate infinite loop
+    if (mgfxCanSuspend()) {
+        // With JSPI run() blocks as it does on the other platforms: each
+        // frame it waits, on its own stack, for the browser's next one.
+        while (g_emscriptenLoop.tick) {
+            emscriptenMainLoop();
+            if (g_emscriptenLoop.tick) {
+                mgfxWaitForAnimationFrame();
+            }
+        }
+        return;
+    }
+    // Without JSPI the browser only gets its turn if run() is left: the loop
+    // is handed to the browser and the stack is unwound, never to return here
+    // (0 = use requestAnimationFrame, 1 = simulate infinite loop). With wasm
+    // exceptions that unwinding runs the destructors of the callers' locals,
+    // so this only suits programs whose Context and state are not on the
+    // stack; ~Context() ends the loop if it does get destroyed.
     emscripten_set_main_loop(emscriptenMainLoop, 0, 1);
 #else
 #ifdef __APPLE__
@@ -2173,6 +2255,30 @@ void Context::run(const RunOptions& options) {
 
 void Context::quit() {
     impl_->shouldStop = true;
+}
+
+void Context::runFrame() {
+    impl_->initDeferredSubsystems();
+    {
+#ifdef __APPLE__
+        Impl::ScopedBusy busy(impl_->mainThreadBusy);
+#endif
+        impl_->processUpdates();
+    }
+    // In embedded mode the host pumps events through pollEvents()
+    if (!impl_->isEmbedded) {
+        impl_->processEvents();
+    }
+    {
+#ifdef __APPLE__
+        Impl::ScopedBusy busy(impl_->mainThreadBusy);
+#endif
+        impl_->renderAllWindows();
+    }
+#ifdef __APPLE__
+    impl_->lastRenderEnd = std::chrono::steady_clock::now();
+#endif
+    impl_->processPendingDestructions();
 }
 
 void Context::pollEvents() {

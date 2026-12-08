@@ -15,6 +15,9 @@ function init() {
     width = ctx.canvas.width;
     height = ctx.canvas.height;
 
+    // res:// paths are looked up from this script's folder: the images are in
+    // images/ next to it
+
     // Load main logo image
     logoImage = new Image();
     logoImage.onload = () => {
@@ -87,6 +90,16 @@ function drawPlaceholderImage(x, y, w, h, label) {
     ctx.fillText(label, x + w / 2, y + h / 2);
 }
 
+// Draw a caption under something. It sets every text property it depends on,
+// so it does not matter what was drawn before it.
+function drawLabel(text, x, y, align = 'center', size = 10) {
+    ctx.fillStyle = '#888';
+    ctx.font = `${size}px monospace`;
+    ctx.textAlign = align;
+    ctx.textBaseline = 'top';
+    ctx.fillText(text, x, y);
+}
+
 // Main render function
 function render(timestamp) {
     // Update dimensions in case window was resized
@@ -139,34 +152,40 @@ function drawSection1(y, h) {
     ctx.fillText('1. Basic drawImage(image, x, y)', padding, y);
 
     const imgY = y + 30;
-    const imgSize = h - 50;
+    const imgSize = h - 70;
 
-    if (logoLoaded && logoImage.complete) {
-        // Draw the image at natural size
-        ctx.drawImage(logoImage, padding, imgY);
-
-        // Info text
-        ctx.fillStyle = '#888';
-        ctx.font = '12px monospace';
-        ctx.fillText(`Natural size: ${logoImage.naturalWidth}x${logoImage.naturalHeight}`, padding, imgY + imgSize + 10);
-    } else {
+    if (!(logoLoaded && logoImage.complete)) {
         drawPlaceholderImage(padding, imgY, imgSize, imgSize, 'logo.png');
-        ctx.fillStyle = '#888';
-        ctx.font = '12px monospace';
-        ctx.fillText('Image not loaded', padding, imgY + imgSize + 10);
+        drawLabel('Image not loaded', padding, imgY + imgSize + 8, 'left', 12);
+        return;
     }
 
-    // Animated bouncing image
-    if (logoLoaded && logoImage.complete) {
-        const bounceX = width / 2 + Math.sin(animTime * 2) * 50;
-        const bounceY = imgY + imgSize / 2 + Math.cos(animTime * 3) * 30 - logoImage.height / 2;
-        ctx.drawImage(logoImage, bounceX, bounceY);
+    // drawImage(image, x, y) draws an image at its own size. Scale the canvas
+    // so that it fits the section, whatever size the image is.
+    const scale = Math.min(1, imgSize / logoImage.naturalHeight);
+    ctx.save();
+    ctx.translate(padding, imgY);
+    ctx.scale(scale, scale);
+    ctx.drawImage(logoImage, 0, 0);
+    ctx.restore();
 
-        ctx.fillStyle = '#888';
-        ctx.font = '12px monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText('Animated position', width / 2 + 50, imgY + imgSize + 10);
-    }
+    let info = `Natural size: ${logoImage.naturalWidth}x${logoImage.naturalHeight}`;
+    if (scale < 1) info += `, canvas scaled to ${Math.round(scale * 100)}%`;
+    drawLabel(info, padding, imgY + imgSize + 8, 'left', 12);
+
+    // Animated bouncing image, at two thirds of that size so it has room to move
+    const small = scale * 2 / 3;
+    const smallWidth = logoImage.naturalWidth * small;
+    const smallHeight = logoImage.naturalHeight * small;
+    const bounceX = width / 2 + Math.sin(animTime * 2) * 50;
+    const bounceY = imgY + (imgSize - smallHeight) / 2 * (1 + Math.cos(animTime * 3));
+    ctx.save();
+    ctx.translate(bounceX, bounceY);
+    ctx.scale(small, small);
+    ctx.drawImage(logoImage, 0, 0);
+    ctx.restore();
+
+    drawLabel('Animated position', width / 2 + smallWidth / 2, imgY + imgSize + 8, 'center', 12);
 }
 
 function drawSection2(y, h) {
@@ -181,33 +200,31 @@ function drawSection2(y, h) {
 
     const imgY = y + 30;
     const boxSize = Math.min(80, h - 60);
+    const loaded = logoLoaded && logoImage.complete;
     let xOffset = padding;
 
     // Scaled down
-    if (logoLoaded && logoImage.complete) {
+    if (loaded) {
         ctx.drawImage(logoImage, xOffset, imgY, boxSize, boxSize);
     } else {
         drawPlaceholderImage(xOffset, imgY, boxSize, boxSize, 'scaled');
     }
-    ctx.fillStyle = '#888';
-    ctx.font = '10px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText('Scaled', xOffset + boxSize / 2, imgY + boxSize + 5);
+    drawLabel('Scaled', xOffset + boxSize / 2, imgY + boxSize + 5);
 
     xOffset += boxSize + 20;
 
     // Stretched wide
-    if (logoLoaded && logoImage.complete) {
+    if (loaded) {
         ctx.drawImage(logoImage, xOffset, imgY, boxSize * 2, boxSize);
     } else {
         drawPlaceholderImage(xOffset, imgY, boxSize * 2, boxSize, 'stretched');
     }
-    ctx.fillText('Stretched', xOffset + boxSize, imgY + boxSize + 5);
+    drawLabel('Stretched', xOffset + boxSize, imgY + boxSize + 5);
 
     xOffset += boxSize * 2 + 20;
 
     // Cropped (source region)
-    if (logoLoaded && logoImage.complete) {
+    if (loaded) {
         // Draw center portion of image
         const sw = logoImage.naturalWidth / 2;
         const sh = logoImage.naturalHeight / 2;
@@ -217,7 +234,7 @@ function drawSection2(y, h) {
     } else {
         drawPlaceholderImage(xOffset, imgY, boxSize, boxSize, 'cropped');
     }
-    ctx.fillText('Cropped', xOffset + boxSize / 2, imgY + boxSize + 5);
+    drawLabel('Cropped', xOffset + boxSize / 2, imgY + boxSize + 5);
 
     xOffset += boxSize + 20;
 
@@ -227,13 +244,13 @@ function drawSection2(y, h) {
     const rotY = imgY + boxSize / 2;
     ctx.translate(rotX, rotY);
     ctx.rotate(animTime);
-    if (logoLoaded && logoImage.complete) {
+    if (loaded) {
         ctx.drawImage(logoImage, -boxSize / 2, -boxSize / 2, boxSize, boxSize);
     } else {
         drawPlaceholderImage(-boxSize / 2, -boxSize / 2, boxSize, boxSize, 'rotated');
     }
     ctx.restore();
-    ctx.fillText('Rotated', xOffset + boxSize / 2, imgY + boxSize + 5);
+    drawLabel('Rotated', xOffset + boxSize / 2, imgY + boxSize + 5);
 }
 
 function drawSection3(y, h) {
@@ -248,17 +265,26 @@ function drawSection3(y, h) {
 
     const boxY = y + 30;
     const boxSize = Math.min(100, h - 50);
+    const loaded = patternLoaded && patternImage.complete;
     let xOffset = padding;
 
     const repetitions = ['repeat', 'repeat-x', 'repeat-y', 'no-repeat'];
 
     for (const rep of repetitions) {
-        if (patternLoaded && patternImage.complete) {
-            const pattern = ctx.createPattern(patternImage, rep);
-            if (pattern) {
-                ctx.fillStyle = pattern;
-                ctx.fillRect(xOffset, boxY, boxSize, boxSize);
-            }
+        const pattern = loaded ? ctx.createPattern(patternImage, rep) : null;
+        if (pattern) {
+            // What the pattern does not cover: all but a row, a column or
+            // one tile when it does not repeat both ways
+            ctx.fillStyle = '#22263a';
+            ctx.fillRect(xOffset, boxY, boxSize, boxSize);
+
+            // A pattern starts at the origin, not at the shape it fills:
+            // move the origin to the box
+            ctx.save();
+            ctx.translate(xOffset, boxY);
+            ctx.fillStyle = pattern;
+            ctx.fillRect(0, 0, boxSize, boxSize);
+            ctx.restore();
         } else {
             // Draw placeholder pattern
             drawPlaceholderPattern(xOffset, boxY, boxSize, boxSize);
@@ -269,11 +295,7 @@ function drawSection3(y, h) {
         ctx.lineWidth = 1;
         ctx.strokeRect(xOffset, boxY, boxSize, boxSize);
 
-        // Label
-        ctx.fillStyle = '#888';
-        ctx.font = '10px monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText(rep, xOffset + boxSize / 2, boxY + boxSize + 5);
+        drawLabel(rep, xOffset + boxSize / 2, boxY + boxSize + 5);
 
         xOffset += boxSize + 15;
     }
@@ -282,7 +304,8 @@ function drawSection3(y, h) {
     ctx.fillStyle = '#666';
     ctx.font = '11px sans-serif';
     ctx.textAlign = 'left';
-    const instructions = patternLoaded
+    ctx.textBaseline = 'middle';
+    const instructions = loaded
         ? 'Pattern loaded from res://images/pattern.png'
         : 'Place a small tile image at res://images/pattern.png';
     ctx.fillText(instructions, xOffset + 10, boxY + boxSize / 2);

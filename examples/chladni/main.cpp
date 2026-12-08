@@ -1,6 +1,7 @@
 #include "example_app.h"
 #include "chladni_demo.h"
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -49,14 +50,32 @@ int main(int argc, char* argv[]) {
 
     auto lastTime = std::chrono::steady_clock::now();
 
-    // Skia runs first each frame: update the simulation, then draw everything
-    // that sits behind the plate.
-    window->setSkiaRenderCallback([&demo, window, &lastTime](SkCanvas* canvas) {
+    auto updateDemo = [&demo, &lastTime]() {
         auto now = std::chrono::steady_clock::now();
         float dt = std::chrono::duration<float>(now - lastTime).count();
         lastTime = now;
-
         demo->update(dt);
+    };
+
+#ifdef __EMSCRIPTEN__
+    // The plate's audio is read back from the GPU with a blocking wait, and in a
+    // browser the frame's canvas texture does not outlive a wait: the simulation
+    // runs ahead of the frame, as a queued update that queues itself again.
+    std::function<void()> updateBeforeFrame = [&]() {
+        updateDemo();
+        ctx->postUpdate(updateBeforeFrame);
+    };
+    ctx->postUpdate(updateBeforeFrame);
+#endif
+
+    // Skia runs first each frame: update the simulation, then draw everything
+    // that sits behind the plate.
+    window->setSkiaRenderCallback([&demo, window, &updateDemo](SkCanvas* canvas) {
+#ifdef __EMSCRIPTEN__
+        (void)updateDemo;
+#else
+        updateDemo();
+#endif
         demo->renderSkia(canvas, window->pixelWidth(), window->pixelHeight());
     });
 

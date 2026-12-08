@@ -122,6 +122,39 @@
             }
         })();
     </script>
+    <script>
+        // An app can give its window a size of its own, which resizes the
+        // canvas's drawing buffer: scripts run by js_canvas_demo do, with
+        // window.width = .... The canvas then needs a box of that shape, not
+        // the whole page, or the drawing is stretched over it. The box is
+        // made smaller, in proportion, if the page is.
+        (function() {
+            var canvas = document.getElementById('canvas');
+            var appSize = null;  // [width, height] in CSS pixels, once the app has set one
+
+            function fit() {
+                var scale = Math.min(1, window.innerWidth / appSize[0], window.innerHeight / appSize[1]);
+                canvas.style.width = Math.round(appSize[0] * scale) + 'px';
+                canvas.style.height = Math.round(appSize[1] * scale) + 'px';
+            }
+
+            new MutationObserver(function() {
+                var ratio = window.devicePixelRatio || 1;
+                var width = canvas.width / ratio;
+                var height = canvas.height / ratio;
+                var box = canvas.getBoundingClientRect();
+                if (Math.abs(box.width - width) <= 1 && Math.abs(box.height - height) <= 1) return;
+                appSize = [width, height];
+                fit();
+                // SDL gives a resizable window the size of its box when the page is resized
+                window.dispatchEvent(new Event('resize'));
+            }).observe(canvas, { attributes: true, attributeFilter: ['width', 'height'] });
+
+            window.addEventListener('resize', function() {
+                if (appSize) fit();
+            });
+        })();
+    </script>
     {{{ SCRIPT }}}
 </body>
 </html>

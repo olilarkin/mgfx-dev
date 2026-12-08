@@ -9,7 +9,6 @@ set(PROJECT_DIR "${OUTPUT_DIR}/project")
 file(REMOVE_RECURSE "${PROJECT_DIR}")
 file(COPY "${SOURCE_DIR}/examples/js_canvas/scripts" DESTINATION "${PROJECT_DIR}")
 file(COPY "${SOURCE_DIR}/examples/js_canvas/fonts" DESTINATION "${PROJECT_DIR}")
-file(COPY "${SOURCE_DIR}/examples/js_canvas/images" DESTINATION "${PROJECT_DIR}")
 file(COPY "${SOURCE_DIR}/examples/webgpu_js_demo/" DESTINATION "${PROJECT_DIR}/scripts/webgpu")
 
 file(GLOB_RECURSE FILES RELATIVE "${PROJECT_DIR}" "${PROJECT_DIR}/*")

@@ -71,10 +71,15 @@
       });
       new ResizeObserver(layout).observe(stage);
 
-      const manifest = await (await fetch('project/manifest.json')).json();
+      // no-cache: ask the server whether a file has changed before using the
+      // browser's copy of it. Left to itself, with a server that sends no
+      // caching headers, the browser goes on using its copy of a script that
+      // has since been edited.
+      const revalidate = { cache: 'no-cache' };
+      const manifest = await (await fetch('project/manifest.json', revalidate)).json();
       show(`Fetching ${manifest.files.length} project files…`);
       await Promise.all(manifest.files.map(async (path) => {
-        const response = await fetch(`project/${path}`);
+        const response = await fetch(`project/${path}`, revalidate);
         if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
         mgfx.writeFile(path, await response.arrayBuffer());
       }));

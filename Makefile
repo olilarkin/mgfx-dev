@@ -92,11 +92,11 @@ web-runtime: web-emsdk
 
 # WebGPU needs a secure context: localhost is one
 web-serve: web-runtime
-	python3 -m http.server $(WEB_PORT) --bind 127.0.0.1 -d build/web-lib-release/web
+	python3 wasm/serve.py build/web-lib-release/web $(WEB_PORT)
 
 # The C++ examples (and the runtime, under web/), with an index page
 web-serve-examples: web-release
-	python3 -m http.server $(WEB_PORT) --bind 127.0.0.1 -d build/web-release
+	python3 wasm/serve.py build/web-release $(WEB_PORT)
 
 # iOS builds
 .PHONY: ios-release ios-simulator-release

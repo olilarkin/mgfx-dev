@@ -9,7 +9,7 @@
 #include "include/core/SkCanvas.h"
 #include "include/core/SkExecutor.h"
 #include "include/core/SkPath.h"
-#include "src/base/SkUTF.h"
+#include "src/core/SkUTF.h"
 
 #include "shape.h"
 

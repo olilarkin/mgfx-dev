@@ -591,12 +591,32 @@ if(EMSCRIPTEN)
       "${CMAKE_CURRENT_SOURCE_DIR}/examples/js_canvas/fonts/Roboto/Roboto-Regular.ttf"
       "${CMAKE_CURRENT_SOURCE_DIR}/examples/js_canvas/fonts/Roboto/Roboto-Bold.ttf"
       CACHE STRING "Font files embedded as the default fonts of web builds")
-  foreach(MGFX_WEB_FONT ${MGFX_WEB_FONTS})
-    get_filename_component(MGFX_WEB_FONT_NAME "${MGFX_WEB_FONT}" NAME)
-    target_link_options(mgfx PUBLIC
-      "SHELL:--embed-file ${MGFX_WEB_FONT}@/mgfx/fonts/${MGFX_WEB_FONT_NAME}")
-    set_property(TARGET mgfx APPEND PROPERTY INTERFACE_LINK_DEPENDS "${MGFX_WEB_FONT}")
-  endforeach()
+  # These are embedded under /mgfx/fonts/fallback. They are families too, but
+  # never the default one: text layout looks in them for a character that the
+  # font in use lacks. The default faces have few symbols, so this one is the
+  # symbol blocks of DejaVu Sans: arrows, shapes, box drawing, dingbats and
+  # mathematical operators (wasm/fonts/make_symbol_font.py makes it). It has
+  # no emoji.
+  set(MGFX_WEB_FALLBACK_FONTS
+      "${CMAKE_CURRENT_SOURCE_DIR}/wasm/fonts/DejaVuSans-Symbols.ttf"
+      CACHE STRING "Font files embedded in web builds for the characters that the font in use lacks")
+  function(mgfx_embed_web_fonts directory)
+    foreach(font ${ARGN})
+      get_filename_component(name "${font}" NAME)
+      target_link_options(mgfx PUBLIC "SHELL:--embed-file ${font}@${directory}/${name}")
+      set_property(TARGET mgfx APPEND PROPERTY INTERFACE_LINK_DEPENDS "${font}")
+    endforeach()
+  endfunction()
+  # These are embedded under /mgfx/fonts/emoji. Text layout looks in them
+  # first for a character that is an emoji by default, and last for any
+  # other. Noto Emoji draws emoji in the colour of the text: it is 880 KB,
+  # where a font of colour emoji is several megabytes.
+  set(MGFX_WEB_EMOJI_FONTS
+      "${CMAKE_CURRENT_SOURCE_DIR}/wasm/fonts/NotoEmoji-Regular.ttf"
+      CACHE STRING "Emoji font files embedded in web builds")
+  mgfx_embed_web_fonts(/mgfx/fonts ${MGFX_WEB_FONTS})
+  mgfx_embed_web_fonts(/mgfx/fonts/fallback ${MGFX_WEB_FALLBACK_FONTS})
+  mgfx_embed_web_fonts(/mgfx/fonts/emoji ${MGFX_WEB_EMOJI_FONTS})
   # The web font manager is a subclass of SkFontMgr, and Skia has no RTTI
   set_source_files_properties(src/mgfx_fonts.cpp PROPERTIES COMPILE_OPTIONS -fno-rtti)
 endif()

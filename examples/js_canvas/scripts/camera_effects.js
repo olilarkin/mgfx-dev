@@ -294,7 +294,7 @@ function draw(timestamp) {
                 if (shader && shader.isValid) {
                     // Get camera as shader for processing
                     const cameraShader = camera.makeShader();
-                    if (cameraShader >= 0) {
+                    if (cameraShader) {
                         // Set up shader with camera input
                         shader.setChildShader('inputImage', cameraShader);
                         shader.setUniform('iResolution', drawW, drawH);

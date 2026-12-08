@@ -414,6 +414,12 @@ struct JsContext::Impl {
         jsEngine = jsengine::createEngine(engineType);
         jsContext = jsEngine->createContext();
 
+        // An error in an async function that nothing awaits rejects a promise
+        // and is not an exception: without this it goes unreported
+        jsContext->setUnhandledRejectionHandler([this](const std::string& message) {
+            reportError("Uncaught (in promise) " + message);
+        });
+
         // Register native classes with finalizers for automatic cleanup
         path2dClass = jsContext->registerClass("Path2D", [](void* data) {
             delete static_cast<Path2D*>(data);
@@ -1393,7 +1399,7 @@ struct JsContext::Impl {
                         auto now = std::chrono::steady_clock::now();
                         double timestamp = std::chrono::duration<double, std::milli>(now.time_since_epoch()).count();
                         std::string code = cbIt->second + "(" + std::to_string(timestamp) + ")";
-                        jsContext->eval(code);
+                        evalCallback(code);
                     } catch (const std::exception& e) {
                         reportError(e.what());
                     }
@@ -1429,7 +1435,7 @@ struct JsContext::Impl {
                             std::string code = cbIt->second + "(" +
                                 std::to_string(event.button.x) + ", " +
                                 std::to_string(event.button.y) + ")";
-                            jsContext->eval(code);
+                            evalCallback(code);
                         } catch (const std::exception& e) {
                             reportError(e.what());
                         }
@@ -1441,7 +1447,7 @@ struct JsContext::Impl {
                             std::string code = cbIt->second + "(" +
                                 std::to_string(event.motion.x) + ", " +
                                 std::to_string(event.motion.y) + ")";
-                            jsContext->eval(code);
+                            evalCallback(code);
                         } catch (const std::exception& e) {
                             reportError(e.what());
                         }
@@ -1466,7 +1472,7 @@ struct JsContext::Impl {
                                 !!(event.key.mod & KeyMod::Gui),
                                 event.key.repeat);
                             std::string code = cbIt->second + "(" + eventJson + ")";
-                            jsContext->eval(code);
+                            evalCallback(code);
                         } catch (const std::exception& e) {
                             reportError(e.what());
                         }
@@ -1491,7 +1497,7 @@ struct JsContext::Impl {
                                 !!(event.key.mod & KeyMod::Gui),
                                 event.key.repeat);
                             std::string code = cbIt->second + "(" + eventJson + ")";
-                            jsContext->eval(code);
+                            evalCallback(code);
                         } catch (const std::exception& e) {
                             reportError(e.what());
                         }
@@ -1500,7 +1506,7 @@ struct JsContext::Impl {
                     auto cbIt = windowFocusCallbacks.find(id);
                     if (cbIt != windowFocusCallbacks.end() && !cbIt->second.empty()) {
                         try {
-                            jsContext->eval(cbIt->second + "()");
+                            evalCallback(cbIt->second + "()");
                         } catch (const std::exception& e) {
                             reportError(e.what());
                         }
@@ -1509,7 +1515,7 @@ struct JsContext::Impl {
                     auto cbIt = windowBlurCallbacks.find(id);
                     if (cbIt != windowBlurCallbacks.end() && !cbIt->second.empty()) {
                         try {
-                            jsContext->eval(cbIt->second + "()");
+                            evalCallback(cbIt->second + "()");
                         } catch (const std::exception& e) {
                             reportError(e.what());
                         }
@@ -1521,7 +1527,7 @@ struct JsContext::Impl {
                             std::string code = cbIt->second + "(" +
                                 std::to_string(event.window.data1) + ", " +
                                 std::to_string(event.window.data2) + ")";
-                            jsContext->eval(code);
+                            evalCallback(code);
                         } catch (const std::exception& e) {
                             reportError(e.what());
                         }
@@ -5367,7 +5373,7 @@ struct JsContext::Impl {
                             else escaped += c;
                         }
                         std::string code = cbIt->second + "(\"" + escaped + "\")";
-                        jsContext->eval(code);
+                        evalCallback(code);
                     } catch (const std::exception& e) {
                         reportError(e.what());
                     }
@@ -5383,7 +5389,7 @@ struct JsContext::Impl {
                 auto cbIt = webViewReadyCallbacks.find(windowId);
                 if (cbIt != webViewReadyCallbacks.end() && !cbIt->second.empty()) {
                     try {
-                        jsContext->eval(cbIt->second + "()");
+                        evalCallback(cbIt->second + "()");
                     } catch (const std::exception& e) {
                         reportError(e.what());
                     }
@@ -5395,7 +5401,7 @@ struct JsContext::Impl {
                 auto cbIt = webViewLoadedCallbacks.find(windowId);
                 if (cbIt != webViewLoadedCallbacks.end() && !cbIt->second.empty()) {
                     try {
-                        jsContext->eval(cbIt->second + "()");
+                        evalCallback(cbIt->second + "()");
                     } catch (const std::exception& e) {
                         reportError(e.what());
                     }
@@ -5495,7 +5501,7 @@ struct JsContext::Impl {
                                 else escaped += c;
                             }
                             std::string code = callbackName + "(\"" + escaped + "\")";
-                            jsContext->eval(code);
+                            evalCallback(code);
                         } catch (const std::exception& e) {
                             reportError(e.what());
                         }
@@ -5547,7 +5553,7 @@ struct JsContext::Impl {
             // If ready already fired (synchronous from open()), call the callback now
             if (webViewReadyFired.count(windowId) > 0 && !callbackName.empty()) {
                 try {
-                    jsContext->eval(callbackName + "()");
+                    evalCallback(callbackName + "()");
                 } catch (const std::exception& e) {
                     reportError(e.what());
                 }
@@ -6928,21 +6934,21 @@ class CanvasRenderingContext2D {
     // Fill/stroke
     fill(pathOrRule) {
         if (pathOrRule instanceof Path2D) {
-            _canvas_fill(pathOrRule._id);
+            _canvas_fill(pathOrRule._native);
         } else {
             _canvas_fill(-1);
         }
     }
     stroke(path) {
         if (path instanceof Path2D) {
-            _canvas_stroke(path._id);
+            _canvas_stroke(path._native);
         } else {
             _canvas_stroke(-1);
         }
     }
     clip(path) {
         if (path instanceof Path2D) {
-            _canvas_clip(path._id);
+            _canvas_clip(path._native);
         } else {
             _canvas_clip(-1);
         }
@@ -8754,6 +8760,17 @@ globalThis._jsImGuiRender = function() {
         }
     }
 
+    // Runs a script callback. eval() does not throw for an error in the
+    // script: it leaves the exception on the context, to be reported here.
+    void evalCallback(const std::string& code)
+    {
+        jsContext->eval(code);
+        if (jsContext->hasException()) {
+            reportError(jsContext->getExceptionMessage());
+            jsContext->clearException();
+        }
+    }
+
     void reportError(const std::string& message, const std::string& stack = "")
     {
         if (errorCallback) {
@@ -8862,6 +8879,11 @@ bool JsContext::executeScript(const std::string& code, const std::string& filena
     (void)filename;
     try {
         impl_->jsContext->eval(code);
+        if (impl_->jsContext->hasException()) {
+            impl_->reportError(impl_->jsContext->getExceptionMessage());
+            impl_->jsContext->clearException();
+            return false;
+        }
         return true;
     } catch (const std::exception& e) {
         impl_->reportError(e.what());
@@ -9045,7 +9067,7 @@ void JsContext::dispatchEvent(const Event& event)
                     for (const auto& listener : impl_->eventListeners["click"]) {
                         try {
                             auto code = std::format("{}({})", listener, clickInit);
-                            impl_->jsContext->eval(code);
+                            impl_->evalCallback(code);
                         } catch (const std::exception& e) {
                             impl_->reportError(e.what());
                         }
@@ -9105,7 +9127,7 @@ void JsContext::dispatchEvent(const Event& event)
         for (const auto& listener : impl_->eventListeners[eventType]) {
             try {
                 auto code = std::format("{}({})", listener, eventInit);
-                impl_->jsContext->eval(code);
+                impl_->evalCallback(code);
             } catch (const std::exception& e) {
                 impl_->reportError(e.what());
             }
@@ -9126,7 +9148,7 @@ void JsContext::processAnimationFrame(double timestamp)
 
         try {
             std::string code = cb.callback + "(" + std::to_string(timestamp) + ")";
-            impl_->jsContext->eval(code);
+            impl_->evalCallback(code);
         } catch (const std::exception& e) {
             impl_->reportError(e.what());
         }
@@ -9139,28 +9161,37 @@ void JsContext::processTimers()
 
     double now = getCurrentTimeMs();
 
-    // Process timers
-    std::vector<Timer> remaining;
-    for (auto& timer : impl_->timers) {
-        if (timer.cancelled) continue;
-
-        if (now >= timer.fireTime) {
-            try {
-                impl_->jsContext->eval(timer.callback + "()");
-            } catch (const std::exception& e) {
-                impl_->reportError(e.what());
-            }
-
-            // Re-schedule intervals
-            if (timer.interval > 0) {
-                timer.fireTime = now + timer.interval;
-                remaining.push_back(timer);
-            }
-        } else {
-            remaining.push_back(timer);
+    // Callbacks can add timers (a setTimeout chain) and cancel them, so the
+    // list is not walked while they run: the timers that are due are noted
+    // first and looked up again before each call. A timer added by a callback
+    // fires on a later pass.
+    std::vector<decltype(Timer::id)> due;
+    for (const auto& timer : impl_->timers) {
+        if (!timer.cancelled && now >= timer.fireTime) {
+            due.push_back(timer.id);
         }
     }
-    impl_->timers = std::move(remaining);
+
+    for (auto id : due) {
+        auto it = std::find_if(impl_->timers.begin(), impl_->timers.end(),
+                               [id](const Timer& timer) { return timer.id == id; });
+        if (it == impl_->timers.end() || it->cancelled) continue;
+
+        const std::string callback = it->callback;
+        if (it->interval > 0) {
+            it->fireTime = now + it->interval;  // re-schedule intervals
+        } else {
+            impl_->timers.erase(it);
+        }
+
+        try {
+            impl_->evalCallback(callback + "()");
+        } catch (const std::exception& e) {
+            impl_->reportError(e.what());
+        }
+    }
+
+    std::erase_if(impl_->timers, [](const Timer& timer) { return timer.cancelled; });
 
     // Note: jsengine handles Promise jobs internally after eval calls
 }
@@ -9258,7 +9289,7 @@ Canvas2D* JsContext::overlayCanvas() const
 void JsContext::callOverlayRender()
 {
     try {
-        impl_->jsContext->eval("_jsOverlayRender()");
+        impl_->evalCallback("_jsOverlayRender()");
     } catch (const std::exception& e) {
         impl_->reportError(e.what());
     }
@@ -9267,7 +9298,7 @@ void JsContext::callOverlayRender()
 void JsContext::callImGuiRender()
 {
     try {
-        impl_->jsContext->eval("_jsImGuiRender()");
+        impl_->evalCallback("_jsImGuiRender()");
     } catch (const std::exception& e) {
         impl_->reportError(e.what());
     }

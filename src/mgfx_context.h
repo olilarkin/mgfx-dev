@@ -70,6 +70,12 @@ public:
     void invalidateAll();   // Mark all windows as needing redraw
     bool anyWindowDirty() const;  // Check if any window needs redrawing
 
+    // Game controllers (see mgfx_gamepad.h). Background input: deliver
+    // controller input while no window of this app has the keyboard focus
+    // (process-wide; on by default in plugin mode and for contexts created
+    // with a hidden window, e.g. --headless).
+    void setGamepadBackgroundInput(bool enabled);
+
     // System theme (light/dark mode)
     SystemTheme systemTheme() const;
 

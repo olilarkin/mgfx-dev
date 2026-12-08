@@ -1,4 +1,5 @@
 #include "mgfx_context.h"
+#include "mgfx_gamepad.h"
 #include "mgfx_theme.h"
 #include "mgfx_trace.h"
 
@@ -616,6 +617,8 @@ struct Context::Impl {
     // Subsystems whose init is put off until the first frame is on screen (see
     // initDeferredSubsystems)
     Uint32 deferredSubsystems = 0;
+    // Holding a reference on the process-wide controller registry (mgfx_gamepad.cpp)
+    bool gamepadsAcquired = false;
 
     // Per-context theme override (when set, takes priority over global theme during rendering)
     std::optional<theme::Colors> themeOverride;
@@ -655,7 +658,7 @@ struct Context::Impl {
     };
 #endif
 
-    explicit Impl(bool pluginMode = false) {
+    explicit Impl(const ContextOptions& options = {}) {
 #if defined(MGFX_HAS_GRAPHITE) && !defined(__EMSCRIPTEN__)
         // Bring up the GPU device on a worker while SDL initializes on this
         // thread: neither depends on the other, and SDL's video init dominates
@@ -666,15 +669,15 @@ struct Context::Impl {
             initWebGPU();
             getFontManager();
         });
-        initSDL(pluginMode);
+        initSDL(options);
         gpuInit.join();
         initGraphite();
 #elif defined(MGFX_HAS_GRAPHITE)
-        initSDL(pluginMode);
+        initSDL(options);
         initWebGPU();
         initGraphite();
 #else
-        initSDL(pluginMode);
+        initSDL(options);
 #endif
     }
 
@@ -682,8 +685,9 @@ struct Context::Impl {
         cleanup();
     }
 
-    void initSDL(bool pluginMode) {
+    void initSDL(const ContextOptions& options) {
         if (sdlInitialized) return;
+        const bool pluginMode = options.pluginMode;
 
         if (pluginMode) {
             // Prevent SDL from installing signal handlers that conflict with the host
@@ -702,13 +706,22 @@ struct Context::Impl {
             sdlSubsystems = SDL_INIT_VIDEO;
         } else {
             sdlSubsystems = SDL_INIT_VIDEO | SDL_INIT_AUDIO;
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+            prewarmCoreAudio();
+#endif
+        }
+
+        if (options.enableGamepads.value_or(!pluginMode)) {
             // Enumerating HID devices and game controllers takes ~20ms that
             // nothing needs before the first frame; connected devices are
             // announced through the usual added events once this is initialized.
             deferredSubsystems = SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD;
-#if defined(__APPLE__) && !TARGET_OS_IPHONE
-            prewarmCoreAudio();
-#endif
+            // SDL drops controller input while none of its windows has the
+            // keyboard focus. A plugin's view is a child of the host's window,
+            // whose focus SDL doesn't see, so there it would drop everything.
+            if (pluginMode || options.gamepadBackgroundInput) {
+                SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+            }
         }
 
         SDL_Init(sdlSubsystems);
@@ -725,6 +738,10 @@ struct Context::Impl {
         deferredSubsystems = 0;
         if (SDL_InitSubSystem(flags)) {
             sdlSubsystems |= flags;
+            if (flags & SDL_INIT_GAMEPAD) {
+                detail::gamepadsAcquire();
+                gamepadsAcquired = true;
+            }
         } else {
             log::warn("MGFX: Failed to initialize input devices: {}", SDL_GetError());
         }
@@ -919,6 +936,10 @@ struct Context::Impl {
 
         // Quit SDL subsystems (not SDL_Quit which ignores refcounts and kills
         // SDL for all instances sharing this dylib)
+        if (gamepadsAcquired) {
+            detail::gamepadsRelease();
+            gamepadsAcquired = false;
+        }
         if (sdlInitialized) {
             SDL_RemoveEventWatch(&Impl::eventWatcherCallback, this);
             SDL_QuitSubSystem(sdlSubsystems);
@@ -1442,6 +1463,7 @@ struct Context::Impl {
                     break;
 
                 case SDL_EVENT_JOYSTICK_ADDED:
+                    detail::gamepadsSync();  // open it before anyone hears of it
                     event.type = Event::Type::JoystickAdded;
                     event.jdevice.joystickID = sdlEvent.jdevice.which;
                     break;
@@ -1475,6 +1497,7 @@ struct Context::Impl {
                     break;
 
                 case SDL_EVENT_GAMEPAD_ADDED:
+                    detail::gamepadsSync();
                     event.type = Event::Type::GamepadAdded;
                     event.gdevice.gamepadID = sdlEvent.gdevice.which;
                     break;
@@ -1673,6 +1696,13 @@ struct Context::Impl {
 #endif
 
 #ifdef MGFX_HAS_IMGUI
+            // ImGui keeps its own list of gamepads (for gamepad navigation) and
+            // refreshes it on these, which belong to no window
+            if (sdlEvent.type == SDL_EVENT_GAMEPAD_ADDED || sdlEvent.type == SDL_EVENT_GAMEPAD_REMOVED) {
+                for (auto* w : windowPtrs) {
+                    if (w->imguiEnabled()) w->processSDLEvent(sdlEvent);
+                }
+            }
             // Send to ImGui for the target window
             if (targetWindow && targetWindow->imguiEnabled()) {
                 targetWindow->processSDLEvent(sdlEvent);
@@ -1704,6 +1734,13 @@ struct Context::Impl {
                 if (globalEventCallback) {
                     globalEventCallback(event);
                 }
+            }
+
+            // Close a controller only once the callbacks have heard it is gone,
+            // so they can still ask gamepads::info() about it
+            if (event.type == Event::Type::JoystickRemoved ||
+                event.type == Event::Type::GamepadRemoved) {
+                detail::gamepadsSync();
             }
         }
     }
@@ -1764,13 +1801,16 @@ struct Context::Impl {
 // Context public interface
 
 Context::Context()
-    : impl_(std::make_unique<Impl>()) {}
+    : impl_(std::make_unique<Impl>(ContextOptions{})) {}
 
 Context::Context(const ContextOptions& options)
-    : impl_(std::make_unique<Impl>(options.pluginMode)) {}
+    : impl_(std::make_unique<Impl>(options)) {}
 
 Context::Context(const Config& config)
-    : impl_(std::make_unique<Impl>(config.nativeView != nullptr)) {
+    // A context made for a hidden window (headless runs) never has the keyboard
+    // focus, and SDL drops controller input without it
+    : impl_(std::make_unique<Impl>(ContextOptions{.pluginMode = config.nativeView != nullptr,
+                                                  .gamepadBackgroundInput = config.hidden})) {
     createWindow(config);
 }
 
@@ -2345,6 +2385,10 @@ bool Context::anyWindowDirty() const {
         }
     }
     return false;
+}
+
+void Context::setGamepadBackgroundInput(bool enabled) {
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, enabled ? "1" : "0");
 }
 
 SystemTheme Context::systemTheme() const {

@@ -15,6 +15,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSString*)loadShader:(NSString*)code;
 @property(nonatomic, readonly) NSArray<NSDictionary<NSString*, id>*>* shaderUniforms;
 - (void)setShaderUniform:(NSString*)name values:(NSArray<NSNumber*>*)values;
+- (void)setParagraphPage:(int)page scroll:(float)scroll;
+@property(nonatomic, readonly) float paragraphScrollRange;
 @property(nonatomic, readonly) BOOL scopeArmed;
 @property(nonatomic, readonly) BOOL scopeTriggered;
 @property(nonatomic, readonly) BOOL scopeHolding;

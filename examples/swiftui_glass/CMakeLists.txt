@@ -4,6 +4,9 @@ endif()
 if(NOT MGFX_ENABLE_PLAYER)
   message(FATAL_ERROR "The SwiftUI oscilloscope requires MGFX_ENABLE_PLAYER")
 endif()
+if(NOT MGFX_ENABLE_SKPARAGRAPH)
+  message(FATAL_ERROR "The SwiftUI paragraph scene requires MGFX_ENABLE_SKPARAGRAPH")
+endif()
 if(NOT MGFX_ENABLE_JS OR NOT MGFX_ENABLE_WEBVIEW)
   message(FATAL_ERROR "The SwiftUI JavaScript example requires MGFX_ENABLE_JS and MGFX_ENABLE_WEBVIEW")
 endif()
@@ -19,13 +22,14 @@ FetchContent_MakeAvailable(mgfx_monaco)
 
 add_library(swiftui_glass_renderer STATIC
   Bridge/ShaderScene.cpp
+  Bridge/ParagraphScene.cpp ../paragraph/paragraph_demo.cpp
   ../chladni/chladni_demo.cpp ../chladni/modal_plate.cpp ../chladni/plate_visualizer.cpp ../wgpu_synth/audio_generator.cpp
   Bridge/MGFXRenderer.mm Bridge/JavaScriptScene.cpp Bridge/ParticleScene.cpp Bridge/SponzaScene.cpp ../wgpu_demo/cgltf_impl.cpp)
 if(NOT IOS AND NOT VISIONOS)
   target_sources(swiftui_glass_renderer PRIVATE Bridge/MGFXCodeEditor.mm)
 endif()
 target_link_libraries(swiftui_glass_renderer PRIVATE mgfx glm::glm jsengine)
-target_include_directories(swiftui_glass_renderer PRIVATE ../chladni ../wgpu_synth ../particles ../oscilloscope ../wgpu_demo ../../modules/cgltf)
+target_include_directories(swiftui_glass_renderer PRIVATE ../paragraph ../chladni ../wgpu_synth ../particles ../oscilloscope ../wgpu_demo ../../modules/cgltf)
 target_compile_options(swiftui_glass_renderer PRIVATE
   "$<$<COMPILE_LANGUAGE:OBJCXX>:-fno-objc-arc>" -Wall -Wextra -Werror)
 set_target_properties(swiftui_glass_renderer PROPERTIES CXX_STANDARD 20 OBJCXX_STANDARD 20)
@@ -40,6 +44,7 @@ add_executable(swiftui_glass_demo MACOSX_BUNDLE
   Views/TweakPane.swift
   Views/ChladniPane.swift
   Views/ParticlePane.swift
+  Views/ParagraphPane.swift
   Views/SponzaPane.swift
   Views/OscilloscopePane.swift
   Views/ParameterSlider.swift
@@ -94,6 +99,7 @@ add_custom_target(swiftui_glass_resources
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${mgfx_monaco_SOURCE_DIR}/min/vs" "${MGFX_GLASS_RESOURCES}/editor/monaco/vs"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${MGFX_MONACO_NOTICES} "${MGFX_GLASS_RESOURCES}/editor/monaco"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${MGFX_GLASS_SPONZA_DIR}" "${MGFX_GLASS_RESOURCES}/Sponza"
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/../paragraph/fonts" "${MGFX_GLASS_RESOURCES}/ParagraphFonts"
   VERBATIM
 )
 add_dependencies(swiftui_glass_demo swiftui_glass_resources)
@@ -137,6 +143,13 @@ target_link_libraries(swiftui_oscilloscope_smoke PRIVATE mgfx glm::glm)
 target_include_directories(swiftui_oscilloscope_smoke PRIVATE ../chladni ../wgpu_synth ../particles ../oscilloscope ../wgpu_demo ../../modules/cgltf)
 set_target_properties(swiftui_oscilloscope_smoke PROPERTIES CXX_STANDARD 20)
 target_treat_all_warnings_as_errors(swiftui_oscilloscope_smoke)
+
+add_executable(swiftui_paragraph_smoke EXCLUDE_FROM_ALL
+  tests/paragraph_smoke.cpp Bridge/ParagraphScene.cpp ../paragraph/paragraph_demo.cpp)
+target_link_libraries(swiftui_paragraph_smoke PRIVATE mgfx)
+target_include_directories(swiftui_paragraph_smoke PRIVATE Bridge ../paragraph)
+set_target_properties(swiftui_paragraph_smoke PROPERTIES CXX_STANDARD 20)
+target_treat_all_warnings_as_errors(swiftui_paragraph_smoke)
 
 add_executable(swiftui_javascript_smoke EXCLUDE_FROM_ALL
   tests/javascript_smoke.cpp Bridge/JavaScriptScene.cpp)

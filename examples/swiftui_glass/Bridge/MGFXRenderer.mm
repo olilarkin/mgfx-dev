@@ -4,6 +4,7 @@
 #include "JavaScriptScene.h"
 #include "SponzaScene.h"
 #include "ParticleScene.h"
+#include "ParagraphScene.h"
 #include "ShaderScene.h"
 #include "chladni_demo.h"
 #include "include/core/SkCanvas.h"
@@ -20,6 +21,7 @@
     std::unique_ptr<JavaScriptScene> _javascript;
     std::unique_ptr<SponzaScene> _sponza;
     std::unique_ptr<ParticleScene> _particles;
+    std::unique_ptr<ParagraphScene> _paragraph;
     std::unique_ptr<mgfx::ChladniDemo> _chladni;
     double _javascriptTime;
     bool _javascriptPaused;
@@ -49,6 +51,8 @@
     auto *window = _context->windows()[0];
     window->setSkiaRenderCallback({});
     window->setRenderCallback({});
+    window->setEventCallback({});
+    _paragraph.reset();
     _chladni.reset();
     _particles.reset();
     _sponza.reset();
@@ -64,6 +68,15 @@
         _scope = std::make_unique<Oscilloscope>(*_context);
         _needsScopeUpdate = true;
         window->setRenderCallback([self](WGPURenderPassEncoder pass) { _scope->onRender(pass); });
+    } else if (scene == 6) {
+        NSString *path = [[[NSBundle mainBundle] resourcePath] stringByAppendingPathComponent:@"ParagraphFonts"];
+        if (![[NSFileManager defaultManager] fileExistsAtPath:[path stringByAppendingPathComponent:@"Roboto-Regular.ttf"]]) {
+            [_failure release];
+            _failure = [@"The bundled paragraph fonts are missing. Rebuild the app." copy];
+            return;
+        }
+        _paragraph = std::make_unique<ParagraphScene>(*_context, path.UTF8String);
+        window->setSkiaRenderCallback([self](SkCanvas* canvas) { _paragraph->render(canvas); });
     } else if (scene == 5) {
         _chladni = std::make_unique<mgfx::ChladniDemo>(*_context, window);
         _chladni->setNativeHost(true);
@@ -132,6 +145,11 @@
     for (NSNumber* value in values) components.push_back(value.floatValue);
     _shader->setUniform(name.UTF8String, components);
 }
+- (void)setParagraphPage:(int)page scroll:(float)scroll {
+    [self selectScene:6];
+    if (_paragraph) _paragraph->settings(page, scroll);
+}
+- (float)paragraphScrollRange { return _paragraph ? _paragraph->scrollRange() : 0.f; }
 - (void)resizeWidth:(int)width height:(int)height pixelWidth:(int)pixelWidth pixelHeight:(int)pixelHeight {
     _context->windows()[0]->setSizePixels(width, height, pixelWidth, pixelHeight);
     _needsScopeUpdate = true;
@@ -269,7 +287,9 @@
     if (_context) {
         _context->windows()[0]->setSkiaRenderCallback({});
         _context->windows()[0]->setRenderCallback({});
+        _context->windows()[0]->setEventCallback({});
     }
+    _paragraph.reset();
     _chladni.reset();
     _particles.reset();
     _sponza.reset();

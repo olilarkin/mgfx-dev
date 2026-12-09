@@ -2,7 +2,8 @@
 
 An Apple app shell with a native Liquid Glass tweak pane over an embedded MGFX
 canvas. The toolbar switches between **JavaScript** (default), **Oscilloscope**,
-**Shader**, and **Sponza** scenes. No ImGui UI is created by this app.
+**Shader**, **Sponza**, **Particles**, **Chladni**, and **SkParagraph** scenes.
+No ImGui UI is created by this app.
 
 ## Run on macOS 26+
 
@@ -20,7 +21,7 @@ cmake --build build/release --target swiftui_glass_demo
 open build/release/examples/swiftui_glass/swiftui_glass_demo.app
 ```
 
-Xcode 26+, Skia Graphite, `MGFX_ENABLE_PLAYER=ON`, `MGFX_ENABLE_JS=ON`, and
+Xcode 26+, Skia Graphite, `MGFX_ENABLE_SKPARAGRAPH=ON`, `MGFX_ENABLE_PLAYER=ON`, `MGFX_ENABLE_JS=ON`,
 `MGFX_ENABLE_WEBVIEW=ON`, and `MGFX_FETCH_SPONZA=ON` are required. The app option
 defaults off and is independent of `MGFX_BUILD_EXAMPLES`. For a bundle that can
 be moved outside the build tree, configure a separate build with
@@ -154,6 +155,31 @@ uniform removal, hot reload, binding errors, recovery, and backing-pixel resize:
 cmake --build build/release --target swiftui_shader_smoke
 ./build/release/examples/swiftui_glass/swiftui_shader_smoke \
   build/release/examples/swiftui_glass/swiftui_glass_demo.app/Contents/Resources/shaders
+```
+
+## SkParagraph
+
+Select **SkParagraph** for the standalone paragraph example's six pages: Basic
+Styling, Font Families, Text Alignment, Decorations, Truncation, and Emoji.
+The native Page picker selects a page; Reset returns to Basic Styling. Click
+the canvas and use Left/Right arrows to cycle pages. Scroll the canvas, drag on
+touch hosts, or use the Scroll slider to read longer pages. Short pages are
+centered vertically; every page uses a centered column capped at 720 points.
+Pause is disabled because these pages are static.
+
+The app packages the original six fonts under `ParagraphFonts` and uses the
+same `ParagraphDemo` rendering methods as the standalone example. The native
+adapter caches each laid-out page, relayouts on width changes, and applies the
+host's explicit logical-to-backing-pixel scale. Switching scenes releases its
+recorded drawing and callbacks; the selected page is retained.
+
+Verify all pages, bundled font decoding, scrolling, Retina resize, and scene
+recreation with:
+
+```sh
+cmake --build build/release --target swiftui_paragraph_smoke
+./build/release/examples/swiftui_glass/swiftui_paragraph_smoke \
+  build/release/examples/swiftui_glass/swiftui_glass_demo.app/Contents/Resources/ParagraphFonts
 ```
 
 ## Oscilloscope

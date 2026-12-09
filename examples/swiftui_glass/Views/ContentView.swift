@@ -56,7 +56,7 @@ struct ContentView: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                .frame(maxWidth: 680)
+                .frame(maxWidth: 800)
             }
             ToolbarItem {
                 Toggle(isOn: $parameters.showFPS) {
@@ -73,6 +73,7 @@ struct ContentView: View {
                 }
                 .keyboardShortcut((parameters.scene == .javascript || parameters.scene == .shader) ? "p" : .space,
                                   modifiers: (parameters.scene == .javascript || parameters.scene == .shader) ? [.command, .option] : [])
+                .disabled(parameters.scene == .paragraph)
             }
             ToolbarItem {
                 Button("Controls", systemImage: "slider.horizontal.3") {

@@ -156,6 +156,9 @@ final class SurfaceDriver {
                 parameters.particleError = renderer?.applyParticleSource(parameters.particleSource, kind: parameters.particleSourceKind) ?? "Renderer unavailable"
             }
         }
+        if parameters.scene == .paragraph {
+            renderer?.setParagraphPage(parameters.paragraphPage, scroll: Float(parameters.paragraphScroll))
+        }
         renderer?.drawScene(parameters.scene.rawValue, settings: parameters.scope,
                             speed: parameters.speed, paused: parameters.paused)
         if parameters.scene == .chladni, let renderer {
@@ -260,10 +263,12 @@ struct MGFXSurface: NSViewRepresentable {
             driver.attach(Unmanaged.passUnretained(self).toOpaque(), size: bounds.size)
             resizeRenderer()
         }
-        override var acceptsFirstResponder: Bool { driver?.parameters.scene == .sponza }
+        override var acceptsFirstResponder: Bool {
+            driver?.parameters.scene == .sponza || driver?.parameters.scene == .paragraph
+        }
         override func hitTest(_ point: NSPoint) -> NSView? {
             let hit = super.hitTest(point)
-            return hit != nil && (driver?.parameters.scene == .sponza || driver?.parameters.scene == .particles || driver?.parameters.scene == .chladni) ? self : hit
+            return hit != nil && (driver?.parameters.scene == .sponza || driver?.parameters.scene == .particles || driver?.parameters.scene == .chladni || driver?.parameters.scene == .paragraph) ? self : hit
         }
         private func chladniPointer(_ event: NSEvent, phase: Int32, right: Bool = false) {
             let p = convert(event.locationInWindow, from: nil)
@@ -289,6 +294,11 @@ struct MGFXSurface: NSViewRepresentable {
         }
         override func rightMouseDragged(with event: NSEvent) { mouseDragged(with: event) }
         override func scrollWheel(with event: NSEvent) {
+            if driver?.parameters.scene == .paragraph, let driver {
+                let range = max(1, driver.renderer?.paragraphScrollRange ?? 1)
+                driver.parameters.paragraphScroll = min(1, max(0, driver.parameters.paragraphScroll - Double(Float(event.scrollingDeltaY) / range)))
+                return
+            }
             let amount = Float(event.scrollingDeltaY) * (event.hasPreciseScrollingDeltas ? 0.1 : 1)
             if driver?.parameters.scene == .particles { driver?.renderer?.particleZoom(amount) }
             else { driver?.renderer?.sponzaZoom(amount) }
@@ -309,6 +319,12 @@ struct MGFXSurface: NSViewRepresentable {
             }
         }
         override func keyDown(with event: NSEvent) {
+            if driver?.parameters.scene == .paragraph, let driver,
+               !event.modifierFlags.contains(.command), event.keyCode == 123 || event.keyCode == 124 {
+                driver.parameters.paragraphPage = (driver.parameters.paragraphPage + (event.keyCode == 123 ? 5 : 1)) % 6
+                driver.parameters.paragraphScroll = 0
+                return
+            }
             if let direction = direction(for: event), !event.modifierFlags.contains(.command) {
                 driver?.parameters.sponzaMovement.insert(direction)
             } else { super.keyDown(with: event) }
@@ -375,6 +391,13 @@ struct MGFXSurface: UIViewRepresentable {
             driver?.renderer?.chladniPointer(2, x: Float(p.x), y: Float(p.y), driver: false)
         }
         @objc private func pan(_ gesture: UIPanGestureRecognizer) {
+            if driver?.parameters.scene == .paragraph, let driver {
+                let movement = gesture.translation(in: self)
+                let range = max(1, driver.renderer?.paragraphScrollRange ?? 1)
+                driver.parameters.paragraphScroll = min(1, max(0, driver.parameters.paragraphScroll - Double(Float(movement.y) / range)))
+                gesture.setTranslation(.zero, in: self)
+                return
+            }
             if driver?.parameters.scene == .chladni {
                 let p = gesture.location(in: self)
                 let phase: Int32 = gesture.state == .began ? 0 : (gesture.state == .changed ? 1 : 2)

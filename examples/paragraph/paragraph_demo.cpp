@@ -14,6 +14,7 @@
 
 #include <SDL3/SDL_keycode.h>
 #include <cstdio>
+#include <algorithm>
 
 // Use theme colors via inline getter struct
 // Enables Colors.background syntax while dynamically reading from theme
@@ -42,17 +43,18 @@ struct ThemeColors {
 static ThemeColors Colors = ThemeColors::fromTheme();
 inline void refreshThemeColors() { Colors = ThemeColors::fromTheme(); }
 
-ParagraphDemo::ParagraphDemo(mgfx::Context& ctx, mgfx::ResourceManager& resources)
+ParagraphDemo::ParagraphDemo(mgfx::Context& ctx, mgfx::ResourceManager& resources, bool installCallbacks)
     : window_(ctx.windows()[0]), resources_(resources) {
+    if (installCallbacks) {
 #ifdef MGFX_HAS_GRAPHITE
-    window_->setSkiaRenderCallback([this](SkCanvas* canvas) {
-        onRender(canvas);
-    });
+        window_->setSkiaRenderCallback([this](SkCanvas* canvas) {
+            onRender(canvas);
+        });
 #endif
-
-    window_->setEventCallback([this](const mgfx::Event& event) {
-        onEvent(event);
-    });
+        window_->setEventCallback([this](const mgfx::Event& event) {
+            onEvent(event);
+        });
+    }
 
     // Register custom fonts
     registerCustomFonts();
@@ -159,15 +161,7 @@ void ParagraphDemo::onRender(SkCanvas* skCanvas) {
     const float contentY = 80;
 
 #ifdef MGFX_HAS_SKPARAGRAPH
-    // Render current demo
-    switch (currentDemo_) {
-        case 0: renderBasicStyling(skCanvas, margin, contentY, contentWidth); break;
-        case 1: renderFontFamilies(skCanvas, margin, contentY, contentWidth); break;
-        case 2: renderTextAlignment(skCanvas, margin, contentY, contentWidth); break;
-        case 3: renderDecorations(skCanvas, margin, contentY, contentWidth); break;
-        case 4: renderTruncation(skCanvas, margin, contentY, contentWidth); break;
-        case 5: renderEmoji(skCanvas, margin, contentY, contentWidth); break;
-    }
+    renderPage(skCanvas, currentDemo_, margin, contentY, contentWidth);
 #else
     ctx.setFillStyle(Colors.red);
     ctx.setFont("16px sans-serif");
@@ -189,7 +183,12 @@ void ParagraphDemo::onRender(SkCanvas* skCanvas) {
 
 #ifdef MGFX_HAS_SKPARAGRAPH
 
-void ParagraphDemo::renderBasicStyling(SkCanvas* canvas, float x, float y, float width) {
+void ParagraphDemo::paintParagraph(mgfx::Paragraph& paragraph, SkCanvas* canvas, float x, float y) {
+    contentWidth_ = std::max(contentWidth_, paragraph.longestLine());
+    paragraph.paint(canvas, x, y);
+}
+
+float ParagraphDemo::renderBasicStyling(SkCanvas* canvas, float x, float y, float width) {
     mgfx::ParagraphBuilder builder;
 
     // Section title
@@ -301,10 +300,11 @@ void ParagraphDemo::renderBasicStyling(SkCanvas* canvas, float x, float y, float
 
     auto para = builder.build();
     para->layout(width);
-    para->paint(canvas, x, y);
+    paintParagraph(*para, canvas, x, y);
+    return para->height();
 }
 
-void ParagraphDemo::renderFontFamilies(SkCanvas* canvas, float x, float y, float width) {
+float ParagraphDemo::renderFontFamilies(SkCanvas* canvas, float x, float y, float width) {
     float currentY = y;
 
     // Title
@@ -318,7 +318,7 @@ void ParagraphDemo::renderFontFamilies(SkCanvas* canvas, float x, float y, float
         builder.addText("Font Families");
         auto para = builder.build();
         para->layout(width);
-        para->paint(canvas, x, currentY);
+        paintParagraph(*para, canvas, x, currentY);
         currentY += para->height() + 10;
     }
 
@@ -333,7 +333,7 @@ void ParagraphDemo::renderFontFamilies(SkCanvas* canvas, float x, float y, float
         builder.addText("Custom Bundled Fonts (loaded via registerFont)");
         auto para = builder.build();
         para->layout(width);
-        para->paint(canvas, x, currentY);
+        paintParagraph(*para, canvas, x, currentY);
         currentY += para->height() + 10;
     }
 
@@ -373,7 +373,7 @@ void ParagraphDemo::renderFontFamilies(SkCanvas* canvas, float x, float y, float
 
             auto para = builder.build();
             para->layout(width);
-            para->paint(canvas, x, currentY);
+            paintParagraph(*para, canvas, x, currentY);
             currentY += para->height() + 2;
         }
 
@@ -389,7 +389,7 @@ void ParagraphDemo::renderFontFamilies(SkCanvas* canvas, float x, float y, float
 
             auto para = builder.build();
             para->layout(width);
-            para->paint(canvas, x, currentY);
+            paintParagraph(*para, canvas, x, currentY);
             currentY += para->height() + 10;
         }
     }
@@ -407,7 +407,7 @@ void ParagraphDemo::renderFontFamilies(SkCanvas* canvas, float x, float y, float
         builder.addText("System Fonts (platform-native)");
         auto para = builder.build();
         para->layout(width);
-        para->paint(canvas, x, currentY);
+        paintParagraph(*para, canvas, x, currentY);
         currentY += para->height() + 10;
     }
 
@@ -457,7 +457,7 @@ void ParagraphDemo::renderFontFamilies(SkCanvas* canvas, float x, float y, float
 
             auto para = builder.build();
             para->layout(width);
-            para->paint(canvas, x, currentY);
+            paintParagraph(*para, canvas, x, currentY);
             currentY += para->height() + 2;
         }
 
@@ -473,13 +473,14 @@ void ParagraphDemo::renderFontFamilies(SkCanvas* canvas, float x, float y, float
 
             auto para = builder.build();
             para->layout(width);
-            para->paint(canvas, x, currentY);
+            paintParagraph(*para, canvas, x, currentY);
             currentY += para->height() + 12;
         }
     }
+    return currentY - y;
 }
 
-void ParagraphDemo::renderTextAlignment(SkCanvas* canvas, float x, float y, float width) {
+float ParagraphDemo::renderTextAlignment(SkCanvas* canvas, float x, float y, float width) {
     float currentY = y;
 
     // Title
@@ -493,7 +494,7 @@ void ParagraphDemo::renderTextAlignment(SkCanvas* canvas, float x, float y, floa
         builder.addText("Text Alignment");
         auto para = builder.build();
         para->layout(width);
-        para->paint(canvas, x, currentY);
+        paintParagraph(*para, canvas, x, currentY);
         currentY += para->height() + 20;
     }
 
@@ -524,7 +525,7 @@ void ParagraphDemo::renderTextAlignment(SkCanvas* canvas, float x, float y, floa
             builder.addText(alignment.name);
             auto para = builder.build();
             para->layout(width);
-            para->paint(canvas, x, currentY);
+            paintParagraph(*para, canvas, x, currentY);
             currentY += para->height() + 5;
         }
 
@@ -542,13 +543,14 @@ void ParagraphDemo::renderTextAlignment(SkCanvas* canvas, float x, float y, floa
 
             auto para = builder.build();
             para->layout(width);
-            para->paint(canvas, x, currentY);
+            paintParagraph(*para, canvas, x, currentY);
             currentY += para->height() + 20;
         }
     }
+    return currentY - y;
 }
 
-void ParagraphDemo::renderDecorations(SkCanvas* canvas, float x, float y, float width) {
+float ParagraphDemo::renderDecorations(SkCanvas* canvas, float x, float y, float width) {
     mgfx::ParagraphBuilder builder;
 
     // Title
@@ -639,10 +641,11 @@ void ParagraphDemo::renderDecorations(SkCanvas* canvas, float x, float y, float 
 
     auto para = builder.build();
     para->layout(width);
-    para->paint(canvas, x, y);
+    paintParagraph(*para, canvas, x, y);
+    return para->height();
 }
 
-void ParagraphDemo::renderTruncation(SkCanvas* canvas, float x, float y, float width) {
+float ParagraphDemo::renderTruncation(SkCanvas* canvas, float x, float y, float width) {
     float currentY = y;
 
     // Title
@@ -656,7 +659,7 @@ void ParagraphDemo::renderTruncation(SkCanvas* canvas, float x, float y, float w
         builder.addText("Text Truncation");
         auto para = builder.build();
         para->layout(width);
-        para->paint(canvas, x, currentY);
+        paintParagraph(*para, canvas, x, currentY);
         currentY += para->height() + 20;
     }
 
@@ -679,7 +682,7 @@ void ParagraphDemo::renderTruncation(SkCanvas* canvas, float x, float y, float w
             builder.addText(label);
             auto para = builder.build();
             para->layout(width);
-            para->paint(canvas, x, currentY);
+            paintParagraph(*para, canvas, x, currentY);
             currentY += para->height() + 5;
         }
 
@@ -698,13 +701,14 @@ void ParagraphDemo::renderTruncation(SkCanvas* canvas, float x, float y, float w
 
             auto para = builder.build();
             para->layout(width);
-            para->paint(canvas, x, currentY);
+            paintParagraph(*para, canvas, x, currentY);
             currentY += para->height() + 15;
         }
     }
+    return currentY - y;
 }
 
-void ParagraphDemo::renderEmoji(SkCanvas* canvas, float x, float y, float width) {
+float ParagraphDemo::renderEmoji(SkCanvas* canvas, float x, float y, float width) {
     float currentY = y;
 
     // Title
@@ -718,7 +722,7 @@ void ParagraphDemo::renderEmoji(SkCanvas* canvas, float x, float y, float width)
         builder.addText("Emoji Rendering");
         auto para = builder.build();
         para->layout(width);
-        para->paint(canvas, x, currentY);
+        paintParagraph(*para, canvas, x, currentY);
         currentY += para->height() + 20;
     }
 
@@ -756,7 +760,7 @@ void ParagraphDemo::renderEmoji(SkCanvas* canvas, float x, float y, float width)
             builder.addText(section.label);
             auto para = builder.build();
             para->layout(width);
-            para->paint(canvas, x, currentY);
+            paintParagraph(*para, canvas, x, currentY);
             currentY += para->height() + 2;
         }
 
@@ -770,7 +774,7 @@ void ParagraphDemo::renderEmoji(SkCanvas* canvas, float x, float y, float width)
             builder.addText(section.text);
             auto para = builder.build();
             para->layout(width);
-            para->paint(canvas, x, currentY);
+            paintParagraph(*para, canvas, x, currentY);
             currentY += para->height() + 10;
         }
     }
@@ -796,11 +800,33 @@ void ParagraphDemo::renderEmoji(SkCanvas* canvas, float x, float y, float width)
 
         auto para = builder.build();
         para->layout(width);
-        para->paint(canvas, x, currentY);
+        paintParagraph(*para, canvas, x, currentY);
+        currentY += para->height();
     }
+    return currentY - y;
 }
 
 #endif // MGFX_HAS_SKPARAGRAPH
+
+float ParagraphDemo::renderPage(SkCanvas* canvas, int page, float x, float y, float width) {
+    refreshThemeColors();
+    // Alignment and truncation demonstrate the full layout column. Other pages
+    // report their actual text width so a native host can center the sample.
+    contentWidth_ = (page == 2 || page == 4) ? width : 0;
+#ifdef MGFX_HAS_SKPARAGRAPH
+    switch (page) {
+        case 0: return renderBasicStyling(canvas, x, y, width);
+        case 1: return renderFontFamilies(canvas, x, y, width);
+        case 2: return renderTextAlignment(canvas, x, y, width);
+        case 3: return renderDecorations(canvas, x, y, width);
+        case 4: return renderTruncation(canvas, x, y, width);
+        case 5: return renderEmoji(canvas, x, y, width);
+    }
+#else
+    (void)canvas; (void)page; (void)x; (void)y; (void)width;
+#endif
+    return 0;
+}
 
 void ParagraphDemo::onEvent(const mgfx::Event& event) {
     switch (event.type) {

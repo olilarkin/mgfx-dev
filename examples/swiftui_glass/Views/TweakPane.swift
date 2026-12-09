@@ -25,6 +25,8 @@ struct TweakPane: View {
             }
             if parameters.scene == .oscilloscope {
                 OscilloscopePane(parameters: parameters)
+            } else if parameters.scene == .paragraph {
+                ParagraphPane(parameters: parameters)
             } else if parameters.scene == .chladni {
                 ChladniPane(parameters: parameters)
             } else if parameters.scene == .particles {

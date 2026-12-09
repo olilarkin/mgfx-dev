@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum DemoScene: Int32, CaseIterable, Identifiable {
-    case oscilloscope, shader, javascript, sponza, particles, chladni
+    case oscilloscope, shader, javascript, sponza, particles, chladni, paragraph
     var id: Self { self }
     var title: String {
         switch self {
@@ -11,6 +11,7 @@ enum DemoScene: Int32, CaseIterable, Identifiable {
         case .sponza: "Sponza"
         case .particles: "Particles"
         case .chladni: "Chladni"
+        case .paragraph: "SkParagraph"
         }
     }
 }
@@ -22,6 +23,10 @@ enum ScopeAudioAction {
 @MainActor @Observable
 final class SceneParameters {
     var scene = DemoScene.javascript
+    var paragraphPage: Int32 = 0
+    var paragraphScroll = 0.0
+    static let paragraphPages = ["Basic Styling", "Font Families", "Text Alignment",
+                                 "Decorations", "Truncation", "Emoji"]
     var chladni = MGFXChladniPresetSettings(0)
     var chladniPreset: Int32 = 0
     var chladniRevision = 0
@@ -87,6 +92,9 @@ final class SceneParameters {
         if scene == .oscilloscope {
             scope = MGFXOscilloscopeDefaultSettings()
             shouldArm = true
+        } else if scene == .paragraph {
+            paragraphPage = 0
+            paragraphScroll = 0
         } else if scene == .chladni {
             chladniPreset = 0
             chladni = MGFXChladniPresetSettings(0)

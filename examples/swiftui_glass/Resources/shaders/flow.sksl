@@ -1,0 +1,17 @@
+// Coordinates and resolution are in logical points. Time is scaled by Flow.
+uniform float2 resolution;
+uniform float time;
+uniform float frequency; // @slider(1, 10, 4)
+uniform float hue; // @slider(0, 1, 0.55)
+half4 main(float2 p) {
+    float2 uv = (p - resolution * .5) / min(resolution.x, resolution.y);
+    float z = 0.;
+    for (int i = 0; i < 5; ++i) {
+        float f = float(i) + 1.;
+        uv += .12 * float2(sin(uv.y * frequency + time / f), cos(uv.x * frequency - time / f));
+        z += sin(uv.x * f * 2. + time * .3) * cos(uv.y * f * 2. - time * .2) / f;
+    }
+    float3 color = .5 + .5 * cos(z * 2. + hue * 6.28318 + float3(0., 2.1, 4.2));
+    color *= .55 + .45 * (1. - smoothstep(0., 1.2, length(uv)));
+    return half4(half3(color), 1.);
+}

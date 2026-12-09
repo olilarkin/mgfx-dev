@@ -30,6 +30,9 @@ final class SurfaceDriver {
     private var previousScene: DemoScene?
     private var chladniRevision = -1
     private var scriptRevision = -1
+    private var shaderRevision = -1
+    private var shaderDocument: ShaderDocument?
+    private var shaderUniformSnapshot: [ShaderUniform]?
     private var publishedSponzaTime: Float?
 
     init(_ parameters: SceneParameters) { self.parameters = parameters }
@@ -78,12 +81,37 @@ final class SurfaceDriver {
             publishedSponzaTime = nil
             parameters.sponzaMovement.removeAll()
         }
-        if parameters.scene == .javascript && scriptRevision != parameters.scriptRevision {
-            scriptRevision = parameters.scriptRevision
-            if renderer?.loadJavaScript(parameters.scriptSource) == true {
-                parameters.scriptDirty = false
+        if parameters.scene == .javascript && scriptRevision != parameters.script.revision {
+            scriptRevision = parameters.script.revision
+            if renderer?.loadJavaScript(parameters.script.submittedSource) == true {
+                parameters.script.dirty = parameters.script.source != parameters.script.submittedSource
             }
-            parameters.scriptError = renderer?.javaScriptError ?? "Could not create the JavaScript scene."
+            parameters.script.error = renderer?.javaScriptError ?? "Could not create the JavaScript scene."
+            parameters.script.appliedRevision = scriptRevision
+        }
+        if parameters.scene == .shader && (shaderDocument !== parameters.shaderState || shaderRevision != parameters.shader.revision) {
+            let state = parameters.shaderState
+            // Restore this preset's last good effect before trying a draft that
+            // may have failed earlier. Its controls must match the visible effect.
+            if shaderDocument !== state, let source = state.lastGoodSource,
+               renderer?.loadShader(source).isEmpty == true {
+                state.accept(renderer?.shaderUniforms ?? [], source: source)
+            }
+            shaderDocument = state
+            shaderRevision = parameters.shader.revision
+            parameters.shader.error = renderer?.loadShader(parameters.shader.submittedSource) ?? "Renderer unavailable"
+            parameters.shader.appliedRevision = shaderRevision
+            if parameters.shader.error.isEmpty {
+                state.accept(renderer?.shaderUniforms ?? [], source: parameters.shader.submittedSource)
+                parameters.shader.dirty = parameters.shader.source != parameters.shader.submittedSource
+            }
+            shaderUniformSnapshot = nil
+        }
+        if parameters.scene == .shader, shaderUniformSnapshot != parameters.shaderState.uniforms {
+            for uniform in parameters.shaderState.uniforms {
+                renderer?.setShaderUniform(uniform.name, values: uniform.values.map { NSNumber(value: $0) })
+            }
+            shaderUniformSnapshot = parameters.shaderState.uniforms
         }
         if parameters.scene == .oscilloscope {
             if let action = parameters.pendingAudioAction {
@@ -129,8 +157,7 @@ final class SurfaceDriver {
             }
         }
         renderer?.drawScene(parameters.scene.rawValue, settings: parameters.scope,
-                            speed: parameters.speed, frequency: parameters.frequency,
-                            hue: parameters.hue, paused: parameters.paused)
+                            speed: parameters.speed, paused: parameters.paused)
         if parameters.scene == .chladni, let renderer {
             if parameters.chladniFrequency != renderer.chladniFrequency {
                 parameters.chladniFrequency = renderer.chladniFrequency
@@ -150,7 +177,7 @@ final class SurfaceDriver {
         let now = ProcessInfo.processInfo.systemUptime
         if now - statusTime >= 0.25, let renderer {
             statusTime = now
-            if parameters.scene == .javascript { parameters.scriptError = renderer.javaScriptError }
+            if parameters.scene == .javascript { parameters.script.error = renderer.javaScriptError }
             if parameters.scene == .sponza {
                 parameters.sponza.timeOfDay = renderer.sponzaTimeOfDay
                 publishedSponzaTime = parameters.sponza.timeOfDay

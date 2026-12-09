@@ -46,8 +46,6 @@ final class SceneParameters {
     var resetSponzaCamera = false
     var scope = MGFXOscilloscopeDefaultSettings()
     var speed = 0.6
-    var frequency = 4.0
-    var hue = 0.55
     var paused = false
     var failure: String?
     var showFPS = false
@@ -59,14 +57,13 @@ final class SceneParameters {
         }
         return code
     }
-    var scriptSource = SceneParameters.defaultScript
-    var scriptRevision = 0
-    var editorContentRevision = 0
-    var editorReady = false
-    var scriptDirty = false
-    var liveScript = true
-    var scriptError = ""
-    var editorError = ""
+    let script = CodeDocument(path: "ribbons.js", source: SceneParameters.defaultScript)
+    var shaderPreset = ShaderPreset.flow
+    private let shaderDocuments = Dictionary(uniqueKeysWithValues: ShaderPreset.allCases.map {
+        ($0, ShaderDocument(path: "\($0.rawValue).sksl", source: $0.source))
+    })
+    var shaderState: ShaderDocument { shaderDocuments[shaderPreset]! }
+    var shader: CodeDocument { shaderState.code }
     var shouldArm = false
     var scopeArmed = true
     var scopeTriggered = false
@@ -110,14 +107,10 @@ final class SceneParameters {
             sponza = MGFXDeferredDefaultSettings()
             resetSponzaCamera = true
         } else if scene == .javascript {
-            scriptSource = Self.defaultScript
-            scriptRevision += 1
-            editorContentRevision += 1
-            scriptDirty = false
+            script.reset(to: Self.defaultScript)
         } else {
+            shaderState.reset(to: shaderPreset.source)
             speed = 0.6
-            frequency = 4.0
-            hue = 0.55
         }
         paused = false
     }

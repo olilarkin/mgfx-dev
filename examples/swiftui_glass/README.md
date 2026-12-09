@@ -99,6 +99,63 @@ This editor uses MGFX's macOS WebView backend. The shared UIKit scaffold display
 an explicit unavailable state for Monaco until a mobile WebView backend exists.
 The responsive editor CSS follows Modern Web Guidance's flex-item sizing rules.
 
+## Runtime SkSL shader and Monaco editor
+
+Select **Shader** to edit the bundled `Resources/shaders/flow.sksl` in Monaco.
+SkSL has its own syntax highlighting, comments, bracket matching, and source-line
+compiler markers. The shader runs through `mgfx::RuntimeShader` on the native
+Skia/WebGPU canvas. Monaco only edits source and uses the app's bundled assets.
+
+- The **Preset** picker offers Flow, Plasma, Orbiting Rings, Metaballs, Aurora,
+  Kaleidoscope, Voronoi Cells, Neon Tunnel, and Julia Fractal. Each preset has
+  its own editable source, Live setting, and retained draft. Selecting a preset
+  renders its last submitted source immediately, even with Live disabled.
+- **Live** compiles after a 300 ms typing debounce. Disable it to stage a draft,
+  then press **Compile**, Command-Enter, or Command-S to apply it.
+- Compile errors appear in the scrollable status area and in Monaco. The last
+  valid shader continues rendering. Fix the source and compile to recover.
+- Sliders come from the successfully compiled shader's uniform metadata. Labels
+  match the source, including vector components, integer values, arrays, and
+  matrix components. Presets expose controls such as `zoom`, `petals`,
+  `cellDensity`, and `hue`. Adding/removing uniforms updates the pane after a
+  successful compile; staged or invalid edits keep the previous effect's controls.
+- The host supplies `float2 resolution` in logical points and `float time` in
+  seconds. These appear as automatic inputs when declared. **Animation speed**
+  is a separate host playback control, shown only when `time` is declared.
+- Declare a range and default in a trailing comment:
+
+  ```glsl
+  uniform float exposure; // @slider(0, 3, 1)
+  uniform int petals; // @slider(3, 16, 7)
+  ```
+
+  Without an annotation, floats use 0…1 and integers use 0…10, both initially
+  zero. Vector/array/matrix components share the annotated range and default.
+  Values are retained per preset and across compatible recompiles, and clamped
+  when the annotated range changes. Reset restores annotated defaults. Child
+  effects still need external resources and produce a binding diagnostic.
+- **Command-Option-P** pauses shader time; Space remains available for editing.
+  Compilation and resize still work while paused, including Retina displays.
+- **Reset** restores the selected preset's bundled shader and default sliders.
+  Edits to other presets are kept. Hiding/reopening
+  controls or switching scenes keeps the separate SkSL and JavaScript drafts
+  for the window's lifetime. Staged text is applied only on an explicit compile
+  or when Live is enabled. Edits do not write into the bundle or repository.
+
+The shared native editor host follows Modern Web Guidance for accessible source
+labels and preserves Monaco's keyboard navigation and diagnostic UI.
+
+Verify all nine bundled presets compile, render distinct spatial detail,
+animate, and respond to their reflected shape and hue uniforms. GPU readback also
+checks custom scalar/vector/integer/array/matrix bindings, annotation defaults,
+uniform removal, hot reload, binding errors, recovery, and backing-pixel resize:
+
+```sh
+cmake --build build/release --target swiftui_shader_smoke
+./build/release/examples/swiftui_glass/swiftui_shader_smoke \
+  build/release/examples/swiftui_glass/swiftui_glass_demo.app/Contents/Resources/shaders
+```
+
 ## Oscilloscope
 
 This uses the actual `examples/oscilloscope/oscilloscope.h` WebGPU renderer,

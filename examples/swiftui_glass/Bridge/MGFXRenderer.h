@@ -11,6 +11,10 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) NSString *failure;
 @property(nonatomic, readonly) NSString *javaScriptError;
 - (BOOL)loadJavaScript:(NSString*)code;
+// Empty diagnostic means the new shader replaced the previous one.
+- (NSString*)loadShader:(NSString*)code;
+@property(nonatomic, readonly) NSArray<NSDictionary<NSString*, id>*>* shaderUniforms;
+- (void)setShaderUniform:(NSString*)name values:(NSArray<NSNumber*>*)values;
 @property(nonatomic, readonly) BOOL scopeArmed;
 @property(nonatomic, readonly) BOOL scopeTriggered;
 @property(nonatomic, readonly) BOOL scopeHolding;
@@ -19,7 +23,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) float audioPosition;
 @property(nonatomic, readonly) float audioDuration;
 - (void)resizeWidth:(int)width height:(int)height pixelWidth:(int)pixelWidth pixelHeight:(int)pixelHeight;
-- (void)drawScene:(int)scene settings:(MGFXOscilloscopeSettings)settings speed:(double)speed frequency:(double)frequency hue:(double)hue paused:(BOOL)paused;
+- (void)drawScene:(int)scene settings:(MGFXOscilloscopeSettings)settings speed:(double)speed paused:(BOOL)paused;
 - (void)setParticleShape:(int)shape morph:(float)morph size:(float)size falloff:(float)falloff threshold:(float)threshold intensity:(float)intensity blur:(int)blur resetCamera:(BOOL)reset;
 - (NSString*)applyParticleSource:(NSString*)source kind:(int)kind;
 - (void)restoreParticleShape:(int)shape;

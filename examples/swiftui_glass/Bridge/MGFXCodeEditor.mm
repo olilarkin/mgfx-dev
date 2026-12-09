@@ -37,14 +37,14 @@ static std::string jsonString(NSString* value) {
 - (void)resizeWidth:(float)width height:(float)height {
     _webview->setBounds(0, 0, width, height);
 }
-- (void)setSource:(NSString*)source {
-    _webview->evaluateJS("setContent(" + jsonString(source) + ", 'ribbons.js')");
+- (void)setSource:(NSString*)source path:(NSString*)path {
+    _webview->evaluateJS("setContent(" + jsonString(source) + ", " + jsonString(path) + ")");
 }
 - (void)setAutoApply:(BOOL)enabled {
     _webview->evaluateJS(enabled ? "setAutoApply(true)" : "setAutoApply(false)");
 }
-- (void)setRuntimeError:(NSString*)error {
-    _webview->evaluateJS("setRuntimeError(" + jsonString(error) + ")");
+- (void)setRuntimeError:(NSString*)error appliedSource:(NSString*)source {
+    _webview->evaluateJS("setRuntimeError(" + jsonString(error) + ", " + jsonString(source) + ")");
 }
 - (void)dealloc {
     _webview.reset();

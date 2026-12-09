@@ -1,0 +1,21 @@
+// Layered procedural light curtains. The folds uniform controls curtain density.
+uniform float2 resolution;
+uniform float time;
+uniform float folds; // @slider(1, 10, 4)
+uniform float hue; // @slider(0, 1, 0.55)
+
+half4 main(float2 p) {
+    float2 uv = (p - resolution * 0.5) / min(resolution.x, resolution.y);
+    float3 col = float3(0.008, 0.015, 0.045);
+    for (int i = 0; i < 5; ++i) {
+        float layer = float(i);
+        float x = uv.x * (folds + 1.0) + layer * 1.7;
+        float fold = sin(x + time * 0.35) * 0.12
+                   + sin(x * 2.3 - time * 0.22 + layer) * 0.05;
+        float ridge = uv.y + 0.08 + layer * 0.065 - fold;
+        float curtain = exp(-abs(ridge) * 13.0) * (0.5 + 0.5 * sin(x * 3.0 + time + layer));
+        float3 tint = 0.5 + 0.5 * cos(hue * 6.28318 + layer * 0.45 + float3(0, 2.1, 4.2));
+        col += tint * curtain * 0.38;
+    }
+    return half4(half3(1.0 - exp(-col * 1.7)), 1);
+}

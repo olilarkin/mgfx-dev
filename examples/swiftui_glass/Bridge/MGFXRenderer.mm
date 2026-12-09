@@ -4,6 +4,7 @@
 #include "JavaScriptScene.h"
 #include "SponzaScene.h"
 #include "ParticleScene.h"
+#include "ShaderScene.h"
 #include "chladni_demo.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
@@ -14,7 +15,7 @@
 
 @implementation MGFXRenderer {
     std::unique_ptr<mgfx::Context> _context;
-    std::optional<mgfx::RuntimeShader> _shader;
+    std::unique_ptr<ShaderScene> _shader;
     std::unique_ptr<Oscilloscope> _scope;
     std::unique_ptr<JavaScriptScene> _javascript;
     std::unique_ptr<SponzaScene> _sponza;
@@ -26,9 +27,8 @@
     int _scene;
     bool _needsScopeUpdate, _scopeSuspended, _resumeAudio;
     std::chrono::steady_clock::time_point _previous;
-    float _time, _frequency, _hue;
+    float _time;
     NSString *_failure;
-    NSString *_shaderFailure;
 }
 - (instancetype)initWithView:(void *)view width:(int)width height:(int)height {
     if (!(self = [super init])) return nil;
@@ -40,31 +40,7 @@
     config.height = height;
     _context = mgfx::Context::Create(config);
     if (!_context) { [self release]; return nil; }
-    auto result = mgfx::RuntimeShader::MakeShader(R"(
-        uniform float2 resolution;
-        uniform float time;
-        uniform float frequency;
-        uniform float hue;
-        half4 main(float2 p) {
-            float2 uv = (p - resolution * .5) / min(resolution.x, resolution.y);
-            float z = 0.;
-            for (int i = 0; i < 5; ++i) {
-                float f = float(i) + 1.;
-                uv += .12 * float2(sin(uv.y * frequency + time / f), cos(uv.x * frequency - time / f));
-                z += sin(uv.x * f * 2. + time * .3) * cos(uv.y * f * 2. - time * .2) / f;
-            }
-            float3 color = .5 + .5 * cos(z * 2. + hue * 6.28318 + float3(0., 2.1, 4.2));
-            color *= .55 + .45 * (1. - smoothstep(0., 1.2, length(uv)));
-            return half4(half3(color), 1.);
-        }
-    )");
-    if (!result) {
-        [_failure release];
-        _shaderFailure = [[NSString stringWithUTF8String:result.error.c_str()] copy];
-        _failure = [_shaderFailure copy];
-    } else {
-        _shader.emplace(std::move(*result));
-    }
+    _shader = std::make_unique<ShaderScene>();
     _previous = std::chrono::steady_clock::now();
     return self;
 }
@@ -83,7 +59,7 @@
     _resumeAudio = false;
     _scene = scene;
     [_failure release];
-    _failure = [(scene == 1 && _shaderFailure ? _shaderFailure : @"") copy];
+    _failure = [@"" copy];
     if (scene == 0) {
         _scope = std::make_unique<Oscilloscope>(*_context);
         _needsScopeUpdate = true;
@@ -126,25 +102,42 @@
         });
     } else {
         window->setSkiaRenderCallback([self](SkCanvas *canvas) {
-            canvas->clear(SK_ColorBLACK);
-            if (!_shader) return;
             auto *window = _context->windows()[0];
-            mgfx::UniformData uniforms;
-            uniforms.set("resolution", float(window->width()), float(window->height()));
-            uniforms.set("time", _time).set("frequency", _frequency).set("hue", _hue);
-            SkPaint paint;
-            paint.setShader(_shader->makeShader(uniforms));
-            canvas->drawPaint(paint);
+            _shader->render(canvas, window->width(), window->height(),
+                            window->pixelWidth(), window->pixelHeight(), _time);
         });
     }
 }
 - (NSString *)failure { return _failure; }
+- (NSString*)loadShader:(NSString*)code {
+    return [NSString stringWithUTF8String:_shader->load(code.UTF8String).c_str()];
+}
+- (NSArray<NSDictionary<NSString*, id>*>*)shaderUniforms {
+    NSMutableArray* uniforms = [NSMutableArray array];
+    for (const auto& parameter : _shader->parameters()) {
+        NSMutableArray* values = [NSMutableArray array];
+        for (auto value : parameter.values) [values addObject:@(value)];
+        [uniforms addObject:@{
+            @"name": [NSString stringWithUTF8String:parameter.uniform.name.c_str()],
+            @"integer": @(parameter.integer), @"automatic": @(parameter.automatic),
+            @"type": @(static_cast<int>(parameter.uniform.type)),
+            @"count": @(parameter.uniform.count), @"matrixDimension": @(parameter.matrixDimension),
+            @"minimum": @(parameter.minimum), @"maximum": @(parameter.maximum), @"values": values
+        }];
+    }
+    return uniforms;
+}
+- (void)setShaderUniform:(NSString*)name values:(NSArray<NSNumber*>*)values {
+    std::vector<float> components;
+    for (NSNumber* value in values) components.push_back(value.floatValue);
+    _shader->setUniform(name.UTF8String, components);
+}
 - (void)resizeWidth:(int)width height:(int)height pixelWidth:(int)pixelWidth pixelHeight:(int)pixelHeight {
     _context->windows()[0]->setSizePixels(width, height, pixelWidth, pixelHeight);
     _needsScopeUpdate = true;
     if (_javascript) _javascript->resize();
 }
-- (void)drawScene:(int)scene settings:(MGFXOscilloscopeSettings)settings speed:(double)speed frequency:(double)frequency hue:(double)hue paused:(BOOL)paused {
+- (void)drawScene:(int)scene settings:(MGFXOscilloscopeSettings)settings speed:(double)speed paused:(BOOL)paused {
     [self selectScene:scene];
     const auto now = std::chrono::steady_clock::now();
     const float dt = float(std::min(0.1, std::chrono::duration<double>(now - _previous).count()));
@@ -177,8 +170,6 @@
         if (!paused) _javascriptTime += double(dt) * 1000.0;
     } else {
         if (!paused) _time += dt * float(speed);
-        _frequency = float(frequency);
-        _hue = float(hue);
     }
     // The host dispatches native events; SDL polling disrupts native sliders.
     _context->invalidateAll();
@@ -286,7 +277,6 @@
     _javascript.reset();
     _context.reset();
     [_failure release];
-    [_shaderFailure release];
     [super dealloc];
 }
 @end

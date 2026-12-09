@@ -18,6 +18,7 @@ FetchContent_Declare(mgfx_monaco
 FetchContent_MakeAvailable(mgfx_monaco)
 
 add_library(swiftui_glass_renderer STATIC
+  Bridge/ShaderScene.cpp
   ../chladni/chladni_demo.cpp ../chladni/modal_plate.cpp ../chladni/plate_visualizer.cpp ../wgpu_synth/audio_generator.cpp
   Bridge/MGFXRenderer.mm Bridge/JavaScriptScene.cpp Bridge/ParticleScene.cpp Bridge/SponzaScene.cpp ../wgpu_demo/cgltf_impl.cpp)
 if(NOT IOS AND NOT VISIONOS)
@@ -32,6 +33,9 @@ set_target_properties(swiftui_glass_renderer PROPERTIES CXX_STANDARD 20 OBJCXX_S
 add_executable(swiftui_glass_demo MACOSX_BUNDLE
   App/GlassApp.swift
   Models/SceneParameters.swift
+  Models/CodeDocument.swift
+  Models/ShaderPreset.swift
+  Models/ShaderDocument.swift
   Views/ContentView.swift
   Views/TweakPane.swift
   Views/ChladniPane.swift
@@ -42,13 +46,20 @@ add_executable(swiftui_glass_demo MACOSX_BUNDLE
   Views/MGFXSurface.swift
   Views/JavaScriptPane.swift
   Views/MonacoEditor.swift
+  Views/ShaderPane.swift
+  Views/CodeEditorPanel.swift
 )
 
 set(MGFX_EDITOR_HTML "${CMAKE_CURRENT_SOURCE_DIR}/../monaco_editor/web/editor.html")
 set(MGFX_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/Resources/scripts/ribbons.js")
-target_sources(swiftui_glass_demo PRIVATE "${MGFX_EDITOR_HTML}" "${MGFX_SCRIPT}")
+set(MGFX_SHADER_FILES
+  flow.sksl plasma.sksl rings.sksl metaballs.sksl aurora.sksl
+  kaleidoscope.sksl voronoi.sksl tunnel.sksl julia.sksl)
+list(TRANSFORM MGFX_SHADER_FILES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/Resources/shaders/")
+target_sources(swiftui_glass_demo PRIVATE "${MGFX_EDITOR_HTML}" "${MGFX_SCRIPT}" ${MGFX_SHADER_FILES})
 set_source_files_properties("${MGFX_EDITOR_HTML}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources/editor)
 set_source_files_properties("${MGFX_SCRIPT}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources/scripts)
+set_source_files_properties(${MGFX_SHADER_FILES} PROPERTIES MACOSX_PACKAGE_LOCATION Resources/shaders)
 file(GLOB_RECURSE MGFX_MONACO_ASSETS CONFIGURE_DEPENDS "${mgfx_monaco_SOURCE_DIR}/min/vs/*")
 foreach(asset IN LISTS MGFX_MONACO_ASSETS)
   file(RELATIVE_PATH asset_path "${mgfx_monaco_SOURCE_DIR}/min" "${asset}")
@@ -76,9 +87,10 @@ get_filename_component(MGFX_GLASS_SPONZA_DIR "${MGFX_GLASS_SPONZA_GLTF}" DIRECTO
 # COPY_OSX_CONTENT rules. Copy assets explicitly before linking as well.
 set(MGFX_GLASS_RESOURCES "${CMAKE_CURRENT_BINARY_DIR}/swiftui_glass_demo.app/Contents/Resources")
 add_custom_target(swiftui_glass_resources
-  COMMAND ${CMAKE_COMMAND} -E make_directory "${MGFX_GLASS_RESOURCES}/editor/monaco" "${MGFX_GLASS_RESOURCES}/scripts"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${MGFX_GLASS_RESOURCES}/editor/monaco" "${MGFX_GLASS_RESOURCES}/scripts" "${MGFX_GLASS_RESOURCES}/shaders"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${MGFX_EDITOR_HTML}" "${MGFX_GLASS_RESOURCES}/editor/editor.html"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${MGFX_SCRIPT}" "${MGFX_GLASS_RESOURCES}/scripts/ribbons.js"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different ${MGFX_SHADER_FILES} "${MGFX_GLASS_RESOURCES}/shaders"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${mgfx_monaco_SOURCE_DIR}/min/vs" "${MGFX_GLASS_RESOURCES}/editor/monaco/vs"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${MGFX_MONACO_NOTICES} "${MGFX_GLASS_RESOURCES}/editor/monaco"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${MGFX_GLASS_SPONZA_DIR}" "${MGFX_GLASS_RESOURCES}/Sponza"
@@ -114,6 +126,12 @@ endif()
 # local iteration and use the build tree's existing library rpaths.
 
 # Explicit opt-in GPU smoke test; not part of the default app build.
+add_executable(swiftui_shader_smoke EXCLUDE_FROM_ALL tests/shader_smoke.cpp Bridge/ShaderScene.cpp)
+target_link_libraries(swiftui_shader_smoke PRIVATE mgfx)
+target_include_directories(swiftui_shader_smoke PRIVATE Bridge)
+set_target_properties(swiftui_shader_smoke PROPERTIES CXX_STANDARD 20)
+target_treat_all_warnings_as_errors(swiftui_shader_smoke)
+
 add_executable(swiftui_oscilloscope_smoke EXCLUDE_FROM_ALL tests/oscilloscope_smoke.cpp)
 target_link_libraries(swiftui_oscilloscope_smoke PRIVATE mgfx glm::glm)
 target_include_directories(swiftui_oscilloscope_smoke PRIVATE ../chladni ../wgpu_synth ../particles ../oscilloscope ../wgpu_demo ../../modules/cgltf)

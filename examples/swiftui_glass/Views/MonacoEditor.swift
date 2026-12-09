@@ -4,8 +4,8 @@ import SwiftUI
 import AppKit
 
 struct MonacoEditor: NSViewRepresentable {
-    let parameters: SceneParameters
-    func makeCoordinator() -> Driver { Driver(parameters) }
+    let document: CodeDocument
+    func makeCoordinator() -> Driver { Driver(document) }
     func makeNSView(context: Context) -> HostView {
         let view = HostView(frame: NSRect(x: 0, y: 0, width: 580, height: 480))
         view.driver = context.coordinator
@@ -28,29 +28,29 @@ struct MonacoEditor: NSViewRepresentable {
 
     @MainActor
     final class Driver {
-        let parameters: SceneParameters
+        let document: CodeDocument
         var editor: MGFXCodeEditor?
         private var ready = false
         private var contentRevision = -1
         private var live: Bool?
         private var error: String?
-        private var revision = -1
+        private var revision = -2
 
-        init(_ parameters: SceneParameters) { self.parameters = parameters }
+        init(_ document: CodeDocument) { self.document = document }
 
         func attach(_ view: NSView) {
             guard editor == nil, let resources = Bundle.main.resourceURL else { return }
             let root = resources.appendingPathComponent("editor")
             guard FileManager.default.fileExists(atPath: root.appendingPathComponent("editor.html").path),
                   FileManager.default.fileExists(atPath: root.appendingPathComponent("monaco/vs/loader.js").path) else {
-                parameters.editorError = "The bundled Monaco resources are missing. Rebuild the app."
+                document.editorError = "The bundled Monaco resources are missing. Rebuild the app."
                 return
             }
             editor = MGFXCodeEditor(view: Unmanaged.passUnretained(view).toOpaque(),
                                     root: root.path,
                                     width: Float(view.bounds.width), height: Float(view.bounds.height))
             guard let editor else {
-                parameters.editorError = "Could not open the native editor webview."
+                document.editorError = "Could not open the native editor webview."
                 return
             }
             editor.messageHandler = { [weak self] message in
@@ -65,50 +65,51 @@ struct MonacoEditor: NSViewRepresentable {
             switch type {
             case "ready":
                 ready = true
-                parameters.editorReady = true
-                parameters.editorError = ""
+                document.ready = true
+                document.editorError = ""
                 synchronize()
             case "dirty":
-                parameters.scriptDirty = object["dirty"] as? Bool ?? true
-                if let text = object["text"] as? String { parameters.scriptSource = text }
+                document.dirty = object["dirty"] as? Bool ?? true
+                if let text = object["text"] as? String { document.source = text }
             case "save":
                 if let text = object["text"] as? String {
-                    parameters.scriptSource = text
-                    parameters.scriptRevision += 1
+                    document.source = text
+                    document.apply()
                 }
-            case "editorError": parameters.editorError = object["message"] as? String ?? "Monaco could not load."
+            case "editorError": document.editorError = object["message"] as? String ?? "Monaco could not load."
             default: break
             }
         }
 
         func synchronize() {
             guard ready, let editor else { return }
-            if contentRevision != parameters.editorContentRevision {
-                contentRevision = parameters.editorContentRevision
-                editor.setSource(parameters.scriptSource)
+            if contentRevision != document.contentRevision {
+                contentRevision = document.contentRevision
+                editor.setSource(document.source, path: document.path)
             }
-            if live != parameters.liveScript {
-                live = parameters.liveScript
-                editor.setAutoApply(parameters.liveScript)
+            if live != document.live {
+                live = document.live
+                editor.setAutoApply(document.live)
             }
-            if error != parameters.scriptError || revision != parameters.scriptRevision {
-                error = parameters.scriptError
-                revision = parameters.scriptRevision
-                editor.setRuntimeError(parameters.scriptError)
+            if document.appliedRevision == document.revision,
+               error != document.error || revision != document.appliedRevision {
+                error = document.error
+                revision = document.appliedRevision
+                editor.setRuntimeError(document.error, appliedSource: document.submittedSource)
             }
         }
 
         func stop() {
             editor?.messageHandler = nil
             editor = nil
-            parameters.editorReady = false
+            document.ready = false
         }
     }
 }
 #else
 // MGFX's native WebView backend is currently macOS-only.
 struct MonacoEditor: View {
-    let parameters: SceneParameters
+    let document: CodeDocument
     var body: some View {
         ContentUnavailableView("Monaco editor requires macOS", systemImage: "macwindow")
     }

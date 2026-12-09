@@ -15,8 +15,14 @@ struct ContentView: View {
                                            description: Text(failure))
                 }
                 if showControls {
-                    if parameters.scene == .javascript {
-                        JavaScriptPane(parameters: parameters)
+                    if parameters.scene == .javascript || parameters.scene == .shader {
+                        Group {
+                            if parameters.scene == .shader {
+                                ShaderPane(parameters: parameters)
+                            } else {
+                                JavaScriptPane(parameters: parameters)
+                            }
+                        }
                             .frame(width: min(620, max(240, geometry.size.width - 48)),
                                    height: min(680, max(240, geometry.size.height - 48)))
                             .padding(24)
@@ -65,8 +71,8 @@ struct ContentView: View {
                        systemImage: parameters.paused ? "play.fill" : "pause.fill") {
                     parameters.paused.toggle()
                 }
-                .keyboardShortcut(parameters.scene == .javascript ? "p" : .space,
-                                  modifiers: parameters.scene == .javascript ? [.command, .option] : [])
+                .keyboardShortcut((parameters.scene == .javascript || parameters.scene == .shader) ? "p" : .space,
+                                  modifiers: (parameters.scene == .javascript || parameters.scene == .shader) ? [.command, .option] : [])
             }
             ToolbarItem {
                 Button("Controls", systemImage: "slider.horizontal.3") {

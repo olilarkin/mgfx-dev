@@ -92,6 +92,29 @@
         function startEditor() {
         require.config({ paths: { vs: monacoRoot }});
         require(['vs/editor/editor.main'], function() {
+            monaco.languages.register({ id: 'sksl', extensions: ['.sksl'] });
+            monaco.languages.setLanguageConfiguration('sksl', {
+                comments: { lineComment: '//', blockComment: ['/*', '*/'] },
+                brackets: [['{', '}'], ['[', ']'], ['(', ')']],
+                autoClosingPairs: [{ open: '{', close: '}' }, { open: '[', close: ']' }, { open: '(', close: ')' }]
+            });
+            monaco.languages.setMonarchTokensProvider('sksl', {
+                keywords: ['uniform', 'const', 'in', 'out', 'inout', 'layout', 'if', 'else',
+                           'for', 'while', 'do', 'break', 'continue', 'return', 'struct', 'true', 'false'],
+                tokenizer: {
+                    root: [
+                        [/\/\*/, 'comment', '@comment'],
+                        [/\/\/.*$/, 'comment'],
+                        [/\b(?:void|bool|int|uint|float|half|vec|ivec|bvec|mat)(?:[234](?:x[234])?)?\b/, 'type'],
+                        [/[a-zA-Z_]\w*/, { cases: { '@keywords': 'keyword', '@default': 'identifier' } }],
+                        [/(?:\d*\.\d+|\d+\.?)(?:[eE][+-]?\d+)?[fFhH]?/, 'number'],
+                        [/[{}()[\]]/, '@brackets'],
+                        [/[+\-*/%=!<>|&^~?:]+/, 'operator'],
+                        [/[;,.]/, 'delimiter']
+                    ],
+                    comment: [[/[^/*]+/, 'comment'], [/\*\//, 'comment', '@pop'], [/[/*]/, 'comment']]
+                }
+            });
             // Register color provider for JavaScript
             monaco.languages.registerColorProvider('javascript', {
                 provideDocumentColors: function(model) {
@@ -148,7 +171,7 @@
             // Create editor
             editor = monaco.editor.create(document.getElementById('editor'), {
                 value: '',
-                ariaLabel: 'MGFX JavaScript source code',
+                ariaLabel: 'MGFX source code',
                 padding: { top: 12, bottom: 12 },
                 language: 'javascript',
                 theme: getTheme(),
@@ -214,17 +237,22 @@
         document.head.appendChild(loader);
 
         function setAutoApply(enabled) { autoApply = Boolean(enabled); }
-        function setRuntimeError(message) {
+        function setRuntimeError(message, appliedSource) {
             if (!editor) return;
             const model = editor.getModel();
-            const match = /:(\d+)(?::(\d+))?/.exec(message || '');
-            const line = match ? Math.min(Number(match[1]), model.getLineCount()) : 1;
-            monaco.editor.setModelMarkers(model, 'mgfx', message ? [{
-                startLineNumber: line, startColumn: 1,
-                endLineNumber: line, endColumn: model.getLineMaxColumn(line),
-                message, severity: monaco.MarkerSeverity.Error
-            }] : []);
-            if (!message) markSaved();
+            const sksl = model.getLanguageId() === 'sksl';
+            const diagnostics = sksl ? [...(message || '').matchAll(/error:\s*(\d+):\s*([^\n]+)/g)] : [];
+            const entries = diagnostics.length ? diagnostics.map(match => ({ line: Number(match[1]), message: match[2] }))
+                : message ? [{ line: Number(/:(\d+)(?::(\d+))?/.exec(message)?.[1] || 1), message }] : [];
+            monaco.editor.setModelMarkers(model, 'mgfx', entries.map(entry => {
+                const line = Math.max(1, Math.min(entry.line, model.getLineCount()));
+                return {
+                    startLineNumber: line, startColumn: 1,
+                    endLineNumber: line, endColumn: model.getLineMaxColumn(line),
+                    message: entry.message, severity: monaco.MarkerSeverity.Error
+                };
+            }));
+            if (!message && (appliedSource === undefined || appliedSource === editor.getValue())) markSaved();
         }
 
         function getLanguage(path) {
@@ -232,7 +260,7 @@
             const langs = {
                 js: 'javascript', ts: 'typescript', json: 'json',
                 html: 'html', css: 'css', md: 'markdown',
-                sksl: 'c', glsl: 'c', frag: 'c', vert: 'c'  // Use C for shader syntax
+                sksl: 'sksl', glsl: 'c', frag: 'c', vert: 'c'
             };
             return langs[ext] || 'plaintext';
         }
@@ -262,6 +290,7 @@
             if (!files.has(path)) return;
             currentPath = path;
             editor.setModel(files.get(path).model);
+            editor.updateOptions({ ariaLabel: `MGFX ${getLanguage(path) === 'sksl' ? 'SkSL' : getLanguage(path)} source code` });
             updateTabsUI();
         }
 

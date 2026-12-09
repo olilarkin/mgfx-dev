@@ -31,15 +31,6 @@ struct TweakPane: View {
                 ParticlePane(parameters: parameters)
             } else if parameters.scene == .sponza {
                 SponzaPane(parameters: parameters)
-            } else {
-                VStack(spacing: 18) {
-                    ParameterSlider("Flow", value: $parameters.speed, in: 0...2, suffix: "×")
-                    ParameterSlider("Frequency", value: $parameters.frequency, in: 1...10)
-                    ParameterSlider("Palette", value: $parameters.hue, in: 0...1)
-                    Toggle("Animate", isOn: Binding(get: { !parameters.paused },
-                                                     set: { parameters.paused = !$0 }))
-                        .toggleStyle(.switch)
-                }
             }
         }
         .padding(24)

@@ -656,7 +656,8 @@ bool WebView::Impl::open(void* parentView, float x, float y, float w, float h, f
             CGFloat r = ((config_.backgroundColor >> 16) & 0xFF) / 255.0f;
             CGFloat g = ((config_.backgroundColor >> 8) & 0xFF) / 255.0f;
             CGFloat b = (config_.backgroundColor & 0xFF) / 255.0f;
-            webView.underPageBackgroundColor = [NSColor colorWithRed:r green:g blue:b alpha:1.0];
+            webView.underPageBackgroundColor = config_.opaque
+                ? [NSColor colorWithRed:r green:g blue:b alpha:1.0] : NSColor.clearColor;
         }
 
         // Note: Don't set pageZoom to display scale - WKWebView handles Retina automatically

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
     <meta charset="UTF-8">
     <title>MGFX Code Editor</title>
@@ -36,7 +36,16 @@
             line-height: 1;
         }
         .tab .close:hover { opacity: 1; }
-        #editor { flex: 1; }
+        #editor { flex: 1 1 0; min-inline-size: 0; min-block-size: 0; }
+        /* The native host supplies its own header and glass surface. */
+        html.embedded, html.embedded body { background: transparent; }
+        html.embedded #tabs { display: none; }
+        html.embedded .monaco-editor,
+        html.embedded .monaco-editor-background,
+        html.embedded .monaco-editor .margin,
+        html.embedded .monaco-editor .inputarea.ime-input {
+            background: transparent !important;
+        }
 
         /* Light theme */
         :root {
@@ -70,15 +79,18 @@
         <div id="editor"></div>
     </div>
 
-    <!-- Load Monaco from CDN -->
-    <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.50.0/min/vs/loader.js"></script>
     <script>
+        const embedded = new URLSearchParams(location.search).has('embedded');
+        const monacoRoot = embedded ? 'monaco/vs' : 'https://cdn.jsdelivr.net/npm/monaco-editor@0.50.0/min/vs';
+        if (embedded) document.documentElement.classList.add('embedded');
+        let autoApply = true;
+        let settingContent = false;
         let editor = null;
         const files = new Map();  // path -> { model, savedVersionId }
         let currentPath = '';
 
-        require.config({ paths: { vs: 'https://cdn.jsdelivr.net/npm/monaco-editor@0.50.0/min/vs' }});
-
+        function startEditor() {
+        require.config({ paths: { vs: monacoRoot }});
         require(['vs/editor/editor.main'], function() {
             // Register color provider for JavaScript
             monaco.languages.registerColorProvider('javascript', {
@@ -120,11 +132,24 @@
 
             // Detect system dark mode
             const darkModeQuery = window.matchMedia('(prefers-color-scheme: dark)');
-            const getTheme = () => darkModeQuery.matches ? 'vs-dark' : 'vs';
+            if (embedded) {
+                monaco.editor.defineTheme('mgfx-glass', {
+                    base: 'vs-dark', inherit: true, rules: [],
+                    colors: {
+                        'editor.background': '#00000000',
+                        'editorGutter.background': '#00000000',
+                        'editor.lineHighlightBackground': '#ffffff0a',
+                        'editor.selectionBackground': '#74adff45'
+                    }
+                });
+            }
+            const getTheme = () => embedded ? 'mgfx-glass' : (darkModeQuery.matches ? 'vs-dark' : 'vs');
 
             // Create editor
             editor = monaco.editor.create(document.getElementById('editor'), {
                 value: '',
+                ariaLabel: 'MGFX JavaScript source code',
+                padding: { top: 12, bottom: 12 },
                 language: 'javascript',
                 theme: getTheme(),
                 automaticLayout: true,
@@ -147,20 +172,24 @@
             const AUTO_SAVE_DELAY = 300;
 
             editor.onDidChangeModelContent(() => {
-                if (!currentPath) return;
+                if (!currentPath || settingContent) return;
                 const file = files.get(currentPath);
                 if (!file) return;
 
                 const isDirty = file.model.getAlternativeVersionId() !== file.savedVersionId;
                 updateTabDirty(currentPath, isDirty);
-                mgfx.send({ type: 'dirty', dirty: isDirty, path: currentPath });
+                mgfx.send({ type: 'dirty', dirty: isDirty, path: currentPath,
+                            ...(embedded ? { text: editor.getValue() } : {}) });
 
                 if (autoSaveTimer) clearTimeout(autoSaveTimer);
-                if (isDirty) {
-                    autoSaveTimer = setTimeout(() => save(), AUTO_SAVE_DELAY);
+                if (isDirty && autoApply) {
+                    autoSaveTimer = setTimeout(() => { if (autoApply) save(); }, AUTO_SAVE_DELAY);
                 }
             });
 
+            if (embedded) {
+                editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => save());
+            }
             // Handle Cmd+S / Ctrl+S
             editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => save());
 
@@ -175,7 +204,28 @@
 
             // Notify C++ we're ready
             mgfx.send({ type: 'ready' });
-        });
+        }, () => mgfx.send({ type: 'editorError', message: 'Monaco could not initialize.' }));
+        }
+
+        const loader = document.createElement('script');
+        loader.src = monacoRoot + '/loader.js';
+        loader.onload = startEditor;
+        loader.onerror = () => mgfx.send({ type: 'editorError', message: 'Monaco assets could not be loaded.' });
+        document.head.appendChild(loader);
+
+        function setAutoApply(enabled) { autoApply = Boolean(enabled); }
+        function setRuntimeError(message) {
+            if (!editor) return;
+            const model = editor.getModel();
+            const match = /:(\d+)(?::(\d+))?/.exec(message || '');
+            const line = match ? Math.min(Number(match[1]), model.getLineCount()) : 1;
+            monaco.editor.setModelMarkers(model, 'mgfx', message ? [{
+                startLineNumber: line, startColumn: 1,
+                endLineNumber: line, endColumn: model.getLineMaxColumn(line),
+                message, severity: monaco.MarkerSeverity.Error
+            }] : []);
+            if (!message) markSaved();
+        }
 
         function getLanguage(path) {
             const ext = path.split('.').pop().toLowerCase();
@@ -191,6 +241,7 @@
         function setContent(text, path) {
             if (!editor) return;
 
+            settingContent = true;
             if (files.has(path)) {
                 // Update existing file
                 const file = files.get(path);
@@ -204,6 +255,7 @@
             }
 
             switchToFile(path);
+            settingContent = false;
         }
 
         function switchToFile(path) {
@@ -286,8 +338,10 @@
 
             const text = editor.getValue();
             mgfx.send({ type: 'save', text: text, path: currentPath });
-            file.savedVersionId = file.model.getAlternativeVersionId();
-            updateTabDirty(currentPath, false);
+            if (!embedded) {
+                file.savedVersionId = file.model.getAlternativeVersionId();
+                updateTabDirty(currentPath, false);
+            }
         }
 
         // Called by C++ after successful save

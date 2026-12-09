@@ -36,10 +36,15 @@ option(MGFX_ENABLE_SFX "Enable simple sound effects via SDL3 audio" ON)
 option(MGFX_ENABLE_PLAYER "Enable audio player with transport controls via SDL3 audio" ON)
 option(MGFX_ENABLE_MARKDOWN "Enable Markdown rendering support (requires SkParagraph)" ON)
 option(MGFX_BUILD_EXAMPLES "Build example applications" ON)
+option(MGFX_BUILD_SWIFTUI_DEMO "Build the Apple SwiftUI glass app sketch" OFF)
 option(MGFX_FETCH_SPONZA "Download the Sponza glTF scene (~53 MB) for wgpu_demo's Deferred Rendering example" ON)
 option(MGFX_ENABLE_TRACING "Enable Perfetto tracing for performance profiling" OFF)
 option(MGFX_ENABLE_WEBVIEW "Enable WebView support (WKWebView on macOS, WebView2 on Windows)" ON)
 option(MGFX_ENABLE_RTSAN "Enable RealtimeSanitizer for audio thread safety checking" OFF)
+
+if(APPLE AND MGFX_BUILD_SWIFTUI_DEMO)
+  enable_language(OBJCXX Swift)
+endif()
 
 # On Windows, default to the static runtime to match the /MT Skia prebuilts.
 # Callers that need the dynamic CRT (e.g. wclap-bridge, which must be /MD) can
@@ -797,6 +802,11 @@ list(APPEND MGFX_PUBLIC_HEADERS
 install(FILES ${MGFX_PUBLIC_HEADERS}
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/mgfx
 )
+
+# Native SwiftUI app; independently selectable from the SDL example executables.
+if(APPLE AND MGFX_BUILD_SWIFTUI_DEMO)
+  add_subdirectory(examples/swiftui_glass)
+endif()
 
 # Examples (only built when MGFX_BUILD_EXAMPLES is ON)
 if(MGFX_BUILD_EXAMPLES)

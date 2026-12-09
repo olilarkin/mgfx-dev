@@ -48,6 +48,7 @@ All presets use Ninja generator and ccache for fast rebuilds.
 ```bash
 # Run examples (path varies by preset, e.g., build/release/, build/minsizerel/)
 ./build/release/triangle_demo      # WebGPU triangle with drag-to-move, scroll-to-zoom
+./examples/swiftui_glass/script/build_and_run.sh # Apple SwiftUI glass tweak-pane app (opt-in, macOS 26+)
 ./build/release/skia_demo          # Skia 2D graphics demo
 ./build/release/canvas_demo        # Canvas 2D API demo
 ./build/release/event_viewer       # Event testing/debugging

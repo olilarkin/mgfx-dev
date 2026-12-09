@@ -1,6 +1,7 @@
 #pragma once
 
 #include "view_controls_2d.h"
+#include "oscilloscope_settings.h"
 #include "mgfx_context.h"
 #include "mgfx_bloom.h"
 #include "mgfx_dialogs.h"
@@ -8,11 +9,14 @@
 #include "mgfx_rtsan.h"
 #include <webgpu/webgpu.h>
 #include <SDL3/SDL_audio.h>
+#include <SDL3/SDL_init.h>
 #include <SDL3/SDL_log.h>
 #include <SDL3/SDL_properties.h>
 #include <SDL3/SDL_video.h>
 #include <glm/glm.hpp>
+#ifdef MGFX_HAS_IMGUI
 #include <imgui.h>
+#endif
 #include <cmath>
 #include <vector>
 #include <array>
@@ -82,6 +86,8 @@ public:
 
     ~Oscilloscope() {
         cleanupAudioOutput();
+        audioPlayer_.reset();
+        if (generatorAudioInitialized_) SDL_QuitSubSystem(SDL_INIT_AUDIO);
         bloom_.reset();
         releaseCRTPipeline();
         releaseGridPipeline();
@@ -106,18 +112,30 @@ public:
         time_ += deltaTime;
         timeSinceLastTrigger_ += deltaTime * 1000.0f; // Convert to ms
 
-        // Check for resize
+        // All passes sharing an attachment must agree on its sample count.
         uint32_t w = static_cast<uint32_t>(window_->pixelWidth());
         uint32_t h = static_cast<uint32_t>(window_->pixelHeight());
-        if (w != textureWidth_ || h != textureHeight_) {
-            recreateTextures(static_cast<int>(w), static_cast<int>(h));
-        }
-
-        // Check for MSAA change
         if (pendingSampleCount_ != sampleCount_) {
             sampleCount_ = pendingSampleCount_;
-            if (bloom_) bloom_->setSampleCount(sampleCount_);
-            recreateLinePipeline();
+            releaseCRTPipeline();
+            releaseGridPipeline();
+            releaseBlitPipeline();
+            releaseParticlePipeline();
+            releaseLinePipeline();
+            releasePhosphorResources();
+            createPhosphorResources();
+            createLinePipeline();
+            createParticlePipeline();
+            createBlitPipeline();
+            createGridPipeline();
+            createCRTPipeline();
+            particleVertexCount_ = 0;
+            if (bloom_) {
+                bloom_->setSampleCount(sampleCount_);
+                bloom_->resize(static_cast<int>(w), static_cast<int>(h));
+            }
+        } else if (w != textureWidth_ || h != textureHeight_) {
+            recreateTextures(static_cast<int>(w), static_cast<int>(h));
         }
 
         // Generate test signal or process audio
@@ -566,6 +584,86 @@ public:
 #endif
     }
 
+    // Control-surface-independent API: SwiftUI uses the same renderer as ImGui.
+    void applySettings(const MGFXOscilloscopeSettings& s) {
+        // SDL invokes the generator callback under the stream lock. Protect the
+        // fields it reads while the native pane edits a running generator.
+        if (audioOutputStream_) SDL_LockAudioStream(audioOutputStream_);
+        displayMode_ = s.displayMode;
+        dualChannel_ = s.dualChannel;
+        amplitude_ = s.amplitude;
+        timePerDiv_ = s.timePerDiv;
+        triggerEnabled_ = s.triggerEnabled;
+        triggerMode_ = s.triggerMode;
+        triggerEdge_ = s.triggerEdge;
+        triggerLevel_ = s.triggerLevel;
+        triggerSource_ = s.triggerSource;
+        preTriggerPercent_ = s.preTriggerPercent;
+        holdoffTime_ = s.holdoffTime;
+        signalSource_ = s.signalSource;
+        frequency_ = s.frequency;
+        freqRatio_ = s.freqRatio;
+        phaseOffset_ = s.phaseOffset;
+        modFrequency_ = s.modFrequency;
+        modDepth_ = s.modDepth;
+        syncMode_ = s.syncMode;
+        audioOutputVolume_ = s.audioOutputVolume;
+        phosphorPersistence_ = s.phosphorPersistence;
+        phosphorIntensity_ = s.phosphorIntensity;
+        traceColor_[0] = s.traceRed;
+        traceColor_[1] = s.traceGreen;
+        traceColor_[2] = s.traceBlue;
+        lineWidth_ = s.lineWidth;
+        hueLfoEnabled_ = s.hueLfoEnabled;
+        hueLfoRate_ = s.hueLfoRate;
+        hueLfoDepth_ = s.hueLfoDepth;
+        renderMode_ = s.renderMode;
+        particleCount_ = s.particleCount;
+        particleSize_ = s.particleSize;
+        particleJitter_ = s.particleJitter;
+        velocityIntensity_ = s.velocityIntensity;
+        showGrid_ = s.showGrid;
+        gridOpacity_ = s.gridOpacity;
+        gridDivisions_ = s.gridDivisions;
+        backgroundColor_[0] = s.backgroundRed;
+        backgroundColor_[1] = s.backgroundGreen;
+        backgroundColor_[2] = s.backgroundBlue;
+        bloomConfig_.threshold = s.bloomThreshold;
+        bloomConfig_.intensity = s.bloomIntensity;
+        bloomConfig_.blurPasses = s.bloomPasses;
+        enableCRT_ = s.enableCRT;
+        crtScanlineIntensity_ = s.crtScanlineIntensity;
+        crtCurvature_ = s.crtCurvature;
+        crtChromatic_ = s.crtChromatic;
+        crtVignette_ = s.crtVignette;
+        crtFlicker_ = s.crtFlicker;
+        pendingSampleCount_ = s.sampleCount;
+        if (audioOutputStream_) SDL_UnlockAudioStream(audioOutputStream_);
+        if (s.audioOutputEnabled != audioOutputEnabled_) {
+            if (s.audioOutputEnabled) {
+                audioOutputEnabled_ = true;
+                initAudioOutput();
+            } else {
+                cleanupAudioOutput();
+                audioOutputEnabled_ = false;
+            }
+        }
+        if (audioPlayer_) {
+            audioPlayer_->setVolume(s.playbackVolume);
+            audioPlayer_->setLooping(s.playbackLoop);
+        }
+        viewControls_.setZoom(s.zoom);
+        viewControls_.setPan({s.panX, s.panY});
+        if (bloom_) bloom_->setConfig(bloomConfig_);
+    }
+
+    void armTrigger() { armed_ = true; holdingLastTrace_ = false; }
+    bool triggered() const { return triggered_; }
+    bool armed() const { return armed_; }
+    bool holdingTrace() const { return holdingLastTrace_; }
+    bool audioOutputEnabled() const { return audioOutputEnabled_; }
+    mgfx::AudioPlayer* audioPlayer() const { return audioPlayer_.get(); }
+
     bool onEvent(const mgfx::Event& event) {
         return viewControls_.onEvent(event,
             static_cast<float>(window_->width()),
@@ -634,6 +732,7 @@ private:
     // Audio output (listen to the generated signal)
     bool audioOutputEnabled_ = false;
     float audioOutputVolume_ = 0.3f;
+    bool generatorAudioInitialized_ = false;
     SDL_AudioDeviceID audioOutputDevice_ = 0;
     SDL_AudioStream* audioOutputStream_ = nullptr;
     std::atomic<double> audioOutputPhaseL_{0.0};
@@ -693,8 +792,12 @@ private:
 
     // Ring buffer for thread-safe audio sample transfer
     static constexpr size_t kAudioRingSize = 16384;
-    std::array<float, kAudioRingSize> audioRingL_;
-    std::array<float, kAudioRingSize> audioRingR_;
+    std::array<float, kAudioRingSize> audioRingL_{};
+    std::array<float, kAudioRingSize> audioRingR_{};
+    std::array<float, kMaxSamples> audioHistoryL_{};
+    std::array<float, kMaxSamples> audioHistoryR_{};
+    size_t audioHistoryWrite_ = 0;
+    size_t audioHistoryCount_ = 0;
     std::atomic<size_t> audioWritePos_{0};
     std::atomic<size_t> audioReadPos_{0};
     std::atomic<int> audioChannels_{2};
@@ -722,6 +825,9 @@ private:
     WGPUBindGroupLayout lineBindGroupLayout_ = nullptr;
     WGPUBindGroup lineBindGroup_ = nullptr;
     int lineVertexCount_ = 0;
+    int particleVertexCount_ = 0;
+    bool traceUpdated_ = false;
+    float traceTriggerOffset_ = 0.f;
 
     // Grid rendering
     WGPUShaderModule gridShader_ = nullptr;
@@ -862,6 +968,34 @@ private:
 
         sampleCount2_ = numSamples;
 
+        if (signalSource_ == 7) {
+            // Consume new audio once and retain a rolling display window. A UI
+            // frame must not exhaust the ring and draw zeroes for its remainder.
+            size_t read = audioReadPos_.load(std::memory_order_relaxed);
+            const size_t write = audioWritePos_.load(std::memory_order_acquire);
+            while (read < write) {
+                audioHistoryL_[audioHistoryWrite_ % kMaxSamples] = audioRingL_[read % kAudioRingSize];
+                audioHistoryR_[audioHistoryWrite_ % kMaxSamples] = audioRingR_[read % kAudioRingSize];
+                ++audioHistoryWrite_;
+                ++read;
+                audioHistoryCount_ = std::min(audioHistoryCount_ + 1, size_t(kMaxSamples));
+            }
+            audioReadPos_.store(read, std::memory_order_release);
+            const size_t count = std::min(audioHistoryCount_, size_t(numSamples));
+            const size_t padding = size_t(numSamples) - count;
+            for (int i = 0; i < numSamples; ++i) {
+                const size_t index = size_t(i);
+                if (index < padding) {
+                    samplesL_[i] = samplesR_[i] = 0.f;
+                } else {
+                    const size_t history = (audioHistoryWrite_ - count + index - padding) % kMaxSamples;
+                    samplesL_[i] = audioHistoryL_[history];
+                    samplesR_[i] = audioHistoryR_[history];
+                }
+            }
+            return;
+        }
+
         // In sync mode, reset phase each frame for stable display
         // (like a real scope with perfect triggering on a periodic signal)
         if (syncMode_) {
@@ -929,19 +1063,6 @@ private:
                     std::uniform_real_distribution<float> dist(-1.0f, 1.0f);
                     sampleL = dist(rng_);
                     sampleR = dist(rng_);
-                    break;
-                }
-
-                case 7: { // Audio File
-                    // Read from ring buffer (filled by audio callback)
-                    size_t readPos = audioReadPos_.load(std::memory_order_relaxed);
-                    size_t writePos = audioWritePos_.load(std::memory_order_acquire);
-
-                    if (readPos != writePos) {
-                        sampleL = audioRingL_[readPos % kAudioRingSize];
-                        sampleR = audioRingR_[readPos % kAudioRingSize];
-                        audioReadPos_.store((readPos + 1) % kAudioRingSize, std::memory_order_release);
-                    }
                     break;
                 }
 
@@ -1027,60 +1148,79 @@ private:
         );
 
         if (!pathOpt) return;
-        std::string path = pathOpt->string();
-        {
-
-            // Create audio player if needed
-            if (!audioPlayer_) {
-                audioPlayer_ = std::make_unique<mgfx::AudioPlayer>();
-            }
-
-            // Load the file
-            if (audioPlayer_->loadAudio(path)) {
-                // Extract filename for display
-                size_t lastSlash = path.find_last_of("/\\");
-                audioFileName_ = (lastSlash != std::string::npos)
-                    ? path.substr(lastSlash + 1)
-                    : path;
-
-                audioChannels_.store(audioPlayer_->channels(), std::memory_order_relaxed);
-
-                // Set up sample callback to feed ring buffer
-                audioPlayer_->setSampleCallback(
-                    [this](const float* samples, size_t frameCount, int channels) {
-                        // Write interleaved samples to ring buffers
-                        size_t writePos = audioWritePos_.load(std::memory_order_relaxed);
-
-                        for (size_t i = 0; i < frameCount; i++) {
-                            size_t idx = (writePos + i) % kAudioRingSize;
-                            if (channels == 2) {
-                                audioRingL_[idx] = samples[i * 2];
-                                audioRingR_[idx] = samples[i * 2 + 1];
-                            } else {
-                                // Mono: duplicate to both channels
-                                audioRingL_[idx] = samples[i];
-                                audioRingR_[idx] = samples[i];
-                            }
-                        }
-
-                        audioWritePos_.store((writePos + frameCount) % kAudioRingSize,
-                                             std::memory_order_release);
-                    }
-                );
-
-                // Start playback
-                audioPlayer_->setLooping(true);
-                audioPlayer_->play();
-            }
-        }
+        loadAudioPath(pathOpt->string());
     }
 
+public:
+    bool loadAudioPath(const std::string& path) {
+        // Tear down the previous callback before resetting its sample buffers.
+        audioPlayer_.reset();
+        audioReadPos_.store(0, std::memory_order_relaxed);
+        audioWritePos_.store(0, std::memory_order_relaxed);
+        audioHistoryWrite_ = audioHistoryCount_ = 0;
+        // Create audio player if needed
+        if (!audioPlayer_) {
+            audioPlayer_ = std::make_unique<mgfx::AudioPlayer>();
+        }
+
+        // Load the file
+        if (audioPlayer_->loadAudio(path)) {
+            // Extract filename for display
+            size_t lastSlash = path.find_last_of("/\\");
+            audioFileName_ = (lastSlash != std::string::npos)
+                ? path.substr(lastSlash + 1)
+                : path;
+
+            audioChannels_.store(audioPlayer_->channels(), std::memory_order_relaxed);
+
+            // Set up sample callback to feed ring buffer
+            audioPlayer_->setSampleCallback(
+                [this](const float* samples, size_t frameCount, int channels) {
+                    // Write interleaved samples to ring buffers
+                    const size_t writePos = audioWritePos_.load(std::memory_order_relaxed);
+                    const size_t readPos = audioReadPos_.load(std::memory_order_acquire);
+                    const size_t available = kAudioRingSize - (writePos - readPos);
+                    const size_t written = std::min(frameCount, available);
+                    // Drop new samples on overrun rather than overwrite slots
+                    // the UI may currently be reading (SPSC ownership).
+                    for (size_t i = 0; i < written; i++) {
+                        size_t idx = (writePos + i) % kAudioRingSize;
+                        if (channels == 2) {
+                            audioRingL_[idx] = samples[i * 2];
+                            audioRingR_[idx] = samples[i * 2 + 1];
+                        } else {
+                            // Mono: duplicate to both channels
+                            audioRingL_[idx] = samples[i];
+                            audioRingR_[idx] = samples[i];
+                        }
+                    }
+
+                    audioWritePos_.store(writePos + written, std::memory_order_release);
+                }
+            );
+
+            // Start playback
+            audioPlayer_->setLooping(true);
+            audioPlayer_->play();
+            return true;
+        }
+        return false;
+    }
+
+private:
     // ─────────────────────────────────────────────────────────────────────────
     // Audio Output (listen to generated signals)
     // ─────────────────────────────────────────────────────────────────────────
 
     void initAudioOutput() {
         if (audioOutputDevice_) return; // Already initialized
+        if (!generatorAudioInitialized_) {
+            if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+                audioOutputEnabled_ = false;
+                return;
+            }
+            generatorAudioInitialized_ = true;
+        }
 
         SDL_AudioSpec spec = {};
         spec.freq = 44100;
@@ -1237,6 +1377,7 @@ private:
     }
 
     void updateLineVertices() {
+        traceUpdated_ = false;
         std::vector<LineVertex> vertices;
         vertices.reserve(kMaxLineVertices);
 
@@ -1247,7 +1388,7 @@ private:
         triggered_ = (rawTriggerOffset >= 0.0f);
 
         float triggerOffset = 0.0f;
-        switch (triggerMode_) {
+        switch (triggerEnabled_ ? triggerMode_ : 0) {
             case 0: // Auto - always draw, use trigger if found
                 if (triggered_) {
                     triggerOffset = rawTriggerOffset;
@@ -1285,6 +1426,9 @@ private:
                 holdingLastTrace_ = true;
                 break;
         }
+
+        traceUpdated_ = true;
+        traceTriggerOffset_ = triggerOffset;
 
         // Apply pre-trigger offset (show samples before trigger point)
         float preTriggerSamples = (static_cast<float>(sampleCount2_) * preTriggerPercent_ / 100.0f);
@@ -1408,44 +1552,10 @@ private:
     // ─────────────────────────────────────────────────────────────────────────
 
     int generateParticles() {
-        // In Normal/Single mode, if holding last trace, keep previous particles
-        // The state is already set by updateLineVertices()
-        if (holdingLastTrace_ && triggerMode_ >= 1) {
-            return 0; // Keep previous frame's particles
-        }
-
-        const auto& triggerSrc = triggerSource_ == 0 ? samplesL_ : samplesR_;
-
-        // Get raw trigger point (don't update state - that was done in updateLineVertices)
-        float rawTriggerOffset = -1.0f;
-        if (triggerEnabled_ && (holdoffTime_ <= 0.0f || timeSinceLastTrigger_ >= holdoffTime_)) {
-            for (int i = 1; i < sampleCount2_ - 1; i++) {
-                float prev = triggerSrc[i - 1];
-                float curr = triggerSrc[i];
-                bool foundTrigger = (triggerEdge_ == 0) ?
-                    (prev < triggerLevel_ && curr >= triggerLevel_) :
-                    (prev > triggerLevel_ && curr <= triggerLevel_);
-                if (foundTrigger) {
-                    float delta = curr - prev;
-                    if (std::abs(delta) > 1e-6f) {
-                        rawTriggerOffset = static_cast<float>(i - 1) + (triggerLevel_ - prev) / delta;
-                    } else {
-                        rawTriggerOffset = static_cast<float>(i);
-                    }
-                    break;
-                }
-            }
-        }
-
-        // Apply same trigger mode logic as updateLineVertices
-        float triggerOffset = 0.0f;
-        if (triggerMode_ == 0) { // Auto
-            triggerOffset = (rawTriggerOffset >= 0.0f) ? rawTriggerOffset : 0.0f;
-        } else if (rawTriggerOffset >= 0.0f) {
-            triggerOffset = rawTriggerOffset;
-        } else {
-            return 0; // No trigger in Normal/Single mode
-        }
+        // Reuse the captured GPU vertices while Normal/Single mode holds.
+        // Both trace renderers use the exact same trigger decision and offset.
+        if (!traceUpdated_) return particleVertexCount_;
+        const float triggerOffset = traceTriggerOffset_;
 
         // Apply pre-trigger offset
         float preTriggerSamples = (static_cast<float>(sampleCount2_) * preTriggerPercent_ / 100.0f);
@@ -1596,6 +1706,7 @@ private:
                                  allParticles.data(), sizeof(ParticleVertex) * numParticles);
         }
 
+        particleVertexCount_ = numParticles;
         return numParticles;
     }
 
@@ -1947,7 +2058,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
         pipelineDesc.vertex.module = blitShader_;
         pipelineDesc.vertex.entryPoint = toStringView("vs_main");
         pipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
-        pipelineDesc.multisample.count = 1;
+        pipelineDesc.multisample.count = static_cast<uint32_t>(sampleCount_);
         pipelineDesc.multisample.mask = ~0u;
         pipelineDesc.fragment = &fragment;
 
@@ -1976,7 +2087,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
         bloomPipelineDesc.vertex.entryPoint = toStringView("vs_main");
         bloomPipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
         bloomPipelineDesc.depthStencil = &depthState;
-        bloomPipelineDesc.multisample.count = 1;
+        bloomPipelineDesc.multisample.count = static_cast<uint32_t>(sampleCount_);
         bloomPipelineDesc.multisample.mask = ~0u;
         bloomPipelineDesc.fragment = &bloomFragment;
 
@@ -2321,7 +2432,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
         pipelineDesc.vertex.module = crtShader_;
         pipelineDesc.vertex.entryPoint = toStringView("vs_main");
         pipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
-        pipelineDesc.multisample.count = 1;
+        pipelineDesc.multisample.count = static_cast<uint32_t>(sampleCount_);
         pipelineDesc.multisample.mask = ~0u;
         pipelineDesc.fragment = &fragment;
         pipelineDesc.depthStencil = &depthState;
@@ -2562,7 +2673,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
         // Pass 1: Decay previous frame to destination
         {
             WGPURenderPassColorAttachment colorAtt = {};
-            colorAtt.view = dstView;
+            colorAtt.view = sampleCount_ > 1 ? msaaView_ : dstView;
+            colorAtt.resolveTarget = sampleCount_ > 1 ? dstView : nullptr;
             colorAtt.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
             colorAtt.loadOp = WGPULoadOp_Clear;
             colorAtt.storeOp = WGPUStoreOp_Store;
@@ -2614,7 +2726,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
             wgpuQueueWriteBuffer(queue, gridUniformBuffer_, 0, &gridUniforms, sizeof(gridUniforms));
 
             WGPURenderPassColorAttachment colorAtt = {};
-            colorAtt.view = dstView;
+            colorAtt.view = sampleCount_ > 1 ? msaaView_ : dstView;
+            colorAtt.resolveTarget = sampleCount_ > 1 ? dstView : nullptr;
             colorAtt.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
             colorAtt.loadOp = WGPULoadOp_Load;
             colorAtt.storeOp = WGPUStoreOp_Store;
@@ -2662,7 +2775,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
             wgpuQueueWriteBuffer(queue, lineUniformBuffer_, 0, &lineUniforms, sizeof(lineUniforms));
 
             WGPURenderPassColorAttachment colorAtt = {};
-            colorAtt.view = dstView;
+            colorAtt.view = sampleCount_ > 1 ? msaaView_ : dstView;
+            colorAtt.resolveTarget = sampleCount_ > 1 ? dstView : nullptr;
             colorAtt.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
             colorAtt.loadOp = WGPULoadOp_Load;
             colorAtt.storeOp = WGPUStoreOp_Store;
@@ -2706,7 +2820,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
                 wgpuQueueWriteBuffer(queue, particleUniformBuffer_, 0, &particleUniforms, sizeof(particleUniforms));
 
                 WGPURenderPassColorAttachment colorAtt = {};
-                colorAtt.view = dstView;
+                colorAtt.view = sampleCount_ > 1 ? msaaView_ : dstView;
+            colorAtt.resolveTarget = sampleCount_ > 1 ? dstView : nullptr;
                 colorAtt.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
                 colorAtt.loadOp = WGPULoadOp_Load;
                 colorAtt.storeOp = WGPUStoreOp_Store;

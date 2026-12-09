@@ -1,0 +1,125 @@
+#pragma once
+#include <stdbool.h>
+
+// Plain values shared by native control surfaces and the existing renderer.
+// Calls applying these values belong on the rendering thread.
+typedef struct MGFXOscilloscopeSettings {
+    int displayMode;
+    bool dualChannel;
+    float amplitude;
+    float timePerDiv;
+    bool triggerEnabled;
+    int triggerMode;
+    int triggerEdge;
+    float triggerLevel;
+    int triggerSource;
+    float preTriggerPercent;
+    float holdoffTime;
+    int signalSource;
+    float frequency;
+    float freqRatio;
+    float phaseOffset;
+    float modFrequency;
+    float modDepth;
+    bool syncMode;
+    bool audioOutputEnabled;
+    float audioOutputVolume;
+    float playbackVolume;
+    bool playbackLoop;
+    float phosphorPersistence;
+    float phosphorIntensity;
+    float traceRed;
+    float traceGreen;
+    float traceBlue;
+    float lineWidth;
+    bool hueLfoEnabled;
+    float hueLfoRate;
+    float hueLfoDepth;
+    int renderMode;
+    int particleCount;
+    float particleSize;
+    float particleJitter;
+    float velocityIntensity;
+    bool showGrid;
+    float gridOpacity;
+    int gridDivisions;
+    float backgroundRed;
+    float backgroundGreen;
+    float backgroundBlue;
+    float bloomThreshold;
+    float bloomIntensity;
+    int bloomPasses;
+    bool enableCRT;
+    float crtScanlineIntensity;
+    float crtCurvature;
+    float crtChromatic;
+    float crtVignette;
+    float crtFlicker;
+    int sampleCount;
+    float zoom;
+    float panX;
+    float panY;
+#ifdef __cplusplus
+    bool operator==(const MGFXOscilloscopeSettings&) const = default;
+#endif
+} MGFXOscilloscopeSettings;
+
+static inline MGFXOscilloscopeSettings MGFXOscilloscopeDefaultSettings(void) {
+    MGFXOscilloscopeSettings s = {};
+    s.displayMode = 0;
+    s.dualChannel = true;
+    s.amplitude = 0.8f;
+    s.timePerDiv = 0.01f;
+    s.triggerEnabled = true;
+    s.triggerMode = 0;
+    s.triggerEdge = 0;
+    s.triggerLevel = 0.0f;
+    s.triggerSource = 0;
+    s.preTriggerPercent = 10.0f;
+    s.holdoffTime = 0.0f;
+    s.signalSource = 1;
+    s.frequency = 3.0f;
+    s.freqRatio = 1.5f;
+    s.phaseOffset = 1.57079632679f;
+    s.modFrequency = 2.0f;
+    s.modDepth = 2.0f;
+    s.syncMode = true;
+    s.audioOutputEnabled = false;
+    s.audioOutputVolume = 0.3f;
+    s.playbackVolume = 1.0f;
+    s.playbackLoop = true;
+    s.phosphorPersistence = 0.0f;
+    s.phosphorIntensity = 0.5f;
+    s.traceRed = 0.2f;
+    s.traceGreen = 1.0f;
+    s.traceBlue = 0.4f;
+    s.lineWidth = 3.0f;
+    s.hueLfoEnabled = false;
+    s.hueLfoRate = 0.5f;
+    s.hueLfoDepth = 0.5f;
+    s.renderMode = 1;
+    s.particleCount = 4096;
+    s.particleSize = 4.0f;
+    s.particleJitter = 0.002f;
+    s.velocityIntensity = 0.5f;
+    s.showGrid = true;
+    s.gridOpacity = 0.15f;
+    s.gridDivisions = 8;
+    s.backgroundRed = 0.02f;
+    s.backgroundGreen = 0.02f;
+    s.backgroundBlue = 0.05f;
+    s.bloomThreshold = 0.0f;
+    s.bloomIntensity = 2.0f;
+    s.bloomPasses = 4;
+    s.enableCRT = true;
+    s.crtScanlineIntensity = 0.15f;
+    s.crtCurvature = 0.03f;
+    s.crtChromatic = 0.002f;
+    s.crtVignette = 0.25f;
+    s.crtFlicker = 0.01f;
+    s.sampleCount = 1;
+    s.zoom = 1.0f;
+    s.panX = 0.0f;
+    s.panY = 0.0f;
+    return s;
+}

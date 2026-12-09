@@ -809,6 +809,13 @@ add_library(example_common STATIC
 )
 target_include_directories(example_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/examples/common)
 target_link_libraries(example_common PUBLIC mgfx)
+if(WIN32)
+  # An INTERFACE source is compiled into every executable that links
+  # example_common, so each example exe gets the icon (a resource in the
+  # static library itself would be dropped by the linker).
+  target_sources(example_common INTERFACE
+      ${CMAKE_CURRENT_SOURCE_DIR}/examples/common/app_icon.rc)
+endif()
 if(EMSCRIPTEN)
   # The examples keep their state in main() and call Context::run(), which can
   # only block in a browser with JSPI (WebAssembly stack switching). Emscripten

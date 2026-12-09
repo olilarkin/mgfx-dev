@@ -28,12 +28,40 @@
 
 include(FetchContent)
 
-set(SKIA_VERSION "chrome/m158" CACHE STRING "Skia version tag to download")
+# The release the SKIA_HASH_* values below are for. Change them together.
+set(SKIA_PINNED_VERSION "chrome/m158")
+
+# SKIA_VERSION is a cache entry so that it can be overridden (-DSKIA_VERSION=...),
+# but a cache entry keeps its value when this file changes. A build directory
+# configured before a version bump would go on asking for the old release and
+# fail its hash check. So a SKIA_VERSION that is only the default of an earlier
+# configure follows the pinned version; one set by hand is kept, and is
+# downloaded without the pinned hashes. A cache from before this check has no
+# record of its default: there a value that was once the default is taken to be
+# one (CMakeCache.txt is only written at the end of the first configure, so a
+# -DSKIA_VERSION on a new build directory is never mistaken for it).
+set(_SKIA_PAST_DEFAULTS "chrome/m133" "chrome/m144" "chrome/m149" "chrome/m156")
+set(SKIA_VERSION "${SKIA_PINNED_VERSION}" CACHE STRING "Skia version tag to download")
+set(_skia_stale FALSE)
+if(DEFINED _SKIA_DEFAULT_VERSION)
+    if(SKIA_VERSION STREQUAL _SKIA_DEFAULT_VERSION)
+        set(_skia_stale TRUE)
+    endif()
+elseif(EXISTS "${CMAKE_BINARY_DIR}/CMakeCache.txt" AND SKIA_VERSION IN_LIST _SKIA_PAST_DEFAULTS)
+    set(_skia_stale TRUE)
+endif()
+if(_skia_stale AND NOT SKIA_VERSION STREQUAL SKIA_PINNED_VERSION)
+    message(STATUS "Skia: updating SKIA_VERSION from ${SKIA_VERSION} to ${SKIA_PINNED_VERSION}")
+    set_property(CACHE SKIA_VERSION PROPERTY VALUE "${SKIA_PINNED_VERSION}")
+    set(SKIA_VERSION "${SKIA_PINNED_VERSION}")
+endif()
+set(_SKIA_DEFAULT_VERSION "${SKIA_PINNED_VERSION}" CACHE INTERNAL "SKIA_VERSION default at the last configure")
+
 set(SKIA_REPO "olilarkin/skia-builder" CACHE STRING "GitHub repo for Skia builds")
 set(SKIA_LOCAL_DIR "" CACHE PATH "Path to local Skia build directory (skips download if set)")
 
 # SHA256 hashes for prebuilt archives (prevents unnecessary re-downloads)
-# Update these when SKIA_VERSION changes
+# Update these when SKIA_PINNED_VERSION changes
 # Note: Archive names now include build type suffix (e.g., -release or -debug)
 # Release builds
 set(SKIA_HASH_mac-universal-gpu-release "0d1e0d5087ca5a0178c7d38ef6d1847ddcf65144bb771278b7e629c7b984bfc1")
@@ -176,7 +204,14 @@ else()
     string(REPLACE "-" "_" SKIA_FC_SUFFIX "${SKIA_HASH_KEY}")
     set(SKIA_FC_NAME "sk_${SKIA_FC_SUFFIX}")
 
-    if(DEFINED SKIA_HASH_${SKIA_HASH_KEY})
+    if(NOT SKIA_VERSION STREQUAL SKIA_PINNED_VERSION)
+        message(STATUS "Skia: SKIA_VERSION ${SKIA_VERSION} is not the pinned ${SKIA_PINNED_VERSION}; downloading without a hash check")
+        FetchContent_Declare(
+            ${SKIA_FC_NAME}
+            URL ${SKIA_DOWNLOAD_URL}
+            DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+        )
+    elseif(DEFINED SKIA_HASH_${SKIA_HASH_KEY})
         message(STATUS "Skia hash: SHA256=${SKIA_HASH_${SKIA_HASH_KEY}}")
         FetchContent_Declare(
             ${SKIA_FC_NAME}

@@ -1,12 +1,20 @@
 #include "audio_generator.h"
 #include "mgfx_rtsan.h"
 #include <SDL3/SDL_log.h>
+#include <SDL3/SDL_init.h>
 #include <algorithm>
 #include <cstring>
 
 namespace mgfx {
 
 AudioGenerator::AudioGenerator() {
+    // Embedded contexts initialize video only. Own an audio-subsystem reference
+    // so the generator also works inside native hosts, and balance it at teardown.
+    if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+        SDL_Log("AudioGenerator: Failed to initialize audio: %s", SDL_GetError());
+        return;
+    }
+    audioInitialized_ = true;
     // Configure audio device spec
     deviceSpec_.freq = kSampleRate;
     deviceSpec_.format = SDL_AUDIO_F32;
@@ -59,6 +67,7 @@ AudioGenerator::~AudioGenerator() {
     if (deviceId_) {
         SDL_CloseAudioDevice(deviceId_);
     }
+    if (audioInitialized_) SDL_QuitSubSystem(SDL_INIT_AUDIO);
 }
 
 size_t AudioGenerator::pushSamples(const float* stereoSamples, size_t frameCount) {

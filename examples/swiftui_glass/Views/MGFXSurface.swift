@@ -12,7 +12,14 @@ final class SurfaceDriver {
     var renderer: MGFXRenderer?
     var parameters: SceneParameters
     var active = true {
-        didSet { if !active { renderer?.setScopeSuspended(true) } }
+        didSet {
+            if !active {
+                renderer?.setScopeSuspended(true)
+                renderer?.setChladniSuspended(true)
+                renderer?.clearSponzaInput()
+                parameters.sponzaMovement.removeAll()
+            }
+        }
     }
     private var timer: Timer?
     private var sampleStart = ProcessInfo.processInfo.systemUptime
@@ -21,7 +28,9 @@ final class SurfaceDriver {
     private var lastSize = CGSize.zero
     private var lastPixels = CGSize.zero
     private var previousScene: DemoScene?
+    private var chladniRevision = -1
     private var scriptRevision = -1
+    private var publishedSponzaTime: Float?
 
     init(_ parameters: SceneParameters) { self.parameters = parameters }
 
@@ -65,6 +74,9 @@ final class SurfaceDriver {
             }
             previousScene = parameters.scene
             scriptRevision = -1
+            chladniRevision = -1
+            publishedSponzaTime = nil
+            parameters.sponzaMovement.removeAll()
         }
         if parameters.scene == .javascript && scriptRevision != parameters.scriptRevision {
             scriptRevision = parameters.scriptRevision
@@ -79,9 +91,58 @@ final class SurfaceDriver {
                 perform(action)
             }
         }
+        if parameters.scene == .sponza, let renderer {
+            var settings = parameters.sponza
+            // Feed animated time back without treating our own status updates
+            // as edits to the day/night slider.
+            if publishedSponzaTime == settings.timeOfDay { settings.timeOfDay = renderer.sponzaTimeOfDay }
+            renderer.setSponzaSettings(settings, resetCamera: parameters.resetSponzaCamera)
+            parameters.resetSponzaCamera = false
+            for direction: Int32 in 0..<6 {
+                renderer.sponzaMove(direction, pressed: !parameters.paused && parameters.sponzaMovement.contains(direction))
+            }
+        }
+        if parameters.scene == .chladni {
+            if chladniRevision != parameters.chladniRevision {
+                renderer?.setChladniSettings(parameters.chladni)
+                chladniRevision = parameters.chladniRevision
+            }
+            renderer?.setChladniSuspended(parameters.paused)
+            if let action = parameters.chladniAction {
+                renderer?.chladniAction(action)
+                parameters.chladniAction = nil
+            }
+        }
+        if parameters.scene == .particles {
+            renderer?.setParticleShape(parameters.particleShape, morph: Float(parameters.particleMorph),
+                                       size: Float(parameters.particleSize), falloff: Float(parameters.particleFalloff),
+                                       threshold: Float(parameters.particleThreshold), intensity: Float(parameters.particleIntensity),
+                                       blur: parameters.particleBlur, resetCamera: parameters.resetParticleCamera)
+            parameters.resetParticleCamera = false
+            if parameters.restoreParticleShape {
+                renderer?.restoreParticleShape(parameters.particleShape)
+                parameters.restoreParticleShape = false
+            }
+            if parameters.applyParticleSource {
+                parameters.applyParticleSource = false
+                parameters.particleError = renderer?.applyParticleSource(parameters.particleSource, kind: parameters.particleSourceKind) ?? "Renderer unavailable"
+            }
+        }
         renderer?.drawScene(parameters.scene.rawValue, settings: parameters.scope,
                             speed: parameters.speed, frequency: parameters.frequency,
                             hue: parameters.hue, paused: parameters.paused)
+        if parameters.scene == .chladni, let renderer {
+            if parameters.chladniFrequency != renderer.chladniFrequency {
+                parameters.chladniFrequency = renderer.chladniFrequency
+                parameters.chladni.frequency = renderer.chladniFrequency
+            }
+            if parameters.chladni.tour != renderer.chladniTour { parameters.chladni.tour = renderer.chladniTour }
+            if parameters.chladni.drive != renderer.chladniDrive { parameters.chladni.drive = renderer.chladniDrive }
+            if parameters.chladniAudioAvailable != renderer.chladniAudioAvailable {
+                parameters.chladniAudioAvailable = renderer.chladniAudioAvailable
+            }
+        }
+        if let failure = renderer?.failure { parameters.failure = failure.isEmpty ? nil : failure }
         if parameters.shouldArm {
             renderer?.armScope()
             parameters.shouldArm = false
@@ -90,6 +151,10 @@ final class SurfaceDriver {
         if now - statusTime >= 0.25, let renderer {
             statusTime = now
             if parameters.scene == .javascript { parameters.scriptError = renderer.javaScriptError }
+            if parameters.scene == .sponza {
+                parameters.sponza.timeOfDay = renderer.sponzaTimeOfDay
+                publishedSponzaTime = parameters.sponza.timeOfDay
+            }
             parameters.scopeArmed = renderer.scopeArmed
             parameters.scopeTriggered = renderer.scopeTriggered
             parameters.scopeHolding = renderer.scopeHolding
@@ -168,6 +233,68 @@ struct MGFXSurface: NSViewRepresentable {
             driver.attach(Unmanaged.passUnretained(self).toOpaque(), size: bounds.size)
             resizeRenderer()
         }
+        override var acceptsFirstResponder: Bool { driver?.parameters.scene == .sponza }
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            let hit = super.hitTest(point)
+            return hit != nil && (driver?.parameters.scene == .sponza || driver?.parameters.scene == .particles || driver?.parameters.scene == .chladni) ? self : hit
+        }
+        private func chladniPointer(_ event: NSEvent, phase: Int32, right: Bool = false) {
+            let p = convert(event.locationInWindow, from: nil)
+            driver?.renderer?.chladniPointer(phase, x: Float(p.x), y: Float(bounds.height - p.y), driver: right)
+        }
+        override func mouseDown(with event: NSEvent) {
+            window?.makeFirstResponder(self)
+            if driver?.parameters.scene == .chladni { chladniPointer(event, phase: 0) }
+        }
+        override func mouseUp(with event: NSEvent) {
+            if driver?.parameters.scene == .chladni { chladniPointer(event, phase: 2) }
+        }
+        override func rightMouseUp(with event: NSEvent) { mouseUp(with: event) }
+        override func mouseDragged(with event: NSEvent) {
+            if driver?.parameters.scene == .chladni { chladniPointer(event, phase: 1); return }
+            if driver?.parameters.scene == .particles {
+                driver?.renderer?.particleLookX(Float(event.deltaX), y: Float(event.deltaY))
+            } else { driver?.renderer?.sponzaLookX(Float(event.deltaX), y: Float(event.deltaY)) }
+        }
+        override func rightMouseDown(with event: NSEvent) {
+            window?.makeFirstResponder(self)
+            if driver?.parameters.scene == .chladni { chladniPointer(event, phase: 0, right: true) }
+        }
+        override func rightMouseDragged(with event: NSEvent) { mouseDragged(with: event) }
+        override func scrollWheel(with event: NSEvent) {
+            let amount = Float(event.scrollingDeltaY) * (event.hasPreciseScrollingDeltas ? 0.1 : 1)
+            if driver?.parameters.scene == .particles { driver?.renderer?.particleZoom(amount) }
+            else { driver?.renderer?.sponzaZoom(amount) }
+        }
+        override func magnify(with event: NSEvent) {
+            if driver?.parameters.scene == .particles { driver?.renderer?.particleZoom(Float(event.magnification) * 10) }
+            else { driver?.renderer?.sponzaZoom(Float(event.magnification) * 10) }
+        }
+        private func direction(for event: NSEvent) -> Int32? {
+            switch event.keyCode {
+            case 13, 126: 0 // W / up
+            case 1, 125: 1 // S / down
+            case 0, 123: 2 // A / left
+            case 2, 124: 3 // D / right
+            case 14: 4 // E
+            case 12: 5 // Q
+            default: nil
+            }
+        }
+        override func keyDown(with event: NSEvent) {
+            if let direction = direction(for: event), !event.modifierFlags.contains(.command) {
+                driver?.parameters.sponzaMovement.insert(direction)
+            } else { super.keyDown(with: event) }
+        }
+        override func keyUp(with event: NSEvent) {
+            if let direction = direction(for: event) { driver?.parameters.sponzaMovement.remove(direction) }
+            else { super.keyUp(with: event) }
+        }
+        override func resignFirstResponder() -> Bool {
+            driver?.parameters.sponzaMovement.removeAll()
+            driver?.renderer?.clearSponzaInput()
+            return super.resignFirstResponder()
+        }
         override func layout() { super.layout(); resizeRenderer() }
         override func setFrameSize(_ newSize: NSSize) {
             super.setFrameSize(newSize)
@@ -205,6 +332,41 @@ struct MGFXSurface: UIViewRepresentable {
             guard window != nil, let driver, driver.renderer == nil else { return }
             driver.attach(Unmanaged.passUnretained(self).toOpaque(), size: bounds.size)
             setNeedsLayout()
+        }
+        private var previousPan = CGPoint.zero
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tap(_:))))
+            addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(pan(_:))))
+            addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinch(_:))))
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+        @objc private func tap(_ gesture: UITapGestureRecognizer) {
+            guard driver?.parameters.scene == .chladni else { return }
+            let p = gesture.location(in: self)
+            driver?.renderer?.chladniPointer(0, x: Float(p.x), y: Float(p.y), driver: false)
+            driver?.renderer?.chladniPointer(2, x: Float(p.x), y: Float(p.y), driver: false)
+        }
+        @objc private func pan(_ gesture: UIPanGestureRecognizer) {
+            if driver?.parameters.scene == .chladni {
+                let p = gesture.location(in: self)
+                let phase: Int32 = gesture.state == .began ? 0 : (gesture.state == .changed ? 1 : 2)
+                driver?.renderer?.chladniPointer(phase, x: Float(p.x), y: Float(p.y), driver: false)
+                return
+            }
+            guard driver?.parameters.scene == .sponza || driver?.parameters.scene == .particles else { return }
+            let position = gesture.translation(in: self)
+            if gesture.state == .began { previousPan = .zero }
+            if driver?.parameters.scene == .particles {
+                driver?.renderer?.particleLookX(Float(position.x - previousPan.x), y: Float(position.y - previousPan.y))
+            } else { driver?.renderer?.sponzaLookX(Float(position.x - previousPan.x), y: Float(position.y - previousPan.y)) }
+            previousPan = position
+        }
+        @objc private func pinch(_ gesture: UIPinchGestureRecognizer) {
+            guard driver?.parameters.scene == .sponza || driver?.parameters.scene == .particles else { return }
+            if driver?.parameters.scene == .particles { driver?.renderer?.particleZoom(Float(gesture.scale - 1) * 10) }
+            else { driver?.renderer?.sponzaZoom(Float(gesture.scale - 1) * 10) }
+            gesture.scale = 1
         }
         override func layoutSubviews() {
             super.layoutSubviews()

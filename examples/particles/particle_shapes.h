@@ -163,7 +163,7 @@ public:
         releaseBuffers();
     }
 
-    void onUpdate(float deltaTime) {
+    void onUpdate(float deltaTime, bool simulate = true) {
         time_ += deltaTime;
         deltaTime_ = deltaTime;
         waveTime_ += deltaTime * waveSpeedScale_;
@@ -201,7 +201,7 @@ public:
         window_->setPostProcessTime(time_);
 
         updateSimParams();
-        runComputePass();
+        if (simulate) runComputePass();
         updateRenderUniforms();
     }
 
@@ -817,6 +817,32 @@ public:
             }
         }
         ImGui::End();
+    }
+
+    // Native hosts use the same simulation without the ImGui control panel.
+    void selectShape(int shape, bool force = false) {
+        shape = std::clamp(shape, 0, 3);
+        if (shape == currentShape_ && !force) return;
+        currentShape_ = shape;
+        generateShape(shape);
+        uploadTargets();
+    }
+    void setPostProcessingEnabled(bool enabled) { if (postProcess_) postProcess_->setEnabled(enabled); }
+    void setBloom(float threshold, float intensity, int blur) {
+        bloomConfig_.threshold = threshold;
+        bloomConfig_.intensity = intensity;
+        bloomConfig_.blurPasses = blur;
+        if (bloom_) bloom_->setConfig(bloomConfig_);
+    }
+    void look(float x, float y) {
+        orbitControls_.setYaw(orbitControls_.yaw() - x * 0.005f);
+        orbitControls_.setPitch(orbitControls_.pitch() - y * 0.005f);
+    }
+    void zoom(float amount) { orbitControls_.setDistance(orbitControls_.distance() - amount * 0.3f); }
+    void resetCamera() {
+        orbitControls_.setDistance(5.f);
+        orbitControls_.setYaw(0.f);
+        orbitControls_.setPitch(0.3f);
     }
 
     void setHasEditor(bool has) { hasEditor_ = has; }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mgfx.h"
+#include "chladni_settings.h"
 #include "audio_generator.h"
 #include "modal_plate.h"
 #include "plate_visualizer.h"
@@ -37,6 +38,17 @@ public:
     void renderImGui();
     void onEvent(const Event& event);
 
+    bool isValid() const { return plate_->isValid() && visualizer_->isValid(); }
+    void applySettings(const MGFXChladniSettings& settings);
+    void setSuspended(bool suspended);
+    void nativeAction(int action);
+    bool tourEnabled() const { return tour_; }
+    bool driveEnabled() const { return plate_->driveEnabled(); }
+    float driveFrequency() const { return plate_->driveFrequency(); }
+    float outputPeak() const { return plate_->outputPeak(); }
+    bool audioAvailable() const { return audio_->isValid(); }
+    void setNativeHost(bool native) { nativeHost_ = native; }
+
     // Command-line options
     void setTour(bool enabled);
     void startDrive(float frequency);
@@ -65,6 +77,7 @@ private:
     };
     static const std::array<Preset, 5> kPresets;
 
+    bool suspended_ = false, nativeHost_ = false;
     Window* window_;
     std::unique_ptr<AudioGenerator> audio_;
     std::unique_ptr<ModalPlate> plate_;

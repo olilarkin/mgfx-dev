@@ -2,7 +2,7 @@
 
 An Apple app shell with a native Liquid Glass tweak pane over an embedded MGFX
 canvas. The toolbar switches between **JavaScript** (default), **Oscilloscope**,
-and **Shader** scenes. No ImGui UI is created by this app.
+**Shader**, and **Sponza** scenes. No ImGui UI is created by this app.
 
 ## Run on macOS 26+
 
@@ -21,11 +21,44 @@ open build/release/examples/swiftui_glass/swiftui_glass_demo.app
 ```
 
 Xcode 26+, Skia Graphite, `MGFX_ENABLE_PLAYER=ON`, `MGFX_ENABLE_JS=ON`, and
-`MGFX_ENABLE_WEBVIEW=ON` are required. The app option
+`MGFX_ENABLE_WEBVIEW=ON`, and `MGFX_FETCH_SPONZA=ON` are required. The app option
 defaults off and is independent of `MGFX_BUILD_EXAMPLES`. For a bundle that can
 be moved outside the build tree, configure a separate build with
 `MGFX_STATIC=ON`; a shared build uses build-tree rpaths. The run script also
 accepts `--debug`, `--logs`, `--telemetry`, and `--verify`.
+
+## Sponza WebGPU scene
+
+Select **Sponza** in the toolbar to explore the atrium using the WebGPU
+browser's shared deferred renderer: cascaded shadows, ambient occlusion,
+environment lighting, reflections with Hi-Z, temporal anti-aliasing, bloom,
+and optional tiled lights. The native glass pane exposes the renderer's
+lighting/effect controls and all eight G-buffer visualization modes.
+
+- Drag the scene to look around. Click it to focus, then use **WASD** or arrow
+  keys to move and **Q/E** to descend/ascend. Hold the pane's direction buttons
+  for the same movement, including on touch hosts.
+- Disable **Walk through** to orbit; drag to rotate, scroll/pinch to zoom.
+- **Reset camera** restores the starting view. The pane's **Reset** button also
+  restores lighting and effects. Pause holds the day/night cycle, fireflies,
+  and walking; camera drag and effect edits remain available.
+- Time of day follows the animated sun. A cycle speed of 1× advances one hour
+  every ten seconds; set it to zero to hold a chosen time without pausing
+  fireflies. Fireflies appear after dusk.
+
+CMake reuses `cmake/FetchSponza.cmake` to download the pinned Khronos Sponza
+asset (~53 MB) on first configuration. It copies the glTF, binary, textures,
+and `LICENSE.md` into `Contents/Resources/Sponza`; the running app uses that
+bundle directory, with no network or dependency-cache path. A missing or
+unreadable bundled model is reported in the scene instead of substituting a
+different model. Sponza remains subject to its bundled asset license.
+
+`Bridge/SponzaScene` owns the shared `DeferredRenderingExample` and exposes a
+small C++ host interface. `deferred_settings.h` is a plain value interface
+importable by Swift. SwiftUI owns settings and movement state; native view
+input is forwarded directly without pumping SDL events. Leaving the scene
+removes callbacks before releasing GPU resources. Focus loss and app
+inactivity clear held movement.
 
 ## JavaScript and transparent Monaco editor
 
@@ -131,6 +164,20 @@ work to MGFX's render thread and send snapshots through `postUpdate`.
 
 ## Validation
 
+The Sponza GPU integration test uses the same scene adapter as the SwiftUI
+bridge and loads the app's packaged model. It checks nonblank/stable output,
+lighting and time, camera look/walk/reset, released movement, all visualizations,
+effect toggles, explicit backing-pixel resize, repeated destruction/recreation,
+and WebGPU validation scopes. An optional second argument saves a GPU screenshot:
+
+```sh
+cmake --build build/release --target swiftui_sponza_smoke
+./build/release/examples/swiftui_glass/swiftui_sponza_smoke \
+  build/release/examples/swiftui_glass/swiftui_glass_demo.app/Contents/Resources/Sponza/Sponza.gltf \
+  /tmp/sponza.png
+```
+
+
 The JavaScript GPU smoke test exercises the actual sample script, animation,
 pause, successful hot reload, syntax/runtime errors and recovery, normal resize,
 resize-event dimensions while paused, explicit host-provided backing pixels,
@@ -165,3 +212,41 @@ The shared app, model, and pane include a UIKit representable and use visionOS's
 validated target; mobile/spatial hosts still need matching native Skia archives
 and device/simulator validation. A visionOS version here is a 2D window, not an
 immersive scene. This sketch does not replace the other demos' ImGui controls.
+
+### Particle shapes
+
+Select **Particles** in the scene toolbar for the existing 20,000-particle GPU
+morphing demo. The native pane selects Sphere, Cube, Helix, or Torus and adjusts
+morph speed, size, falloff, and bloom. Drag the canvas to orbit; scroll or pinch
+to zoom. The toolbar pauses the simulation while keeping camera controls live.
+
+The custom shape section accepts a JavaScript `shape(i, count)` function returning
+`{x, y, z, r, g, b}` (plus the demo's optional animation fields), plain text, or SVG
+path data. Apply shape reports evaluation errors in the pane. Restore selected
+shape returns to the chosen preset; Reset also restores the controls and camera.
+
+GPU verification: build `swiftui_particles_smoke`, then run
+`build/release/examples/swiftui_glass/swiftui_particles_smoke` on macOS.
+
+### Chladni plate
+
+Select **Chladni** in the toolbar for the GPU modal synthesizer and sand plate.
+Choose Steel plate, Brass gong, Glass pane, Wooden panel, or Drum skin. The native
+pane controls the driver, resonance tour, plate physics, sand, volume, and gain.
+Previous/Next resonance tune to modes the driver can excite; editing frequency
+or turning the driver off stops the tour. Strike, Damp, and Scatter are available
+in the pane. Reset restores the steel plate and default controls.
+
+Click the plate to strike it, drag to scrape, and right-drag to reposition the
+driver. Click or drag in the spectrum to tune. Touch hosts support taps and drags.
+Pause freezes the modal/sand simulation and mutes output; switching scenes releases
+the audio device, and app inactivity suspends it. Audio-device failures leave the
+simulation running silently and show a message in the controls.
+
+Build and run `swiftui_chladni_smoke` for GPU readback, presets, resonance, tour,
+pause, Retina hit testing, resize, audio synthesis, and recreation checks:
+
+```bash
+cmake --build build/release --target swiftui_chladni_smoke
+./build/release/examples/swiftui_glass/swiftui_chladni_smoke
+```

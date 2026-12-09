@@ -135,6 +135,50 @@ void ChladniDemo::startDrive(float frequency) {
     plate_->setDriveEnabled(true);
 }
 
+void ChladniDemo::applySettings(const MGFXChladniSettings& v) {
+    auto& s = plate_->settings;
+    s.fundamental = std::clamp(v.fundamental, 5.f, 150.f);
+    s.stiffness = std::clamp(v.stiffness, 0.5f, 1.f);
+    s.aspect = std::clamp(v.aspect, 1.f, 2.f);
+    s.edges = v.edges == 1 ? ModalPlate::Edges::Pinned : ModalPlate::Edges::Free;
+    s.damping = std::clamp(v.damping, 0.1f, 40.f);
+    s.dampingHF = std::clamp(v.dampingHF, 0.f, 20.f);
+    s.hardness = std::clamp(v.hardness, 200.f, 16000.f);
+    s.gridSize = std::clamp(v.gridSize, 8, ModalPlate::kGrid);
+    s.masterGain = std::clamp(v.gain, 0.1f, 4.f);
+    plate_->setDriveFrequency(v.frequency);
+    plate_->setDriveLevel(std::clamp(v.driveLevel, 0.f, 1.f));
+    plate_->setDriveEnabled(v.drive);
+    if (tour_ != v.tour) setTour(v.tour);
+    auto& sand = visualizer_->settings;
+    sand.particleCount = std::clamp(v.grains, 0, PlateVisualizer::kMaxParticles);
+    sand.sandSpeed = std::clamp(v.sandSpeed, 0.f, 0.02f);
+    sand.sandSettle = std::clamp(v.settle, 0.f, 1.f);
+    sand.sandSpread = std::clamp(v.spread, 0.f, 0.5f);
+    sand.pointSize = std::clamp(v.grainSize, 0.5f, 3.f);
+    sand.sandBrightness = std::clamp(v.brightness, 0.02f, 1.f);
+    sand.fieldOpacity = std::clamp(v.fieldTint, 0.f, 1.f);
+    volume_ = std::clamp(v.volume, 0.f, 1.f);
+    audio_->setVolume(suspended_ ? 0.f : volume_);
+}
+
+void ChladniDemo::setSuspended(bool suspended) {
+    suspended_ = suspended;
+    audio_->setVolume(suspended ? 0.f : volume_);
+    if (suspended) drag_ = Drag::None;
+}
+
+void ChladniDemo::nativeAction(int action) {
+    switch (action) {
+        case 0: strikeAt(0.37f, 0.29f, 0.8f); break;
+        case 1: plate_->damp(); break;
+        case 2: visualizer_->scatter(); break;
+        case 3: stepResonance(-1); tour_ = false; break;
+        case 4: stepResonance(1); tour_ = false; break;
+        default: break;
+    }
+}
+
 void ChladniDemo::finish() {
     if (wavPath_.empty() || wavData_.empty()) return;
     if (writeWav(wavPath_, wavData_, ModalPlate::kSampleRate)) {
@@ -151,6 +195,7 @@ void ChladniDemo::finish() {
 // ----------------------------------------------------------------------------
 
 void ChladniDemo::update(float deltaTime) {
+    if (suspended_) return;
     updateTour(deltaTime);
     generateAudio(deltaTime);
     visualizer_->update(deltaTime);
@@ -264,7 +309,8 @@ void ChladniDemo::stepResonance(int direction) {
 // ----------------------------------------------------------------------------
 
 void ChladniDemo::updateLayout(int width, int height) {
-    scale_ = window_ ? window_->effectiveScale() : 1.0f;
+    scale_ = window_ ? (nativeHost_ ? static_cast<float>(width) / std::max(1, window_->width())
+                                   : window_->effectiveScale()) : 1.0f;
     targetWidth_ = width;
     targetHeight_ = height;
 
@@ -273,9 +319,11 @@ void ChladniDemo::updateLayout(int width, int height) {
     const float h = static_cast<float>(height);
     const float margin = kMargin * s;
 
-    stripRect_ = {margin, h - (kStripHeight + kMargin) * s, w - 2.0f * margin, kStripHeight * s};
-    scopeRect_ = {stripRect_.x + stripRect_.w - (kScopeWidth + 12.0f) * s, stripRect_.y + 12.0f * s,
-                  kScopeWidth * s, stripRect_.h - 24.0f * s};
+    const float contentW = nativeHost_ ? std::max(32.f, w - (kPanelWidth + 3.f * kMargin) * s) : w - 2.f * margin;
+    stripRect_ = {margin, h - (kStripHeight + kMargin) * s, contentW, kStripHeight * s};
+    const float scopeWidth = nativeHost_ ? std::min(kScopeWidth * s, contentW * 0.3f) : kScopeWidth * s;
+    scopeRect_ = {stripRect_.x + stripRect_.w - scopeWidth - 12.f * s, stripRect_.y + 12.0f * s,
+                  scopeWidth, stripRect_.h - 24.0f * s};
     spectrumRect_ = {stripRect_.x + 14.0f * s, stripRect_.y + 34.0f * s,
                      scopeRect_.x - stripRect_.x - 30.0f * s, stripRect_.h - 62.0f * s};
 
@@ -308,6 +356,7 @@ void ChladniDemo::setDriveFromSpectrum(float px) {
 }
 
 void ChladniDemo::onEvent(const Event& event) {
+    if (suspended_) return;
     using Type = Event::Type;
 
     if (event.type == Type::KeyDown && !event.key.repeat) {
@@ -415,7 +464,7 @@ void ChladniDemo::renderSkia(SkCanvas* canvas, int width, int height) {
     canvas->drawString("Chladni Plate", kMargin * s, 34.0f * s, titleFont, textPaint);
 
     char info[160];
-    std::snprintf(info, sizeof(info), "%zu vibration modes summed per audio sample in a WebGPU compute shader",
+    std::snprintf(info, sizeof(info), nativeHost_ ? "%zu vibration modes" : "%zu vibration modes summed per audio sample in a WebGPU compute shader",
                   plate_->modes().size());
     textPaint.setColor(kTextDim);
     SkFont infoFont = makeFont(13.0f * s);

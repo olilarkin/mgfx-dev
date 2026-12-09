@@ -50,7 +50,7 @@ struct ContentView: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                .frame(maxWidth: 360)
+                .frame(maxWidth: 680)
             }
             ToolbarItem {
                 Toggle(isOn: $parameters.showFPS) {

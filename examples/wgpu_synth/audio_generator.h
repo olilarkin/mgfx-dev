@@ -134,6 +134,7 @@ public:
     void resetStats() { samplesPlayed_ = 0; underruns_ = 0; }
 
 private:
+    bool audioInitialized_ = false;
     SDL_AudioDeviceID deviceId_ = 0;
     SDL_AudioStream* stream_ = nullptr;
     SDL_AudioSpec deviceSpec_ = {};

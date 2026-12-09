@@ -2,6 +2,7 @@
 
 #include "../example.h"
 #include "../orbit_controls.h"
+#include "../deferred_settings.h"
 #include <imgui.h>
 #include <webgpu/webgpu.h>
 #include <cstring>
@@ -31,6 +32,7 @@
 // stb_image.h is already included by gltf_model.h
 
 // Skia includes for WebP texture loading
+#include "include/core/SkData.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkImageInfo.h"
 
@@ -50,7 +52,8 @@
 
 class DeferredRenderingExample : public Example {
 public:
-    explicit DeferredRenderingExample(mgfx::Context& ctx) : ctx_(ctx), window_(ctx.windows()[0]) {
+    explicit DeferredRenderingExample(mgfx::Context& ctx, std::string sponzaPath = {})
+        : ctx_(ctx), window_(ctx.windows()[0]), sponzaPath_(std::move(sponzaPath)) {
         orbitControls_.setDistance(8.0f);
         orbitControls_.setPitch(0.6f);
         orbitControls_.setTarget(glm::vec3(0.0f, 0.0f, 0.0f));
@@ -423,7 +426,10 @@ public:
     bool onEvent(const mgfx::Event& event) override {
         if (fpsCameraEnabled_) {
             // Handle keyboard for WASD even if ImGui has focus (but not if typing in a text field)
-            bool imguiWantsText = ImGui::GetIO().WantTextInput;
+            bool imguiWantsText = false;
+#ifdef MGFX_HAS_IMGUI
+            imguiWantsText = ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput;
+#endif
 
             switch (event.type) {
                 case mgfx::Event::Type::KeyDown: {
@@ -476,10 +482,74 @@ public:
         return true;
     }
 
+    bool sceneLoaded() const { return hasLoadedModel_; }
+    float timeOfDay() const { return timeOfDay_; }
+
+    void clearCameraInput() {
+        fpsForward_ = fpsBackward_ = fpsLeft_ = fpsRight_ = fpsUp_ = fpsDown_ = fpsMouseLook_ = false;
+        mgfx::Event event{};
+        event.type = mgfx::Event::Type::MouseButtonUp;
+        for (int button : {1, 3}) { event.button.button = button; orbitControls_.onEvent(event); }
+    }
+
+    void resetCamera() {
+        clearCameraInput();
+        orbitControls_.setTarget(modelCenter_);
+        const float extent = glm::length(modelMax_ - modelMin_);
+        orbitControls_.setDistance(extent * .5f);
+        orbitControls_.setPitch(.3f);
+        orbitControls_.setYaw(.5f);
+        fpsPosition_ = glm::vec3(modelCenter_.x, modelMin_.y + (modelMax_.y - modelMin_.y) * .14f, modelCenter_.z);
+        fpsYaw_ = 1.57f;
+        fpsPitch_ = 0.f;
+        taaFirstFrame_ = true;
+    }
+
+    void applySettings(const MGFXDeferredSettings& s) {
+        if (fpsCameraEnabled_ != s.firstPerson) {
+            clearCameraInput();
+            // Orbit and walking share the same world, with independent views.
+            taaFirstFrame_ = true;
+        }
+        if (taaEnabled_ != s.taa || visualization_ != s.visualization || timeOfDay_ != s.timeOfDay)
+            taaFirstFrame_ = true;
+        timeOfDay_ = std::clamp(s.timeOfDay, 0.f, 24.f);
+        cycleSpeed_ = std::clamp(s.cycleSpeed, 0.f, 10.f);
+        fpsCameraEnabled_ = s.firstPerson;
+        fpsMoveSpeed_ = std::clamp(s.moveSpeed, .1f, 1000.f);
+        visualization_ = std::clamp(s.visualization, 0, 7);
+        exposure_ = std::clamp(s.exposure, .1f, 8.f);
+        shadowsEnabled_ = s.shadows;
+        shadowBias_ = s.shadowBias;
+        ssaoEnabled_ = s.ssao;
+        ssaoRadius_ = s.ssaoRadius;
+        ssaoIntensity_ = s.ssaoIntensity;
+        ssaoBias_ = s.ssaoBias;
+        iblEnabled_ = s.ibl;
+        iblDiffuseIntensity_ = s.iblDiffuse;
+        iblSpecularIntensity_ = s.iblSpecular;
+        ssrEnabled_ = s.ssr;
+        hiZEnabled_ = s.hiZ;
+        ssrMaxDistance_ = s.ssrDistance;
+        ssrThickness_ = s.ssrThickness;
+        ssrMaxSteps_ = std::clamp(s.ssrSteps, 16, 128);
+        taaEnabled_ = s.taa;
+        taaBlendFactor_ = s.taaBlend;
+        bloomEnabled_ = s.bloom;
+        bloomThreshold_ = s.bloomThreshold;
+        bloomIntensity_ = s.bloomIntensity;
+        tiledLightingEnabled_ = s.tiledLighting;
+        numTiledLights_ = std::clamp(s.tiledLights, 0, kMaxTotalLights);
+        ambientStrength_ = s.ambient;
+        sunIntensity_ = s.sunIntensity;
+        showLightOrbs_ = s.lightOrbs;
+    }
+
 private:
     OrbitControls orbitControls_;
     mgfx::Context& ctx_;
     mgfx::Window* window_;
+    std::string sponzaPath_;
 
     // First-person camera
     bool fpsCameraEnabled_ = true;
@@ -4075,6 +4145,7 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
 
     // Sponza: downloaded at configure time (cmake/FetchSponza.cmake), or embedded if present
     bool loadSponza() {
+        if (!sponzaPath_.empty()) return loadGltfModel(sponzaPath_);
 #ifdef MGFX_SPONZA_GLTF_PATH
         if (std::filesystem::exists(MGFX_SPONZA_GLTF_PATH) && loadGltfModel(MGFX_SPONZA_GLTF_PATH)) {
             return true;
@@ -4103,6 +4174,8 @@ fn fs_main(in: VertexOutput) -> @location(0) f32 {
             fpsPitch_ = 0.0f;
             return true;
         }
+
+        if (!sponzaPath_.empty()) return false; // Native Sponza hosts report a missing scene.
 
         if (loadEmbeddedGltf("DamagedHelmet", "DamagedHelmet.gltf", "DamagedHelmet.bin")) {
             frameModelWithOrbitCamera();

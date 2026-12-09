@@ -18,12 +18,13 @@ FetchContent_Declare(mgfx_monaco
 FetchContent_MakeAvailable(mgfx_monaco)
 
 add_library(swiftui_glass_renderer STATIC
-  Bridge/MGFXRenderer.mm Bridge/JavaScriptScene.cpp)
+  ../chladni/chladni_demo.cpp ../chladni/modal_plate.cpp ../chladni/plate_visualizer.cpp ../wgpu_synth/audio_generator.cpp
+  Bridge/MGFXRenderer.mm Bridge/JavaScriptScene.cpp Bridge/ParticleScene.cpp Bridge/SponzaScene.cpp ../wgpu_demo/cgltf_impl.cpp)
 if(NOT IOS AND NOT VISIONOS)
   target_sources(swiftui_glass_renderer PRIVATE Bridge/MGFXCodeEditor.mm)
 endif()
-target_link_libraries(swiftui_glass_renderer PRIVATE mgfx glm::glm)
-target_include_directories(swiftui_glass_renderer PRIVATE ../oscilloscope)
+target_link_libraries(swiftui_glass_renderer PRIVATE mgfx glm::glm jsengine)
+target_include_directories(swiftui_glass_renderer PRIVATE ../chladni ../wgpu_synth ../particles ../oscilloscope ../wgpu_demo ../../modules/cgltf)
 target_compile_options(swiftui_glass_renderer PRIVATE
   "$<$<COMPILE_LANGUAGE:OBJCXX>:-fno-objc-arc>" -Wall -Wextra -Werror)
 set_target_properties(swiftui_glass_renderer PROPERTIES CXX_STANDARD 20 OBJCXX_STANDARD 20)
@@ -33,6 +34,9 @@ add_executable(swiftui_glass_demo MACOSX_BUNDLE
   Models/SceneParameters.swift
   Views/ContentView.swift
   Views/TweakPane.swift
+  Views/ChladniPane.swift
+  Views/ParticlePane.swift
+  Views/SponzaPane.swift
   Views/OscilloscopePane.swift
   Views/ParameterSlider.swift
   Views/MGFXSurface.swift
@@ -56,6 +60,18 @@ set(MGFX_MONACO_NOTICES "${mgfx_monaco_SOURCE_DIR}/LICENSE" "${mgfx_monaco_SOURC
 set_source_files_properties(${MGFX_MONACO_NOTICES} PROPERTIES MACOSX_PACKAGE_LOCATION Resources/editor/monaco)
 target_sources(swiftui_glass_demo PRIVATE ${MGFX_MONACO_ASSETS} ${MGFX_MONACO_NOTICES})
 
+# Package the pinned scene, textures, and its license; runtime never reads the
+# configure machine's FetchContent cache.
+if(NOT MGFX_FETCH_SPONZA)
+  message(FATAL_ERROR "The SwiftUI Sponza scene requires MGFX_FETCH_SPONZA=ON")
+endif()
+include(FetchSponza)
+mgfx_fetch_sponza(MGFX_GLASS_SPONZA_GLTF)
+if(NOT MGFX_GLASS_SPONZA_GLTF)
+  message(FATAL_ERROR "Could not fetch the SwiftUI Sponza assets. Check the download and reconfigure.")
+endif()
+get_filename_component(MGFX_GLASS_SPONZA_DIR "${MGFX_GLASS_SPONZA_GLTF}" DIRECTORY)
+
 # Swift's single compile/link rule in Ninja does not depend on CMake's
 # COPY_OSX_CONTENT rules. Copy assets explicitly before linking as well.
 set(MGFX_GLASS_RESOURCES "${CMAKE_CURRENT_BINARY_DIR}/swiftui_glass_demo.app/Contents/Resources")
@@ -65,12 +81,13 @@ add_custom_target(swiftui_glass_resources
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${MGFX_SCRIPT}" "${MGFX_GLASS_RESOURCES}/scripts/ribbons.js"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${mgfx_monaco_SOURCE_DIR}/min/vs" "${MGFX_GLASS_RESOURCES}/editor/monaco/vs"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${MGFX_MONACO_NOTICES} "${MGFX_GLASS_RESOURCES}/editor/monaco"
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "${MGFX_GLASS_SPONZA_DIR}" "${MGFX_GLASS_RESOURCES}/Sponza"
   VERBATIM
 )
 add_dependencies(swiftui_glass_demo swiftui_glass_resources)
 # The static bridge keeps MGFX/Skia's C++ compiler flags out of Swift.
 target_link_libraries(swiftui_glass_demo PRIVATE swiftui_glass_renderer)
-target_include_directories(swiftui_glass_demo PRIVATE Bridge ../oscilloscope)
+target_include_directories(swiftui_glass_demo PRIVATE Bridge ../chladni ../oscilloscope ../wgpu_demo)
 target_compile_options(swiftui_glass_demo PRIVATE
   "$<$<COMPILE_LANGUAGE:Swift>:-import-objc-header;${CMAKE_CURRENT_SOURCE_DIR}/Bridge/MGFXRenderer.h>"
 )
@@ -99,7 +116,7 @@ endif()
 # Explicit opt-in GPU smoke test; not part of the default app build.
 add_executable(swiftui_oscilloscope_smoke EXCLUDE_FROM_ALL tests/oscilloscope_smoke.cpp)
 target_link_libraries(swiftui_oscilloscope_smoke PRIVATE mgfx glm::glm)
-target_include_directories(swiftui_oscilloscope_smoke PRIVATE ../oscilloscope)
+target_include_directories(swiftui_oscilloscope_smoke PRIVATE ../chladni ../wgpu_synth ../particles ../oscilloscope ../wgpu_demo ../../modules/cgltf)
 set_target_properties(swiftui_oscilloscope_smoke PROPERTIES CXX_STANDARD 20)
 target_treat_all_warnings_as_errors(swiftui_oscilloscope_smoke)
 
@@ -109,3 +126,25 @@ target_link_libraries(swiftui_javascript_smoke PRIVATE mgfx)
 target_include_directories(swiftui_javascript_smoke PRIVATE Bridge)
 set_target_properties(swiftui_javascript_smoke PROPERTIES CXX_STANDARD 20)
 target_treat_all_warnings_as_errors(swiftui_javascript_smoke)
+
+add_executable(swiftui_sponza_smoke EXCLUDE_FROM_ALL
+  tests/sponza_smoke.cpp Bridge/SponzaScene.cpp ../wgpu_demo/cgltf_impl.cpp)
+target_link_libraries(swiftui_sponza_smoke PRIVATE mgfx glm::glm)
+target_include_directories(swiftui_sponza_smoke PRIVATE Bridge ../wgpu_demo ../../modules/cgltf)
+set_target_properties(swiftui_sponza_smoke PROPERTIES CXX_STANDARD 20)
+target_treat_all_warnings_as_errors(swiftui_sponza_smoke)
+
+add_executable(swiftui_particles_smoke EXCLUDE_FROM_ALL
+  tests/particles_smoke.cpp Bridge/ParticleScene.cpp)
+target_link_libraries(swiftui_particles_smoke PRIVATE mgfx glm::glm jsengine)
+target_include_directories(swiftui_particles_smoke PRIVATE Bridge ../particles)
+set_target_properties(swiftui_particles_smoke PROPERTIES CXX_STANDARD 20)
+target_treat_all_warnings_as_errors(swiftui_particles_smoke)
+
+add_executable(swiftui_chladni_smoke EXCLUDE_FROM_ALL
+  tests/chladni_smoke.cpp ../chladni/chladni_demo.cpp ../chladni/modal_plate.cpp
+  ../chladni/plate_visualizer.cpp ../wgpu_synth/audio_generator.cpp)
+target_link_libraries(swiftui_chladni_smoke PRIVATE mgfx)
+target_include_directories(swiftui_chladni_smoke PRIVATE ../chladni ../wgpu_synth)
+set_target_properties(swiftui_chladni_smoke PROPERTIES CXX_STANDARD 20)
+target_treat_all_warnings_as_errors(swiftui_chladni_smoke)

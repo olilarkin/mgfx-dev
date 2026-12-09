@@ -37,7 +37,7 @@ option(MGFX_ENABLE_PLAYER "Enable audio player with transport controls via SDL3 
 option(MGFX_ENABLE_MARKDOWN "Enable Markdown rendering support (requires SkParagraph)" ON)
 option(MGFX_BUILD_EXAMPLES "Build example applications" ON)
 option(MGFX_BUILD_SWIFTUI_DEMO "Build the Apple SwiftUI glass app sketch" OFF)
-option(MGFX_FETCH_SPONZA "Download the Sponza glTF scene (~53 MB) for wgpu_demo's Deferred Rendering example" ON)
+option(MGFX_FETCH_SPONZA "Download the Sponza glTF scene (~53 MB) for the WebGPU and SwiftUI demos" ON)
 option(MGFX_ENABLE_TRACING "Enable Perfetto tracing for performance profiling" OFF)
 option(MGFX_ENABLE_WEBVIEW "Enable WebView support (WKWebView on macOS, WebView2 on Windows)" ON)
 option(MGFX_ENABLE_RTSAN "Enable RealtimeSanitizer for audio thread safety checking" OFF)

@@ -16,7 +16,7 @@ struct TweakPane: View {
     private var panel: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Label(parameters.scene == .oscilloscope ? "Oscilloscope" : "Glass Lab", systemImage: "waveform.path")
+                Label(parameters.scene.title, systemImage: "waveform.path")
                     .font(.headline)
                 Spacer()
                 Button("Reset", systemImage: "arrow.counterclockwise") { parameters.reset() }
@@ -25,6 +25,12 @@ struct TweakPane: View {
             }
             if parameters.scene == .oscilloscope {
                 OscilloscopePane(parameters: parameters)
+            } else if parameters.scene == .chladni {
+                ChladniPane(parameters: parameters)
+            } else if parameters.scene == .particles {
+                ParticlePane(parameters: parameters)
+            } else if parameters.scene == .sponza {
+                SponzaPane(parameters: parameters)
             } else {
                 VStack(spacing: 18) {
                     ParameterSlider("Flow", value: $parameters.speed, in: 0...2, suffix: "×")
@@ -39,7 +45,7 @@ struct TweakPane: View {
         .padding(24)
         // Live trigger status and source-specific controls must not change the
         // floating pane's geometry. Only its scrollable content should reflow.
-        .frame(height: parameters.scene == .oscilloscope ? maximumHeight : nil)
+        .frame(height: (parameters.scene == .oscilloscope || parameters.scene == .sponza || parameters.scene == .particles || parameters.scene == .chladni) ? maximumHeight : nil)
         .controlSize(.regular)
     }
 }

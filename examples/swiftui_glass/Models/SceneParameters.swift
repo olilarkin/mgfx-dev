@@ -1,13 +1,16 @@
 import SwiftUI
 
 enum DemoScene: Int32, CaseIterable, Identifiable {
-    case oscilloscope, shader, javascript
+    case oscilloscope, shader, javascript, sponza, particles, chladni
     var id: Self { self }
     var title: String {
         switch self {
         case .oscilloscope: "Oscilloscope"
         case .shader: "Shader"
         case .javascript: "JavaScript"
+        case .sponza: "Sponza"
+        case .particles: "Particles"
+        case .chladni: "Chladni"
         }
     }
 }
@@ -19,6 +22,28 @@ enum ScopeAudioAction {
 @MainActor @Observable
 final class SceneParameters {
     var scene = DemoScene.javascript
+    var chladni = MGFXChladniPresetSettings(0)
+    var chladniPreset: Int32 = 0
+    var chladniRevision = 0
+    var chladniAction: Int32?
+    var chladniFrequency: Float = 360
+    var chladniAudioAvailable = true
+    var particleSource = "function shape(i, count) {\n  const t = i / count * Math.PI * 2;\n  return {x: Math.cos(t), y: Math.sin(t), z: 0, r: 0.3, g: 0.8, b: 1};\n}"
+    var particleSourceKind: Int32 = 0
+    var restoreParticleShape = false
+    var applyParticleSource = false
+    var particleError = ""
+    var particleShape: Int32 = 0
+    var particleMorph = 0.05
+    var particleSize = 0.012
+    var particleFalloff = 2.0
+    var particleThreshold = 0.2
+    var particleIntensity = 1.5
+    var particleBlur: Int32 = 4
+    var resetParticleCamera = false
+    var sponza = MGFXDeferredDefaultSettings()
+    var sponzaMovement: Set<Int32> = []
+    var resetSponzaCamera = false
     var scope = MGFXOscilloscopeDefaultSettings()
     var speed = 0.6
     var frequency = 4.0
@@ -65,6 +90,25 @@ final class SceneParameters {
         if scene == .oscilloscope {
             scope = MGFXOscilloscopeDefaultSettings()
             shouldArm = true
+        } else if scene == .chladni {
+            chladniPreset = 0
+            chladni = MGFXChladniPresetSettings(0)
+            chladniRevision += 1
+            chladniAction = 2
+        } else if scene == .particles {
+            restoreParticleShape = true
+            particleError = ""
+            particleShape = 0
+            particleMorph = 0.05
+            particleSize = 0.012
+            particleFalloff = 2
+            particleThreshold = 0.2
+            particleIntensity = 1.5
+            particleBlur = 4
+            resetParticleCamera = true
+        } else if scene == .sponza {
+            sponza = MGFXDeferredDefaultSettings()
+            resetSponzaCamera = true
         } else if scene == .javascript {
             scriptSource = Self.defaultScript
             scriptRevision += 1

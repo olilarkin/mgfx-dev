@@ -8,8 +8,8 @@ struct ContentView: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .bottomTrailing) {
-                MGFXSurface(parameters: parameters, active: scenePhase == .active)
-                    .ignoresSafeArea()
+                MGFXSurface(parameters: parameters, active: scenePhase == .active, controlsVisible: showControls)
+                    .ignoresSafeArea(edges: parameters.scene == .stringSynth ? [] : .all)
                 if let failure = parameters.failure {
                     ContentUnavailableView("Renderer unavailable", systemImage: "exclamationmark.triangle",
                                            description: Text(failure))

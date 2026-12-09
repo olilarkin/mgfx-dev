@@ -1,10 +1,15 @@
 #include "wgpu_synth.h"
+#include "mgfx_fonts.h"
+#ifdef MGFX_HAS_IMGUI
 #include <imgui.h>
+#endif
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkPath.h"
 #include "include/core/SkPathBuilder.h"
 #include "include/core/SkFont.h"
+#include "include/core/SkFontMgr.h"
+#include "include/core/SkFontStyle.h"
 #include "include/core/SkRRect.h"
 #include <cmath>
 #include <algorithm>
@@ -330,6 +335,7 @@ void GPUAudioSynthDemo::triggerArpNote(uint32_t sampleOffset) {
 }
 
 void GPUAudioSynthDemo::update(float deltaTime) {
+    if (suspended_) return;
     animationTime_ += deltaTime;
 
     // Update arpeggiator
@@ -378,7 +384,7 @@ void GPUAudioSynthDemo::render(SkCanvas* canvas, int width, int height) {
     }
 
     // Cache layout for mouse handlers
-    layoutScale_ = window_ ? window_->effectiveScale() : 1.0f;
+    layoutScale_ = !nativeRendering_ && window_ ? window_->effectiveScale() : 1.0f;
     layoutLeft_ = stringLeft;
     layoutRight_ = stringRight;
     chordBarTop_ = chordBarY;
@@ -402,7 +408,7 @@ void GPUAudioSynthDemo::render(SkCanvas* canvas, int width, int height) {
     SkPaint freqPaint;
     freqPaint.setColor(SkColorSetRGB(100, 100, 100));
     freqPaint.setAntiAlias(true);
-    SkFont freqFont;
+    SkFont freqFont(getFontManager()->matchFamilyStyle(nullptr, SkFontStyle::Normal()), 10);
     freqFont.setSize(10 * layoutScale_);
     for (int i = 0; i < kNumStrings; i += 7) {  // Every octave
         char freqText[32];
@@ -414,7 +420,7 @@ void GPUAudioSynthDemo::render(SkCanvas* canvas, int width, int height) {
     SkPaint textPaint;
     textPaint.setColor(SkColorSetARGB(180, 255, 255, 255));
     textPaint.setAntiAlias(true);
-    SkFont textFont;
+    SkFont textFont(getFontManager()->matchFamilyStyle(nullptr, SkFontStyle::Normal()), 12);
     textFont.setSize(12 * layoutScale_);
     canvas->drawString("Click chord bar, then strum strings", w / 2 - 120 * layoutScale_, h - 8, textFont, textPaint);
 }
@@ -425,7 +431,7 @@ void GPUAudioSynthDemo::drawChordBars(SkCanvas* canvas, float top, float height)
 
     chordBarLayout_.clear();
 
-    SkFont font;
+    SkFont font(getFontManager()->matchFamilyStyle(nullptr, SkFontStyle::Normal()), 16);
     font.setSize(16 * layoutScale_);
 
     for (size_t i = 0; i < chords_.size(); ++i) {
@@ -481,7 +487,7 @@ void GPUAudioSynthDemo::drawChordBars(SkCanvas* canvas, float top, float height)
         textPaint.setAntiAlias(true);
 
         const std::string& name = chords_[i].name;
-        float textX = x + barWidth / 2 - (name.length() * 5);  // Rough centering
+        float textX = x + (barWidth - font.measureText(name.c_str(), name.size(), SkTextEncoding::kUTF8)) / 2;
         float textY = top + height / 2 + 6;
         canvas->drawString(name.c_str(), textX, textY, font, textPaint);
     }
@@ -577,8 +583,7 @@ void GPUAudioSynthDemo::drawStringLabel(SkCanvas* canvas, int index, float x, fl
     textPaint.setColor(inChord ? SK_ColorWHITE : SkColorSetARGB(100, 255, 255, 255));
     textPaint.setAntiAlias(true);
 
-    SkFont font;
-    font.setSize(11 * layoutScale_);
+    SkFont font(getFontManager()->matchFamilyStyle(nullptr, SkFontStyle::Normal()), 11 * layoutScale_);
 
     canvas->drawString(strings_[index].noteName.c_str(), x, y + 4, font, textPaint);
 }
@@ -649,7 +654,7 @@ float GPUAudioSynthDemo::computeStringDisplacement(int stringIndex, float normal
 }
 
 void GPUAudioSynthDemo::onMouseDown(float x, float y) {
-    if (!window_) return;
+    if (!window_ || suspended_) return;
 
     float scale = layoutScale_;
     float sx = x * scale;
@@ -684,6 +689,7 @@ void GPUAudioSynthDemo::onMouseDown(float x, float y) {
 }
 
 void GPUAudioSynthDemo::onMouseMove(float x, float y) {
+    if (suspended_) return;
     float scale = layoutScale_;
     float sx = x * scale;
     float sy = y * scale;
@@ -767,6 +773,7 @@ void GPUAudioSynthDemo::onMouseUp(float /*x*/, float /*y*/) {
 }
 
 void GPUAudioSynthDemo::renderImGui() {
+#ifdef MGFX_HAS_IMGUI
     ImGui::Begin("GPU Autoharp");
 
     // Scale selection
@@ -881,16 +888,18 @@ void GPUAudioSynthDemo::renderImGui() {
     }
 
     ImGui::End();
+#endif
 }
 
 void GPUAudioSynthDemo::setVolume(float vol) {
+    volume_ = std::clamp(vol, 0.f, 1.f);
     if (audioGen_) {
-        audioGen_->setVolume(std::clamp(vol, 0.0f, 1.0f));
+        audioGen_->setVolume(suspended_ ? 0.f : volume_);
     }
 }
 
 float GPUAudioSynthDemo::volume() const {
-    return audioGen_ ? audioGen_->volume() : 1.0f;
+    return volume_;
 }
 
 void GPUAudioSynthDemo::setDamping(float damping) {
@@ -915,6 +924,101 @@ float GPUAudioSynthDemo::audioBufferUsage() const {
 
 uint64_t GPUAudioSynthDemo::audioUnderruns() const {
     return audioGen_ ? audioGen_->underruns() : 0;
+}
+
+MGFXSynthSettings GPUAudioSynthDemo::settings() const {
+    auto value = MGFXSynthDefaultSettings();
+    value.scale = static_cast<int32_t>(synth_->scale());
+    value.chord = selectedChord_;
+    value.pattern = static_cast<int32_t>(arpPattern_);
+    value.division = static_cast<int32_t>(arpDivision_);
+    value.arpeggiator = arpEnabled_;
+    value.resonance = synth_->resonanceEnabled();
+    value.tempo = arpTempo_;
+    value.resonanceAmount = synth_->resonanceAmount();
+    value.volume = volume();
+    value.damping = damping();
+    return value;
+}
+
+void GPUAudioSynthDemo::applySettings(const MGFXSynthSettings& value) {
+    const auto scale = static_cast<GPUSynthesizer::Scale>(std::clamp(value.scale, 0, 5));
+    if (synth_->scale() != scale) {
+        cancelPointer();
+        synth_->setScale(scale);
+        stringAnimations_ = {};
+        updateStringsFromScale();
+        initChords();
+        selectChord(0);
+    }
+    const int chord = std::clamp(value.chord, 0, static_cast<int>(chords_.size()) - 1);
+    if (selectedChord_ != chord) selectChord(chord);
+    const auto pattern = static_cast<ArpPattern>(std::clamp(value.pattern, 0, 5));
+    if (pattern != arpPattern_ || value.arpeggiator != arpEnabled_) {
+        arpStep_ = 0;
+        arpDirectionUp_ = true;
+        arpSampleAccum_ = 0;
+    }
+    arpPattern_ = pattern;
+    arpDivision_ = static_cast<ArpDivision>(std::clamp(value.division, 0, 5));
+    arpEnabled_ = value.arpeggiator;
+    arpTempo_ = std::clamp(value.tempo, 40.f, 300.f);
+    synth_->setResonanceEnabled(value.resonance);
+    synth_->setResonanceAmount(value.resonanceAmount);
+    setVolume(value.volume);
+    setDamping(value.damping);
+}
+
+int GPUAudioSynthDemo::activeVoiceCount() const {
+    return static_cast<int>(std::count_if(synth_->voices().begin(), synth_->voices().end(),
+                                        [](const Voice& voice) { return voice.active; }));
+}
+
+void GPUAudioSynthDemo::cancelPointer() {
+    dragging_ = false;
+    dragStringIndex_ = -1;
+    dragAmplitude_ = 0;
+    pressedChord_ = hoveredChord_ = -1;
+    strummedStrings_.fill(false);
+}
+
+void GPUAudioSynthDemo::setSuspended(bool suspended) {
+    suspended_ = suspended;
+    if (audioGen_) audioGen_->setVolume(suspended ? 0.f : volume_);
+    if (suspended) cancelPointer();
+}
+
+void GPUAudioSynthDemo::renderNative(SkCanvas* canvas, int width, int height, bool controlsVisible) {
+    if (!window_ || width <= 0 || height <= 0) return;
+    const float logicalWidth = float(std::max(1, window_->width()));
+    const float logicalHeight = float(std::max(1, window_->height()));
+    const float availableWidth = logicalWidth - (controlsVisible && logicalWidth >= 850 ? 378.f : 0.f);
+    const float virtualWidth = std::max(760.f, availableWidth);
+    nativeFit_ = availableWidth / virtualWidth;
+    canvas->save();
+    canvas->scale(float(width) / logicalWidth * nativeFit_, float(height) / logicalHeight * nativeFit_);
+    nativeRendering_ = true;
+    render(canvas, int(virtualWidth), int(logicalHeight / nativeFit_));
+    nativeRendering_ = false;
+    canvas->restore();
+}
+
+void GPUAudioSynthDemo::nativePointer(int phase, float x, float y) {
+    if (phase == 3) { cancelPointer(); return; }
+    x /= nativeFit_;
+    y /= nativeFit_;
+    if (phase == 0) onMouseDown(x, y);
+    else if (phase == 1) onMouseMove(x, y);
+    else onMouseUp(x, y);
+}
+
+void GPUAudioSynthDemo::strum() {
+    if (suspended_) return;
+    for (int i = 0; i < kNumStrings; ++i) {
+        if (!isStringInChord(i)) continue;
+        synth_->pluck(i, 0.4f, 0.7f);
+        stringAnimations_[i] = {true, animationTime_, 0.4f, 0.7f, strings_[i].frequency};
+    }
 }
 
 } // namespace mgfx

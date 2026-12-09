@@ -3,6 +3,7 @@
 #include "oscilloscope_settings.h"
 #include "deferred_settings.h"
 #include "chladni_settings.h"
+#include "synth_settings.h"
 
 NS_ASSUME_NONNULL_BEGIN
 // Main-thread-only. SwiftUI owns parameters and the host view's lifetime.
@@ -47,6 +48,18 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) float chladniFrequency;
 @property(nonatomic, readonly) BOOL chladniAudioAvailable;
 - (void)setScopeSuspended:(BOOL)suspended;
+- (void)setSynthSettings:(MGFXSynthSettings)settings;
+- (void)setSynthSuspended:(BOOL)suspended;
+- (void)setSynthControlsVisible:(BOOL)visible;
+- (void)synthPointer:(int)phase x:(float)x y:(float)y;
+- (void)strumSynth;
+@property(nonatomic, readonly) int synthChord;
+@property(nonatomic, readonly) NSArray<NSString*>* synthChords;
+@property(nonatomic, readonly) BOOL synthAudioAvailable;
+@property(nonatomic, readonly) float synthComputeTime;
+@property(nonatomic, readonly) float synthBufferUsage;
+@property(nonatomic, readonly) uint64_t synthUnderruns;
+@property(nonatomic, readonly) int synthVoices;
 - (void)armScope;
 - (BOOL)loadAudioPath:(NSString *)path;
 - (void)audioCommand:(int)command position:(float)position;

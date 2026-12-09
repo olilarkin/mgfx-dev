@@ -22,6 +22,7 @@ FetchContent_MakeAvailable(mgfx_monaco)
 
 add_library(swiftui_glass_renderer STATIC
   Bridge/ShaderScene.cpp
+  ../wgpu_synth/wgpu_synth.cpp ../wgpu_synth/gpu_synthesizer.cpp
   Bridge/ParagraphScene.cpp ../paragraph/paragraph_demo.cpp
   ../chladni/chladni_demo.cpp ../chladni/modal_plate.cpp ../chladni/plate_visualizer.cpp ../wgpu_synth/audio_generator.cpp
   Bridge/MGFXRenderer.mm Bridge/JavaScriptScene.cpp Bridge/ParticleScene.cpp Bridge/SponzaScene.cpp ../wgpu_demo/cgltf_impl.cpp)
@@ -43,6 +44,7 @@ add_executable(swiftui_glass_demo MACOSX_BUNDLE
   Views/ContentView.swift
   Views/TweakPane.swift
   Views/ChladniPane.swift
+  Views/StringSynthPane.swift
   Views/ParticlePane.swift
   Views/ParagraphPane.swift
   Views/SponzaPane.swift
@@ -105,7 +107,7 @@ add_custom_target(swiftui_glass_resources
 add_dependencies(swiftui_glass_demo swiftui_glass_resources)
 # The static bridge keeps MGFX/Skia's C++ compiler flags out of Swift.
 target_link_libraries(swiftui_glass_demo PRIVATE swiftui_glass_renderer)
-target_include_directories(swiftui_glass_demo PRIVATE Bridge ../chladni ../oscilloscope ../wgpu_demo)
+target_include_directories(swiftui_glass_demo PRIVATE Bridge ../chladni ../wgpu_synth ../oscilloscope ../wgpu_demo)
 target_compile_options(swiftui_glass_demo PRIVATE
   "$<$<COMPILE_LANGUAGE:Swift>:-import-objc-header;${CMAKE_CURRENT_SOURCE_DIR}/Bridge/MGFXRenderer.h>"
 )
@@ -179,3 +181,11 @@ target_link_libraries(swiftui_chladni_smoke PRIVATE mgfx)
 target_include_directories(swiftui_chladni_smoke PRIVATE ../chladni ../wgpu_synth)
 set_target_properties(swiftui_chladni_smoke PROPERTIES CXX_STANDARD 20)
 target_treat_all_warnings_as_errors(swiftui_chladni_smoke)
+
+add_executable(swiftui_synth_smoke EXCLUDE_FROM_ALL
+  tests/synth_smoke.cpp ../wgpu_synth/wgpu_synth.cpp
+  ../wgpu_synth/gpu_synthesizer.cpp ../wgpu_synth/audio_generator.cpp)
+target_link_libraries(swiftui_synth_smoke PRIVATE mgfx)
+target_include_directories(swiftui_synth_smoke PRIVATE ../wgpu_synth)
+set_target_properties(swiftui_synth_smoke PROPERTIES CXX_STANDARD 20)
+target_treat_all_warnings_as_errors(swiftui_synth_smoke)

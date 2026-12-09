@@ -2,7 +2,7 @@
 
 An Apple app shell with a native Liquid Glass tweak pane over an embedded MGFX
 canvas. The toolbar switches between **JavaScript** (default), **Oscilloscope**,
-**Shader**, **Sponza**, **Particles**, **Chladni**, and **SkParagraph** scenes.
+**Shader**, **Sponza**, **Particles**, **Chladni**, **SkParagraph**, and **String Synth** scenes.
 No ImGui UI is created by this app.
 
 ## Run on macOS 26+
@@ -180,6 +180,34 @@ recreation with:
 cmake --build build/release --target swiftui_paragraph_smoke
 ./build/release/examples/swiftui_glass/swiftui_paragraph_smoke \
   build/release/examples/swiftui_glass/swiftui_glass_demo.app/Contents/Resources/ParagraphFonts
+```
+
+## String Synth
+
+Select **String Synth** to play the WGPU demo's 15-string GPU autoharp. Choose a
+chord bar, drag across the strings to strum, or pull a string and release it to
+pluck. The native **Strum chord** button plays the selected chord directly.
+Mouse input and touch gestures use logical coordinates at every display scale.
+On wide canvases, showing the controls reserves space beside the instrument;
+narrow canvases and hidden controls use the full width.
+
+The glass pane exposes all six scales with their original chord/mode groupings,
+all six arpeggiator patterns and note divisions, tempo, sympathetic resonance,
+volume, and damping. Chord selections on the canvas also update the native
+picker. The Performance disclosure shows compute time, audio buffer usage,
+underruns, and voice count. Audio-device failures appear in the pane.
+
+Pause freezes string animation and the arpeggiator and mutes audio. App
+inactivity also mutes output; switching scenes releases the audio device and GPU
+resources. Control values are retained when returning to the scene. Reset
+restores C Major and the default controls.
+
+Verify scale/chord rendering, strumming, arpeggiator patterns, pause, Retina and
+phone-sized input, scene recreation, and real GPU audio readback with:
+
+```sh
+cmake --build build/release --target swiftui_synth_smoke
+SDL_AUDIODRIVER=dummy ./build/release/examples/swiftui_glass/swiftui_synth_smoke
 ```
 
 ## Oscilloscope

@@ -11,11 +11,13 @@ import UIKit
 final class SurfaceDriver {
     var renderer: MGFXRenderer?
     var parameters: SceneParameters
+    var controlsVisible = true
     var active = true {
         didSet {
             if !active {
                 renderer?.setScopeSuspended(true)
                 renderer?.setChladniSuspended(true)
+                renderer?.setSynthSuspended(true)
                 renderer?.clearSponzaInput()
                 parameters.sponzaMovement.removeAll()
             }
@@ -29,6 +31,7 @@ final class SurfaceDriver {
     private var lastPixels = CGSize.zero
     private var previousScene: DemoScene?
     private var chladniRevision = -1
+    private var synthRevision = -1
     private var scriptRevision = -1
     private var shaderRevision = -1
     private var shaderDocument: ShaderDocument?
@@ -78,6 +81,7 @@ final class SurfaceDriver {
             previousScene = parameters.scene
             scriptRevision = -1
             chladniRevision = -1
+            synthRevision = -1
             publishedSponzaTime = nil
             parameters.sponzaMovement.removeAll()
         }
@@ -130,6 +134,19 @@ final class SurfaceDriver {
                 renderer.sponzaMove(direction, pressed: !parameters.paused && parameters.sponzaMovement.contains(direction))
             }
         }
+        if parameters.scene == .stringSynth {
+            if synthRevision != parameters.synthRevision {
+                renderer?.setSynthSettings(parameters.synth)
+                synthRevision = parameters.synthRevision
+                parameters.synthChords = renderer?.synthChords ?? []
+            }
+            renderer?.setSynthSuspended(parameters.paused)
+            renderer?.setSynthControlsVisible(controlsVisible)
+            if parameters.synthStrum {
+                renderer?.strumSynth()
+                parameters.synthStrum = false
+            }
+        }
         if parameters.scene == .chladni {
             if chladniRevision != parameters.chladniRevision {
                 renderer?.setChladniSettings(parameters.chladni)
@@ -173,6 +190,9 @@ final class SurfaceDriver {
             }
         }
         if let failure = renderer?.failure { parameters.failure = failure.isEmpty ? nil : failure }
+        if parameters.scene == .stringSynth, let renderer, parameters.synth.chord != renderer.synthChord {
+            parameters.synth.chord = renderer.synthChord
+        }
         if parameters.shouldArm {
             renderer?.armScope()
             parameters.shouldArm = false
@@ -184,6 +204,13 @@ final class SurfaceDriver {
             if parameters.scene == .sponza {
                 parameters.sponza.timeOfDay = renderer.sponzaTimeOfDay
                 publishedSponzaTime = parameters.sponza.timeOfDay
+            }
+            if parameters.scene == .stringSynth {
+                parameters.synthAudioAvailable = renderer.synthAudioAvailable
+                parameters.synthComputeTime = renderer.synthComputeTime
+                parameters.synthBufferUsage = renderer.synthBufferUsage
+                parameters.synthUnderruns = renderer.synthUnderruns
+                parameters.synthVoices = renderer.synthVoices
             }
             parameters.scopeArmed = renderer.scopeArmed
             parameters.scopeTriggered = renderer.scopeTriggered
@@ -246,13 +273,17 @@ final class SurfaceDriver {
 struct MGFXSurface: NSViewRepresentable {
     let parameters: SceneParameters
     let active: Bool
+    let controlsVisible: Bool
     func makeCoordinator() -> SurfaceDriver { SurfaceDriver(parameters) }
     func makeNSView(context: Context) -> HostView {
         let view = HostView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
         view.driver = context.coordinator
         return view
     }
-    func updateNSView(_ view: HostView, context: Context) { context.coordinator.active = active }
+    func updateNSView(_ view: HostView, context: Context) {
+        context.coordinator.active = active
+        context.coordinator.controlsVisible = controlsVisible
+    }
     static func dismantleNSView(_ view: HostView, coordinator: SurfaceDriver) { coordinator.stop() }
 
     final class HostView: NSView {
@@ -268,21 +299,28 @@ struct MGFXSurface: NSViewRepresentable {
         }
         override func hitTest(_ point: NSPoint) -> NSView? {
             let hit = super.hitTest(point)
-            return hit != nil && (driver?.parameters.scene == .sponza || driver?.parameters.scene == .particles || driver?.parameters.scene == .chladni || driver?.parameters.scene == .paragraph) ? self : hit
+            return hit != nil && (driver?.parameters.scene == .sponza || driver?.parameters.scene == .particles || driver?.parameters.scene == .chladni || driver?.parameters.scene == .paragraph || driver?.parameters.scene == .stringSynth) ? self : hit
         }
         private func chladniPointer(_ event: NSEvent, phase: Int32, right: Bool = false) {
             let p = convert(event.locationInWindow, from: nil)
             driver?.renderer?.chladniPointer(phase, x: Float(p.x), y: Float(bounds.height - p.y), driver: right)
         }
+        private func synthPointer(_ event: NSEvent, phase: Int32) {
+            let p = convert(event.locationInWindow, from: nil)
+            driver?.renderer?.synthPointer(phase, x: Float(p.x), y: Float(bounds.height - p.y))
+        }
         override func mouseDown(with event: NSEvent) {
             window?.makeFirstResponder(self)
             if driver?.parameters.scene == .chladni { chladniPointer(event, phase: 0) }
+            if driver?.parameters.scene == .stringSynth { synthPointer(event, phase: 0) }
         }
         override func mouseUp(with event: NSEvent) {
             if driver?.parameters.scene == .chladni { chladniPointer(event, phase: 2) }
+            if driver?.parameters.scene == .stringSynth { synthPointer(event, phase: 2) }
         }
         override func rightMouseUp(with event: NSEvent) { mouseUp(with: event) }
         override func mouseDragged(with event: NSEvent) {
+            if driver?.parameters.scene == .stringSynth { synthPointer(event, phase: 1); return }
             if driver?.parameters.scene == .chladni { chladniPointer(event, phase: 1); return }
             if driver?.parameters.scene == .particles {
                 driver?.renderer?.particleLookX(Float(event.deltaX), y: Float(event.deltaY))
@@ -334,6 +372,7 @@ struct MGFXSurface: NSViewRepresentable {
             else { super.keyUp(with: event) }
         }
         override func resignFirstResponder() -> Bool {
+            driver?.renderer?.synthPointer(3, x: 0, y: 0)
             driver?.parameters.sponzaMovement.removeAll()
             driver?.renderer?.clearSponzaInput()
             return super.resignFirstResponder()
@@ -359,13 +398,17 @@ struct MGFXSurface: NSViewRepresentable {
 struct MGFXSurface: UIViewRepresentable {
     let parameters: SceneParameters
     let active: Bool
+    let controlsVisible: Bool
     func makeCoordinator() -> SurfaceDriver { SurfaceDriver(parameters) }
     func makeUIView(context: Context) -> HostView {
         let view = HostView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
         view.driver = context.coordinator
         return view
     }
-    func updateUIView(_ view: HostView, context: Context) { context.coordinator.active = active }
+    func updateUIView(_ view: HostView, context: Context) {
+        context.coordinator.active = active
+        context.coordinator.controlsVisible = controlsVisible
+    }
     static func dismantleUIView(_ view: HostView, coordinator: SurfaceDriver) { coordinator.stop() }
 
     final class HostView: UIView {
@@ -385,12 +428,25 @@ struct MGFXSurface: UIViewRepresentable {
         }
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
         @objc private func tap(_ gesture: UITapGestureRecognizer) {
+            if driver?.parameters.scene == .stringSynth {
+                let p = gesture.location(in: self)
+                driver?.renderer?.synthPointer(0, x: Float(p.x), y: Float(p.y))
+                driver?.renderer?.synthPointer(2, x: Float(p.x), y: Float(p.y))
+                return
+            }
             guard driver?.parameters.scene == .chladni else { return }
             let p = gesture.location(in: self)
             driver?.renderer?.chladniPointer(0, x: Float(p.x), y: Float(p.y), driver: false)
             driver?.renderer?.chladniPointer(2, x: Float(p.x), y: Float(p.y), driver: false)
         }
         @objc private func pan(_ gesture: UIPanGestureRecognizer) {
+            if driver?.parameters.scene == .stringSynth {
+                let p = gesture.location(in: self)
+                let phase: Int32 = gesture.state == .cancelled || gesture.state == .failed ? 3 :
+                    (gesture.state == .began ? 0 : (gesture.state == .changed ? 1 : 2))
+                driver?.renderer?.synthPointer(phase, x: Float(p.x), y: Float(p.y))
+                return
+            }
             if driver?.parameters.scene == .paragraph, let driver {
                 let movement = gesture.translation(in: self)
                 let range = max(1, driver.renderer?.paragraphScrollRange ?? 1)

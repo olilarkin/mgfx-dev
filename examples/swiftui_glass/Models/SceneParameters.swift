@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum DemoScene: Int32, CaseIterable, Identifiable {
-    case oscilloscope, shader, javascript, sponza, particles, chladni, paragraph
+    case oscilloscope, shader, javascript, sponza, particles, chladni, paragraph, stringSynth
     var id: Self { self }
     var title: String {
         switch self {
@@ -12,6 +12,7 @@ enum DemoScene: Int32, CaseIterable, Identifiable {
         case .particles: "Particles"
         case .chladni: "Chladni"
         case .paragraph: "SkParagraph"
+        case .stringSynth: "String Synth"
         }
     }
 }
@@ -33,6 +34,15 @@ final class SceneParameters {
     var chladniAction: Int32?
     var chladniFrequency: Float = 360
     var chladniAudioAvailable = true
+    var synth = MGFXSynthDefaultSettings()
+    var synthRevision = 0
+    var synthChords: [String] = []
+    var synthStrum = false
+    var synthAudioAvailable = true
+    var synthComputeTime: Float = 0
+    var synthBufferUsage: Float = 0
+    var synthUnderruns: UInt64 = 0
+    var synthVoices: Int32 = 0
     var particleSource = "function shape(i, count) {\n  const t = i / count * Math.PI * 2;\n  return {x: Math.cos(t), y: Math.sin(t), z: 0, r: 0.3, g: 0.8, b: 1};\n}"
     var particleSourceKind: Int32 = 0
     var restoreParticleShape = false
@@ -95,6 +105,10 @@ final class SceneParameters {
         } else if scene == .paragraph {
             paragraphPage = 0
             paragraphScroll = 0
+        } else if scene == .stringSynth {
+            synth = MGFXSynthDefaultSettings()
+            synthRevision += 1
+            synthStrum = false
         } else if scene == .chladni {
             chladniPreset = 0
             chladni = MGFXChladniPresetSettings(0)

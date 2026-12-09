@@ -3,6 +3,7 @@
 #include "mgfx.h"
 #include "audio_generator.h"
 #include "gpu_synthesizer.h"
+#include "synth_settings.h"
 #include <memory>
 #include <array>
 #include <vector>
@@ -50,6 +51,20 @@ public:
     void setDamping(float damping);
     float damping() const;
 
+    bool isValid() const { return synth_ && synth_->isValid(); }
+    bool audioAvailable() const { return audioGen_ && audioGen_->isValid(); }
+    void applySettings(const MGFXSynthSettings& settings);
+    MGFXSynthSettings settings() const;
+    const std::vector<Chord>& chords() const { return chords_; }
+    int activeVoiceCount() const;
+    void setSuspended(bool suspended);
+    bool suspended() const { return suspended_; }
+    // Native hosts render in logical points and forward unscaled pointer input.
+    void renderNative(SkCanvas* canvas, int width, int height, bool controlsVisible);
+    void nativePointer(int phase, float x, float y);
+    void strum();
+    void cancelPointer();
+
     // Stats
     float gpuComputeTimeMs() const;
     float audioBufferUsage() const;
@@ -60,6 +75,9 @@ private:
 
     std::unique_ptr<AudioGenerator> audioGen_;
     std::unique_ptr<GPUSynthesizer> synth_;
+    bool suspended_ = false, nativeRendering_ = false;
+    float volume_ = 1.f;
+    float nativeFit_ = 1.f;
 
     // String layout
     struct StringInfo {

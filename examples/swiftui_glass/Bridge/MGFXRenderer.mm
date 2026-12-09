@@ -7,6 +7,7 @@
 #include "ParagraphScene.h"
 #include "ShaderScene.h"
 #include "chladni_demo.h"
+#include "wgpu_synth.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkShader.h"
@@ -23,6 +24,8 @@
     std::unique_ptr<ParticleScene> _particles;
     std::unique_ptr<ParagraphScene> _paragraph;
     std::unique_ptr<mgfx::ChladniDemo> _chladni;
+    std::unique_ptr<mgfx::GPUAudioSynthDemo> _synth;
+    bool _synthControlsVisible;
     double _javascriptTime;
     bool _javascriptPaused;
     std::optional<MGFXOscilloscopeSettings> _scopeSettings;
@@ -54,6 +57,7 @@
     window->setEventCallback({});
     _paragraph.reset();
     _chladni.reset();
+    _synth.reset();
     _particles.reset();
     _sponza.reset();
     _scope.reset();
@@ -68,6 +72,17 @@
         _scope = std::make_unique<Oscilloscope>(*_context);
         _needsScopeUpdate = true;
         window->setRenderCallback([self](WGPURenderPassEncoder pass) { _scope->onRender(pass); });
+    } else if (scene == 7) {
+        _synth = std::make_unique<mgfx::GPUAudioSynthDemo>(*_context, window);
+        _synthControlsVisible = true;
+        if (!_synth->isValid()) {
+            [_failure release];
+            _failure = [@"Could not initialize the string synthesizer." copy];
+        }
+        window->setSkiaRenderCallback([self](SkCanvas* canvas) {
+            auto* target = _context->windows()[0];
+            _synth->renderNative(canvas, target->pixelWidth(), target->pixelHeight(), _synthControlsVisible);
+        });
     } else if (scene == 6) {
         NSString *path = [[[NSBundle mainBundle] resourcePath] stringByAppendingPathComponent:@"ParagraphFonts"];
         if (![[NSFileManager defaultManager] fileExistsAtPath:[path stringByAppendingPathComponent:@"Roboto-Regular.ttf"]]) {
@@ -176,6 +191,9 @@
         // frame starts. Pausing holds the captured trace, including particles.
         if (!paused || _needsScopeUpdate) _scope->onUpdate(paused ? 0.f : dt);
         _needsScopeUpdate = false;
+    } else if (_synth) {
+        _synth->setSuspended(paused);
+        _synth->update(dt);
     } else if (_chladni) {
         _chladni->setSuspended(paused);
         _chladni->update(paused ? 0.f : dt);
@@ -250,6 +268,26 @@
     }
     _scopeSettings.reset();
 }
+- (void)setSynthSettings:(MGFXSynthSettings)settings {
+    [self selectScene:7];
+    _synth->applySettings(settings);
+}
+- (void)setSynthSuspended:(BOOL)suspended { if (_synth) _synth->setSuspended(suspended); }
+- (void)setSynthControlsVisible:(BOOL)visible { _synthControlsVisible = visible; }
+- (void)synthPointer:(int)phase x:(float)x y:(float)y { if (_synth) _synth->nativePointer(phase, x, y); }
+- (void)strumSynth { if (_synth) _synth->strum(); }
+- (int)synthChord { return _synth ? _synth->settings().chord : 0; }
+- (NSArray<NSString*>*)synthChords {
+    NSMutableArray* names = [NSMutableArray array];
+    if (_synth) for (const auto& chord : _synth->chords())
+        [names addObject:[NSString stringWithUTF8String:chord.name.c_str()]];
+    return names;
+}
+- (BOOL)synthAudioAvailable { return _synth && _synth->audioAvailable(); }
+- (float)synthComputeTime { return _synth ? _synth->gpuComputeTimeMs() : 0; }
+- (float)synthBufferUsage { return _synth ? _synth->audioBufferUsage() : 0; }
+- (uint64_t)synthUnderruns { return _synth ? _synth->audioUnderruns() : 0; }
+- (int)synthVoices { return _synth ? _synth->activeVoiceCount() : 0; }
 - (BOOL)loadJavaScript:(NSString*)code {
     [self selectScene:2];
     _javascriptTime = 0;
@@ -291,6 +329,7 @@
     }
     _paragraph.reset();
     _chladni.reset();
+    _synth.reset();
     _particles.reset();
     _sponza.reset();
     _scope.reset();

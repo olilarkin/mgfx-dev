@@ -27,6 +27,8 @@ struct TweakPane: View {
                 OscilloscopePane(parameters: parameters)
             } else if parameters.scene == .paragraph {
                 ParagraphPane(parameters: parameters)
+            } else if parameters.scene == .stringSynth {
+                StringSynthPane(parameters: parameters)
             } else if parameters.scene == .chladni {
                 ChladniPane(parameters: parameters)
             } else if parameters.scene == .particles {
@@ -38,7 +40,7 @@ struct TweakPane: View {
         .padding(24)
         // Live trigger status and source-specific controls must not change the
         // floating pane's geometry. Only its scrollable content should reflow.
-        .frame(height: (parameters.scene == .oscilloscope || parameters.scene == .sponza || parameters.scene == .particles || parameters.scene == .chladni) ? maximumHeight : nil)
+        .frame(height: (parameters.scene == .oscilloscope || parameters.scene == .sponza || parameters.scene == .particles || parameters.scene == .chladni || parameters.scene == .stringSynth) ? maximumHeight : nil)
         .controlSize(.regular)
     }
 }

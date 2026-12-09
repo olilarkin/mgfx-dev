@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 
 namespace mgfx {
 
@@ -55,16 +56,17 @@ void formatFrequency(char* out, size_t size, float hz) {
 }
 
 bool writeWav(const std::string& path, const std::vector<int16_t>& stereo, int sampleRate) {
-    FILE* file = std::fopen(path.c_str(), "wb");
+    std::ofstream file(path, std::ios::binary);
     if (!file) return false;
 
-    auto put32 = [file](uint32_t v) { std::fwrite(&v, 4, 1, file); };
-    auto put16 = [file](uint16_t v) { std::fwrite(&v, 2, 1, file); };
+    auto put = [&file](const void* data, size_t bytes) { file.write(static_cast<const char*>(data), static_cast<std::streamsize>(bytes)); };
+    auto put32 = [&put](uint32_t v) { put(&v, 4); };
+    auto put16 = [&put](uint16_t v) { put(&v, 2); };
     const uint32_t dataBytes = static_cast<uint32_t>(stereo.size() * sizeof(int16_t));
 
-    std::fwrite("RIFF", 1, 4, file);
+    put("RIFF", 4);
     put32(36 + dataBytes);
-    std::fwrite("WAVEfmt ", 1, 8, file);
+    put("WAVEfmt ", 8);
     put32(16);                                        // fmt chunk size
     put16(1);                                         // PCM
     put16(2);                                         // Channels
@@ -72,11 +74,10 @@ bool writeWav(const std::string& path, const std::vector<int16_t>& stereo, int s
     put32(static_cast<uint32_t>(sampleRate) * 4);     // Byte rate
     put16(4);                                         // Block align
     put16(16);                                        // Bits per sample
-    std::fwrite("data", 1, 4, file);
+    put("data", 4);
     put32(dataBytes);
-    std::fwrite(stereo.data(), sizeof(int16_t), stereo.size(), file);
-    std::fclose(file);
-    return true;
+    put(stereo.data(), dataBytes);
+    return static_cast<bool>(file);
 }
 
 } // namespace

@@ -18,6 +18,14 @@
 #   --visionos-only Build visionOS only (skip macOS/iOS)
 #   --no-visionos   Skip visionOS builds
 #   --zip           Create distribution zip with checksum
+#   --v8            Use V8 for JavaScript in the macOS slice (see below)
+#   --v8-dir=DIR    The same, with the V8 in DIR (include/ and libv8_monolith.a)
+#                   in place of the one this script downloads
+#
+# V8: the static library that olilarkin/v8-builder publishes is downloaded to
+# build/v8-prebuilt/ and merged into libmgfx.a. There is one for macOS only,
+# so the iOS and visionOS slices keep QuickJS. A V8 build has a folder of its
+# own (build/<preset>-v8), beside the QuickJS one.
 
 set -e
 
@@ -29,6 +37,8 @@ IOS_ONLY=false
 VISIONOS_ONLY=false
 SKIP_VISIONOS=false
 CREATE_ZIP=false
+USE_V8=false
+V8_DIR=""
 for arg in "$@"; do
     case $arg in
         --arm64)
@@ -52,8 +62,21 @@ for arg in "$@"; do
         --zip)
             CREATE_ZIP=true
             ;;
+        --v8)
+            USE_V8=true
+            ;;
+        --v8-dir=*)
+            USE_V8=true
+            V8_DIR="${arg#*=}"
+            ;;
     esac
 done
+
+# The V8 that --v8 downloads: a release of olilarkin/v8-builder and the
+# SHA-256 of its two macOS archives.
+V8_RELEASE="v14.5.201.7-1"
+V8_SHA256_ARM64="673f8cc1ac59ca65a5e679a95365cf52257e3998c7335567ccddd65bdfd59be3"
+V8_SHA256_X64="d00f48e369f67b5d4eeacce419676ae18d984ae0737c62fa5d577c7ac01867ed"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
@@ -79,6 +102,76 @@ log_warn() {
 
 log_error() {
     echo -e "${RED}[ERROR]${NC} $1"
+}
+
+# True for the presets whose slice gets V8
+uses_v8() {
+    [ "$USE_V8" = true ] && [[ "$1" == macos-* ]]
+}
+
+# The folder a preset is built in
+build_dir_for() {
+    if uses_v8 "$1"; then
+        echo "$BUILD_DIR/$1-v8"
+    else
+        echo "$BUILD_DIR/$1"
+    fi
+}
+
+# Downloads one macOS archive of V8 and unpacks it: fetch_v8 <arm64|x64> <sha256> <folder>
+fetch_v8() {
+    local arch="$1" sha="$2" dest="$3"
+    local name="v8_macOS_${arch}.tar.xz"
+    if [ -f "$dest/libv8_monolith.a" ] && [ -f "$dest/include/v8.h" ]; then
+        return
+    fi
+    rm -rf "$dest"
+    mkdir -p "$dest"
+    log_info "Downloading $name ($V8_RELEASE)..."
+    curl -fL --retry 3 -o "$dest/$name" \
+        "https://github.com/olilarkin/v8-builder/releases/download/$V8_RELEASE/$name"
+    local got
+    got=$(shasum -a 256 "$dest/$name" | cut -d' ' -f1)
+    if [ "$got" != "$sha" ]; then
+        log_error "$name: SHA-256 is $got, expected $sha"
+        rm -rf "$dest"
+        exit 1
+    fi
+    tar -xf "$dest/$name" -C "$dest"
+    rm "$dest/$name"
+}
+
+# Leaves the V8 for the macOS slice in $V8_DIR
+prepare_v8() {
+    if ! grep -q JSENGINE_V8_DIR "$PROJECT_ROOT/modules/jsengine/CMakeLists.txt"; then
+        log_error "--v8 needs a jsengine that has JSENGINE_V8_DIR: update modules/jsengine"
+        exit 1
+    fi
+    if [ -n "$V8_DIR" ]; then
+        V8_DIR="$(cd "$V8_DIR" && pwd)"
+    else
+        local root="$BUILD_DIR/v8-prebuilt/$V8_RELEASE"
+        fetch_v8 arm64 "$V8_SHA256_ARM64" "$root/arm64"
+        V8_DIR="$root/arm64"
+        if [ "$BUILD_ARM64_ONLY" != true ]; then
+            # The universal build needs a universal V8
+            fetch_v8 x64 "$V8_SHA256_X64" "$root/x64"
+            if [ ! -f "$root/universal/libv8_monolith.a" ]; then
+                rm -rf "$root/universal"
+                mkdir -p "$root/universal"
+                cp -R "$root/arm64/include" "$root/universal/include"
+                cp "$root/arm64"/gn-args_*.txt "$root/universal/"
+                lipo -create "$root/arm64/libv8_monolith.a" "$root/x64/libv8_monolith.a" \
+                    -output "$root/universal/libv8_monolith.a"
+            fi
+            V8_DIR="$root/universal"
+        fi
+    fi
+    if [ ! -f "$V8_DIR/libv8_monolith.a" ] || [ ! -f "$V8_DIR/include/v8.h" ]; then
+        log_error "No V8 in $V8_DIR (include/v8.h and libv8_monolith.a)"
+        exit 1
+    fi
+    log_info "V8: $V8_DIR ($(lipo -archs "$V8_DIR/libv8_monolith.a"))"
 }
 
 # Clean previous builds
@@ -122,6 +215,20 @@ fi
 
 log_info "Building platforms: ${PLATFORMS[*]}"
 
+if [ "$USE_V8" = true ]; then
+    HAS_MACOS=false
+    for config in "${PLATFORMS[@]}"; do
+        if uses_v8 "${config%%:*}"; then
+            HAS_MACOS=true
+        else
+            log_warn "V8 is for macOS only: ${config%%:*} keeps QuickJS"
+        fi
+    done
+    if [ "$HAS_MACOS" = true ]; then
+        prepare_v8
+    fi
+fi
+
 # Helper to parse config: "preset:slice-name:skia-arch"
 parse_config() {
     local config="$1"
@@ -132,16 +239,22 @@ parse_config() {
 for config in "${PLATFORMS[@]}"; do
     parse_config "$config"
 
-    log_info "Building $PRESET..."
+    PRESET_BUILD_DIR="$(build_dir_for "$PRESET")"
+    PRESET_CMAKE_ARGS=()
+    if uses_v8 "$PRESET"; then
+        PRESET_CMAKE_ARGS+=(-DMGFX_ENABLE_JS_V8=ON "-DJSENGINE_V8_DIR=$V8_DIR")
+    fi
+
+    log_info "Building $PRESET in $PRESET_BUILD_DIR..."
 
     # Configure
-    if ! cmake --preset "$PRESET" -S "$PROJECT_ROOT" 2>&1; then
+    if ! cmake --preset "$PRESET" -S "$PROJECT_ROOT" -B "$PRESET_BUILD_DIR" "${PRESET_CMAKE_ARGS[@]}" 2>&1; then
         log_error "Failed to configure $PRESET"
         exit 1
     fi
 
     # Build
-    if ! cmake --build --preset "$PRESET" 2>&1; then
+    if ! cmake --build "$PRESET_BUILD_DIR" 2>&1; then
         log_error "Failed to build $PRESET"
         exit 1
     fi
@@ -149,7 +262,7 @@ for config in "${PLATFORMS[@]}"; do
     # Install to staging directory
     INSTALL_PREFIX="$STAGING_DIR/$SLICE_NAME"
     log_info "Installing $PRESET to $INSTALL_PREFIX..."
-    cmake --install "$BUILD_DIR/$PRESET" --prefix "$INSTALL_PREFIX"
+    cmake --install "$PRESET_BUILD_DIR" --prefix "$INSTALL_PREFIX"
 
     log_info "Completed $PRESET"
 done
@@ -159,7 +272,7 @@ log_info "Merging static libraries..."
 for config in "${PLATFORMS[@]}"; do
     parse_config "$config"
     SLICE_DIR="$STAGING_DIR/$SLICE_NAME"
-    PRESET_BUILD_DIR="$BUILD_DIR/$PRESET"
+    PRESET_BUILD_DIR="$(build_dir_for "$PRESET")"
 
     # Determine if this is an iOS or visionOS build
     IS_IOS=false
@@ -184,6 +297,9 @@ for config in "${PLATFORMS[@]}"; do
     if [ -f "$PRESET_BUILD_DIR/modules/jsengine/third_party/quickjs-ng/libqjs.a" ]; then
         LIBS_TO_MERGE+=("$PRESET_BUILD_DIR/modules/jsengine/third_party/quickjs-ng/libqjs.a")
     fi
+    if uses_v8 "$PRESET"; then
+        LIBS_TO_MERGE+=("$V8_DIR/libv8_monolith.a")
+    fi
 
     # Add imgui only for macOS (disabled for iOS/visionOS)
     if [ "$IS_IOS" = false ] && [ "$IS_VISIONOS" = false ] && [ -f "$PRESET_BUILD_DIR/libimgui.a" ]; then
@@ -191,7 +307,8 @@ for config in "${PLATFORMS[@]}"; do
     fi
 
     # Find Skia libraries - use local skia-builder or downloaded via FetchContent
-    # Note: FetchContent names are now platform-specific (e.g., skia_prebuilt_ios_device_arm64_gpu_release-src)
+    # Note: FetchContent names are platform-specific: sk_ios_device_arm64_gpu_release-src
+    # (FetchSkia.cmake), and skia_prebuilt_... before that
     SKIA_LIB_DIR=""
     if [ "$IS_IOS" = true ] && [ "$USE_LOCAL_SKIA" = true ] && [ -d "$LOCAL_SKIA_DIR/ios-gpu" ]; then
         SKIA_LIB_DIR="$LOCAL_SKIA_DIR"
@@ -207,7 +324,7 @@ for config in "${PLATFORMS[@]}"; do
         SKIA_LIB_DIR="$PRESET_BUILD_DIR/_deps/skia_prebuilt-src"
     else
         # Try to find platform-specific FetchContent directory
-        for dir in "$PRESET_BUILD_DIR/_deps/"skia_prebuilt_*-src; do
+        for dir in "$PRESET_BUILD_DIR/_deps/"sk_*-src "$PRESET_BUILD_DIR/_deps/"skia_prebuilt_*-src; do
             if [ -d "$dir" ]; then
                 SKIA_LIB_DIR="$dir"
                 break
@@ -316,8 +433,11 @@ for config in "${PLATFORMS[@]}"; do
     elif [ -f "$SKIA_CACHE_DIR/include/dawn/webgpu.h" ]; then
         WEBGPU_HEADER="$SKIA_CACHE_DIR/include/dawn/webgpu.h"
     else
-        # Search platform-specific FetchContent directories and mgfx-cache
-        for search_dir in "$BUILD_DIR"/*/_deps/skia_prebuilt*-src "$PROJECT_ROOT/../mgfx-cache"/*/skia_prebuilt*-src; do
+        # Search platform-specific FetchContent directories and mgfx-cache,
+        # this slice's own build first
+        for search_dir in "$(build_dir_for "$PRESET")"/_deps/sk_*-src \
+                          "$BUILD_DIR"/*/_deps/sk_*-src "$BUILD_DIR"/*/_deps/skia_prebuilt*-src \
+                          "$PROJECT_ROOT/../mgfx-cache"/*/sk_*-src "$PROJECT_ROOT/../mgfx-cache"/*/skia_prebuilt*-src; do
             if [ -f "$search_dir/include/dawn/webgpu.h" ]; then
                 WEBGPU_HEADER="$search_dir/include/dawn/webgpu.h"
                 break
@@ -367,6 +487,14 @@ for config in "${PLATFORMS[@]}"; do
 
     # Show library architectures
     log_info "Library $SLICE_NAME architectures: $(lipo -archs "$LIB_PATH" 2>/dev/null || echo "unknown")"
+
+    if uses_v8 "$PRESET"; then
+        if ! nm -gU "$LIB_PATH" 2>/dev/null | grep -q "__ZN2v87Isolate"; then
+            log_error "V8 is not in $LIB_PATH"
+            exit 1
+        fi
+        log_info "Library $SLICE_NAME has V8"
+    fi
 done
 
 # Create XCFramework

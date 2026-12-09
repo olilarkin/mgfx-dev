@@ -113,8 +113,17 @@
 
 namespace mgfx {
 
-// Static default engine type
-static JsEngineType g_defaultEngineType = JsEngineType::QuickJS;
+// The engine a context uses unless it is told otherwise: the one this build
+// has. (jsengine is built with one engine.)
+static constexpr JsEngineType builtInEngineType() {
+    switch (jsengine::defaultEngineType()) {
+        case jsengine::EngineType::V8: return JsEngineType::V8;
+        case jsengine::EngineType::JavaScriptCore: return JsEngineType::JavaScriptCore;
+        default: return JsEngineType::QuickJS;
+    }
+}
+
+static JsEngineType g_defaultEngineType = builtInEngineType();
 
 void JsContext::setDefaultEngineType(JsEngineType type) {
     g_defaultEngineType = type;
@@ -387,7 +396,7 @@ struct JsContext::Impl {
     }
 
     // Per-instance engine type (avoids reading the process-global default)
-    JsEngineType requestedEngineType = JsEngineType::QuickJS;
+    JsEngineType requestedEngineType = builtInEngineType();
 
     void initContext()
     {
@@ -522,6 +531,12 @@ struct JsContext::Impl {
             }
             std::cerr << std::endl;
             return c.undefined();
+        });
+
+        // The clock behind performance.now(), where the engine has none of
+        // its own. The same clock times the timers and stamps the gamepads.
+        registerFunc(ctx, "_performance_now", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
+            return c.number(getCurrentTimeMs());
         });
 
         // Timers - store callback as string to call later
@@ -6254,6 +6269,15 @@ function clearTimeout(id) {
 
 function clearInterval(id) {
     _clearInterval(id);
+}
+
+// performance.now() belongs to the web, not to the language, so an engine has
+// it only if it adds it itself: QuickJS does, V8 does not.
+if (typeof globalThis.performance === 'undefined') {
+    globalThis.performance = {
+        now: () => _performance_now(),
+        timeOrigin: Date.now() - _performance_now()
+    };
 }
 
 // Animation frame callback storage

@@ -14,6 +14,20 @@
 | visionOS | arm64 |
 | visionOS Simulator | arm64 |
 
+## JavaScript Engine
+
+The framework runs scripts with QuickJS. `--v8` builds the macOS slice with V8 instead:
+
+```bash
+./scripts/build-xcframework.sh --macos-only --arm64 --v8
+```
+
+- The script downloads the static V8 library that [olilarkin/v8-builder](https://github.com/olilarkin/v8-builder) publishes to `build/v8-prebuilt/` and merges it into `libmgfx.a`. The release it takes, and the checksums of its archives, are at the top of the script. `--v8-dir=<folder>` uses the V8 in a folder instead (`include/` and `libv8_monolith.a`).
+- There is a V8 library for macOS only, so the iOS and visionOS slices keep QuickJS.
+- An app that links the framework needs nothing more for V8: no headers, definitions or libraries.
+- V8 adds about 65 MB to the macOS `libmgfx.a` (about 147 MB against 80 MB, stripped).
+- The V8 build has a folder of its own (`build/macos-arm64-release-v8`), beside the QuickJS one.
+
 ## Adding to Your Xcode Project
 
 1. Drag `MGFX.xcframework` into your Xcode project (or add via **File > Add Files**)

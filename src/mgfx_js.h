@@ -66,9 +66,11 @@ MGFX_API void registerWidgetBindings(JsContext& js, WidgetContext& ctx);
 // Callback types
 using JsErrorCallback = std::function<void(const std::string& message, const std::string& stack)>;
 
-/// JavaScript engine type for JsContext
+/// JavaScript engine type for JsContext. A build has one of them (QuickJS
+/// unless MGFX_ENABLE_JS_V8 or MGFX_ENABLE_JS_JSC is set), and that one is
+/// the default.
 enum class JsEngineType {
-    QuickJS,          ///< Default: lightweight interpreter
+    QuickJS,          ///< Lightweight interpreter
     V8,               ///< High-performance JIT engine (requires JSENGINE_V8)
     JavaScriptCore    ///< Apple's JSC engine (requires JSENGINE_JSC, Apple platforms only)
 };
@@ -88,7 +90,8 @@ public:
     /// Call before creating JsContext instances
     static void setDefaultEngineType(JsEngineType type);
 
-    /// Get the current default engine type
+    /// Get the current default engine type. Until it is set, this is the
+    /// engine the build has.
     static JsEngineType defaultEngineType();
 
     /// Create JS context with a single window (uses global default engine type)

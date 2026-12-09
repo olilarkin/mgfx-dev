@@ -193,6 +193,8 @@ function(configure_emscripten_target Target)
       -sALLOW_MEMORY_GROWTH=1
       --shell-file ${CMAKE_SOURCE_DIR}/cmake/shell.html
     )
+    # Relink (regenerate the page) when the shell changes
+    set_property(TARGET ${Target} APPEND PROPERTY LINK_DEPENDS ${CMAKE_SOURCE_DIR}/cmake/shell.html)
   endif()
 endfunction()
 
@@ -260,6 +262,8 @@ endif()
 # MGFX library
 set(MGFX_SOURCES
   src/mgfx_context.cpp
+  src/mgfx_gamepad.cpp
+  src/mgfx_gamepad.h
   src/mgfx_window.cpp
   src/mgfx_popup_menu.cpp
   src/mgfx.h
@@ -725,6 +729,7 @@ set(MGFX_PUBLIC_HEADERS
     src/mgfx_types.h
     src/mgfx_events.h
     src/mgfx_context.h
+    src/mgfx_gamepad.h
     src/mgfx_window.h
     src/mgfx_dialogs.h
     src/mgfx_dialogs_types.h
@@ -908,6 +913,20 @@ target_copy_webgpu_binaries(event_viewer)
 target_copy_sdl3_binaries(event_viewer)
 target_copy_mgfx_binaries(event_viewer)
 configure_emscripten_target(event_viewer)
+
+# Gamepad demo (game controllers: input, rumble, LEDs, touchpad, motion)
+if(SKIA_USE_GRAPHITE)
+add_executable(gamepad_demo
+    examples/gamepad/main.cpp
+)
+target_link_libraries(gamepad_demo PRIVATE mgfx example_common)
+set_target_properties(gamepad_demo PROPERTIES CXX_STANDARD 20)
+target_treat_all_warnings_as_errors(gamepad_demo)
+target_copy_webgpu_binaries(gamepad_demo)
+target_copy_sdl3_binaries(gamepad_demo)
+target_copy_mgfx_binaries(gamepad_demo)
+configure_emscripten_target(gamepad_demo)
+endif()
 
 # Dialogs test example
 add_executable(dialogs_test

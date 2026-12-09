@@ -136,7 +136,7 @@ set(MGFX_ENABLE_IMGUI OFF CACHE BOOL "" FORCE)
 When multiple plugins from different manufacturers each statically link MGFX, their statics are fully isolated (separate dylib data segments), but **process-global OS resources can conflict**. SDL3 is the main risk: `NSApplication` (macOS), window class registration (Windows), event pump, and signal handlers are all process-global.
 
 `ContextOptions::pluginMode` (or `config.nativeView != nullptr`, which infers it) addresses this by:
-- Only initializing `SDL_INIT_VIDEO` — skips JOYSTICK, GAMEPAD, and AUDIO subsystems that conflict with the host
+- Only initializing `SDL_INIT_VIDEO` — skips JOYSTICK, GAMEPAD, and AUDIO subsystems that conflict with the host (controllers can be opted into, see below)
 - Setting `SDL_HINT_NO_SIGNAL_HANDLERS` to prevent SDL from installing signal handlers that interfere with the DAW
 
 ### Explicit ContextOptions
@@ -157,6 +157,19 @@ mgfx::Config config;
 config.nativeView = parentView;  // non-null → pluginMode = true
 auto ctx = mgfx::Context::Create(config);
 ```
+
+### Game Controllers in Plugins
+
+Off by default. To opt in, create the context from `ContextOptions`, then the window:
+
+```cpp
+auto ctx = mgfx::Context::Create({.pluginMode = true, .enableGamepads = true});
+mgfx::Config config;
+config.nativeView = parentView;
+ctx->createWindow(config);
+```
+
+Controller support starts on the first `pollEvents()` / `start()` / `runFrame()` (main thread). Input arrives regardless of focus (the host owns it). Poll with `mgfx::gamepads::state()` from the render thread, or handle `Gamepad*` events delivered by `pollEvents()`. Static iOS builds must link the `GameController` and `CoreHaptics` frameworks.
 
 Dawn/WebGPU and Skia are low-risk — GPU APIs support multiple consumers per process, and multiple Skia GPU contexts on the same device is a supported configuration.
 

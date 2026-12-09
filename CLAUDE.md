@@ -63,6 +63,7 @@ All presets use Ninja generator and ccache for fast rebuilds.
 ./build/release/camera_demo        # Camera capture to WebGPU texture
 ./build/release/chladni_demo       # Chladni plate: GPU modal synthesis + sand simulation
 ./build/release/postprocess_demo   # Post-processing effects demo
+./build/release/gamepad_demo       # Game controllers: input, rumble, light bar, touchpad, motion (--virtual: no hardware needed)
 ```
 
 ## Architecture
@@ -100,6 +101,7 @@ When adding features, check for existing MGFX modules first:
 | Raw binary data | `ResourceManager::loadData()` |
 | Audio playback | `mgfx::AudioPlayer` |
 | Sound effects | `mgfx::SfxEngine` |
+| Game controllers | `mgfx::gamepads` (`mgfx_gamepad.h`), `GamepadTracker` |
 
 **Run Modes:**
 - `run()` - Blocking event loop for standalone apps (main thread, required on macOS)
@@ -216,8 +218,31 @@ make web-serve-examples  # the same, then serve them at http://127.0.0.1:8000
 - **Stack**: web builds link with a 1 MB stack (`-sSTACK_SIZE`). Emscripten's 64 KB default is overrun by examples written for the native platforms, and an optimized build then corrupts static data silently.
 - **Not on the web**: `--screenshot`, `--video` and frame capture (they wait for the GPU), system fonts (the default fonts are embedded, see `MGFX_WEB_FONTS`; scripts can register their own), colour emoji, native dialogs and webviews.
 - **Symbols and emoji**: text layout (`Paragraph`, and so `fillText` in scripts) takes a character that the font in use lacks from two more sets of embedded fonts. `MGFX_WEB_FALLBACK_FONTS` is `wasm/fonts/DejaVuSans-Symbols.ttf`, the symbol blocks of DejaVu Sans (arrows, shapes, box drawing, dingbats, mathematical operators; 252 KB), made by `wasm/fonts/make_symbol_font.py`. `MGFX_WEB_EMOJI_FONTS` is Noto Emoji (880 KB), which draws emoji in the text's colour; there are no colour emoji. A character that is an emoji by default comes from the emoji font; one that is a symbol by default (`▶ ❤ ☀ ⚠`) comes from the symbol font if it has it, even where the text asks for the emoji form with U+FE0F, which a font manager is not shown. Either variable can be set to nothing to leave its font out. Text drawn with a single `SkFont` (`drawString`, `strokeText`) has no fallback, on any platform.
+- **Game controllers**: SDL's browser backend reads the Gamepad API (standard mapping, rumble through `vibrationActuator`). A browser only shows a controller once one of its buttons is pressed with the page open. Example pages take command-line arguments from the address: `gamepad_demo.html?arg=--virtual`.
 - **Camera**: the web make targets configure with `-DMGFX_ENABLE_CAMERA=ON` (`WEB_CMAKE_ARGS` in the Makefile), which gives `camera_demo` and `CameraCapture` in scripts. It goes through SDL's browser backend: the browser asks for permission, there is one device ("Web browser's camera"), and each frame is copied out of a hidden 2D canvas before the upload.
 - Everything is compiled with `-fwasm-exceptions -sSUPPORT_LONGJMP=wasm`, like the Skia archive.
+
+## Game Controllers
+
+`mgfx_gamepad.h`, on every backend (XInput/WGI/raw input, GameController/IOKit on macOS and iOS, evdev on Linux, the Gamepad API on the web):
+
+```cpp
+// Poll, from any thread (e.g. a render callback)
+for (auto id : mgfx::gamepads::connected()) {
+    auto pad = mgfx::gamepads::state(id);          // buttons[], axes[] (sticks -1..1, triggers 0..1)
+    auto move = pad.leftStick(0.15f);              // radial dead zone
+    if (pad.button(mgfx::GamepadButton::South)) mgfx::gamepads::rumble(id, 0.5f, 0.5f, 100);
+}
+// Edges: mgfx::GamepadTracker t; t.update() once per frame; t.pressed(id, GamepadButton::East)
+```
+
+- A Context opens controllers as they connect; `Gamepad*`/`Joystick*` events go to every window and the global callback. Support starts after the first frame is on screen (`gamepads::available()`).
+- Also: `info()` (name, type, vendor/product, battery, capabilities), `setLED()`, `setPlayerIndex()`, `rumbleTriggers()`, touchpad, gyro/accelerometer (`setSensorEnabled()`/`sensorData()`), SDL_GameControllerDB mappings (`addMappings()`), button labels per controller (`buttonDisplayName()`).
+- Input only arrives while an app window has focus, unless `ContextOptions::gamepadBackgroundInput` / `Context::setGamepadBackgroundInput(true)`; headless (hidden-window) contexts get it regardless.
+- Plugin mode leaves controllers off unless `ContextOptions{.pluginMode = true, .enableGamepads = true}`.
+- Testing without hardware: `gamepads::attachVirtualGamepad()`, `setVirtualButton/Axis/Touch()`, `sendVirtualSensor()`, `virtualOutput()` (rumble/LED it was asked for).
+- ImGui gamepad navigation: `Config::imguiGamepadNavigation`.
+- JavaScript: `navigator.getGamepads()` and `gamepadconnected`/`gamepaddisconnected` as in browsers (see the **mgfx-js** skill).
 
 ## Command-Line Arguments (ArgParser)
 

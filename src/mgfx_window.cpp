@@ -462,6 +462,9 @@ struct Window::Impl {
         imguiContext = ImGui::CreateContext();
         ImGui::SetCurrentContext(imguiContext);
         ImGui::StyleColorsDark();
+        if (config.imguiGamepadNavigation) {
+            ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
+        }
 
         // Platform backend
         ImGui_ImplSDL3_InitForOther(window);

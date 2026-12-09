@@ -3,6 +3,7 @@
 #include <climits>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <webgpu/webgpu.h>
 
@@ -126,6 +127,7 @@ struct Config {
     const void* imguiFontData = nullptr;   // Alternative: font data in memory
     int imguiFontDataSize = 0;
     float imguiFontSize = 13.0f;           // Base size in logical pixels
+    bool imguiGamepadNavigation = false;   // Navigate ImGui with a game controller (ImGuiConfigFlags_NavEnableGamepad)
 #endif
 };
 
@@ -166,6 +168,15 @@ struct ScreenshotRegion {
 // Context-level options (apply to all windows, set once at creation)
 struct ContextOptions {
     bool pluginMode = false;  // When true, only init VIDEO subsystem + set plugin-safe SDL hints
+    // Game controllers (mgfx_gamepad.h): open them and deliver Gamepad*/Joystick*
+    // events. Unset: on for standalone apps, off in plugin mode (controller
+    // access is process-wide and the host may use them; set true to opt in).
+    // Started once the first frame is on screen (in plugin mode, on the first
+    // pollEvents()/start()/runFrame()).
+    std::optional<bool> enableGamepads;
+    // Deliver controller input while no window of the app has the keyboard
+    // focus. Always on in plugin mode, where the host owns the focus.
+    bool gamepadBackgroundInput = false;
 };
 
 // Run loop options for Context::run()

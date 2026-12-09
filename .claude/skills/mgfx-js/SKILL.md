@@ -115,6 +115,43 @@ canvas.addEventListener('keydown', (e) => {
 });
 ```
 
+## Game Controllers
+
+The browser's Gamepad API, so browser game code runs unchanged (`examples/js_canvas/scripts/gamepad.js`):
+
+```javascript
+window.addEventListener('gamepadconnected', (e) => console.log(e.gamepad.id, e.gamepad.index));
+window.addEventListener('gamepaddisconnected', (e) => console.log('gone', e.gamepadIndex));
+
+function frame() {
+    for (const pad of navigator.getGamepads()) {
+        if (!pad) continue;
+        const [x, y] = pad.axes;                   // left stick; axes[2], axes[3] right stick
+        if (pad.buttons[0].pressed) { /* A / Cross */ }
+        const boost = pad.buttons[7].value;        // right trigger, 0..1
+        pad.vibrationActuator?.playEffect('dual-rumble', { duration: 100, strongMagnitude: 0.5, weakMagnitude: 0.5 });
+    }
+    requestAnimationFrame(frame);
+}
+```
+
+Standard layout: buttons 0-3 = south/east/west/north (A/B/X/Y), 4/5 shoulders, 6/7 triggers (analog `.value`), 8 back, 9 start, 10/11 stick clicks, 12-15 d-pad up/down/left/right, 16 guide, 17 touchpad.
+
+MGFX additions (absent in browsers, so feature-test them):
+
+| API | Description |
+|-----|-------------|
+| `pad.name`, `pad.type` | Controller name; `'xbox360'`, `'xboxone'`, `'ps4'`, `'ps5'`, `'switchpro'`, ... |
+| `pad.battery` | `{ state: 'battery'/'charging'/'charged'/'wired'/'unknown', level: 0..1 or null }` |
+| `pad.touch`, `pad.extraButtons` | Touchpad finger `{down, x, y, pressure}`; paddles/misc buttons by name |
+| `pad.setLED(r, g, b)`, `pad.setPlayerIndex(n)` | Light bar, player LEDs |
+| `pad.enableSensor('gyroscope' \| 'accelerometer')`, `pad.sensor(name)` | Motion, `[x, y, z]` |
+| `vibrationActuator.playEffect('trigger-rumble', {leftTrigger, rightTrigger, duration})` | Trigger motors |
+| `'gamepadbuttondown'` / `'gamepadbuttonup'` events | `{ gamepadIndex, button (standard index), name, gamepad }` |
+| `'gamepadaxismove'` event | `{ gamepadIndex, axis (0-3, -1 for triggers), name, value, gamepad }` |
+| `navigator.attachVirtualGamepad(name, type)` | Software pad for testing: `setButton('a', true)`, `setAxis('leftx', -1)`, `setTouch(down, x, y)`, `detach()`; null until controller support has started (after the first frame) |
+| `navigator.addGamepadMappings(text)` | SDL_GameControllerDB lines |
+
 ## Multi-Window API
 
 Create and manage multiple windows:
@@ -519,6 +556,7 @@ Located in `examples/js_canvas/scripts/`:
 | `imgui_demo.js` | ImGui widgets controlling canvas rendering |
 | `multiwindow_demo.js` | Multi-window with per-window keyboard events |
 | `camera_demo.js` | Webcam capture and display |
+| `gamepad.js` | Game controllers via `navigator.getGamepads()`, rumble, light bar |
 | `particles.js` | Particle system animation |
 | `clock.js` | Analog clock |
 

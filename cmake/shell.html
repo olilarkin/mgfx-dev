@@ -92,6 +92,8 @@
         // Configure Module before the Emscripten script loads
         var Module = {
             canvas: document.getElementById('canvas'),
+            // Command-line arguments from the address: page.html?arg=--virtual&arg=--verbose
+            arguments: new URLSearchParams(location.search).getAll('arg'),
             onRuntimeInitialized: function() {
                 document.getElementById('loading').classList.add('hidden');
             },

@@ -7,20 +7,27 @@
 void require(bool ok, const char* message) {
     if (!ok) { std::fprintf(stderr, "FAIL: %s\n", message); std::exit(1); }
 }
-uint64_t snapshot(mgfx::Context& context, mgfx::Window* window) {
+uint64_t snapshot(mgfx::Context& context, mgfx::Window* window, bool expectPhonePlate = false) {
     uint64_t hash = 1469598103934665603ULL;
     unsigned bright = 0;
     bool captured = false;
     mgfx::FrameCapture capture(context, window);
     capture.capture([&](const mgfx::FrameData& frame, bool success) {
         require(success && frame.pixels, "GPU readback");
+        int widestPlateRow = 0;
         for (int y = 0; y < frame.height; ++y) {
+            int platePixels = 0;
             for (int x = 0; x < frame.width; ++x) {
                 const auto* p = frame.pixels + y * frame.bytesPerRow + x * 4;
                 for (int c = 0; c < 3; ++c) { hash ^= p[c]; hash *= 1099511628211ULL; }
                 if (p[0] > 45 || p[1] > 45 || p[2] > 45) ++bright;
+                if (p[0] > 18 || p[1] > 18 || p[2] > 18) ++platePixels;
             }
+            if (y > frame.height / 4 && y < frame.height * 7 / 10)
+                widestPlateRow = std::max(widestPlateRow, platePixels);
         }
+        if (expectPhonePlate)
+            require(widestPlateRow > frame.width * 8 / 10, "phone plate uses the available width without a desktop sidebar");
         captured = true;
     });
     context.invalidateAll(); context.runFrame();
@@ -73,6 +80,23 @@ int main() {
                 "Retina spectrum hit testing uses native coordinates");
         pointer.type = mgfx::Event::Type::MouseButtonUp;
         scene.onEvent(pointer);
+        // Portrait phone at 3x scale: a visible floating pane must not shrink
+        // the plate to the 24 points left by a desktop sidebar reservation.
+        window->setSizePixels(402, 740, 1206, 2220);
+        snapshot(*context, window, true);
+        pointer.type = mgfx::Event::Type::MouseButtonDown;
+        pointer.button.x = 138.5f; pointer.button.y = 650.f;
+        scene.onEvent(pointer);
+        require(std::abs(scene.driveFrequency() - std::sqrt(20.f * 20000.f)) < 2.f,
+                "portrait phone spectrum hit testing uses the expanded layout");
+        pointer.type = mgfx::Event::Type::MouseButtonUp;
+        scene.onEvent(pointer);
+        window->setSizePixels(1000, 700, 2000, 1400);
+        scene.setSuspended(true);
+        const auto withPanel = snapshot(*context, window);
+        scene.setControlPanelVisible(false);
+        require(snapshot(*context, window) != withPanel, "hiding native controls reclaims the sidebar on a wide canvas");
+        scene.setSuspended(false);
         scene.nativeAction(1); scene.nativeAction(2);
         scene.update(1.f / 60); snapshot(*context, window);
         window->setSkiaRenderCallback({}); window->setRenderCallback({});
@@ -92,5 +116,5 @@ int main() {
         }
     }
     require(peak > .0001f, "GPU synthesis produces sound");
-    std::puts("PASS: native presets, rendering, resonance, tour, pause, Retina input, resize, audio synthesis, recreation");
+    std::puts("PASS: native presets, rendering, resonance, tour, pause, Retina input, phone layout/tuning, hidden controls, resize, audio synthesis, recreation");
 }

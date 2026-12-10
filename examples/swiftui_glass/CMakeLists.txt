@@ -11,6 +11,22 @@ if(NOT MGFX_ENABLE_JS OR NOT MGFX_ENABLE_WEBVIEW)
   message(FATAL_ERROR "The SwiftUI JavaScript example requires MGFX_ENABLE_JS and MGFX_ENABLE_WEBVIEW")
 endif()
 
+# The m158 device archive embeds host-assembled ICU constant data tagged macOS.
+# Reassemble that data for iOS in the build tree; leave the shared cache intact.
+if(IOS AND NOT CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator" AND TARGET skia_skunicode_icu)
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  get_target_property(MGFX_ICU_ARCHIVE skia_skunicode_icu IMPORTED_LOCATION)
+  set(MGFX_IOS_ICU_ARCHIVE "${CMAKE_CURRENT_BINARY_DIR}/icu-ios/libskunicode_icu.a")
+  add_custom_command(OUTPUT "${MGFX_IOS_ICU_ARCHIVE}"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/script/repair_icu_data.py"
+      "${MGFX_ICU_ARCHIVE}" "${MGFX_IOS_ICU_ARCHIVE}" "${CMAKE_OSX_DEPLOYMENT_TARGET}"
+    DEPENDS "${MGFX_ICU_ARCHIVE}" "${CMAKE_CURRENT_SOURCE_DIR}/script/repair_icu_data.py"
+    VERBATIM)
+  add_custom_target(swiftui_ios_icu_data DEPENDS "${MGFX_IOS_ICU_ARCHIVE}")
+  set_target_properties(skia_skunicode_icu PROPERTIES IMPORTED_LOCATION "${MGFX_IOS_ICU_ARCHIVE}")
+  add_dependencies(skia_skunicode_icu swiftui_ios_icu_data)
+endif()
+
 # Pin the same Monaco release as the existing editor integration. Package its
 # assets inside the app; editing works without a CDN or network connection.
 FetchContent_Declare(mgfx_monaco
@@ -58,7 +74,7 @@ add_executable(swiftui_glass_demo MACOSX_BUNDLE
 )
 
 set(MGFX_EDITOR_HTML "${CMAKE_CURRENT_SOURCE_DIR}/../monaco_editor/web/editor.html")
-set(MGFX_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/Resources/scripts/ribbons.js")
+set(MGFX_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/Resources/scripts/bouncing_square.js")
 set(MGFX_SHADER_FILES
   flow.sksl plasma.sksl rings.sksl metaballs.sksl aurora.sksl
   kaleidoscope.sksl voronoi.sksl tunnel.sksl julia.sksl)
@@ -92,11 +108,21 @@ get_filename_component(MGFX_GLASS_SPONZA_DIR "${MGFX_GLASS_SPONZA_GLTF}" DIRECTO
 
 # Swift's single compile/link rule in Ninja does not depend on CMake's
 # COPY_OSX_CONTENT rules. Copy assets explicitly before linking as well.
-set(MGFX_GLASS_RESOURCES "${CMAKE_CURRENT_BINARY_DIR}/swiftui_glass_demo.app/Contents/Resources")
+if(IOS OR VISIONOS)
+  set(MGFX_GLASS_RESOURCES "${CMAKE_CURRENT_BINARY_DIR}/swiftui_glass_demo.app")
+  if(VISIONOS)
+    set(MGFX_GLASS_PLATFORM_PLIST "<key>MinimumOSVersion</key><string>26.0</string>\n<key>UIDeviceFamily</key><array><integer>7</integer></array>")
+  else()
+    set(MGFX_GLASS_PLATFORM_PLIST "<key>MinimumOSVersion</key><string>26.0</string>\n<key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>\n<key>LSRequiresIPhoneOS</key><true/>")
+  endif()
+else()
+  set(MGFX_GLASS_RESOURCES "${CMAKE_CURRENT_BINARY_DIR}/swiftui_glass_demo.app/Contents/Resources")
+  set(MGFX_GLASS_PLATFORM_PLIST "<key>LSMinimumSystemVersion</key><string>26.0</string>\n<key>NSHighResolutionCapable</key><true/>")
+endif()
 add_custom_target(swiftui_glass_resources
   COMMAND ${CMAKE_COMMAND} -E make_directory "${MGFX_GLASS_RESOURCES}/editor/monaco" "${MGFX_GLASS_RESOURCES}/scripts" "${MGFX_GLASS_RESOURCES}/shaders"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${MGFX_EDITOR_HTML}" "${MGFX_GLASS_RESOURCES}/editor/editor.html"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${MGFX_SCRIPT}" "${MGFX_GLASS_RESOURCES}/scripts/ribbons.js"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${MGFX_SCRIPT}" "${MGFX_GLASS_RESOURCES}/scripts/bouncing_square.js"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${MGFX_SHADER_FILES} "${MGFX_GLASS_RESOURCES}/shaders"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${mgfx_monaco_SOURCE_DIR}/min/vs" "${MGFX_GLASS_RESOURCES}/editor/monaco/vs"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${MGFX_MONACO_NOTICES} "${MGFX_GLASS_RESOURCES}/editor/monaco"
@@ -107,6 +133,10 @@ add_custom_target(swiftui_glass_resources
 add_dependencies(swiftui_glass_demo swiftui_glass_resources)
 # The static bridge keeps MGFX/Skia's C++ compiler flags out of Swift.
 target_link_libraries(swiftui_glass_demo PRIVATE swiftui_glass_renderer)
+if(IOS OR VISIONOS)
+  # Swift's Ninja link rule does not infer the runtime of the static C++ bridge.
+  target_link_libraries(swiftui_glass_demo PRIVATE c++)
+endif()
 target_include_directories(swiftui_glass_demo PRIVATE Bridge ../chladni ../wgpu_synth ../oscilloscope ../wgpu_demo)
 target_compile_options(swiftui_glass_demo PRIVATE
   "$<$<COMPILE_LANGUAGE:Swift>:-import-objc-header;${CMAKE_CURRENT_SOURCE_DIR}/Bridge/MGFXRenderer.h>"

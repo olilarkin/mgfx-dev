@@ -13,7 +13,7 @@ bool JavaScriptScene::load(const std::string& code) {
         if (!stack.empty() && stack != message) error_ += "\n" + stack;
         failed_ = true;
     });
-    if (!candidate->executeScript(code, "ribbons.js")) return false;
+    if (!candidate->executeScript(code, "bouncing_square.js")) return false;
     context_ = std::move(candidate);
     needsFrame_ = true;
     return true;

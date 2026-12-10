@@ -8,7 +8,9 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
+#ifdef MGFX_HAS_IMGUI
 #include <imgui.h>
+#endif
 #include <cmath>
 
 #ifdef MGFX_HAS_JS
@@ -689,6 +691,7 @@ public:
     }
 
     void onImGui() {
+#ifdef MGFX_HAS_IMGUI
         ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_FirstUseEver);
         ImGui::SetNextWindowSize(ImVec2(220, 0), ImGuiCond_FirstUseEver);
 
@@ -817,6 +820,7 @@ public:
             }
         }
         ImGui::End();
+#endif
     }
 
     // Native hosts use the same simulation without the ImGui control panel.

@@ -2,14 +2,18 @@ import SwiftUI
 
 struct ContentView: View {
     @State private var parameters = SceneParameters()
+    #if os(iOS)
+    @State private var showControls = false
+    #else
     @State private var showControls = true
+    #endif
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .bottomTrailing) {
                 MGFXSurface(parameters: parameters, active: scenePhase == .active, controlsVisible: showControls)
-                    .ignoresSafeArea(edges: parameters.scene == .stringSynth ? [] : .all)
+                    .ignoresSafeArea(edges: (parameters.scene == .chladni || parameters.scene == .stringSynth) ? [] : .all)
                 if let failure = parameters.failure {
                     ContentUnavailableView("Renderer unavailable", systemImage: "exclamationmark.triangle",
                                            description: Text(failure))
@@ -55,8 +59,12 @@ struct ContentView: View {
                         Text(scene.title).tag(scene)
                     }
                 }
+                #if os(iOS)
+                .pickerStyle(.menu)
+                #else
                 .pickerStyle(.segmented)
                 .frame(maxWidth: 800)
+                #endif
             }
             ToolbarItem {
                 Toggle(isOn: $parameters.showFPS) {

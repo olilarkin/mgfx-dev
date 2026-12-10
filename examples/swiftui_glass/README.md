@@ -28,6 +28,30 @@ be moved outside the build tree, configure a separate build with
 `MGFX_STATIC=ON`; a shared build uses build-tree rpaths. The run script also
 accepts `--debug`, `--logs`, `--telemetry`, and `--verify`.
 
+## Run on an iPhone (iOS 26+)
+
+Connect and pair the phone in Xcode, enable Developer Mode, and have an existing
+Apple Development signing identity and provisioning profile covering the phone
+and `org.iplug.mgfx.glasslab` (a wildcard profile works). Then run:
+
+```sh
+./examples/swiftui_glass/script/build_and_run_ios.sh
+# If more than one phone is connected, pass its device name or UDID:
+./examples/swiftui_glass/script/build_and_run_ios.sh "My iPhone"
+```
+
+The script builds a static arm64 app in `build/ios-swiftui`, selects an existing
+matching development profile, signs, installs, and launches it with `devicectl`.
+It does not create certificates or change developer-account settings. iOS uses
+a compact scene menu and starts with controls hidden so the canvas is visible;
+tap the sliders icon in the top navigation bar to reveal the native pane.
+Monaco editing remains macOS-only. Keep the phone unlocked during installation
+so the script can launch the app; otherwise open MGFX Glass Lab manually.
+
+The current iOS Skia archive contains a constant ICU data object tagged for
+macOS. The app build reassembles those identical data bytes for iOS in its build
+directory, without modifying the downloaded archive or the shared cache.
+
 ## Sponza WebGPU scene
 
 Select **Sponza** in the toolbar to explore the atrium using the WebGPU
@@ -63,7 +87,8 @@ inactivity clear held movement.
 
 ## JavaScript and transparent Monaco editor
 
-The default scene animates `Resources/scripts/ribbons.js` using MGFX's actual
+The default scene animates a red square bouncing off the canvas edges in
+`Resources/scripts/bouncing_square.js` using MGFX's actual
 Canvas 2D bindings and JavaScript engine (`mgfx::JsContext`), rendered by Skia on
 WebGPU. The browser does not render this canvas: it only edits the code.
 
@@ -296,7 +321,7 @@ and repeated reloads with top-level constants:
 
 ```sh
 cmake --build build/release --target swiftui_javascript_smoke
-./build/release/examples/swiftui_glass/swiftui_javascript_smoke examples/swiftui_glass/Resources/scripts/ribbons.js
+./build/release/examples/swiftui_glass/swiftui_javascript_smoke examples/swiftui_glass/Resources/scripts/bouncing_square.js
 ```
 
 
@@ -319,9 +344,9 @@ a bounded SPSC sample ring and a rolling display history.
 ## iOS / visionOS scope
 
 The shared app, model, and pane include a UIKit representable and use visionOS's
-`glassBackgroundEffect` rather than the macOS/iOS glass modifier. macOS is the
-validated target; mobile/spatial hosts still need matching native Skia archives
-and device/simulator validation. A visionOS version here is a 2D window, not an
+`glassBackgroundEffect` rather than the macOS/iOS glass modifier. macOS and the
+iOS device build are validated; simulator/spatial hosts still need matching
+native Skia archives and runtime validation. A visionOS version here is a 2D window, not an
 immersive scene. This sketch does not replace the other demos' ImGui controls.
 
 ### Particle shapes
@@ -350,12 +375,17 @@ in the pane. Reset restores the steel plate and default controls.
 
 Click the plate to strike it, drag to scrape, and right-drag to reposition the
 driver. Click or drag in the spectrum to tune. Touch hosts support taps and drags.
+The native layout uses the full canvas on narrow screens and when controls are
+hidden; a desktop sidebar is reserved only when visible and the canvas is wide
+enough. The spectrum/scope strip shrinks on short viewports, and Chladni stays
+inside the navigation and home-indicator safe areas on iPhone.
 Pause freezes the modal/sand simulation and mutes output; switching scenes releases
 the audio device, and app inactivity suspends it. Audio-device failures leave the
 simulation running silently and show a message in the controls.
 
 Build and run `swiftui_chladni_smoke` for GPU readback, presets, resonance, tour,
-pause, Retina hit testing, resize, audio synthesis, and recreation checks:
+pause, Retina hit testing, portrait-phone layout and tuning, hidden-controls
+layout, resize, audio synthesis, and recreation checks:
 
 ```bash
 cmake --build build/release --target swiftui_chladni_smoke

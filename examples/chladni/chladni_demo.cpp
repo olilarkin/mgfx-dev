@@ -1,6 +1,8 @@
 #include "chladni_demo.h"
 #include "mgfx_fonts.h"
+#ifdef MGFX_HAS_IMGUI
 #include <imgui.h>
+#endif
 #include <SDL3/SDL_keycode.h>
 #include <SDL3/SDL_log.h>
 #include "include/core/SkBlurTypes.h"
@@ -319,18 +321,25 @@ void ChladniDemo::updateLayout(int width, int height) {
     const float h = static_cast<float>(height);
     const float margin = kMargin * s;
 
-    const float contentW = nativeHost_ ? std::max(32.f, w - (kPanelWidth + 3.f * kMargin) * s) : w - 2.f * margin;
-    stripRect_ = {margin, h - (kStripHeight + kMargin) * s, contentW, kStripHeight * s};
-    const float scopeWidth = nativeHost_ ? std::min(kScopeWidth * s, contentW * 0.3f) : kScopeWidth * s;
+    // Native controls float over the canvas. Reserve a sidebar only while it is
+    // visible and there is room for both it and a useful plate viewport.
+    const bool reservePanel = controlPanelVisible_ &&
+        (!nativeHost_ || w >= (kPanelWidth + 3.f * kMargin + 360.f) * s);
+    const float panelSpace = reservePanel ? (kPanelWidth + kMargin) * s : 0.f;
+    const float availW = std::max(w - 2.f * margin - panelSpace, 32.f);
+    const float contentW = nativeHost_ ? availW : w - 2.f * margin;
+    const float stripHeight = nativeHost_ ? std::clamp(h * 0.25f, 84.f * s, kStripHeight * s)
+                                          : kStripHeight * s;
+    stripRect_ = {margin, h - stripHeight - margin, contentW, stripHeight};
+    const float scopeWidth = std::min(kScopeWidth * s, contentW * 0.3f);
     scopeRect_ = {stripRect_.x + stripRect_.w - scopeWidth - 12.f * s, stripRect_.y + 12.0f * s,
                   scopeWidth, stripRect_.h - 24.0f * s};
     spectrumRect_ = {stripRect_.x + 14.0f * s, stripRect_.y + 34.0f * s,
                      scopeRect_.x - stripRect_.x - 30.0f * s, stripRect_.h - 62.0f * s};
 
-    // Largest rectangle with the plate's aspect ratio that fits left of the panel
+    // Largest rectangle with the plate's aspect ratio in the available canvas.
     const float availX = margin;
     const float availY = kTitleHeight * s;
-    const float availW = std::max(w - (kPanelWidth + 2.0f * kMargin) * s - margin, 32.0f);
     const float availH = std::max(stripRect_.y - margin - availY, 32.0f);
     const float aspect = plate_->settings.aspect;
     float pw = std::min(availW, availH * aspect);
@@ -360,7 +369,9 @@ void ChladniDemo::onEvent(const Event& event) {
     using Type = Event::Type;
 
     if (event.type == Type::KeyDown && !event.key.repeat) {
+#ifdef MGFX_HAS_IMGUI
         if (window_ && window_->imguiWantCaptureKeyboard()) return;
+#endif
         switch (event.key.keycode) {
             case SDLK_SPACE:
                 plate_->setDriveEnabled(!plate_->driveEnabled());
@@ -399,7 +410,9 @@ void ChladniDemo::onEvent(const Event& event) {
     const float v = (py - plateRect_.y) / std::max(plateRect_.h, 1.0f);
 
     if (isDown) {
+#ifdef MGFX_HAS_IMGUI
         if (window_ && window_->imguiWantCaptureMouse()) return;
+#endif
         if (plateRect_.contains(px, py)) {
             if (event.button.button == 1) {
                 drag_ = Drag::Strike;
@@ -623,6 +636,7 @@ void ChladniDemo::drawStrip(SkCanvas* canvas) {
 // ----------------------------------------------------------------------------
 
 void ChladniDemo::renderImGui() {
+#ifdef MGFX_HAS_IMGUI
     ImGuiIO& io = ImGui::GetIO();
     // ImGui may run in logical or pixel units depending on the platform
     const float unit = (window_ && window_->width() > 0)
@@ -725,6 +739,7 @@ void ChladniDemo::renderImGui() {
 
     ImGui::PopItemWidth();
     ImGui::End();
+#endif
 }
 
 } // namespace mgfx

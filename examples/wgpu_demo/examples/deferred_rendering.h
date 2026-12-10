@@ -3,7 +3,9 @@
 #include "../example.h"
 #include "../orbit_controls.h"
 #include "../deferred_settings.h"
+#ifdef MGFX_HAS_IMGUI
 #include <imgui.h>
+#endif
 #include <webgpu/webgpu.h>
 #include <cstring>
 #include <array>

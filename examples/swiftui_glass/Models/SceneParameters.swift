@@ -66,13 +66,13 @@ final class SceneParameters {
     var showFPS = false
     var fps = 0.0
     static var defaultScript: String {
-        guard let url = Bundle.main.url(forResource: "ribbons", withExtension: "js", subdirectory: "scripts"),
+        guard let url = Bundle.main.url(forResource: "bouncing_square", withExtension: "js", subdirectory: "scripts"),
               let code = try? String(contentsOf: url, encoding: .utf8) else {
-            return "throw new Error('Could not load the bundled ribbons.js example.');"
+            return "throw new Error('Could not load the bundled bouncing_square.js example.');"
         }
         return code
     }
-    let script = CodeDocument(path: "ribbons.js", source: SceneParameters.defaultScript)
+    let script = CodeDocument(path: "bouncing_square.js", source: SceneParameters.defaultScript)
     var shaderPreset = ShaderPreset.flow
     private let shaderDocuments = Dictionary(uniqueKeysWithValues: ShaderPreset.allCases.map {
         ($0, ShaderDocument(path: "\($0.rawValue).sksl", source: $0.source))

@@ -236,6 +236,7 @@
     _chladni->applySettings(settings);
 }
 - (void)setChladniSuspended:(BOOL)suspended { if (_chladni) _chladni->setSuspended(suspended); }
+- (void)setChladniControlsVisible:(BOOL)visible { if (_chladni) _chladni->setControlPanelVisible(visible); }
 - (void)chladniAction:(int)action { if (_chladni) _chladni->nativeAction(action); }
 - (BOOL)chladniTour { return _chladni && _chladni->tourEnabled(); }
 - (BOOL)chladniDrive { return _chladni && _chladni->driveEnabled(); }

@@ -153,6 +153,7 @@ final class SurfaceDriver {
                 chladniRevision = parameters.chladniRevision
             }
             renderer?.setChladniSuspended(parameters.paused)
+            renderer?.setChladniControlsVisible(controlsVisible)
             if let action = parameters.chladniAction {
                 renderer?.chladniAction(action)
                 parameters.chladniAction = nil

@@ -46,7 +46,7 @@ Snapshot snapshot(mgfx::Context& context, mgfx::Window* window, bool hostFrame =
 }
 
 int main(int argc, char** argv) {
-    require(argc == 2, "pass the bundled ribbons.js path");
+    require(argc == 2, "pass the bundled bouncing_square.js path");
     std::ifstream file(argv[1]);
     const std::string source((std::istreambuf_iterator<char>(file)), {});
     require(!source.empty(), "example script exists");

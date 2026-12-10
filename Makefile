@@ -98,6 +98,12 @@ web-serve: web-runtime
 web-serve-examples: web-release
 	python3 wasm/serve.py build/web-release $(WEB_PORT)
 
+# SwiftUI glass app (macOS 26+): build into build/release and open it
+# Pass script options with SWIFTUI_ARGS, e.g. make swiftui SWIFTUI_ARGS=--logs
+.PHONY: swiftui
+swiftui:
+	./examples/swiftui_glass/script/build_and_run.sh $(SWIFTUI_ARGS)
+
 # iOS builds
 .PHONY: ios-release ios-simulator-release
 

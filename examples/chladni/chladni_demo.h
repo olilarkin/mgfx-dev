@@ -48,6 +48,7 @@ public:
     float outputPeak() const { return plate_->outputPeak(); }
     bool audioAvailable() const { return audio_->isValid(); }
     void setNativeHost(bool native) { nativeHost_ = native; }
+    void setControlPanelVisible(bool visible) { controlPanelVisible_ = visible; }
 
     // Command-line options
     void setTour(bool enabled);
@@ -77,7 +78,7 @@ private:
     };
     static const std::array<Preset, 5> kPresets;
 
-    bool suspended_ = false, nativeHost_ = false;
+    bool suspended_ = false, nativeHost_ = false, controlPanelVisible_ = true;
     Window* window_;
     std::unique_ptr<AudioGenerator> audio_;
     std::unique_ptr<ModalPlate> plate_;

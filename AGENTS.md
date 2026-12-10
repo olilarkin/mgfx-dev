@@ -8,6 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 # Using Makefile (recommended - includes FetchContent caching)
 make release    # Configure and build release
 make debug      # Configure and build debug (build debug builds when trying to debug crashes)
+make swiftui    # Build and open the SwiftUI glass app (macOS 26+; SWIFTUI_ARGS=--debug|--logs|--verify)
 
 # Using CMake Presets
 cmake --preset release        # Configure release build

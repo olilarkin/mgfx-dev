@@ -40,6 +40,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)sponzaMove:(int)direction pressed:(BOOL)pressed;
 - (void)clearSponzaInput;
 - (void)setChladniSettings:(MGFXChladniSettings)settings;
+- (void)setChladniControlsVisible:(BOOL)visible;
 - (void)setChladniSuspended:(BOOL)suspended;
 - (void)chladniAction:(int)action;
 - (void)chladniPointer:(int)phase x:(float)x y:(float)y driver:(BOOL)driver;

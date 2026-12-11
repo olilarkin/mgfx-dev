@@ -137,7 +137,7 @@ brew install ninja ccache
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `MGFX_STATIC` | OFF | Static linking for plugin distribution |
+| `MGFX_STATIC` | OFF | Static linking: self-contained apps and plugins. On Windows this gives a single `.exe`; see [Distributing a Windows App](Documentation/README.md#distributing-a-windows-app) |
 | `MGFX_ENABLE_IMGUI` | ON | Enable Dear ImGui integration |
 | `SKIA_USE_GRAPHITE` | ON | Use Skia Graphite GPU backend with Dawn |
 

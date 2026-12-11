@@ -103,11 +103,50 @@ cmake --build build
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `MGFX_STATIC` | OFF | Static linking for plugin distribution |
+| `MGFX_STATIC` | OFF | Static linking: self-contained apps and plugins (see below) |
 | `MGFX_ENABLE_IMGUI` | ON | Enable Dear ImGui integration |
 | `SKIA_USE_GRAPHITE` | ON | Use Skia Graphite GPU backend with Dawn |
 | `MGFX_ENABLE_JS` | ON | Enable JavaScript scripting via QuickJS |
 | `MGFX_ENABLE_CAMERA` | ON | Enable camera capture via SDL3 |
+
+## Distributing a Windows App
+
+A Windows app can ship as a single `.exe`, plus `icudtl.dat` if it lays out
+text with SkParagraph.
+
+The default build is shared: it produces `mgfx.dll` and `SDL3.dll`, and copies
+them next to each example. For distribution, configure with `MGFX_STATIC=ON`:
+
+```bash
+make release STATIC=1      # build/release-static/
+build.bat release          # build\release\ (build.bat always builds static)
+
+# or by hand
+cmake -B build/release-static -G Ninja -DCMAKE_BUILD_TYPE=Release -DMGFX_STATIC=ON
+cmake --build build/release-static
+```
+
+This links SDL3, mgfx, Skia and Dawn into the executable. The MSVC runtime is
+static by default (`/MT`), so users don't need the Visual C++ Redistributable.
+`dumpbin /dependents` on a static `triangle_demo.exe` lists only system DLLs
+(`KERNEL32`, `USER32`, `GDI32`, `ole32`, `SHELL32`, `SETUPAPI` and so on).
+Dawn loads Direct3D 12 at run time from the system as well.
+
+Files to ship next to the exe:
+
+| File | When | Why |
+|------|------|-----|
+| `icudtl.dat` (~10 MB) | The app uses `Paragraph`, Markdown, or Canvas `fillText` (C++ or scripts), all of which go through SkParagraph | Skia's ICU text support reads it from the exe's folder. Without it, SkParagraph stops with `fatal error: "check(fUnicode)"`. The build copies it into the build folder. |
+| V8 DLLs | Only with `MGFX_ENABLE_JS_V8=ON` | The prebuilt V8 is shared. The default QuickJS backend is static. |
+| Assets the app loads from disk | Scripts, images, fonts not embedded | Embed them as `res://` resources (`mgfx_embed_resources`) to keep them out of the folder. |
+
+An app that draws text only with `SkFont`/`drawString`, and doesn't use
+SkParagraph, needs no `icudtl.dat`. To leave SkParagraph out of the build
+entirely, set `MGFX_ENABLE_SKPARAGRAPH=OFF` and `MGFX_ENABLE_MARKDOWN=OFF`.
+
+To check a build, run `dumpbin /nologo /dependents app.exe` from a
+Developer Command Prompt. Then copy the exe (and `icudtl.dat`, if the app
+needs it) to an empty folder and run it from there.
 
 ## License
 

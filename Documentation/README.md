@@ -137,7 +137,7 @@ Files to ship next to the exe:
 | File | When | Why |
 |------|------|-----|
 | `icudtl.dat` (~10 MB) | The app uses `Paragraph`, Markdown, or Canvas `fillText` (C++ or scripts), all of which go through SkParagraph | Skia's ICU text support reads it from the exe's folder. Without it, SkParagraph stops with `fatal error: "check(fUnicode)"`. The build copies it into the build folder. |
-| V8 DLLs | Only with `MGFX_ENABLE_JS_V8=ON` | The prebuilt V8 is shared. The default QuickJS backend is static. |
+| `v8.dll` | Only with `MGFX_ENABLE_JS_V8=ON` and a shared V8 (`lib/v8.dll`) | The v8-builder prebuilt (`v8_monolith.lib`) is static, with the startup snapshot built in and no ICU, so it needs no extra files. QuickJS, the default, is static too. |
 | Assets the app loads from disk | Scripts, images, fonts not embedded | Embed them as `res://` resources (`mgfx_embed_resources`) to keep them out of the folder. |
 
 An app that draws text only with `SkFont`/`drawString`, and doesn't use

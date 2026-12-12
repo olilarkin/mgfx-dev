@@ -10,7 +10,7 @@
 #if defined(__APPLE__)
 #include "mgfx_webview_mac.h"
 #elif defined(_WIN32)
-// #include "mgfx_webview_win.h"  // TODO: Windows implementation
+#include "mgfx_webview_win.h"
 #endif
 
 namespace mgfx {

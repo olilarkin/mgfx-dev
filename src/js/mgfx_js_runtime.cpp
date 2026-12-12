@@ -177,6 +177,9 @@ void JsContext::Impl::initContext()
     // Pass pointer to resourceManager so it can be accessed when JS runs
     registerWebGPUBindings(*jsContext, window, webgpuRegistry, &resourceManager);
     injectWebGPUPreamble(*jsContext);
+#ifdef MGFX_HAS_WEBGL
+    registerWebGLBindings(*jsContext, &currentCanvas, presentWebGL);
+#endif
     registerFetchBindings(*jsContext, &resourceManager, &basePath_);
 #ifdef MGFX_HAS_LABSOUND
     registerWebAudioBindings(*jsContext);
@@ -762,15 +765,26 @@ bool JsContext::loadModule(const std::filesystem::path& path)
                 // name, so ./three.core.js inside three/webgpu is three/three.core.js.
                 constexpr std::string_view addons = "three/addons/";
                 if (specifier == "three" || specifier == "three/webgpu" ||
+#ifdef MGFX_HAS_WEBGL
+                    specifier == "three/webgl" ||
+#endif
                     specifier == "three/tsl" || specifier == "three/three.core.js" ||
                     specifier.starts_with(addons)) {
                     // Keep a single module identity across add-ons and application imports.
                     if (specifier == "three")
+#ifdef MGFX_HAS_WEBGL
+                        return "export * from 'three/webgl';";
+#else
                         return "export * from 'three/webgpu'; export { WebGPURenderer as WebGLRenderer } from 'three/webgpu';";
+#endif
                     auto dir = std::filesystem::absolute(moduleDir.empty() ? "." : moduleDir);
                     while (!dir.empty()) {
                         auto package = dir / "node_modules" / "three";
                         if (std::filesystem::is_directory(package)) {
+#ifdef MGFX_HAS_WEBGL
+                            if (specifier == "three/webgl")
+                                return readFile(package / "build/three.module.js");
+#endif
                             if (specifier.starts_with(addons))
                                 return readFile(package / "examples/jsm" / specifier.substr(addons.size()));
                             if (specifier == "three/tsl")
@@ -930,6 +944,9 @@ void JsContext::processAnimationFrame(double timestamp)
         }
     }
     impl_->webgpuRegistry.finishFrame(impl_->window);
+#ifdef MGFX_HAS_WEBGL
+    if (impl_->presentWebGL && impl_->currentCanvas) impl_->evalCallback("_presentWebGL()");
+#endif
 }
 
 void JsContext::processTimers()

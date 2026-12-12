@@ -112,6 +112,7 @@ else()
         ${CMAKE_COMMAND}
         -E copy_if_different
         $<TARGET_FILE:mgfx>
+        ${MGFX_ANGLE_DLLS}
         $<TARGET_FILE_DIR:${Target}>
     )
   endfunction()
@@ -707,6 +708,7 @@ if(MGFX_ENABLE_MARKDOWN AND MGFX_ENABLE_SKPARAGRAPH)
 endif()
 if(MGFX_ENABLE_JS)
   target_link_libraries(mgfx PRIVATE jsengine)
+  include(cmake/WebGL.cmake)
   if(MGFX_ENABLE_LABSOUND AND NOT EMSCRIPTEN)
     include(cmake/FetchLabSound.cmake)
     mgfx_add_labsound()
@@ -786,6 +788,10 @@ set_target_properties(mgfx PROPERTIES CXX_STANDARD 20)
 # =============================================================================
 # Install rules for XCFramework/package distribution
 # =============================================================================
+if(MGFX_ANGLE_DLLS)
+  install(FILES ${MGFX_ANGLE_DLLS} DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
+
 # Install the mgfx library (no EXPORT - we're building for XCFramework, not CMake packages)
 install(TARGETS mgfx
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}

@@ -1,11 +1,11 @@
 import * as THREE from 'three';
-import { WebGPURenderer } from 'three/webgpu';
+import { WebGPURenderer, Mesh, TSL } from 'three/webgpu';
 import { color } from 'three/tsl';
 
-if (THREE.WebGLRenderer !== WebGPURenderer || color !== THREE.TSL.color)
+if (THREE.Mesh !== Mesh || color !== TSL.color)
     throw new Error('Three.js imports must share one module instance');
 
-const renderer = new THREE.WebGLRenderer();
+const renderer = new WebGPURenderer();
 renderer.setSize(300, 200);
 document.body.appendChild(renderer.domElement);
 await renderer.init();

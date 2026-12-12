@@ -64,7 +64,8 @@ with the fixed-block reference. The probe always renders two seconds.
 ## Audition in MGFX
 
 After CTest or `compare.py`, use the existing [p5 runner](../p5_js/README.md)
-with SFX enabled. The sketch is copied to the build directory beside the WAVs.
+with SFX enabled. CMake copies the [sketch](../p5_js/sketches/compare.js) to the build
+directory beside the WAVs.
 
 ```powershell
 ./build/release/js_canvas_demo.exe --p5 build/wa/compare.js

@@ -14,6 +14,7 @@ from pathlib import Path
 
 VERSION = "1.11.11"
 ROOT = Path(__file__).resolve().parent
+TESTS = ROOT / "tests"
 CACHE = ROOT.parents[1] / "build" / "p5-tests"
 PACKAGES = {
     "p5": (f"https://registry.npmjs.org/p5/-/p5-{VERSION}.tgz",
@@ -57,11 +58,12 @@ GROUPS = {
 
 
 def run_tests(exe, groups):
-    smoke = subprocess.run([exe, "--p5", "--headless", "--frames", "5", ROOT / "smoke.js"],
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
-    if smoke.returncode or b"P5 SMOKE PASS" not in smoke.stdout or b"[JS Error]" in smoke.stdout:
-        raise RuntimeError(smoke.stdout.decode(errors="replace"))
-    print("P5 smoke passed", flush=True)
+    for script, marker in [("smoke.js", b"P5 SMOKE PASS"), ("resize.js", b"P5 RESIZE PASS")]:
+        smoke = subprocess.run([exe, "--p5", "--headless", "--frames", "12", TESTS / script],
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
+        if smoke.returncode or marker not in smoke.stdout or b"[JS Error]" in smoke.stdout:
+            raise RuntimeError(smoke.stdout.decode(errors="replace"))
+        print(marker.decode(), flush=True)
     test = CACHE / "test"
     prefix = f"p5.js-{VERSION}/test/"
     with archive("p5-tests") as tar:
@@ -78,7 +80,7 @@ def run_tests(exe, groups):
     for package in ("mocha", "chai"):
         with archive(package) as tar:
             sources.append(tar.extractfile(f"package/{package}.js").read().decode())
-    sources.append((ROOT / "mocha.js").read_text(encoding="utf-8"))
+    sources.append((TESTS / "mocha.js").read_text(encoding="utf-8"))
     for name in ("sinon", "chai_helpers", "p5_helpers"):
         sources.append((test / "js" / (name + ".js")).read_text(encoding="utf-8"))
 
@@ -132,11 +134,11 @@ def test_sound(exe):
         return (result.returncode == 0 and marker in result.stdout and
                 not any(err in result.stdout for err in (b"[JS Error]", b"Assertion:", b"[ERROR]")))
 
-    if not smoke(ROOT / "sound_smoke.js", b"P5 SOUND PASS"):
+    if not smoke(TESTS / "sound_smoke.js", b"P5 SOUND PASS"):
         return False
     with tempfile.TemporaryDirectory(dir=CACHE) as directory:
         script = Path(directory) / "media_smoke.js"
-        script.write_bytes((ROOT / script.name).read_bytes())
+        script.write_bytes((TESTS / script.name).read_bytes())
         with wave.open(str(script.with_name("tone.wav")), "wb") as wav:
             wav.setparams((1, 2, 24000, 0, "NONE", ""))
             samples = (int(3000 * math.sin(math.tau * 440 * i / 24000)) for i in range(14400))

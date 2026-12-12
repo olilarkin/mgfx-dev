@@ -37,8 +37,16 @@
                             ? e.key.toUpperCase().charCodeAt(0) : e.keyCode);
                     }
                     const target = doc.querySelector('canvas');
+                    if (type === 'resize') {
+                        // SDL can send logical and pixel-size notifications for one resize.
+                        const w = host.width, h = host.height;
+                        if (w <= 0 || h <= 0 || (w === nativeWidth && h === nativeHeight)) return;
+                        nativeWidth = w;
+                        nativeHeight = h;
+                    }
                     if (target) target.dispatchEvent(e);
                     browser.dispatchEvent(e);
+                    if (type === 'resize' && target) followWindow(target);
                     if (type === 'keydown' && e.key.length === 1 && !e.ctrlKey && !e.metaKey)
                         browser.dispatchEvent(new KeyboardEvent('keypress', { key: e.key, keyCode: e.key.charCodeAt(0) }));
                 });
@@ -293,6 +301,29 @@
         hasFocus: () => true
     });
 
+    // afterSetup runs with the global or instance-mode sketch as its receiver.
+    // Only the main canvas follows the window, never createGraphics buffers.
+    const owners = new WeakMap();
+    let nativeWidth, nativeHeight, lastWidth, lastHeight, presentedCanvas;
+    function followWindow(el) {
+        const sketch = owners.get(el);
+        if (!sketch || el !== presentedCanvas) return;
+        // A custom windowResized handler has already had a chance to lay out
+        // the sketch. Otherwise resize before the next draw, even in noLoop.
+        if (typeof sketch.windowResized !== 'function' &&
+            (el.scrollWidth !== nativeWidth || el.scrollHeight !== nativeHeight)) {
+            sketch.resizeCanvas(nativeWidth, nativeHeight, sketch.isLooping());
+        }
+        // Never feed a resize caused by the window back into _window_setSize.
+        lastWidth = el.scrollWidth;
+        lastHeight = el.scrollHeight;
+    }
+    browser.__installP5Resize = () => {
+        p5.prototype.registerMethod('afterSetup', function() {
+            if (this.canvas) owners.set(this.canvas, this);
+        });
+    };
+
     browser.__startP5 = lookup => {
         for (const name of [
             'preload','setup','draw','windowResized','mouseMoved','mouseDragged','mousePressed',
@@ -305,22 +336,26 @@
             } catch (e) { if (!(e instanceof ReferenceError)) throw e; }
         }
         if (!p5.instance && (browser.setup || browser.draw)) new p5();
-        let lastWidth, lastHeight;
-        function resize(el) {
+        function sizeWindowFromCanvas(el) {
             const w = el.scrollWidth, h = el.scrollHeight;
-            if (w && h && (w !== lastWidth || h !== lastHeight)) {
+            if (!w || !h) return;
+            if (el !== presentedCanvas || w !== lastWidth || h !== lastHeight) {
+                presentedCanvas = el;
+                // Initial createCanvas or an explicit resizeCanvas from the sketch.
                 lastWidth = w;
                 lastHeight = h;
                 if (host.width !== w || host.height !== h) _window_setSize(w, h, true);
             }
         }
         const initial = doc.querySelector('canvas');
-        if (initial) resize(initial);
+        if (initial) sizeWindowFromCanvas(initial);
         function present() {
             const el = doc.querySelector('canvas');
             if (el) {
-                resize(el);
+                sizeWindowFromCanvas(el);
                 _canvas_drawImage(el.surface, 0, 0, el.scrollWidth, el.scrollHeight);
+            } else {
+                presentedCanvas = null;
             }
             host.requestAnimationFrame(present);
         }

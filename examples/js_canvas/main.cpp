@@ -264,7 +264,7 @@ int main(int argc, char* argv[]) {
                execute(library, "(function(window, self){\n", "\n}).call(globalThis, globalThis, globalThis);") &&
                (!p5Sound || execute(scriptsDir / "p5" / "sound.js", "", "")) &&
                (!p5Sound || execute(addon, "(function(window, self){\n", "\n}).call(globalThis, globalThis, globalThis);")) &&
-               execute(path, "(function(window, self){\n", "\n__startP5(name => eval(name)); }).call(globalThis, globalThis, globalThis);");
+               execute(path, "__installP5Resize();\n(function(window, self){\n", "\n__startP5(name => eval(name)); }).call(globalThis, globalThis, globalThis);");
     };
 
     // Helper to load a script

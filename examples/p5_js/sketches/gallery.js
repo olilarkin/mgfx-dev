@@ -21,7 +21,13 @@ function draw() {
     time += min(50, deltaTime) / 1000;
     pointer += ((mouseX ? constrain(mouseX / width, 0, 1) - 0.5 : 0) - pointer) * 0.08;
     noStroke();
-    if (scene === 0) afterglow();
+    if (scene === 0) {
+        // Fill the view without stretching the sun or the cached landscape.
+        const zoom = max(width / 800, height / 500);
+        translate((width - 800 * zoom) / 2, (height - 500 * zoom) / 2);
+        scale(zoom);
+        afterglow();
+    }
     if (scene === 1) waveMachine();
     if (scene === 2) starGarden();
 }
@@ -43,31 +49,31 @@ function keyPressed() {
 
 // 1. Afterglow — cache the landscape, then animate only the ocean and birds.
 function paintSky() {
-    const g = createGraphics(width, 300);
+    const g = createGraphics(800, 300);
     g.pixelDensity(1);
     g.noStroke();
     const dusk = color('#382661'), peach = color('#ff765c'), sand = color('#ffd184');
     for (let y = 0; y < g.height; y++) {
         g.fill(y < 198 ? lerpColor(dusk, peach, y / 198) : lerpColor(peach, sand, (y - 198) / 102));
-        g.rect(0, y, width, 1);
+        g.rect(0, y, g.width, 1);
     }
     g.fill('#ffe9ad');
     g.circle(490, 197, 165);
     for (let i = 0; i < 75; i++) {
         g.fill(255, 239, 211, random(60, 170));
-        g.circle(random(width), random(120), random(0.8, 2.5));
+        g.circle(random(g.width), random(120), random(0.8, 2.5));
     }
     for (let layer = 0; layer < 4; layer++) {
         g.fill(['#e27566', '#a34c67', '#5a365e', '#2a2348'][layer]);
         g.beginShape();
         g.vertex(0, 300);
-        for (let x = 0; x <= width; x += 4) {
+        for (let x = 0; x <= g.width; x += 4) {
             const edge = abs(x - 490) / 430;
             const y = 240 + 33 * layer + 80 * noise(x * 0.006, layer * 3)
                 - 170 * edge - 40 * noise(x * 0.025, layer);
             g.vertex(x, min(300, y));
         }
-        g.vertex(width, 300);
+        g.vertex(g.width, 300);
         g.endShape(CLOSE);
     }
     return g;
@@ -76,16 +82,16 @@ function paintSky() {
 function afterglow() {
     image(sky, 0, 0);
     const ctx = drawingContext;
-    const sea = ctx.createLinearGradient(0, 300, 0, height);
+    const sea = ctx.createLinearGradient(0, 300, 0, 500);
     sea.addColorStop(0, '#d87272');
     sea.addColorStop(0.34, '#643968');
     sea.addColorStop(1, '#181834');
     ctx.fillStyle = sea;
-    ctx.fillRect(0, 300, width, 200);
+    ctx.fillRect(0, 300, 800, 200);
     for (let i = 0; i < 330; i++) {
         const d = (i / 330) ** 1.5;
         const phase = i * 7.31 + time * (1.3 + d * 1.6);
-        const x = (i * 193.7) % width + 15 * Math.sin(phase);
+        const x = (i * 193.7) % 800 + 15 * Math.sin(phase);
         const y = 300 + d * 200;
         const lit = abs(x - 490 - pointer * 160 * d) < 70 - 35 * d + 25 * Math.sin(phase);
         ctx.fillStyle = lit ? '#ffd78c' : i % 2 ? '#ffffff28' : '#1a0d3a50';
@@ -108,6 +114,9 @@ function afterglow() {
 // 2. Wave machine — project a moving height field into isometric columns.
 function waveMachine() {
     background('#f2eade');
+    const zoom = min(width / 800, height / 500);
+    translate((width - 800 * zoom) / 2, (height - 500 * zoom) / 2);
+    scale(zoom);
     const ctx = drawingContext;
     function face(ink, x, y, dx, dy, h) {
         ctx.fillStyle = ink;
@@ -150,6 +159,7 @@ function starGarden() {
     background('#080f20');
     const ctx = drawingContext;
     translate(width / 2, height / 2);
+    scale(min(width / 800, height / 500));
     const tilt = 0.46 + pointer * 0.64;
     const inks = ['#52ddeb', '#b6faff', '#8e88ff', '#ff84c4'];
     for (const s of stars) {

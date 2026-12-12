@@ -31,6 +31,12 @@ Click to cycle through the three scenes or press 1, 2 or 3. Space pauses playbac
 ./build/release/js_canvas_demo.exe --p5 examples/p5_js/sketches/gallery.js
 ```
 
+The same folder contains the [synth](sketches/synth.js) and
+[recorder](sketches/recorder.js), which use [p5.sound](#experimental-native-sound).
+For the [audio comparison](sketches/compare.js), follow the
+[probe instructions](../web_audio/README.md#audition-in-mgfx) to generate the WAVs
+and run the copy beside them.
+
 ## Your own sketches
 
 Pass the sketch file directly, without HTML or a script tag.
@@ -44,6 +50,12 @@ The runner looks for `p5.min.js` beside the sketch, then
 For example, you can use `npm install p5@1.11.11` in the sketch directory
 instead of running the Python installer. These files execute as code, so use
 trusted sketch directories.
+
+The window starts at the size requested by `createCanvas()`. Maximizing,
+restoring or dragging its edges resizes the main canvas and updates
+`width` and `height`. A paused sketch redraws once. Offscreen graphics keep
+their own sizes. Define `windowResized()` to manage the canvas yourself,
+for example to keep a fixed aspect ratio.
 
 Global mode supports functions such as `preload`, `setup`, `draw`,
 `mousePressed`, and `keyPressed`. Instance mode also works.
@@ -74,7 +86,7 @@ the supported mode. Omit `--p5` for ordinary MGFX modules.
 ## Tests
 
 ```sh
-./build/release/js_canvas_demo --p5 --headless --frames 5 examples/p5_js/smoke.js
+./build/release/js_canvas_demo --p5 --headless --frames 5 examples/p5_js/tests/smoke.js
 python3 examples/p5_js/p5.py build/release/js_canvas_demo --test
 python3 examples/p5_js/p5.py build/release/js_canvas_demo --test images loading text
 ```

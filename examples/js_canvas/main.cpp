@@ -142,6 +142,8 @@ int main(int argc, char* argv[]) {
 #else
     mgfx::ArgParser args("js_canvas_demo", "JavaScript canvas scripting");
     bool p5Mode = false;
+    bool p5Sound = false;
+    args.addFlag("p5-sound", '\0', "Run a p5.js sketch with p5.sound (requires LabSound)", &p5Sound);
     args.addFlag("p5", '\0', "Run a p5.js 1.x sketch (requires p5.min.js)", &p5Mode);
     bool noHighDPI = false;
     args.addFlag("no-hidpi", '\0', "Use physical pixel dimensions for reproducible captures", &noHighDPI);
@@ -156,6 +158,8 @@ int main(int argc, char* argv[]) {
         }
         return args.help() ? 0 : 1;
     }
+
+    if (p5Sound) p5Mode = true;
 
     // Set JavaScript engine type
     if (engineName == "v8" || engineName == "V8") {
@@ -248,8 +252,18 @@ int main(int argc, char* argv[]) {
             std::string source(std::istreambuf_iterator<char>{input}, {});
             return jsCtx->executeScript(prefix + source + suffix, file.string());
         };
+        auto addon = library.parent_path() / "addons" / "p5.sound.js";
+        if (p5Sound && !std::filesystem::exists(addon))
+            addon = library.parent_path() / "p5.sound.js";
+        if (p5Sound && !std::filesystem::exists(addon))
+            addon = scriptsDir / "p5" / "p5.sound.js";
+        if (p5Sound && !jsCtx->executeScript(
+                "if (typeof AudioContext === 'undefined') throw Error('Build with -DMGFX_ENABLE_LABSOUND=ON');",
+                "p5-sound")) return false;
         return execute(scriptsDir / "p5" / "host.js", "", "") &&
                execute(library, "(function(window, self){\n", "\n}).call(globalThis, globalThis, globalThis);") &&
+               (!p5Sound || execute(scriptsDir / "p5" / "sound.js", "", "")) &&
+               (!p5Sound || execute(addon, "(function(window, self){\n", "\n}).call(globalThis, globalThis, globalThis);")) &&
                execute(path, "(function(window, self){\n", "\n__startP5(name => eval(name)); }).call(globalThis, globalThis, globalThis);");
     };
 

@@ -18,7 +18,7 @@
         browser.performance = { now: () => clock.now(), timeOrigin: clock.timeOrigin };
     Object.assign(browser, {
         window: browser, self: browser, console, Image, CanvasRenderingContext2D,
-        location: { href: 'file:///sketch.js', protocol: 'file:', pathname: '/sketch.js', search: '', hash: '' },
+        location: { origin: 'null', href: 'file:///sketch.js', protocol: 'file:', pathname: '/sketch.js', search: '', hash: '' },
         screen: { width: host.width, height: host.height },
         requestAnimationFrame: fn => host.requestAnimationFrame(() => {
             const el = doc.querySelector('canvas');
@@ -77,6 +77,7 @@
     });
     // The OpenType loader in p5 1.x uses XHR for binary font requests.
     browser.XMLHttpRequest = class XMLHttpRequest {
+        addEventListener(type, fn) { this['on' + type] = fn; }
         open(method, url) { this.method = method; this.url = url; }
         async send() {
             try {
@@ -85,6 +86,8 @@
                 this.statusText = response.statusText;
                 if (response.ok) this.response = this.responseType === 'arraybuffer'
                     ? await response.arrayBuffer() : await response.text();
+                const bytes = this.response?.byteLength;
+                if (bytes) this.onprogress?.({lengthComputable:true,loaded:bytes,total:bytes});
             } catch (error) {
                 this.onerror?.(error);
                 return;

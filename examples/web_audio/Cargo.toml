@@ -1,0 +1,12 @@
+[package]
+name = "wa_bridge"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "bridge.rs"
+crate-type = ["staticlib"]
+
+[dependencies]
+web-audio-api = { path = "web-audio-api-1.8.0", default-features = false }

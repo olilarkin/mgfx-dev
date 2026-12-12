@@ -2,10 +2,15 @@
 import argparse
 import hashlib
 import json
-from pathlib import Path
+import math
+import os
+import struct
 import subprocess
 import tarfile
+import tempfile
 import urllib.request
+import wave
+from pathlib import Path
 
 VERSION = "1.11.11"
 ROOT = Path(__file__).resolve().parent
@@ -118,10 +123,32 @@ def run_tests(exe, groups):
     return int(bool(totals["failures"] or incomplete))
 
 
+def test_sound(exe):
+    def smoke(script, marker):
+        result = subprocess.run([exe, "--p5-sound", "--headless", "--frames", "100", script],
+                                env=dict(os.environ, SDL_AUDIO_DRIVER="dummy"), timeout=30,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        print(result.stdout.decode(errors="replace"), flush=True)
+        return (result.returncode == 0 and marker in result.stdout and
+                not any(err in result.stdout for err in (b"[JS Error]", b"Assertion:", b"[ERROR]")))
+
+    if not smoke(ROOT / "sound_smoke.js", b"P5 SOUND PASS"):
+        return False
+    with tempfile.TemporaryDirectory(dir=CACHE) as directory:
+        script = Path(directory) / "media_smoke.js"
+        script.write_bytes((ROOT / script.name).read_bytes())
+        with wave.open(str(script.with_name("tone.wav")), "wb") as wav:
+            wav.setparams((1, 2, 24000, 0, "NONE", ""))
+            samples = (int(3000 * math.sin(math.tau * 440 * i / 24000)) for i in range(14400))
+            wav.writeframes(struct.pack("<14400h", *samples))
+        return smoke(script, b"P5 MEDIA PASS")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path, help="path to the built js_canvas_demo executable")
     parser.add_argument("--test", nargs="*", metavar="GROUP", help="run all groups or specify " + ", ".join(GROUPS))
+    parser.add_argument("--test-sound", action="store_true", help="test p5.sound with SDL dummy input and output")
     args = parser.parse_args()
     for group in args.test or []:
         if group not in GROUPS:
@@ -136,7 +163,11 @@ def main():
     CACHE.mkdir(parents=True, exist_ok=True)
     with archive("p5") as tar:
         target.write_bytes(tar.extractfile("package/lib/p5.min.js").read())
-    print("Installed", target, flush=True)
+        addon = target.with_name("p5.sound.js")
+        addon.write_bytes(tar.extractfile("package/lib/addons/p5.sound.js").read())
+    print("Installed", target, "and", addon, flush=True)
+    if args.test_sound and not test_sound(exe):
+        return 1
     if args.test is not None:
         return run_tests(exe, args.test or GROUPS)
     return 0

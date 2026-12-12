@@ -18,7 +18,7 @@ python examples/p5_js/p5.py build/release/js_canvas_demo.exe
 On Linux use `python3` and omit `.exe`. On macOS pass the executable inside
 the app bundle to both commands. The installer uses only the Python standard
 library. It checks the SHA-256 digest of the p5.js 1.11.11 npm archive, caches
-it under `build/p5-tests`, and installs `p5.min.js` in the built
+it under `build/p5-tests`, and installs `p5.min.js` and `p5.sound.js` in the built
 `js_canvas_scripts/p5` directory. Sketches run offline after installation.
 
 Move the mouse to bend the contours. Click to pause and resume. Use Ctrl+R
@@ -65,7 +65,8 @@ per surface or readback. Large canvases and high pixel densities can be
 expensive. Use `pixelDensity(1)` to reduce the work on high-DPI displays.
 
 The host implements a subset of browser behavior. It has no WebGL context,
-HTML layout, iframe support, browser downloads, or p5.sound. Storage is
+HTML layout, iframe support or browser downloads. For p5.sound, use the
+[optional LabSound build](#experimental-native-sound). Storage is
 in memory for the life of the script. Hardware sensor and touch input are
 not provided by this adapter. p5.js 2.x and ES module sketches are outside
 the supported mode. Omit `--p5` for ordinary MGFX modules.
@@ -96,3 +97,60 @@ also create WebGL canvases in shared hooks. Hook failures can prevent
 later tests from running. Other known differences include browser downloads,
 JSONP, iframe isolation, extension hook ordering, and exact floating-point
 comparisons in QuickJS.
+
+## Experimental native sound
+
+Enable LabSound in an existing native build. The first configure downloads
+pinned LabSound, libnyquist and miniaudio archives. The option defaults to off.
+
+```powershell
+cmake -S . -B build/release -DMGFX_ENABLE_LABSOUND=ON
+cmake --build build/release --target js_canvas_demo
+python examples/p5_js/p5.py build/release/js_canvas_demo.exe --test-sound
+./build/release/js_canvas_demo.exe --p5-sound examples/p5_js/sketches/synth.js
+```
+
+Hold and drag across the keys to play. Space cycles the waveform. The trace
+comes from p5.FFT. For microphone recording run
+
+```powershell
+./build/release/js_canvas_demo.exe --p5-sound examples/p5_js/sketches/recorder.js
+```
+
+Click to record, then click again to stop or wait five seconds. Click to
+play the take and press R to record again. The take stays in memory. The
+example opens the microphone only on request, stops the track after each
+take and never monitors the live signal through the speakers. Run trusted
+sketches only. Scripts can request SDL capture directly subject to OS permissions.
+
+`--test-sound` uses SDL dummy devices. It tests pitch changes, silence, buffer
+loops, suspend/resume/close, input selection and track shutdown. A generated
+24 kHz WAV exercises loadSound, resampling, playback position, amplitude,
+recording, end events and a custom processor with a gain control.
+
+`--p5-sound` implies `--p5` and loads the original 1.11.11 p5.sound add-on.
+Use `userStartAudio()` or `getAudioContext().resume()` to start output.
+Plain MGFX scripts can also use `new AudioContext()` with this build option.
+Each context starts suspended. A worker renders 128-frame stereo blocks at
+48 kHz into an SDL stream. Reuse nodes in long-running sketches because the
+prototype retains them until the context closes or the script reloads.
+
+The subset includes oscillators, gain automation, stereo panning, biquad
+filters, compression, mono/stereo PCM buffers and analysers up to 2048 points.
+Use loadSound in preload to load a file relative to the sketch. The native
+decoder accepts WAV, MP3, Ogg Vorbis and FLAC bytes and converts mono or
+stereo PCM to 48 kHz. Decoding large files can block the sketch.
+
+The original p5.sound worklets drive p5.Amplitude, p5.SoundRecorder and
+p5.SoundFile playback position. Each active processor runs in its own JS
+engine on the render worker. Standalone scripts can load self-contained
+worklet files or Blob URLs via audioWorklet.addModule. Use zero or one
+input, one mono or stereo output, simple JSON messages and block-rate
+parameter values. The worker can send ArrayBuffers back to the sketch.
+The host polls messages on the UI event loop, which also runs Tone's clock.
+
+This experimental implementation allocates during rendering and can glitch
+under load. It lacks ES module imports in worklets, sample-accurate worklet
+parameter automation, offline contexts and browser-based file downloads
+(including saveSound). See the [standalone engine comparison](../web_audio/)
+for the separate Rust and LabSound probes.

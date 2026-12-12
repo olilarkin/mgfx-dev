@@ -114,6 +114,9 @@
 #include <sstream>
 
 namespace mgfx {
+#ifdef MGFX_HAS_LABSOUND
+void registerWebAudioBindings(jsengine::Context&);
+#endif
 
 // The engine a context uses unless it is told otherwise: the one this build
 // has. (jsengine is built with one engine.)
@@ -508,6 +511,9 @@ struct JsContext::Impl {
         registerWebGPUBindings(*jsContext, window, webgpuRegistry, &resourceManager);
         injectWebGPUPreamble(*jsContext);
         registerFetchBindings(*jsContext, &resourceManager, &basePath_);
+#ifdef MGFX_HAS_LABSOUND
+        registerWebAudioBindings(*jsContext);
+#endif
     }
 
     void registerBindings()

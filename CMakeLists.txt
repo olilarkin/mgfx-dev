@@ -29,6 +29,7 @@ option(SKIA_USE_GRAPHITE "Use Skia Graphite GPU backend with Dawn" ON)
 option(MGFX_ENABLE_SVG "Enable SVG support (requires libsvg.a from Skia)" ON)
 option(MGFX_ENABLE_SKPARAGRAPH "Enable SkParagraph rich text layout (requires SKIA_USE_GRAPHITE)" ON)
 option(MGFX_ENABLE_JS "Enable JavaScript support for scripting (uses QuickJS via jsengine)" ON)
+option(MGFX_ENABLE_LABSOUND "Enable native Web Audio bindings for JavaScript via LabSound" OFF)
 option(MGFX_ENABLE_JS_V8 "Enable V8 JavaScript engine backend (high-performance JIT)" OFF)
 option(MGFX_ENABLE_JS_JSC "Enable JavaScriptCore engine backend (Apple platforms only, zero-cost)" OFF)
 option(MGFX_ENABLE_CAMERA "Enable camera capture support via SDL3" OFF)
@@ -484,8 +485,8 @@ if(MGFX_ENABLE_SFX OR MGFX_ENABLE_PLAYER OR MGFX_ENABLE_JS)
   )
 endif()
 
-# Audio decode support (shared by SFX and Player)
-if(MGFX_ENABLE_SFX OR MGFX_ENABLE_PLAYER)
+# Audio decode support shared by SFX, Player and native Web Audio
+if(MGFX_ENABLE_SFX OR MGFX_ENABLE_PLAYER OR (MGFX_ENABLE_JS AND MGFX_ENABLE_LABSOUND AND NOT EMSCRIPTEN))
   list(APPEND MGFX_SOURCES
     src/mgfx_audio_decode.h
     src/mgfx_audio_decode.cpp
@@ -662,6 +663,13 @@ if(MGFX_ENABLE_MARKDOWN AND MGFX_ENABLE_SKPARAGRAPH)
 endif()
 if(MGFX_ENABLE_JS)
   target_link_libraries(mgfx PRIVATE jsengine)
+  if(MGFX_ENABLE_LABSOUND AND NOT EMSCRIPTEN)
+    include(cmake/FetchLabSound.cmake)
+    mgfx_add_labsound()
+    target_sources(mgfx PRIVATE src/mgfx_js_audio.cpp)
+    target_link_libraries(mgfx PRIVATE LabSound)
+    target_compile_definitions(mgfx PRIVATE MGFX_HAS_LABSOUND)
+  endif()
   if(WIN32)
     target_link_libraries(mgfx PRIVATE winhttp)
   elseif(NOT EMSCRIPTEN)
@@ -684,7 +692,7 @@ endif()
 if(MGFX_ENABLE_SFX)
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_SFX)
 endif()
-if(MGFX_ENABLE_SFX OR MGFX_ENABLE_PLAYER)
+if(MGFX_ENABLE_SFX OR MGFX_ENABLE_PLAYER OR (MGFX_ENABLE_JS AND MGFX_ENABLE_LABSOUND AND NOT EMSCRIPTEN))
   target_include_directories(mgfx PRIVATE ${CHOC_INCLUDE_DIR})  # Audio decoders (MP3, OGG, FLAC)
 endif()
 if(MGFX_ENABLE_TRACING)
@@ -1478,8 +1486,12 @@ if(MGFX_ENABLE_JS)
   target_treat_all_warnings_as_errors(js_canvas_demo)
   target_copy_webgpu_binaries(js_canvas_demo)
 
-  # macOS: Create app bundle with camera permission Info.plist (when camera is enabled)
-  if(APPLE AND MGFX_ENABLE_CAMERA)
+  # Refresh the bundled p5 host when only the JS adapters changed.
+  set_property(TARGET js_canvas_demo APPEND PROPERTY LINK_DEPENDS
+    "${CMAKE_SOURCE_DIR}/examples/js_canvas/scripts/p5/host.js"
+    "${CMAKE_SOURCE_DIR}/examples/js_canvas/scripts/p5/sound.js")
+  # Camera and microphone permissions need a macOS app bundle.
+  if(APPLE AND (MGFX_ENABLE_CAMERA OR MGFX_ENABLE_LABSOUND))
     set_target_properties(js_canvas_demo PROPERTIES
       MACOSX_BUNDLE TRUE
       MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/examples/js_canvas/Info.plist

@@ -12,6 +12,8 @@
     <string>APPL</string>
     <key>CFBundleVersion</key>
     <string>1.0</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>JavaScript sketches can use the microphone for audio analysis and recording.</string>
     <key>NSCameraUsageDescription</key>
     <string>This app requires camera access to display video from your camera in JavaScript scripts.</string>
     <key>NSCameraUseContinuityCameraDeviceType</key>

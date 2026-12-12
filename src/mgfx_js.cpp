@@ -38,6 +38,7 @@
 #include "include/core/SkRect.h"
 #include "include/core/SkShader.h"
 #include "include/core/SkStream.h"
+#include "include/core/SkSurface.h"
 #include "include/encode/SkJpegEncoder.h"
 #include "include/encode/SkPngEncoder.h"
 
@@ -113,6 +114,9 @@
 #include <sstream>
 
 namespace mgfx {
+#ifdef MGFX_HAS_LABSOUND
+void registerWebAudioBindings(jsengine::Context&);
+#endif
 
 // The engine a context uses unless it is told otherwise: the one this build
 // has. (jsengine is built with one engine.)
@@ -254,6 +258,14 @@ struct JsContext::Impl {
     Window* window = nullptr;
     Canvas2D* currentCanvas = nullptr;
     Canvas2D* overlayCanvas = nullptr;  // For overlay rendering (after post-processing)
+    // Declared before the engine so that finalizers can still release surfaces.
+    static constexpr int64_t maxCanvasPixels = 64 * 1024 * 1024;
+    struct Surface {
+        sk_sp<SkSurface> surface;
+        std::unique_ptr<Canvas2D> context;
+    };
+    std::unordered_map<void*, std::unique_ptr<Surface>> surfaces;
+    jsengine::ClassID surfaceClass = jsengine::InvalidClassID;
     std::unique_ptr<jsengine::Engine> jsEngine;
     std::unique_ptr<jsengine::Context> jsContext;
     JsErrorCallback errorCallback;
@@ -438,6 +450,9 @@ struct JsContext::Impl {
         gradientClass = jsContext->registerClass("Gradient", [](void* data) {
             delete static_cast<GradientInfo*>(data);
         });
+        surfaceClass = jsContext->registerClass("CanvasSurface", [this](void* data) {
+            surfaces.erase(data);
+        });
         imageClass = jsContext->registerClass("Image", [](void* data) {
             delete static_cast<ImageInfo*>(data);
         });
@@ -496,6 +511,9 @@ struct JsContext::Impl {
         registerWebGPUBindings(*jsContext, window, webgpuRegistry, &resourceManager);
         injectWebGPUPreamble(*jsContext);
         registerFetchBindings(*jsContext, &resourceManager, &basePath_);
+#ifdef MGFX_HAS_LABSOUND
+        registerWebAudioBindings(*jsContext);
+#endif
     }
 
     void registerBindings()
@@ -770,6 +788,19 @@ struct JsContext::Impl {
                     getArg<float>(args, 4, 0.0f), getArg<float>(args, 5, 0.0f));
             }
             return c.undefined();
+        });
+
+        registerFunc(ctx, "_canvas_getTransform", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
+            if (!currentCanvas) return c.undefined();
+            const auto m = currentCanvas->getTransform();
+            auto result = c.object();
+            result.setProperty("a", c.number(m.a));
+            result.setProperty("b", c.number(m.b));
+            result.setProperty("c", c.number(m.c));
+            result.setProperty("d", c.number(m.d));
+            result.setProperty("e", c.number(m.e));
+            result.setProperty("f", c.number(m.f));
+            return result;
         });
 
         registerFunc(ctx, "_canvas_resetTransform", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
@@ -1273,7 +1304,16 @@ struct JsContext::Impl {
         registerFunc(ctx, "_window_setSize", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             auto width = getArg<int>(args, 0, 800);
             auto height = getArg<int>(args, 1, 600);
-            if (window) window->setSize(width, height);
+            if (window && context && currentCanvas && getArg<bool>(args, 2, false)) {
+                // A resize invalidates the swap chain texture being rendered.
+                context->postUpdate([ctx = context, win = window, width, height] {
+                    const auto& windows = ctx->windows();
+                    if (std::find(windows.begin(), windows.end(), win) != windows.end())
+                        win->setSize(width, height);
+                });
+            } else if (window) {
+                window->setSize(width, height);
+            }
             return c.undefined();
         });
 
@@ -3164,15 +3204,65 @@ struct JsContext::Impl {
             return c.undefined();
         });
 
-        // Draw image - basic: drawImage(imgObj, dx, dy)
+        // A persistent canvas can be used as an image source between frames.
+        registerFunc(ctx, "_canvas_createSurface", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            int w = getArg<int>(args, 0, 0), h = getArg<int>(args, 1, 0);
+            if (w <= 0 || h <= 0 || int64_t(w) * h > maxCanvasPixels) return c.undefined();
+            auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(w, h));
+            if (!surface) return c.undefined();
+            auto info = std::make_unique<Surface>();
+            info->surface = std::move(surface);
+            info->context = std::make_unique<Canvas2D>(info->surface->getCanvas());
+            auto obj = c.newInstance(surfaceClass);
+            auto* key = info.get();
+            obj.setPrivateData(key);
+            surfaces.emplace(key, std::move(info));
+            return obj;
+        });
+
+        registerFunc(ctx, "_canvas_withSurface", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (args.size() < 2 || !args[1].isFunction()) return c.undefined();
+            auto it = surfaces.find(args[0].getPrivateData());
+            if (it == surfaces.end()) return c.undefined();
+            struct Restore {
+                Canvas2D*& target;
+                Canvas2D* previous;
+                ~Restore() { target = previous; }
+            } restore{currentCanvas, currentCanvas};
+            currentCanvas = it->second->context.get();
+            return args[1].call();
+        });
+
+        registerFunc(ctx, "_canvas_pixels", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            int x = getArg<int>(args, 0, 0), y = getArg<int>(args, 1, 0);
+            int w = getArg<int>(args, 2, 0), h = getArg<int>(args, 3, 0);
+            if (!currentCanvas || w <= 0 || h <= 0 || int64_t(w) * h > maxCanvasPixels) return c.undefined();
+            size_t bytes = size_t(w) * h * 4;
+            if (args.size() == 4) {
+                auto pixels = currentCanvas->getImageData(x, y, w, h);
+                return c.newArrayBuffer(pixels.data(), bytes);
+            }
+            if (args.size() >= 5 && args[4].isArrayBuffer()) {
+                size_t size = 0;
+                auto* data = static_cast<uint8_t*>(args[4].getArrayBufferData(&size));
+                if (!data || size != bytes) return c.undefined();
+                ImageData pixels(data, w, h);
+                currentCanvas->putImageData(pixels, x, y, getArg<int>(args, 5, 0), getArg<int>(args, 6, 0),
+                                            getArg<int>(args, 7, w), getArg<int>(args, 8, h));
+            }
+            return c.undefined();
+        });
+
         registerFunc(ctx, "_canvas_drawImage", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (!currentCanvas) return c.undefined();
 
             auto* info = args.empty() ? nullptr : args[0].getPrivateData<ImageInfo>();
-            if (!info || !info->image) return c.undefined();
-
+            if (!info) return c.undefined();
+            auto it = surfaces.find(info);
+            auto snapshot = it != surfaces.end() ? it->second->surface->makeImageSnapshot() : info->image;
+            if (!snapshot) return c.undefined();
             auto numArgs = args.size();
-            auto* img = info->image.get();
+            auto* img = snapshot.get();
 
             if (numArgs == 3) {
                 // drawImage(img, dx, dy)
@@ -6455,7 +6545,7 @@ class Image {
         setTimeout(() => {
             if (generation !== this._generation) return;
             const event = { type, target: this };
-            cb?.call(this, type === 'load' ? event : new Error('Failed to load image: ' + value));
+            cb?.call(this, type === 'load' ? event : Object.assign(new Error('Failed to load image: ' + value), event));
             this._listeners?.[type]?.forEach(fn => fn.call(this, event));
         }, 0);
     }

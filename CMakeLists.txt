@@ -461,6 +461,8 @@ if(MGFX_ENABLE_JS)
   list(APPEND MGFX_SOURCES
     src/mgfx_js.h
     src/mgfx_js.cpp
+    src/mgfx_js_fetch.cpp
+    src/mgfx_js_fetch.h
     src/mgfx_js_webgpu.h
     src/mgfx_js_webgpu.cpp
   )
@@ -660,6 +662,15 @@ if(MGFX_ENABLE_MARKDOWN AND MGFX_ENABLE_SKPARAGRAPH)
 endif()
 if(MGFX_ENABLE_JS)
   target_link_libraries(mgfx PRIVATE jsengine)
+  if(WIN32)
+    target_link_libraries(mgfx PRIVATE winhttp)
+  elseif(NOT EMSCRIPTEN)
+    find_package(CURL QUIET)
+    if(CURL_FOUND)
+      target_link_libraries(mgfx PRIVATE CURL::libcurl)
+      target_compile_definitions(mgfx PRIVATE MGFX_FETCH_CURL)
+    endif()
+  endif()
   target_include_directories(mgfx PRIVATE ${CHOC_INCLUDE_DIR})  # For JSON parsing
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_JS)
   # FileWatcher requires FSEvents which is macOS-only (not available on iOS/visionOS)
@@ -1459,6 +1470,10 @@ if(MGFX_ENABLE_JS)
       examples/js_canvas/main.cpp
   )
   target_link_libraries(js_canvas_demo PRIVATE mgfx example_common)
+  if(MSVC)
+    # Deep Three.js node-material graphs exceed the default 1 MB Windows stack.
+    target_link_options(js_canvas_demo PRIVATE /STACK:8388608)
+  endif()
   set_target_properties(js_canvas_demo PROPERTIES CXX_STANDARD 20)
   target_treat_all_warnings_as_errors(js_canvas_demo)
   target_copy_webgpu_binaries(js_canvas_demo)

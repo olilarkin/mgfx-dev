@@ -140,7 +140,7 @@ For JavaScript scripting documentation, see the **mgfx-js** skill.
 
 ## Build Options
 
-- `MGFX_STATIC` - Static linking for plugin distribution (default: OFF)
+- `MGFX_STATIC` - Static linking for plugins and self-contained apps (default: OFF). On Windows: one `.exe` that depends only on system DLLs, plus `icudtl.dat` next to it when SkParagraph is used (`make release STATIC=1` → `build/release-static/`; see `Documentation/README.md`, "Distributing a Windows App")
 - `MGFX_ENABLE_IMGUI` - Enable Dear ImGui integration (default: ON)
 - `SKIA_USE_GRAPHITE` - Use Skia Graphite GPU backend with Dawn (default: ON)
 - `MGFX_ENABLE_SVG` - Enable SVG support (default: ON)

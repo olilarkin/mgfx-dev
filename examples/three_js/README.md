@@ -1,0 +1,97 @@
+# Three.js on native MGFX
+
+Build `js_canvas_demo` with JavaScript and Graphite enabled. From the repository root, install the pinned Three.js r180 package and launch the example.
+
+```sh
+npm ci --prefix examples/three_js
+./build/release/js_canvas_demo examples/three_js/main.js
+```
+
+Drag to orbit and scroll to zoom. The example uses the same ES module imports and animation loop as a browser project. Only package installation needs npm. MGFX runs the script in QuickJS and submits WebGPU commands to Dawn.
+
+## Run your own scene
+
+Install `three@0.180.0` in your project and pass its entry script to `js_canvas_demo`. MGFX looks for `node_modules/three` beside that script and in parent directories. The supported import names are `three/webgpu`, `three/tsl`, `three/addons/...` and `three`. This resolver is specific to Three.js. It does not interpret HTML import maps or install other npm packages.
+
+```js
+import * as THREE from 'three/webgpu';
+
+const renderer = new THREE.WebGPURenderer({ antialias: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 100);
+camera.position.z = 3;
+const cube = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshNormalMaterial());
+scene.add(cube);
+await renderer.setAnimationLoop(time => {
+    cube.rotation.y = time * 0.001;
+    renderer.render(scene, camera);
+});
+```
+
+For a single draw, call `await renderer.init()` before `renderer.render(scene, camera)`. The document canvas keeps its contents until the next draw.
+
+## Load models and textures
+
+Paths are relative to the entry script. Keep the model's external buffers and textures in their original relative locations. This example uses the standard r180 loaders with your own files.
+
+```js
+import * as THREE from 'three/webgpu';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
+
+const scene = new THREE.Scene();
+const [model, environment] = await Promise.all([
+    new GLTFLoader().loadAsync('models/scene.glb'),
+    new HDRLoader().loadAsync('textures/studio.hdr')
+]);
+environment.mapping = THREE.EquirectangularReflectionMapping;
+scene.background = scene.environment = environment;
+scene.add(model.scene);
+```
+
+For custom loaders, use `await fetch('res://models/mesh.bin')`, check `response.ok`, then call `await response.arrayBuffer()`. MGFX also supports relative files, data URLs, temporary blob URLs and native HTTP(S) asset reads. See [asset loading APIs](../../docs/webgpu-js-api.md#asset-loading) for transport availability and limitations.
+
+## Compatibility
+
+- For common examples importing `three`, MGFX aliases `WebGLRenderer` to Three's `WebGPURenderer`. Initialization is asynchronous. Calling `render()` before initialization can log a Three.js warning. WebGL contexts, GLSL materials and WebGL-specific extensions are unsupported.
+- One document canvas fills the native window. Its drawing buffer can have a different size from the window. Set its size on resize as in [main.js](main.js). MGFX's existing global `canvas` retains its logical dimensions for 2D scripts.
+- The runtime provides canvas and image creation, mouse-backed pointer events, wheel input and animation frames. General HTML layout, Web Workers and video decoding remain unavailable. Models requiring worker-based Draco or KTX2 decoders need further integration. Optional WebGPU features and device loss notifications are unavailable.
+
+## Native checks
+
+`npm run test:assets --prefix examples/three_js` checks the native loader path, including a generated GLB with an embedded PNG, GPU readback, HDR, cancellation and a loopback HTTP server. Set `MGFX_JS_DEMO` to an absolute executable path for another build. The HTTP check requires a native HTTP transport.
+
+```sh
+./build/release/js_canvas_demo examples/three_js/smoke.js --headless --frames 6 --width 300 --height 200 --screenshot build/three-smoke.jpg
+./build/release/js_canvas_demo examples/three_js/main.js --headless --frames 12 --screenshot build/three-knot.jpg
+```
+
+Check for `Three.js smoke test passed` and no JavaScript or WebGPU errors. The test verifies module identity and buffer readback. Its screenshot should show a textured cube after one draw. The second capture should show a lit cyan knot against a dark blue background.
+
+## Upstream visual regression tests
+
+Build the current `js_canvas_demo` in `build/release` and install the example dependencies as above. The harness requires Node.js 22 or later, curl and tar. The first run downloads the [r180 source archive](https://github.com/mrdoob/three.js/tree/r180), checks its SHA-256 digest and extracts the examples, assets and upstream test configuration under `build/three-benchmark`. Allow about 2 GB of free space. Later runs use the cached archive.
+
+```sh
+# Check the image comparator, then run the upstream WebGPU selection
+npm test --prefix examples/three_js
+npm run benchmark --prefix examples/three_js
+
+# Include upstream exclusions and run two independent native processes at a time
+npm run benchmark --prefix examples/three_js -- --all --jobs 2
+
+# Run individual examples without UI adapters
+npm run benchmark --prefix examples/three_js -- --strict webgpu_camera webgpu_layers
+```
+
+Open `build/three-benchmark/report/index.html` to filter results, compare images and inspect native logs. The same directory contains `results.json` with a row per example. Strict mode writes to `strict/`. Use `--output PATH` to preserve separate runs and `--exe PATH` to test another build. Relative arguments resolve from the example directory when using npm. A failed case returns exit code 1 unless `--report-only` is set.
+
+The harness selects HTML files using the [r180 Puppeteer runner](https://github.com/mrdoob/three.js/blob/r180/test/e2e/puppeteer.js) and its exception list. It extracts inline ES modules, preserves relative asset paths and runs each in a fresh native process with a 20-second timeout. The default headless adapters replace lil-gui and stats imports, provide simple page containers and click start buttons. These substitutions appear in the report. Strict mode omits them. Neither mode provides networking or changes scene shaders or geometry.
+
+Both modes seed random numbers, isolate UUID generation and advance the first two animation callbacks at 16 ms intervals. MGFX captures the eighth host frame at 800×500 physical pixels. Jimp scales its opaque RGB output to 400×250. Pixelmatch compares it against the upstream JPEG at threshold 0.1. A pass requires a GPU submission, no detected script or device errors and strictly fewer than 0.3% different pixels.
+
+This is a native compatibility measurement. Browser loading and video timing, platform differences and backend-specific rendering can all affect comparisons. The harness uses a fixed frame budget in place of Puppeteer's network-idle wait. An image mismatch alone does not identify a renderer bug.

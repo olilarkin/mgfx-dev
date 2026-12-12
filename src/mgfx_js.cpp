@@ -5,6 +5,7 @@
 
 #include "mgfx_js.h"
 #include "mgfx_js_webgpu.h"
+#include "mgfx_js_fetch.h"
 #include "mgfx_log.h"
 
 #ifdef MGFX_HAS_JS
@@ -494,6 +495,7 @@ struct JsContext::Impl {
         // Pass pointer to resourceManager so it can be accessed when JS runs
         registerWebGPUBindings(*jsContext, window, webgpuRegistry, &resourceManager);
         injectWebGPUPreamble(*jsContext);
+        registerFetchBindings(*jsContext, &resourceManager, &basePath_);
     }
 
     void registerBindings()
@@ -3096,21 +3098,22 @@ struct JsContext::Impl {
             auto* info = args.empty() ? nullptr : args[0].getPrivateData<ImageInfo>();
             if (!info) return c.undefined();
 
-            auto path = getArgStr(args, 1, "");
-            if (path.empty()) return c.undefined();
-
-            info->path = path;
             info->complete = false;
             info->image = nullptr;
-
-            // Try to load the image
-            if (resourceManager) {
-                info->image = resourceManager->loadImage(path);
-                if (info->image) {
-                    info->width = info->image->width();
-                    info->height = info->image->height();
-                    info->complete = true;
-                }
+            info->width = info->height = 0;
+            if (args.size() > 1 && args[1].isArrayBuffer()) {
+                size_t size = 0;
+                auto* bytes = args[1].getArrayBufferData(&size);
+                if (bytes && size)
+                    info->image = SkImages::DeferredFromEncodedData(SkData::MakeWithCopy(bytes, size));
+            } else if (resourceManager) {
+                info->path = getArgStr(args, 1, "");
+                if (!info->path.empty()) info->image = resourceManager->loadImage(info->path);
+            }
+            if (info->image) {
+                info->width = info->image->width();
+                info->height = info->image->height();
+                info->complete = true;
             }
 
             return c.undefined();
@@ -6054,7 +6057,8 @@ struct JsContext::Impl {
 const console = {
     log: (...args) => _console_log(...args.map(a => typeof a === 'object' ? JSON.stringify(a) : String(a))),
     warn: (...args) => _console_warn(...args.map(a => typeof a === 'object' ? JSON.stringify(a) : String(a))),
-    error: (...args) => _console_error(...args.map(a => typeof a === 'object' ? JSON.stringify(a) : String(a))),
+    error: (...args) => _console_error(...args.map(a => a instanceof Error ? String(a) + '\n' + (a.stack || '') :
+        typeof a === 'object' ? JSON.stringify(a) : String(a))),
     info: (...args) => _console_log(...args.map(a => typeof a === 'object' ? JSON.stringify(a) : String(a))),
     debug: (...args) => _console_log(...args.map(a => typeof a === 'object' ? JSON.stringify(a) : String(a)))
 };
@@ -6318,12 +6322,28 @@ const canvas = {
         _eventListeners.set(fnName, callback);
         globalThis[fnName] = (event) => {
             const cb = _eventListeners.get(fnName);
-            if (cb) cb(event);
+            if (!cb) return;
+            event.type = type;
+            event.preventDefault = () => { event.defaultPrevented = true; };
+            if (type.startsWith('pointer')) {
+                event.pointerId = 1;
+                event.pointerType = 'mouse';
+                event.pageX = event.clientX;
+                event.pageY = event.clientY;
+            }
+            cb(event);
         };
         _addEventListener(type, fnName);
         return fnName;
     },
     removeEventListener: function(type, fnName) {
+        if (typeof fnName === 'function') {
+            for (const [key, callback] of _eventListeners) {
+                if (callback === fnName && key.startsWith('_eventCb_' + type + '_'))
+                    canvas.removeEventListener(type, key);
+            }
+            return;
+        }
         _eventListeners.delete(fnName);
         delete globalThis[fnName];
         _removeEventListener(type, fnName);
@@ -6336,6 +6356,10 @@ const canvas = {
 let _keepAspectRatio = false;
 
 const window = {
+    get innerWidth() { return this.width; },
+    get innerHeight() { return this.height; },
+    get devicePixelRatio() { return this.width ? _gpu_getCanvasWidth() / this.width : 1; },
+    requestAnimationFrame, cancelAnimationFrame,
     get width() { return _canvas_getWidth(); },
     set width(v) {
         const h = _keepAspectRatio ? Math.round(v * this.height / this.width) : this.height;
@@ -6403,21 +6427,46 @@ class Image {
 
     get src() { return this._src; }
     set src(value) {
-        this._src = value;
-        _image_setSrc(this._native, value);
-        // Check if load was successful and call onload
-        if (_image_isComplete(this._native)) {
-            if (this._onload) {
-                // Use setTimeout to make it async like in browser
-                const cb = this._onload;
-                setTimeout(() => cb(), 0);
-            }
-        } else {
-            if (this._onerror) {
-                const cb = this._onerror;
-                setTimeout(() => cb(new Error('Failed to load image: ' + value)), 0);
-            }
+        this._src = String(value);
+        this._generation = (this._generation || 0) + 1;
+        if (/^https?:\/\//i.test(this._src)) {
+            const generation = this._generation;
+            this._source = null;
+            _image_setSrc(this._native, null);
+            fetch(this._src).then(response => response.ok ? response.arrayBuffer() : null)
+                .then(data => { if (generation === this._generation) this._load(data); },
+                      () => { if (generation === this._generation) this._load(null); });
+            return;
         }
+        let source;
+        try { source = _assetImageSource(this._src); } catch { source = null; }
+        this._load(source);
+    }
+
+    _pixels() { return loadImageData(this._source); }
+
+    _load(source) {
+        const value = this._src, generation = this._generation;
+        this._source = source;
+        _image_setSrc(this._native, source);
+        const type = this.complete ? 'load' : 'error';
+        const cb = this['on' + type];
+        if (!cb && !this._listeners?.[type]?.size) return;
+        setTimeout(() => {
+            if (generation !== this._generation) return;
+            const event = { type, target: this };
+            cb?.call(this, type === 'load' ? event : new Error('Failed to load image: ' + value));
+            this._listeners?.[type]?.forEach(fn => fn.call(this, event));
+        }, 0);
+    }
+
+    addEventListener(type, fn) {
+        this._listeners ??= Object.create(null);
+        (this._listeners[type] ??= new Set()).add(fn);
+    }
+
+    removeEventListener(type, fn) {
+        this._listeners?.[type]?.delete(fn);
     }
 
     get width() { return _image_getWidth(this._native); }
@@ -9277,6 +9326,31 @@ bool JsContext::loadModule(const std::filesystem::path& path)
                     resolvedPath = moduleDir / importPath;
                 }
 
+                // QuickJS normalizes relative imports against the public module
+                // name, so ./three.core.js inside three/webgpu is three/three.core.js.
+                constexpr std::string_view addons = "three/addons/";
+                if (specifier == "three" || specifier == "three/webgpu" ||
+                    specifier == "three/tsl" || specifier == "three/three.core.js" ||
+                    specifier.starts_with(addons)) {
+                    // Keep a single module identity across add-ons and application imports.
+                    if (specifier == "three")
+                        return "export * from 'three/webgpu'; export { WebGPURenderer as WebGLRenderer } from 'three/webgpu';";
+                    auto dir = std::filesystem::absolute(moduleDir.empty() ? "." : moduleDir);
+                    while (!dir.empty()) {
+                        auto package = dir / "node_modules" / "three";
+                        if (std::filesystem::is_directory(package)) {
+                            if (specifier.starts_with(addons))
+                                return readFile(package / "examples/jsm" / specifier.substr(addons.size()));
+                            if (specifier == "three/tsl")
+                                return readFile(package / "build/three.tsl.js");
+                            if (specifier == "three/three.core.js")
+                                return readFile(package / "build/three.core.js");
+                            return readFile(package / "build/three.webgpu.js");
+                        }
+                        if (dir == dir.parent_path()) break;
+                        dir = dir.parent_path();
+                    }
+                }
                 return readFile(resolvedPath);
             }
         );
@@ -9496,8 +9570,8 @@ void JsContext::dispatchEvent(const Event& event)
             break;
         case Event::Type::MouseWheel:
             eventType = "wheel";
-            eventInit = std::format("{{ deltaX: {}, deltaY: {} }}",
-                                    event.wheel.x, event.wheel.y);
+            eventInit = std::format("{{ deltaX: {}, deltaY: {}, clientX: {}, clientY: {} }}",
+                                    event.wheel.x, event.wheel.y, event.wheel.mouseX, event.wheel.mouseY);
             break;
         case Event::Type::KeyDown:
             eventType = "keydown";
@@ -9575,9 +9649,13 @@ void JsContext::dispatchEvent(const Event& event)
             return;
     }
 
-    // Dispatch to listeners
-    if (impl_->eventListeners.count(eventType)) {
-        for (const auto& listener : impl_->eventListeners[eventType]) {
+    // A pointer handler may remove itself (or another listener) during dispatch.
+    auto dispatch = [&](const std::string& type) {
+        auto it = impl_->eventListeners.find(type);
+        if (it == impl_->eventListeners.end()) return;
+        const auto listeners = it->second;
+        for (const auto& listener : listeners) {
+            if (std::find(it->second.begin(), it->second.end(), listener) == it->second.end()) continue;
             try {
                 auto code = std::format("{}({})", listener, eventInit);
                 impl_->evalCallback(code);
@@ -9585,7 +9663,9 @@ void JsContext::dispatchEvent(const Event& event)
                 impl_->reportError(e.what());
             }
         }
-    }
+    };
+    if (eventType.starts_with("mouse")) dispatch("pointer" + eventType.substr(5));
+    dispatch(eventType);
 }
 
 void JsContext::processAnimationFrame(double timestamp)
@@ -9606,6 +9686,7 @@ void JsContext::processAnimationFrame(double timestamp)
             impl_->reportError(e.what());
         }
     }
+    impl_->webgpuRegistry.finishFrame(impl_->window);
 }
 
 void JsContext::processTimers()

@@ -89,6 +89,7 @@ A multi-window WebGPU graphics framework using SDL3 for window management, desig
 - **HiDPI fonts** - Automatic font rebuilding on scale changes
 
 ### JavaScript Scripting (Optional)
+- **[Three.js on native WebGPU](examples/three_js/README.md)** - Run ES modules with the npm build of Three.js, including an animated example with OrbitControls
 - **QuickJS integration** - Enable with `MGFX_ENABLE_JS=ON`
 - **ES modules** - Modern JavaScript module loading
 - **Canvas2D bindings** - Full Canvas API accessible from JavaScript
@@ -137,7 +138,7 @@ brew install ninja ccache
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `MGFX_STATIC` | OFF | Static linking for plugin distribution |
+| `MGFX_STATIC` | OFF | Static linking: self-contained apps and plugins. On Windows this gives a single `.exe`; see [Distributing a Windows App](Documentation/README.md#distributing-a-windows-app) |
 | `MGFX_ENABLE_IMGUI` | ON | Enable Dear ImGui integration |
 | `SKIA_USE_GRAPHITE` | ON | Use Skia Graphite GPU backend with Dawn |
 

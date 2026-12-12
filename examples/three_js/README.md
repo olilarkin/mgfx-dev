@@ -9,7 +9,22 @@ npm ci --prefix examples/three_js
 
 Drag to orbit and scroll to zoom. The example uses the same ES module imports and animation loop as a browser project. Only package installation needs npm. MGFX runs the script in QuickJS and submits WebGPU commands to Dawn.
 
-## Run your own scene
+## Experimental WebGL
+
+Windows shared builds with JavaScript and the Skia GPU archive enable `MGFX_ENABLE_WEBGL` by default when the ANGLE headers, import libraries and DLLs are available. Distribute `libEGL.dll` and `libGLESv2.dll` alongside `mgfx.dll`. Configure with `-DMGFX_ENABLE_WEBGL=OFF` to omit the dependency. Static builds and other platforms keep the WebGPU path.
+
+With WebGL enabled, `import * as THREE from 'three'` loads the standard r180 module. Use `new THREE.WebGLRenderer()` and call `render()` synchronously. Import WebGPU-specific classes and TSL from `three/webgpu` and `three/tsl` explicitly. Run the [animated example](webgl.js) or the [shader and resize test](webgl_smoke.js) after installing Three.js above.
+
+```powershell
+./build/release/js_canvas_demo.exe examples/three_js/webgl.js
+./build/release/js_canvas_demo.exe examples/three_js/webgl_smoke.js --headless --frames 4
+```
+
+Scripts can also request `canvas.getContext('webgl2')`, `'webgl'` or `'experimental-webgl'`. The implementation covers common GLSL shaders, vertex and index buffers, uniforms, instancing, RGBA8 textures, framebuffer operations and pixel readback. It supports one GL canvas per JS runtime, with a fixed RGBA, depth and stencil configuration and no multisampling. Context options, extensions and advanced WebGL 2 features such as transform feedback and uniform blocks are unsupported. The API and validation are partial. Use trusted scripts.
+
+ANGLE renders into an offscreen buffer. Presentation reads pixels back to the CPU each frame and draws them through the MGFX canvas. Lower the renderer pixel ratio for large scenes. The buffer limit is 16,777,216 pixels.
+
+## Run your own WebGPU scene
 
 Install `three@0.180.0` in your project and pass its entry script to `js_canvas_demo`. MGFX looks for `node_modules/three` beside that script and in parent directories. The supported import names are `three/webgpu`, `three/tsl`, `three/addons/...` and `three`. This resolver is specific to Three.js. It does not interpret HTML import maps or install other npm packages.
 
@@ -57,7 +72,7 @@ For custom loaders, use `await fetch('res://models/mesh.bin')`, check `response.
 
 ## Compatibility
 
-- For common examples importing `three`, MGFX aliases `WebGLRenderer` to Three's `WebGPURenderer`. Initialization is asynchronous. Calling `render()` before initialization can log a Three.js warning. WebGL contexts, GLSL materials and WebGL-specific extensions are unsupported.
+- In builds without WebGL, MGFX aliases `WebGLRenderer` from `three` to Three's `WebGPURenderer`. Initialization is asynchronous. Calling `render()` before initialization can log a Three.js warning. GLSL materials require the WebGL build.
 - One document canvas fills the native window. Its drawing buffer can have a different size from the window. Set its size on resize as in [main.js](main.js). MGFX's existing global `canvas` retains its logical dimensions for 2D scripts.
 - The runtime provides canvas and image creation, mouse-backed pointer events, wheel input and animation frames. General HTML layout, Web Workers and video decoding remain unavailable. Models requiring worker-based Draco or KTX2 decoders need further integration. Optional WebGPU features and device loss notifications are unavailable.
 

@@ -1,4 +1,4 @@
-// Browser interfaces used by p5.js 1.x in P2D mode. Only installed by --p5.
+// Browser interfaces used by p5.js 1.x. Only installed by --p5.
 (() => {
     const host = window;
     // Most drawing in a frame targets the same surface. Bind it once and
@@ -23,7 +23,7 @@
         requestAnimationFrame: fn => host.requestAnimationFrame(() => {
             const el = doc.querySelector('canvas');
             const invoke = () => fn(performance.now());
-            return el && el.width && el.height ? withSurface(el.surface, invoke) : invoke();
+            return el && !el.gl && el.width && el.height ? withSurface(el.surface, invoke) : invoke();
         }),
         cancelAnimationFrame: host.cancelAnimationFrame,
         addEventListener(type, fn) {
@@ -338,8 +338,16 @@
             if (!this._surface) throw new RangeError('Invalid canvas dimensions');
             return this._surface;
         }
-        getContext(type) {
-            if (type !== '2d') return null;
+        _pixels() {
+            return this.getContext('2d').getImageData(0, 0, this.width, this.height);
+        }
+        getContext(type, options) {
+            if (type !== '2d' && !this.context) {
+                const gl = browser._createWebGL?.(this, type, options);
+                if (gl) this.gl = gl;
+                return gl ?? null;
+            }
+            if (type !== '2d' || this.gl) return null;
             return this.context ??= new BoundContext(this);
         }
     }
@@ -448,7 +456,8 @@
             const el = doc.querySelector('canvas');
             if (el) {
                 sizeWindowFromCanvas(el);
-                _canvas_drawImage(el.surface, 0, 0, el.scrollWidth, el.scrollHeight);
+                if (el.gl) el.gl._present(el.scrollWidth, el.scrollHeight);
+                else _canvas_drawImage(el.surface, 0, 0, el.scrollWidth, el.scrollHeight);
             } else {
                 presentedCanvas = null;
             }

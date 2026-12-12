@@ -1,7 +1,7 @@
 # p5.js on native MGFX
 
-Run a single-file p5.js 1.x sketch with the built-in P2D renderer. The host uses
-the actual p5.js browser build in the MGFX JavaScript engine. It presents a
+Run a single-file p5.js 1.x sketch with P2D or experimental WEBGL. The host uses
+the actual p5.js browser build in the MGFX JavaScript engine. P2D presents a
 persistent Skia raster canvas through the MGFX window each frame.
 
 ## Quick start
@@ -20,6 +20,16 @@ the app bundle to both commands. The installer uses only the Python standard
 library. It checks the SHA-256 digest of the p5.js 1.11.11 npm archive, caches
 it under `build/p5-tests`, and installs `p5.min.js` and `p5.sound.js` in the built
 `js_canvas_scripts/p5` directory. Sketches run offline after installation.
+
+On Windows shared builds with [ANGLE WebGL enabled](../three_js/README.md#experimental-webgl),
+use `createCanvas(400, 300, WEBGL)` in a sketch. The main canvas can use
+WebGL 2 or WebGL 1. Additional WebGL canvases, including `createGraphics` with
+`WEBGL`, are unsupported. Use `pixelDensity(1)` to reduce frame readback costs.
+
+```powershell
+./build/release/js_canvas_demo.exe --p5 examples/p5_js/sketches/webgl.js
+./build/release/js_canvas_demo.exe --p5 examples/p5_js/tests/webgl_smoke.js --headless --frames 4
+```
 
 You can also launch `js_canvas_demo` without arguments. In the ImGui
 **Scripts** panel, open the **Script** dropdown and choose **p5.js**
@@ -83,8 +93,8 @@ CPU-backed surfaces, with a limit of 64 million (64 × 1024 × 1024) pixels
 per surface or readback. Large canvases and high pixel densities can be
 expensive. Use `pixelDensity(1)` to reduce the work on high-DPI displays.
 
-The host implements a subset of browser behavior. It has no WebGL context,
-HTML layout, iframe support or browser downloads. For p5.sound, use the
+The host implements a subset of browser behavior. It has no HTML layout,
+iframe support or browser downloads. For p5.sound, use the
 [optional LabSound build](#experimental-native-sound). Storage is
 in memory for the life of the script. Hardware sensor and touch input are
 not provided by this adapter. p5.js 2.x and ES module sketches are outside

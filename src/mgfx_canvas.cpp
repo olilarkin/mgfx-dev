@@ -666,7 +666,14 @@ void Path2D::ellipse(float x, float y, float radiusX, float radiusY, float rotat
     float startDeg = startAngle * 180.0f / static_cast<float>(M_PI);
     float sweepDeg = sweepAngle * 180.0f / static_cast<float>(M_PI);
 
-    ellipseBuilder.arcTo(oval, startDeg, sweepDeg, true);
+    // As in arc(), Skia reduces a 360-degree arcTo sweep to zero.
+    if (std::abs(sweepDeg) >= 359.9f) {
+        float halfSweep = sweepDeg / 2.0f;
+        ellipseBuilder.arcTo(oval, startDeg, halfSweep, true);
+        ellipseBuilder.arcTo(oval, startDeg + halfSweep, halfSweep, false);
+    } else {
+        ellipseBuilder.arcTo(oval, startDeg, sweepDeg, true);
+    }
     SkPath ellipsePath = ellipseBuilder.detach(&transform);
 
     impl_->builder.addPath(ellipsePath);
@@ -1776,7 +1783,14 @@ void Canvas2D::ellipse(float x, float y, float radiusX, float radiusY, float rot
     float startDeg = startAngle * 180.0f / static_cast<float>(M_PI);
     float sweepDeg = sweepAngle * 180.0f / static_cast<float>(M_PI);
 
-    ellipseBuilder.arcTo(oval, startDeg, sweepDeg, true);
+    // As in arc(), Skia reduces a 360-degree arcTo sweep to zero.
+    if (std::abs(sweepDeg) >= 359.9f) {
+        float halfSweep = sweepDeg / 2.0f;
+        ellipseBuilder.arcTo(oval, startDeg, halfSweep, true);
+        ellipseBuilder.arcTo(oval, startDeg + halfSweep, halfSweep, false);
+    } else {
+        ellipseBuilder.arcTo(oval, startDeg, sweepDeg, true);
+    }
     SkPath ellipsePath = ellipseBuilder.detach(&transform);
 
     impl_->currentPathBuilder.addPath(ellipsePath);

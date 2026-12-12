@@ -32,6 +32,7 @@
 #endif
 
 #include <iostream>
+#include <fstream>
 #include <filesystem>
 #include <chrono>
 #include <functional>
@@ -70,6 +71,7 @@ void printJsCanvasUsage(const char* progName) {
     std::cerr << "drag and drop .js files onto the window to load them.\n";
     std::cerr << "\nExamples:\n";
     std::cerr << "  " << progName << "                                    # Launch in drop mode\n";
+    std::cerr << "  " << progName << " --p5 sketch.js\n";
     std::cerr << "  " << progName << " js_canvas_scripts/breakout.js\n";
     std::cerr << "  " << progName << " -s output.png js_canvas_scripts/demo.js\n";
     std::cerr << "  " << progName << " -s output.jpg --screenshot-frame 60 -q 95 js_canvas_scripts/animation.js\n";
@@ -139,6 +141,8 @@ int main(int argc, char* argv[]) {
     return 1;
 #else
     mgfx::ArgParser args("js_canvas_demo", "JavaScript canvas scripting");
+    bool p5Mode = false;
+    args.addFlag("p5", '\0', "Run a p5.js 1.x sketch (requires p5.min.js)", &p5Mode);
     bool noHighDPI = false;
     args.addFlag("no-hidpi", '\0', "Use physical pixel dimensions for reproducible captures", &noHighDPI);
 
@@ -210,6 +214,45 @@ int main(int argc, char* argv[]) {
     std::unique_ptr<mgfx::ResourceManager> resources;
     std::unique_ptr<mgfx::WidgetContext> widgetContext;
 
+    // Resolve the stable scripts root adjacent to the executable
+    // (in a browser there is no executable file: argv[0] is a name only)
+    std::error_code exeEc;
+    std::filesystem::path exePath = std::filesystem::canonical(argv[0], exeEc);
+    if (exeEc) exePath = std::filesystem::absolute(argv[0], exeEc).lexically_normal();
+    std::filesystem::path scriptsDir = exePath.parent_path() / "js_canvas_scripts";
+
+    // macOS app bundle: look in Resources folder
+#ifdef __APPLE__
+    if (!std::filesystem::exists(scriptsDir)) {
+        scriptsDir = exePath.parent_path().parent_path() / "Resources" / "js_canvas_scripts";
+    }
+#endif
+
+    auto loadP5 = [&](const std::filesystem::path& path) {
+        auto library = path.parent_path() / "p5.min.js";
+        if (!std::filesystem::exists(library))
+            library = path.parent_path() / "node_modules" / "p5" / "lib" / "p5.min.js";
+        if (!std::filesystem::exists(library))
+            library = scriptsDir / "p5" / "p5.min.js";
+        if (!std::filesystem::exists(library)) {
+            std::cerr << "Install p5.js 1.x beside the sketch or run python3 examples/p5_js/p5.py "
+                      << argv[0] << "\n";
+            return false;
+        }
+        auto execute = [&](const std::filesystem::path& file, const char* prefix, const char* suffix) {
+            std::ifstream input(file, std::ios::binary);
+            if (!input) {
+                std::cerr << "Cannot open " << file << "\n";
+                return false;
+            }
+            std::string source(std::istreambuf_iterator<char>{input}, {});
+            return jsCtx->executeScript(prefix + source + suffix, file.string());
+        };
+        return execute(scriptsDir / "p5" / "host.js", "", "") &&
+               execute(library, "(function(window, self){\n", "\n}).call(globalThis, globalThis, globalThis);") &&
+               execute(path, "(function(window, self){\n", "\n__startP5(name => eval(name)); }).call(globalThis, globalThis, globalThis);");
+    };
+
     // Helper to load a script
     std::function<bool(const std::filesystem::path&)> loadScript =
         [&](const std::filesystem::path& path) -> bool {
@@ -240,7 +283,7 @@ int main(int argc, char* argv[]) {
         });
 
         // Load the module
-        if (!jsCtx->loadModule(absolutePath.filename().string())) {
+        if (!(p5Mode ? loadP5(absolutePath) : jsCtx->loadModule(absolutePath.filename().string()))) {
             std::cerr << "Failed to load: " << path << "\n";
             jsCtx.reset();
             resources.reset();
@@ -288,20 +331,6 @@ int main(int argc, char* argv[]) {
                 }
             }
         };
-
-        // Resolve the stable scripts root adjacent to the executable
-        // (in a browser there is no executable file: argv[0] is a name only)
-        std::error_code exeEc;
-        std::filesystem::path exePath = std::filesystem::canonical(argv[0], exeEc);
-        if (exeEc) exePath = std::filesystem::absolute(argv[0], exeEc).lexically_normal();
-        std::filesystem::path scriptsDir = exePath.parent_path() / "js_canvas_scripts";
-
-        // macOS app bundle: look in Resources folder
-#ifdef __APPLE__
-        if (!std::filesystem::exists(scriptsDir)) {
-            scriptsDir = exePath.parent_path().parent_path() / "Resources" / "js_canvas_scripts";
-        }
-#endif
 
         // Canvas 2D scripts at the top level, WebGPU scripts in a submenu
         addScriptsFromDir(scriptsDir, "");

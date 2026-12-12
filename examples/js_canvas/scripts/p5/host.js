@@ -1,0 +1,326 @@
+// Browser interfaces used by p5.js 1.x in P2D mode. Only installed by --p5.
+(() => {
+    const host = window;
+    // Most drawing in a frame targets the same surface. Bind it once and
+    // switch only when using another buffer (e.g. createGraphics).
+    let activeSurface;
+    function withSurface(surface, callback) {
+        const previous = activeSurface;
+        activeSurface = surface;
+        try { return _canvas_withSurface(surface, callback); }
+        finally { activeSurface = previous; }
+    }
+    const listeners = new Map();
+    const browser = globalThis;
+    const clock = performance;
+    // Some engines supply a frozen performance object.
+    if (Object.getOwnPropertyDescriptor(browser, 'performance')?.writable)
+        browser.performance = { now: () => clock.now(), timeOrigin: clock.timeOrigin };
+    Object.assign(browser, {
+        window: browser, self: browser, console, Image, CanvasRenderingContext2D,
+        location: { href: 'file:///sketch.js', protocol: 'file:', pathname: '/sketch.js', search: '', hash: '' },
+        screen: { width: host.width, height: host.height },
+        requestAnimationFrame: fn => host.requestAnimationFrame(() => {
+            const el = doc.querySelector('canvas');
+            const invoke = () => fn(performance.now());
+            return el && el.width && el.height ? withSurface(el.surface, invoke) : invoke();
+        }),
+        cancelAnimationFrame: host.cancelAnimationFrame,
+        addEventListener(type, fn) {
+            if (!listeners.has(type)) {
+                listeners.set(type, new Set());
+                host.addEventListener(type, e => {
+                    if (type === 'keydown' || type === 'keyup') {
+                        const codes = { ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40,
+                            Shift: 16, Control: 17, Alt: 18, Meta: 91, Delete: 46 };
+                        e.which = e.keyCode = codes[e.key] ?? (/^[a-z]$/i.test(e.key)
+                            ? e.key.toUpperCase().charCodeAt(0) : e.keyCode);
+                    }
+                    const target = doc.querySelector('canvas');
+                    if (target) target.dispatchEvent(e);
+                    browser.dispatchEvent(e);
+                    if (type === 'keydown' && e.key.length === 1 && !e.ctrlKey && !e.metaKey)
+                        browser.dispatchEvent(new KeyboardEvent('keypress', { key: e.key, keyCode: e.key.charCodeAt(0) }));
+                });
+            }
+            listeners.get(type).add(fn);
+        },
+        removeEventListener(type, fn) { listeners.get(type)?.delete(fn); },
+        dispatchEvent(e) {
+            for (const fn of listeners.get(e.type) || []) fn.call(browser, e);
+            return !e.defaultPrevented;
+        },
+        Event: class Event {
+            constructor(type, props) { this.type = type; Object.assign(this, props); }
+            preventDefault() { this.defaultPrevented = true; }
+        }
+    });
+
+    Object.assign(browser, {
+        DeviceMotionEvent: class DeviceMotionEvent extends Event {
+            constructor(type, props) {
+                super(type, props);
+                this.acceleration = { x: null, y: null, z: null, ...props?.acceleration };
+            }
+        },
+        DeviceOrientationEvent: class DeviceOrientationEvent extends Event {},
+        MouseEvent: class MouseEvent extends Event {},
+        WheelEvent: class WheelEvent extends Event {},
+        KeyboardEvent: class KeyboardEvent extends Event {
+            get which() { return this.keyCode || 0; }
+        },
+        TouchEvent: class TouchEvent extends Event {
+            constructor(type, props) { super(type, { touches: [], changedTouches: [], ...props }); }
+        },
+        Touch: class Touch { constructor(props) { Object.assign(this, props); } },
+        HTMLImageElement: Image
+    });
+    // The OpenType loader in p5 1.x uses XHR for binary font requests.
+    browser.XMLHttpRequest = class XMLHttpRequest {
+        open(method, url) { this.method = method; this.url = url; }
+        async send() {
+            try {
+                const response = await fetch(this.url, { method: this.method });
+                this.status = response.status;
+                this.statusText = response.statusText;
+                if (response.ok) this.response = this.responseType === 'arraybuffer'
+                    ? await response.arrayBuffer() : await response.text();
+            } catch (error) {
+                this.onerror?.(error);
+                return;
+            }
+            this.onload?.();
+        }
+    };
+
+    class Storage {
+        getItem(key) { return Object.hasOwn(this, key) ? this[key] : null; }
+        setItem(key, value) { Object.defineProperty(this, key, {
+            value: String(value), enumerable: true, configurable: true, writable: true
+        }); }
+        removeItem(key) { delete this[key]; }
+        clear() { for (const key of Object.keys(this)) delete this[key]; }
+    }
+    browser.localStorage = new Storage();
+    navigator.userAgent = 'MGFX';
+    navigator.language = 'en-US';
+    class Element {
+        constructor(tag) {
+            this.tagName = this.nodeName = tag.toUpperCase();
+            this.style = {};
+            this.children = this.childNodes = [];
+            this.dataset = {};
+            this.attributes = {};
+            this.classList = new Set();
+            this.classList.remove = this.classList.delete;
+            this.classList.contains = this.classList.has;
+            this.classList.toggle = k => this.classList.has(k) ? this.classList.delete(k) : this.classList.add(k);
+        }
+        appendChild(el) {
+            if (this.tagName === 'STYLE' && typeof _font_register === 'function') {
+                const face = /font-family:\s*([^;]+);\s*src:\s*url\(([^)]+)\)/.exec(el.textContent);
+                if (face) _font_register(face[2], face[1]);
+            }
+            el.remove();
+            el.parentNode = el.parentElement = this;
+            this.children.push(el);
+            return el;
+        }
+        removeChild(el) {
+            const i = this.children.indexOf(el);
+            if (i !== -1) this.children.splice(i, 1);
+            el.parentNode = el.parentElement = null;
+            return el;
+        }
+        remove() { this.parentNode?.removeChild(this); }
+        get className() { return [...this.classList].join(' '); }
+        set className(v) {
+            this.classList.clear();
+            for (const name of v.split(/\s+/)) if (name) this.classList.add(name);
+        }
+        setAttribute(k,v) {
+            this.attributes[k] = String(v);
+            if (k === 'class') this.className = v;
+            else if (['id','width','height','src','value'].includes(k)) this[k] = v;
+        }
+        getAttribute(k) { return k === 'class' ? this.className : this.attributes[k] ?? null; }
+        removeAttribute(k) { delete this.attributes[k]; }
+        addEventListener(type, fn) {
+            this.listeners ??= new Map();
+            if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+            this.listeners.get(type).add(fn);
+        }
+        removeEventListener(type, fn) { this.listeners?.get(type)?.delete(fn); }
+        dispatchEvent(e) {
+            e.target ??= this;
+            for (const fn of this.listeners?.get(e.type) || []) fn.call(this, e);
+            if (e.bubbles) return browser.dispatchEvent(e);
+            return !e.defaultPrevented;
+        }
+        getBoundingClientRect() { return { left: 0, top: 0, width: this.scrollWidth, height: this.scrollHeight }; }
+        get scrollWidth() { return parseFloat(this.style.width) || this.width; }
+        get scrollHeight() { return parseFloat(this.style.height) || this.height; }
+        querySelectorAll(selector) {
+            return this.children.flatMap(el => {
+                const matches = selector[0] === '#' ? el.id === selector.slice(1) : el.tagName === selector.toUpperCase();
+                return [...(matches ? [el] : []), ...el.querySelectorAll(selector)];
+            });
+        }
+        querySelector(s) { return this.querySelectorAll(s)[0] || null; }
+    }
+
+    class ImageData {
+        constructor(width, height, buffer) {
+            if (width instanceof Uint8ClampedArray) {
+                this.data = width;
+                this.width = height;
+                this.height = buffer ?? width.length / (4 * height);
+                return;
+            }
+            this.width = width;
+            this.height = height;
+            this.data = new Uint8ClampedArray(buffer || width * height * 4);
+        }
+    }
+
+    class Context extends CanvasRenderingContext2D {
+        constructor(element) {
+            super();
+            this.element = element;
+            this.stack = [];
+        }
+        get canvas() { return this.element; }
+        save() {
+            super.save();
+            this.stack.push(Object.fromEntries(Object.entries(this).filter(([k]) => k.startsWith('_'))));
+        }
+        restore() {
+            super.restore();
+            if (this.stack.length) Object.assign(this, this.stack.pop());
+        }
+        drawImage(source, ...args) {
+            if (source instanceof Canvas) _canvas_drawImage(source.surface, ...args);
+            else super.drawImage(source, ...args);
+        }
+        createImageData(w,h) { return new ImageData(w,h); }
+        getImageData(x,y,w,h) {
+            const buffer = _canvas_pixels(x,y,w,h);
+            if (!buffer) throw new RangeError('Invalid pixel dimensions');
+            return new ImageData(w,h,buffer);
+        }
+        putImageData(img,x,y,...dirty) {
+            _canvas_pixels(x,y,img.width,img.height,img.data.buffer,...dirty);
+        }
+    }
+
+    // resizeCanvas enumerates the drawing state and reapplies it after resizing.
+    for (const [key, desc] of Object.entries(Object.getOwnPropertyDescriptors(CanvasRenderingContext2D.prototype))) {
+        if (!desc.set) continue;
+        Object.defineProperty(Context.prototype, key, {
+            ...desc, enumerable: true,
+            get() {
+                const value = desc.get.call(this);
+                if (key !== 'fillStyle' && key !== 'strokeStyle') return value;
+                const rgb = /^rgba\((\d+),(\d+),(\d+),1\)$/.exec(value);
+                return rgb ? '#' + rgb.slice(1).map(v => Number(v).toString(16).padStart(2,'0')).join('') : value;
+            }
+        });
+    }
+
+    // Wrap the drawing methods once. Check the destination at call time so
+    // even a method bound before resizeCanvas uses the new backing surface.
+    class BoundContext extends Context {}
+    for (const prototype of [Context.prototype, CanvasRenderingContext2D.prototype]) {
+        for (const [key, desc] of Object.entries(Object.getOwnPropertyDescriptors(prototype))) {
+            if (key === 'constructor' || Object.hasOwn(BoundContext.prototype, key)) continue;
+            if (typeof desc.value === 'function') {
+                const method = desc.value;
+                desc.value = function(...args) {
+                    const surface = this.element.surface;
+                    if (surface === activeSurface) return method.apply(this, args);
+                    return withSurface(surface, () => method.apply(this, args));
+                };
+            } else if (desc.set) {
+                const set = desc.set;
+                desc.set = function(value) {
+                    const surface = this.element.surface;
+                    if (surface === activeSurface) set.call(this, value);
+                    else withSurface(surface, () => set.call(this, value));
+                };
+            }
+            Object.defineProperty(BoundContext.prototype, key, desc);
+        }
+    }
+
+    class Canvas extends Element {
+        constructor() {
+            super('canvas');
+            this._width = 300;
+            this._height = 150;
+        }
+        get width() { return this._width; }
+        get height() { return this._height; }
+        set width(v) { this._width = Math.trunc(v); this.reset(); }
+        set height(v) { this._height = Math.trunc(v); this.reset(); }
+        reset() {
+            this._surface = null;
+            if (this.context) Object.assign(this.context, new Context(this));
+        }
+        get surface() {
+            this._surface ||= _canvas_createSurface(this.width, this.height);
+            if (!this._surface) throw new RangeError('Invalid canvas dimensions');
+            return this._surface;
+        }
+        getContext(type) {
+            if (type !== '2d') return null;
+            return this.context ??= new BoundContext(this);
+        }
+    }
+
+    const doc = new Element('html');
+    Object.assign(browser, { Element, HTMLElement: Element, HTMLCanvasElement: Canvas, ImageData, document: doc });
+    Object.assign(doc, {
+        documentElement: doc, readyState: 'complete', location: browser.location,
+        head: doc.appendChild(new Element('head')), body: doc.appendChild(new Element('body')),
+        createTextNode: textContent => Object.assign(new Element('#text'), { textContent }),
+        createElementNS: (_, tag) => doc.createElement(tag),
+        createElement: tag => tag === 'canvas' ? new Canvas() : new Element(tag),
+        getElementById: id => doc.querySelector('#' + id),
+        getElementsByTagName: tag => doc.querySelectorAll(tag),
+        hasFocus: () => true
+    });
+
+    browser.__startP5 = lookup => {
+        for (const name of [
+            'preload','setup','draw','windowResized','mouseMoved','mouseDragged','mousePressed',
+            'mouseReleased','mouseClicked','doubleClicked','mouseWheel','keyPressed','keyReleased',
+            'keyTyped','touchStarted','touchMoved','touchEnded'
+        ]) {
+            try {
+                const fn = lookup(name);
+                if (typeof fn === 'function') browser[name] = fn;
+            } catch (e) { if (!(e instanceof ReferenceError)) throw e; }
+        }
+        if (!p5.instance && (browser.setup || browser.draw)) new p5();
+        let lastWidth, lastHeight;
+        function resize(el) {
+            const w = el.scrollWidth, h = el.scrollHeight;
+            if (w && h && (w !== lastWidth || h !== lastHeight)) {
+                lastWidth = w;
+                lastHeight = h;
+                if (host.width !== w || host.height !== h) _window_setSize(w, h, true);
+            }
+        }
+        const initial = doc.querySelector('canvas');
+        if (initial) resize(initial);
+        function present() {
+            const el = doc.querySelector('canvas');
+            if (el) {
+                resize(el);
+                _canvas_drawImage(el.surface, 0, 0, el.scrollWidth, el.scrollHeight);
+            }
+            host.requestAnimationFrame(present);
+        }
+        host.requestAnimationFrame(present);
+    };
+})();

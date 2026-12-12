@@ -237,6 +237,8 @@ struct Window::Impl {
         logicalHeight_ = static_cast<int>(std::lround(h / s));
     }
 
+    bool isPopupChild = false;  // Created with SDL_CreatePopupWindow (position is parent-relative)
+
     void initSDL() {
         if (config.nativeView) {
             // Plugin embedding mode - attach as subview of parent view
@@ -296,7 +298,25 @@ struct Window::Impl {
                 }
             }
 #endif
-            window = SDL_CreateWindow(config.title, createWidth, createHeight, flags);
+            if (config.popup && config.parent && config.parent->sdlWindow()) {
+                // Real popup: positioned relative to its parent (xdg_popup on
+                // Wayland, child window elsewhere). Popups can't be resizable,
+                // utility, always-on-top or borderless-flagged.
+                Uint32 popupFlags = SDL_WINDOW_POPUP_MENU;
+                if (config.highDPI) popupFlags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
+                if (config.transparent) popupFlags |= SDL_WINDOW_TRANSPARENT;
+                if (config.hidden) popupFlags |= SDL_WINDOW_HIDDEN;
+                if (config.notFocusable) popupFlags |= SDL_WINDOW_NOT_FOCUSABLE;
+                // x/y are logical, like mouse events; SDL wants the parent's units
+                const float ps = config.parent->sdlUnitsPerLogical();
+                const int offX = static_cast<int>(std::lround(((config.x != INT_MIN) ? config.x : 0) * ps));
+                const int offY = static_cast<int>(std::lround(((config.y != INT_MIN) ? config.y : 0) * ps));
+                window = SDL_CreatePopupWindow(config.parent->sdlWindow(), offX, offY,
+                                               createWidth, createHeight, popupFlags);
+                isPopupChild = true;
+            } else {
+                window = SDL_CreateWindow(config.title, createWidth, createHeight, flags);
+            }
         }
 
         if (!window) {
@@ -307,7 +327,9 @@ struct Window::Impl {
         windowId = SDL_GetWindowID(window);
 
         // Handle initial position
-        if (config.centered) {
+        if (isPopupChild) {
+            // Already placed relative to the parent by SDL_CreatePopupWindow
+        } else if (config.centered) {
             SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
         } else if (config.x != INT_MIN || config.y != INT_MIN) {
             int px = (config.x != INT_MIN) ? config.x : SDL_WINDOWPOS_UNDEFINED;

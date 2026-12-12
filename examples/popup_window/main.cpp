@@ -23,9 +23,7 @@ int main(int argc, char* argv[]) {
 
     // Auto-open popup for testing
     if (autoPopup) {
-        int winX, winY;
-        mainWindow->getPosition(winX, winY);
-        demo.openPopup(winX + 100, winY + 100);
+        demo.openPopup(100, 100);  // Relative to the main window
     }
 
     mainWindow->setSkiaRenderCallback([&](SkCanvas* canvas) {

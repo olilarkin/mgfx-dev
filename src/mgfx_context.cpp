@@ -941,8 +941,9 @@ struct Context::Impl {
 #endif
 
     void cleanup() {
-        // Destroy all windows first
-        windows.clear();
+        // Destroy all windows first, newest first: SDL destroys a window's popup
+        // children along with it, so children must go before their parents.
+        while (!windows.empty()) windows.pop_back();
         windowPtrs.clear();
         windowMap.clear();
 

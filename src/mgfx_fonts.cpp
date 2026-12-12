@@ -22,7 +22,9 @@
 #include <system_error>
 #include <vector>
 #elif defined(__linux__)
-// Linux: Use empty font manager to avoid Fontconfig ABI compatibility issues
+#include "include/core/SkFontScanner.h"
+#include "include/ports/SkFontMgr_fontconfig.h"
+#include "include/ports/SkFontScanner_FreeType.h"
 #endif
 #include "include/ports/SkFontMgr_empty.h"
 
@@ -170,6 +172,12 @@ sk_sp<SkFontMgr> getFontManager() {
         return SkFontMgr_New_CoreText(nullptr);
 #elif defined(_WIN32)
         return SkFontMgr_New_DirectWrite();
+#elif defined(__linux__)
+        // System fonts through Fontconfig (without it no text is drawn at all)
+        if (auto mgr = SkFontMgr_New_FontConfig(nullptr, SkFontScanner_Make_FreeType())) {
+            return mgr;
+        }
+        return SkFontMgr_New_Custom_Empty();
 #elif defined(__EMSCRIPTEN__)
         // A page has no system fonts to enumerate. The default faces are
         // embedded in the module's filesystem at link time (see MGFX_WEB_FONTS

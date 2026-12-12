@@ -1,5 +1,6 @@
 #include "popup_window_demo.h"
 #include "mgfx_events.h"
+#include "mgfx_fonts.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColor.h"
@@ -9,17 +10,6 @@
 #include "include/effects/SkImageFilters.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkRRect.h"
-
-#ifdef __APPLE__
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wimport-preprocessor-directive-pedantic"
-#include "include/ports/SkFontMgr_mac_ct.h"
-#pragma clang diagnostic pop
-#elif defined(_WIN32)
-#include "include/ports/SkTypeface_win.h"
-#elif defined(__linux__)
-#include "include/ports/SkFontMgr_fontconfig.h"
-#endif
 
 #include <cstdio>
 
@@ -36,18 +26,6 @@ const char* kMenuItems[] = {
 // SDL keycodes (from SDL_keycode.h)
 constexpr int SDLK_ESCAPE = 27;
 
-sk_sp<SkFontMgr> getFontMgr() {
-#ifdef __APPLE__
-    return SkFontMgr_New_CoreText(nullptr);
-#elif defined(_WIN32)
-    return SkFontMgr_New_DirectWrite();
-#elif defined(__linux__)
-    return SkFontMgr_New_FontConfig(nullptr, nullptr);
-#else
-    return SkFontMgr::RefEmpty();
-#endif
-}
-
 } // namespace
 
 PopupWindowDemo::PopupWindowDemo(mgfx::Context& ctx) : ctx_(ctx) {
@@ -62,7 +40,7 @@ void PopupWindowDemo::onMainRender(SkCanvas* canvas) {
     // Dark background
     canvas->clear(SkColorSetRGB(40, 42, 54));
 
-    auto fontMgr = getFontMgr();
+    auto fontMgr = mgfx::getFontManager();
     auto typeface = fontMgr->matchFamilyStyle(nullptr, SkFontStyle::Normal());
 
     // Scale fonts for HiDPI
@@ -114,12 +92,8 @@ void PopupWindowDemo::onMainEvent(const mgfx::Event& event) {
     if (event.type == Type::MouseButtonDown) {
         // SDL button: 1=Left, 2=Middle, 3=Right
         if (event.button.button == 3) {  // Right click
-            // Get screen position for popup
-            int winX, winY;
-            mainWindow_->getPosition(winX, winY);
-            int screenX = winX + static_cast<int>(event.button.x);
-            int screenY = winY + static_cast<int>(event.button.y);
-            openPopup(screenX, screenY);
+            // Popup position is relative to the main window
+            openPopup(static_cast<int>(event.button.x), static_cast<int>(event.button.y));
         } else if (event.button.button == 1 && popupWindow_) {
             // Left-click on main window closes popup
             closePopup();
@@ -149,10 +123,12 @@ void PopupWindowDemo::openPopup(int x, int y) {
     config.popup = true;  // Borderless, always-on-top, skip taskbar
     config.transparent = true;  // Transparent background for rounded corners
     config.resizable = false;
+    config.parent = mainWindow_;  // Real popup, positioned relative to the main window
+    // Offset position to account for shadow padding
+    config.x = x - kShadowPadding;
+    config.y = y - kShadowPadding;
 
     popupWindow_ = ctx_.createWindow(config);
-    // Offset position to account for shadow padding
-    popupWindow_->setPosition(x - kShadowPadding, y - kShadowPadding);
 
     popupWindow_->setSkiaRenderCallback([this](SkCanvas* canvas) {
         onPopupRender(canvas);
@@ -226,7 +202,7 @@ void PopupWindowDemo::onPopupRender(SkCanvas* canvas) {
     canvas->drawRRect(menuRRect, borderPaint);
 
     // Draw menu items
-    auto fontMgr = getFontMgr();
+    auto fontMgr = mgfx::getFontManager();
     auto typeface = fontMgr->matchFamilyStyle(nullptr, SkFontStyle::Normal());
     SkFont font(typeface, 14 * scale);
     SkPaint textPaint;
@@ -252,6 +228,14 @@ void PopupWindowDemo::onPopupEvent(const mgfx::Event& event) {
     if (!popupWindow_) return;  // Guard against callbacks after close
 
     using Type = mgfx::Event::Type;
+
+    if (event.type == Type::WindowCloseRequested) {
+        // Dismissed by the system (e.g. click outside on Wayland); the context
+        // destroys the window itself.
+        popupWindow_ = nullptr;
+        mainWindow_->invalidate();
+        return;
+    }
 
     if (event.type == Type::MouseMotion) {
         // Update hovered item (account for shadow padding)

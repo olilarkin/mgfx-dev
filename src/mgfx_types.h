@@ -86,6 +86,8 @@ enum class SystemTheme {
     Dark      ///< Dark mode (dark background, light text)
 };
 
+class Window;
+
 // Configuration for creating a window
 struct Config {
     const char* title = "MGFX Window";
@@ -97,6 +99,12 @@ struct Config {
     bool borderless = false;   // No title bar or window decorations
     bool alwaysOnTop = false;  // Window stays above other windows
     bool popup = false;        // Popup window (implies borderless + alwaysOnTop + skip taskbar)
+    // Parent window for a popup. With popup = true and a parent, the window is a
+    // real popup menu (SDL_CreatePopupWindow): x/y are relative to the parent,
+    // in logical units like mouse events, and it closes when it is
+    // dismissed (WindowCloseRequested). Required for popups on Wayland, where
+    // top-level windows cannot be positioned.
+    Window* parent = nullptr;
 
     // Extended window options
     bool hidden = false;        // Start hidden, call show() to display

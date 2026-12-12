@@ -469,10 +469,33 @@ private:
 #endif // MGFX_HAS_GRAPHITE
 
 struct Context::Impl {
+#ifdef _WIN32
+    // Win32 runs its move/size loop inside SDL_PollEvent. Only allow a
+    // synchronous redraw while the standalone main thread is in that pump.
+    bool canRenderInPump = false;
+    struct PumpRenderScope {
+        bool& flag;
+        bool previous;
+        PumpRenderScope(bool& f, bool enabled) : flag(f), previous(f) { flag = enabled; }
+        ~PumpRenderScope() { flag = previous; }
+    };
+#endif
+
     // Event watcher callback for live resize handling
     // Called directly when events are generated, including during modal resize loops
     static bool eventWatcherCallback(void* userdata, SDL_Event* event) {
         auto* impl = static_cast<Impl*>(userdata);
+
+#ifdef _WIN32
+        // SDL sets data1 only on timer-driven live move/resize exposes.
+        // Queued event dispatch won't resume until the user lets go.
+        if (event->type == SDL_EVENT_WINDOW_EXPOSED && event->window.data1 == 1 &&
+            SDL_IsMainThread() && impl->canRenderInPump && !impl->shouldStop &&
+            impl->windowMap.contains(event->window.windowID)) {
+            PumpRenderScope guard(impl->canRenderInPump, false);
+            impl->renderAllWindows();
+        }
+#endif
 
         // Handle resize events during live resize
         if (event->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
@@ -526,6 +549,9 @@ struct Context::Impl {
                 resizeEvent.windowID = windowId;
                 resizeEvent.window.data1 = event->window.data1;
                 resizeEvent.window.data2 = event->window.data2;
+#ifdef _WIN32
+                PumpRenderScope guard(impl->canRenderInPump, false);
+#endif
                 window->dispatchEvent(resizeEvent);
 
 #ifdef __APPLE__
@@ -1008,10 +1034,20 @@ struct Context::Impl {
         pendingDestroyWindows.clear();
     }
 
-    void processEvents() {
+    bool pollEvent(SDL_Event* event, [[maybe_unused]] bool allowLiveRender) {
+#ifdef _WIN32
+        if (allowLiveRender && !isEmbedded && !renderThread.joinable() && SDL_IsMainThread()) {
+            PumpRenderScope scope(canRenderInPump, true);
+            return SDL_PollEvent(event);
+        }
+#endif
+        return SDL_PollEvent(event);
+    }
+
+    void processEvents(bool allowLiveRender = false) {
         MGFX_TRACE_SCOPE("mgfx.events", "processEvents");
         SDL_Event sdlEvent;
-        while (SDL_PollEvent(&sdlEvent)) {
+        while (pollEvent(&sdlEvent, allowLiveRender)) {
 #ifdef __APPLE__
             // Dispatching runs user callbacks; don't let a nested resize render
             // interrupt them (the pump itself, inside SDL_PollEvent, stays unguarded)
@@ -2202,7 +2238,8 @@ void Context::run(const RunOptions& options) {
         // is what puts the new window on screen (and takes ~35ms doing it), so
         // this way the window appears with its content instead of blank.
         if (frameCount > 0) {
-            impl_->processEvents();
+            // Captures must only render on the normal, frame-counted path.
+            impl_->processEvents(options.screenshotPath.empty() && options.videoPath.empty());
         }
 
         // Live resize over? Disable presentsWithTransaction before rendering any
@@ -2307,7 +2344,7 @@ void Context::runFrame() {
     }
     // In embedded mode the host pumps events through pollEvents()
     if (!impl_->isEmbedded) {
-        impl_->processEvents();
+        impl_->processEvents(true);
     }
     {
 #ifdef __APPLE__

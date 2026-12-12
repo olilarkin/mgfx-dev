@@ -21,6 +21,12 @@ library. It checks the SHA-256 digest of the p5.js 1.11.11 npm archive, caches
 it under `build/p5-tests`, and installs `p5.min.js` and `p5.sound.js` in the built
 `js_canvas_scripts/p5` directory. Sketches run offline after installation.
 
+You can also launch `js_canvas_demo` without arguments. In the ImGui
+**Scripts** panel, open the **Script** dropdown and choose **p5.js**
+beside **WebGPU**. Select a sketch to load it with the appropriate runtime.
+Hover a disabled sketch to see which dependency is missing. Use **Refresh**
+after installing files while the app is running.
+
 Move the mouse to bend the contours. Click to pause and resume. Use Ctrl+R
 or Cmd+R to reload the sketch.
 
@@ -35,7 +41,8 @@ The same folder contains the [synth](sketches/synth.js) and
 [recorder](sketches/recorder.js), which use [p5.sound](#experimental-native-sound).
 For the [audio comparison](sketches/compare.js), follow the
 [probe instructions](../web_audio/README.md#audition-in-mgfx) to generate the WAVs
-and run the copy beside them.
+and run the copy beside them. Rerun `p5.py` after generating the two WAVs
+in `build/wa` to make the comparison available in the picker.
 
 ## Your own sketches
 

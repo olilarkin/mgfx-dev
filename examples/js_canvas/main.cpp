@@ -159,7 +159,9 @@ int main(int argc, char* argv[]) {
         return args.help() ? 0 : 1;
     }
 
-    if (p5Sound) p5Mode = true;
+    enum class ScriptMode { Module, P5, P5Sound };
+    const auto cliMode = p5Sound ? ScriptMode::P5Sound : p5Mode ? ScriptMode::P5 : ScriptMode::Module;
+    auto currentMode = cliMode;
 
     // Set JavaScript engine type
     if (engineName == "v8" || engineName == "V8") {
@@ -232,7 +234,16 @@ int main(int argc, char* argv[]) {
     }
 #endif
 
-    auto loadP5 = [&](const std::filesystem::path& path) {
+    const auto sketchesDir = scriptsDir / "p5" / "sketches";
+    auto sketchMode = [](const std::filesystem::path& path) {
+        const auto name = path.filename();
+        return name == "synth.js" || name == "recorder.js" ? ScriptMode::P5Sound : ScriptMode::P5;
+    };
+    auto inputMode = [&](const std::filesystem::path& path) {
+        std::error_code ec;
+        return std::filesystem::equivalent(path.parent_path(), sketchesDir, ec) ? sketchMode(path) : cliMode;
+    };
+    auto loadP5 = [&](const std::filesystem::path& path, bool withSound) {
         auto library = path.parent_path() / "p5.min.js";
         if (!std::filesystem::exists(library))
             library = path.parent_path() / "node_modules" / "p5" / "lib" / "p5.min.js";
@@ -253,23 +264,22 @@ int main(int argc, char* argv[]) {
             return jsCtx->executeScript(prefix + source + suffix, file.string());
         };
         auto addon = library.parent_path() / "addons" / "p5.sound.js";
-        if (p5Sound && !std::filesystem::exists(addon))
+        if (withSound && !std::filesystem::exists(addon))
             addon = library.parent_path() / "p5.sound.js";
-        if (p5Sound && !std::filesystem::exists(addon))
+        if (withSound && !std::filesystem::exists(addon))
             addon = scriptsDir / "p5" / "p5.sound.js";
-        if (p5Sound && !jsCtx->executeScript(
+        if (withSound && !jsCtx->executeScript(
                 "if (typeof AudioContext === 'undefined') throw Error('Build with -DMGFX_ENABLE_LABSOUND=ON');",
                 "p5-sound")) return false;
         return execute(scriptsDir / "p5" / "host.js", "", "") &&
                execute(library, "(function(window, self){\n", "\n}).call(globalThis, globalThis, globalThis);") &&
-               (!p5Sound || execute(scriptsDir / "p5" / "sound.js", "", "")) &&
-               (!p5Sound || execute(addon, "(function(window, self){\n", "\n}).call(globalThis, globalThis, globalThis);")) &&
+               (!withSound || execute(scriptsDir / "p5" / "sound.js", "", "")) &&
+               (!withSound || execute(addon, "(function(window, self){\n", "\n}).call(globalThis, globalThis, globalThis);")) &&
                execute(path, "__installP5Resize();\n(function(window, self){\n", "\n__startP5(name => eval(name)); }).call(globalThis, globalThis, globalThis);");
     };
 
     // Helper to load a script
-    std::function<bool(const std::filesystem::path&)> loadScript =
-        [&](const std::filesystem::path& path) -> bool {
+    auto loadScript = [&](const std::filesystem::path& path, ScriptMode mode) {
         auto absolutePath = std::filesystem::absolute(path);
         auto basePath = absolutePath.parent_path();
 
@@ -297,13 +307,19 @@ int main(int argc, char* argv[]) {
         });
 
         // Load the module
-        if (!(p5Mode ? loadP5(absolutePath) : jsCtx->loadModule(absolutePath.filename().string()))) {
+        const bool loaded = mode == ScriptMode::Module
+            ? jsCtx->loadModule(absolutePath.filename().string())
+            : loadP5(absolutePath, mode == ScriptMode::P5Sound);
+        if (!loaded) {
             std::cerr << "Failed to load: " << path << "\n";
             jsCtx.reset();
+            widgetContext.reset();
             resources.reset();
+            launcherMode = true;
             return false;
         }
 
+        currentMode = mode;
         currentScriptPath = absolutePath;
         launcherMode = false;
         std::cout << "Loaded: " << path << "\n";
@@ -317,7 +333,9 @@ int main(int argc, char* argv[]) {
     // named after that subdirectory.
     struct ScriptEntry {
         std::filesystem::path path;
-        std::string category;  // "" = top level, otherwise submenu name
+        std::string category;
+        ScriptMode mode;
+        std::string unavailable;
     };
     std::vector<ScriptEntry> availableScripts;
     int selectedScriptIndex = -1;
@@ -326,37 +344,58 @@ int main(int argc, char* argv[]) {
         availableScripts.clear();
         selectedScriptIndex = -1;
 
-        auto addScriptsFromDir = [&](const std::filesystem::path& dir, const std::string& category) {
-            if (std::filesystem::exists(dir) && std::filesystem::is_directory(dir)) {
-                for (const auto& entry : std::filesystem::directory_iterator(dir)) {
-                    if (entry.is_regular_file() && entry.path().extension() == ".js") {
-                        // Avoid duplicates (by full path)
-                        bool exists = false;
-                        for (const auto& existing : availableScripts) {
-                            if (existing.path == entry.path()) {
-                                exists = true;
-                                break;
-                            }
-                        }
-                        if (!exists) {
-                            availableScripts.push_back({entry.path(), category});
-                        }
+        auto addScriptsFromDir = [&](const std::filesystem::path& dir, const std::string& category,
+                                     ScriptMode mode = ScriptMode::Module) {
+            if (!std::filesystem::is_directory(dir)) return;
+            for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+                const auto& path = entry.path();
+                if (!entry.is_regular_file() || path.extension() != ".js") continue;
+                ScriptEntry script{path, category, mode, {}};
+                if (mode != ScriptMode::Module) {
+                    const auto name = path.filename();
+                    if (name == "p5.min.js" || name == "p5.js" || name == "p5.sound.js") continue;
+                    const bool bundled = dir == sketchesDir;
+                    if (bundled || std::filesystem::exists(sketchesDir / name))
+                        script.mode = sketchMode(path);
+                    if (path == currentScriptPath) script.mode = currentMode;
+                    if (bundled && !std::filesystem::exists(scriptsDir / "p5/p5.min.js"))
+                        script.unavailable = "Run examples/p5_js/p5.py to install p5.js";
+#ifndef MGFX_HAS_LABSOUND
+                    else if (script.mode == ScriptMode::P5Sound)
+                        script.unavailable = "Build with MGFX_ENABLE_LABSOUND=ON";
+#endif
+                    else if (name == "compare.js") {
+#ifndef MGFX_HAS_SFX
+                        script.unavailable = "Build with MGFX_ENABLE_SFX=ON";
+#else
+                        if (!std::filesystem::exists(dir / "lab.wav") || !std::filesystem::exists(dir / "rust.wav"))
+                            script.unavailable = "Run the Web Audio probes and reinstall p5.js to add the WAVs";
+#endif
+                    }
+                    // CLI sketches often come from the source copy of the bundled folder.
+                    auto duplicate = std::find_if(availableScripts.begin(), availableScripts.end(),
+                        [&](const ScriptEntry& s) { return s.category == category && s.path.filename() == name; });
+                    if (duplicate != availableScripts.end()) {
+                        if (path == currentScriptPath || (duplicate->path != currentScriptPath && script.unavailable.empty()))
+                            *duplicate = std::move(script);
+                        continue;
                     }
                 }
+                availableScripts.push_back(std::move(script));
             }
         };
 
-        // Canvas 2D scripts at the top level, WebGPU scripts in a submenu
         addScriptsFromDir(scriptsDir, "");
         addScriptsFromDir(scriptsDir / "webgpu", "WebGPU");
+        addScriptsFromDir(sketchesDir, "p5.js", ScriptMode::P5);
 
-        // Also include siblings of an externally-loaded script (CLI arg / drag-drop)
         if (!currentScriptPath.empty()) {
-            std::filesystem::path scriptDir = std::filesystem::path(currentScriptPath).parent_path();
+            const auto dir = currentScriptPath.parent_path();
             std::error_code ec;
-            if (!std::filesystem::equivalent(scriptDir, scriptsDir, ec) &&
-                !std::filesystem::equivalent(scriptDir, scriptsDir / "webgpu", ec)) {
-                addScriptsFromDir(scriptDir, "");
+            if (!std::filesystem::equivalent(dir, scriptsDir, ec) &&
+                !std::filesystem::equivalent(dir, scriptsDir / "webgpu", ec) &&
+                !std::filesystem::equivalent(dir, sketchesDir, ec)) {
+                addScriptsFromDir(dir, currentMode == ScriptMode::Module ? "" : "p5.js", currentMode);
             }
         }
 
@@ -381,11 +420,14 @@ int main(int argc, char* argv[]) {
 
     refreshScriptList();
 
-    // Deferred script loading - avoid loading during ImGui callbacks
-    // (loading scripts can resize window which corrupts ImGui state mid-frame)
-    std::filesystem::path pendingScriptLoad;
-
 #ifdef MGFX_HAS_IMGUI
+    // A sketch can resize the window during setup. Load between frames, before
+    // the next swap chain texture is acquired.
+    auto queueScript = [&](std::filesystem::path path, ScriptMode mode) {
+        ctx->postUpdate([&, path = std::move(path), mode] {
+            if (loadScript(path, mode)) refreshScriptList();
+        });
+    };
     window->setImGuiCallback([&]() {
         ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_FirstUseEver);
         ImGui::Begin("Scripts", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
@@ -403,19 +445,6 @@ int main(int argc, char* argv[]) {
             }
 
             if (ImGui::BeginCombo("##scripts", selectedScriptIndex >= 0 ? filenames[selectedScriptIndex].c_str() : "Select...")) {
-                // Top-level (uncategorized) scripts first
-                for (size_t i = 0; i < availableScripts.size(); ++i) {
-                    if (!availableScripts[i].category.empty()) continue;
-                    bool isSelected = (static_cast<int>(i) == selectedScriptIndex);
-                    if (ImGui::Selectable(filenames[i].c_str(), isSelected)) {
-                        // Defer script loading until after ImGui frame completes
-                        pendingScriptLoad = availableScripts[i].path;
-                    }
-                    if (isSelected) {
-                        ImGui::SetItemDefaultFocus();
-                    }
-                }
-
                 // Collect categories in first-seen order
                 std::vector<std::string> categories;
                 for (const auto& script : availableScripts) {
@@ -425,21 +454,41 @@ int main(int argc, char* argv[]) {
                     }
                 }
 
-                // Each category becomes a fly-out submenu
+                // Show folders before the long list of individual scripts.
                 for (const auto& category : categories) {
                     if (ImGui::BeginMenu(category.c_str())) {
+                        // The combo scrollbar overlaps the left edge of the fly-out.
+                        const float inset = ImGui::GetStyle().ScrollbarSize;
+                        ImGui::Indent(inset);
                         for (size_t i = 0; i < availableScripts.size(); ++i) {
                             if (availableScripts[i].category != category) continue;
                             bool isSelected = (static_cast<int>(i) == selectedScriptIndex);
-                            if (ImGui::MenuItem(filenames[i].c_str(), nullptr, isSelected)) {
+                            const auto& script = availableScripts[i];
+                            if (ImGui::MenuItem(filenames[i].c_str(), nullptr, isSelected, script.unavailable.empty())) {
                                 // Defer script loading until after ImGui frame completes
-                                pendingScriptLoad = availableScripts[i].path;
+                                queueScript(script.path, script.mode);
                                 ImGui::CloseCurrentPopup();
                             }
+                            if (!script.unavailable.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                                ImGui::SetTooltip("%s", script.unavailable.c_str());
                         }
+                        ImGui::Unindent(inset);
                         ImGui::EndMenu();
                     }
                 }
+                if (!categories.empty()) ImGui::Separator();
+                for (size_t i = 0; i < availableScripts.size(); ++i) {
+                    if (!availableScripts[i].category.empty()) continue;
+                    bool isSelected = (static_cast<int>(i) == selectedScriptIndex);
+                    if (ImGui::Selectable(filenames[i].c_str(), isSelected)) {
+                        // Defer script loading until after ImGui frame completes
+                        queueScript(availableScripts[i].path, availableScripts[i].mode);
+                    }
+                    if (isSelected) {
+                        ImGui::SetItemDefaultFocus();
+                    }
+                }
+
                 ImGui::EndCombo();
             }
         }
@@ -450,7 +499,7 @@ int main(int argc, char* argv[]) {
         ImGui::SameLine();
         if (!currentScriptPath.empty() && ImGui::Button("Reload")) {
             // Defer reload until after ImGui frame completes
-            pendingScriptLoad = currentScriptPath;
+            queueScript(currentScriptPath, currentMode);
         }
         ImGui::SameLine();
         if (!currentScriptPath.empty() && ImGui::Button("Edit")) {
@@ -479,7 +528,7 @@ int main(int argc, char* argv[]) {
 
     // Load initial script if provided
     if (!scriptPath.empty()) {
-        if (!loadScript(scriptPath)) {
+        if (!loadScript(scriptPath, inputMode(scriptPath))) {
             return 1;
         }
         refreshScriptList();  // Update selection in dropdown
@@ -498,7 +547,7 @@ int main(int argc, char* argv[]) {
             std::string droppedPath = event.drop.data ? event.drop.data : "";
             if (droppedPath.size() >= 3 &&
                 droppedPath.substr(droppedPath.size() - 3) == ".js") {
-                if (loadScript(droppedPath)) {
+                if (loadScript(droppedPath, inputMode(droppedPath))) {
                     refreshScriptList();  // Update selection in dropdown
                 }
             } else {
@@ -588,7 +637,7 @@ int main(int argc, char* argv[]) {
         if (event.type == mgfx::Event::Type::KeyDown && event.key.keycode == 'r' && hasCtrlOrCmd) {
             if (!currentScriptPath.empty()) {
                 std::cout << "Reloading JavaScript...\n";
-                if (loadScript(currentScriptPath)) {
+                if (loadScript(currentScriptPath, currentMode)) {
                     std::cout << "Reload successful.\n";
                 }
             }
@@ -600,15 +649,6 @@ int main(int argc, char* argv[]) {
     static auto startTime = std::chrono::steady_clock::now();
     // Set up Skia Canvas rendering callback
     window->setSkiaRenderCallback([&](SkCanvas* skCanvas) {
-        // Process deferred script loading (must happen outside ImGui callback)
-        if (!pendingScriptLoad.empty()) {
-            auto pathToLoad = pendingScriptLoad;
-            pendingScriptLoad.clear();
-            if (loadScript(pathToLoad)) {
-                refreshScriptList();  // Update selection in dropdown
-            }
-        }
-
         // Launcher mode: show drop UI
         if (launcherMode) {
             float scale = window->effectiveScale();

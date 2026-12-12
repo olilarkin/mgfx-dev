@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 import os
+import shutil
 import struct
 import subprocess
 import tarfile
@@ -167,6 +168,12 @@ def main():
         target.write_bytes(tar.extractfile("package/lib/p5.min.js").read())
         addon = target.with_name("p5.sound.js")
         addon.write_bytes(tar.extractfile("package/lib/addons/p5.sound.js").read())
+    # The optional comparison probes render their WAVs outside the app.
+    sketches = target.parent / "sketches"
+    probes = CACHE.parent / "wa"
+    if sketches.is_dir() and all((probes / name).is_file() for name in ("lab.wav", "rust.wav")):
+        for name in ("lab.wav", "rust.wav"):
+            shutil.copyfile(probes / name, sketches / name)
     print("Installed", target, "and", addon, flush=True)
     if args.test_sound and not test_sound(exe):
         return 1

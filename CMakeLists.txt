@@ -547,7 +547,22 @@ if(MGFX_ENABLE_WEBVIEW)
       src/webview/mgfx_webview_mac.mm
     )
   elseif(WIN32)
-    # TODO: Windows WebView2 implementation
+    FetchContent_Declare(webview2
+      URL https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.2903.40/microsoft.web.webview2.1.0.2903.40.nupkg
+      URL_HASH SHA256=ef128016dd1e51c59178c827ed5b8aa3322c57afa8675d930f8109505542ad74
+      DOWNLOAD_NAME webview2.zip
+    )
+    FetchContent_MakeAvailable(webview2)
+    list(APPEND MGFX_SOURCES
+      include/mgfx/mgfx_webview.h
+      src/webview/mgfx_webview.cpp
+      include/mgfx/mgfx_subview.h
+      src/webview/mgfx_subview.cpp
+      include/mgfx/mgfx_webview_subview.h
+      src/webview/mgfx_webview_subview.cpp
+      src/webview/mgfx_webview_win.h
+      src/webview/mgfx_webview_win.cpp
+    )
   elseif(UNIX AND NOT ANDROID AND NOT EMSCRIPTEN AND SKIA_USE_GRAPHITE)
     # WebKitGTK, rendered offscreen and drawn by MGFX (see mgfx_webview_linux.h)
     find_package(PkgConfig QUIET)
@@ -752,7 +767,18 @@ if(MGFX_ENABLE_RTSAN)
   target_include_directories(mgfx PUBLIC "${CMAKE_BINARY_DIR}/_rtsan/include")
   target_link_libraries(mgfx PUBLIC RTSan::Standalone)
 endif()
-if(MGFX_ENABLE_WEBVIEW AND APPLE AND NOT IOS AND NOT VISIONOS)
+if(MGFX_ENABLE_WEBVIEW AND WIN32)
+  if(CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "ARM64" OR CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|aarch64)$")
+    set(webview2_arch arm64)
+  elseif(CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set(webview2_arch x64)
+  else()
+    set(webview2_arch x86)
+  endif()
+  target_compile_definitions(mgfx PUBLIC MGFX_HAS_WEBVIEW)
+  target_include_directories(mgfx SYSTEM PRIVATE "${webview2_SOURCE_DIR}/build/native/include" ${CHOC_INCLUDE_DIR})
+  target_link_libraries(mgfx PRIVATE "${webview2_SOURCE_DIR}/build/native/${webview2_arch}/WebView2LoaderStatic.lib" ole32 shell32 shlwapi version)
+elseif(MGFX_ENABLE_WEBVIEW AND APPLE AND NOT IOS AND NOT VISIONOS)
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_WEBVIEW)
   target_link_libraries(mgfx PRIVATE "-framework WebKit")
 endif()
@@ -1736,6 +1762,14 @@ if(MGFX_ENABLE_WEBVIEW)
   target_copy_webgpu_binaries(webview_demo)
   target_copy_sdl3_binaries(webview_demo)
   target_copy_mgfx_binaries(webview_demo)
+
+  if(WIN32)
+    add_executable(webview_test EXCLUDE_FROM_ALL examples/webview/test_win.cpp)
+    set_target_properties(webview_test PROPERTIES CXX_STANDARD 20)
+    target_link_libraries(webview_test PRIVATE mgfx)
+    target_treat_all_warnings_as_errors(webview_test)
+    add_dependencies(webview_test webview_demo) # Uses its deployed HTML.
+  endif()
 
   # Copy web content to build directory
   add_custom_command(TARGET webview_demo POST_BUILD

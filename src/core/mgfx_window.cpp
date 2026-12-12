@@ -533,6 +533,9 @@ struct Window::Impl {
 #endif
 
     void cleanup() {
+#ifdef MGFX_HAS_WEBVIEW
+        subViews.clear();
+#endif
 #ifdef MGFX_HAS_GRAPHITE
         if (surface) wgpuSurfaceRelease(surface);
         surface = nullptr;

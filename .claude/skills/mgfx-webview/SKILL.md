@@ -13,7 +13,7 @@ MGFX provides WebView integration for embedding web content within windows. Two 
 - `MGFX_ENABLE_WEBVIEW=ON` (default: ON)
 - macOS: WKWebView (always available)
 - Linux: WebKitGTK (`webkit2gtk-4.1` and `gtk+-3.0`, found with pkg-config; without them the build has no WebView support)
-- Windows: WebView2 (planned, not yet implemented)
+- Windows: WebView2 Runtime on a COM STA UI thread. CMake fetches the SDK and links the loader statically.
 
 ## SubView Architecture (Recommended)
 
@@ -44,8 +44,8 @@ auto webViewPtr = std::make_unique<mgfx::WebViewSubView>(mgfx::WebViewConfig{
 });
 
 // Set callbacks before attachment (ready callback fires during attachment)
-webViewPtr->setReadyCallback([&]() {
-    webViewPtr->loadFile("panel.html");
+webViewPtr->setReadyCallback([view = webViewPtr.get()]() {
+    view->loadFile("panel.html");
 });
 
 webViewPtr->setMessageCallback([](const std::string& json) {
@@ -308,7 +308,7 @@ window->setEventCallback([&](const mgfx::Event& event) {
 
 ## Important Notes
 
-1. **Callback Timing**: Set callbacks BEFORE calling `attach()` or `addSubView()`. The ready callback fires during attachment.
+1. **Callback Timing**: Set callbacks before attachment. The ready callback fires during attachment on macOS and asynchronously on Windows.
 
 2. **Handler Registration**: Handlers can be registered before or after attachment - they're queued and applied when the WebView is created.
 

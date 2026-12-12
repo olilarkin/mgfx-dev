@@ -167,6 +167,33 @@ cmake --build build
 | `SKIA_USE_GRAPHITE` | ON | Use Skia Graphite GPU backend with Dawn |
 | `MGFX_ENABLE_JS` | ON | Enable JavaScript scripting via QuickJS |
 | `MGFX_ENABLE_CAMERA` | OFF | Enable SDL3 camera capture with `make CAMERA=1`. Web Make targets enable it automatically. |
+| `MGFX_ENABLE_WEBVIEW` | ON | Embed WKWebView on macOS, WebView2 on Windows or WebKitGTK on Linux |
+
+### Windows WebView
+
+CMake fetches the Microsoft WebView2 SDK from NuGet and links the loader
+statically. Machines running a WebView need the Microsoft Edge WebView2
+Runtime, including for static builds. Set `MGFX_ENABLE_WEBVIEW=OFF` to skip
+the SDK and backend.
+
+Open, use and close the view on the window's UI thread (COM STA). Keep the
+event loop running. On Windows, `open()` starts initialization and the ready
+callback fires asynchronously after the JavaScript bridge is installed.
+Set the callback before opening the view. Close it before destroying its HWND.
+
+Relative `webRoot` directories resolve beside the executable. With a web root,
+`loadFile("index.html")` and `loadURL("mgfx://index.html")` use a local
+WebView2 folder mapping. The navigation callback sees the configured scheme,
+while the page sees `https://mgfx.local/index.html`. Use relative links inside
+the page. Inline HTML can appear as a `data:text/html` URL in the navigation
+callback. Restrict navigation to trusted pages when exposing native handlers.
+
+Build and run the hidden integration test from the project root on Windows.
+
+```powershell
+cmake --build build/release --target webview_test
+.\build\release\webview_test.exe
+```
 
 ## Distributing a Windows App
 

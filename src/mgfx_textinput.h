@@ -6,6 +6,7 @@
  * @brief Text input widget with selection and keyboard handling
  */
 
+#include <cstdint>
 #include <string>
 #include <memory>
 #include <functional>

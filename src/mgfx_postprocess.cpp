@@ -1,4 +1,5 @@
 #include "mgfx_postprocess.h"
+#include <algorithm>
 #include <cstring>
 #include <cstdio>
 

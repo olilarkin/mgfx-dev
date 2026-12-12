@@ -56,6 +56,10 @@ endif()
 
 set(FETCHCONTENT_QUIET OFF)
 
+# Static libraries (imgui, jsengine, ...) are linked into libmgfx.so or a plugin,
+# so they must be position-independent. macOS and Windows do this anyway; Linux does not.
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
 # Configure SDL3 build type before adding subdirectory
 if (MGFX_STATIC)
   set(SDL_SHARED OFF CACHE BOOL "" FORCE)
@@ -1744,6 +1748,9 @@ if(MGFX_ENABLE_PLAYER AND MGFX_ENABLE_IMGUI)
   endif()
   target_include_directories(spectrogram_demo PRIVATE
       ${CMAKE_CURRENT_SOURCE_DIR}/examples/spectrogram
+  )
+  # Third-party headers: SYSTEM keeps their warnings out of -Werror
+  target_include_directories(spectrogram_demo SYSTEM PRIVATE
       ${CMAKE_CURRENT_SOURCE_DIR}/modules/colormap-shaders/include
   )
   set_target_properties(spectrogram_demo PROPERTIES CXX_STANDARD 20)
@@ -1859,6 +1866,10 @@ if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
     set_source_files_properties(modules/nanovg/src/nanovg.c examples/nanovg/demo.c PROPERTIES
         COMPILE_FLAGS "-Wno-sign-compare -Wno-unused-parameter -Wno-float-conversion -Wno-implicit-float-conversion -Wno-double-promotion -Wno-newline-eof -Wno-missing-field-initializers -Wno-misleading-indentation -Wno-shift-negative-value -Wno-implicit-fallthrough -Wno-deprecated-declarations"
     )
+    if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+        # GCC false positive in the stb_image copy bundled with nanovg
+        set_property(SOURCE modules/nanovg/src/nanovg.c APPEND_STRING PROPERTY COMPILE_FLAGS " -Wno-stringop-overflow")
+    endif()
     set_source_files_properties(examples/nanovg/nanovg_demo.cpp PROPERTIES
         COMPILE_FLAGS "-Wno-deprecated-declarations"
     )

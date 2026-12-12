@@ -188,7 +188,7 @@ void NanoVGDemo::onImGui() {
 
 // Performance graph helper functions (from original nanovg demo)
 void NanoVGDemo::initGraph(PerfGraph* graph, int style, const char* name) {
-    memset(graph, 0, sizeof(PerfGraph));
+    *graph = PerfGraph{};
     graph->style = style;
     strncpy(graph->name, name, sizeof(graph->name) - 1);
 }

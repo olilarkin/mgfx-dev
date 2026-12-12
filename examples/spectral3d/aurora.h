@@ -188,7 +188,7 @@ private:
             case 2: r = p; g = v; b = t; break;
             case 3: r = p; g = q; b = v; break;
             case 4: r = t; g = p; b = v; break;
-            case 5: r = v; g = p; b = q; break;
+            default: r = v; g = p; b = q; break;  // i % 6 == 5
         }
     }
 

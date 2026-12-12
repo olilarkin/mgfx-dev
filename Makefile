@@ -1,6 +1,13 @@
 # Build configuration
 NINJA_ARGS = -G Ninja
-CCACHE_ARGS = -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+# Use ccache when it is installed; otherwise clear the launcher (an empty value
+# also overrides a ccache launcher left in an existing build's CMake cache)
+CCACHE := $(shell command -v ccache 2>/dev/null)
+ifneq ($(CCACHE),)
+	CCACHE_ARGS = -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+else
+	CCACHE_ARGS = -DCMAKE_C_COMPILER_LAUNCHER= -DCMAKE_CXX_COMPILER_LAUNCHER=
+endif
 
 # Host platform name for the native FetchContent cache
 ifeq ($(OS),Windows_NT)

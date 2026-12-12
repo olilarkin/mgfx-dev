@@ -194,7 +194,8 @@ private:
     }
 
     static uint16_t floatToHalf(float value) {
-        uint32_t f = *reinterpret_cast<uint32_t*>(&value);
+        uint32_t f;
+        std::memcpy(&f, &value, sizeof(f));
         uint32_t sign = (f >> 16) & 0x8000;
         int32_t exponent = ((f >> 23) & 0xFF) - 127 + 15;
         uint32_t mantissa = f & 0x7FFFFF;

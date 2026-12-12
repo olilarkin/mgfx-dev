@@ -131,9 +131,17 @@ WGPUTextureFormat stringToTextureFormat(const std::string& format)
     if (format == "rgba16float") return WGPUTextureFormat_RGBA16Float;
     if (format == "rgba32float") return WGPUTextureFormat_RGBA32Float;
     if (format == "depth24plus") return WGPUTextureFormat_Depth24Plus;
+    if (format == "stencil8") return WGPUTextureFormat_Stencil8;
     if (format == "depth24plus-stencil8") return WGPUTextureFormat_Depth24PlusStencil8;
     if (format == "depth32float") return WGPUTextureFormat_Depth32Float;
     return WGPUTextureFormat_BGRA8Unorm;
+}
+
+// A null view lets Dawn infer the unique entry point for this stage.
+WGPUStringView shaderEntry(const std::string& name)
+{
+    if (name.empty()) return {nullptr, WGPU_STRLEN};
+    return {name.c_str(), name.size()};
 }
 
 WGPULoadOp stringToLoadOp(const std::string& op)
@@ -624,7 +632,7 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
 
             // Vertex state
             pipelineDesc.vertex.module = vsInfo->module;
-            pipelineDesc.vertex.entryPoint = {vsEntry.c_str(), vsEntry.size()};
+            pipelineDesc.vertex.entryPoint = shaderEntry(vsEntry);
 
             // Fragment state
             WGPUColorTargetState colorTarget{};
@@ -633,7 +641,7 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
 
             WGPUFragmentState fragmentState{};
             fragmentState.module = fsInfo->module;
-            fragmentState.entryPoint = {fsEntry.c_str(), fsEntry.size()};
+            fragmentState.entryPoint = shaderEntry(fsEntry);
             fragmentState.targetCount = 1;
             fragmentState.targets = &colorTarget;
             pipelineDesc.fragment = &fragmentState;
@@ -1569,7 +1577,7 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             // Optional pipeline layout from arg 3
             auto* layoutInfo = args.size() > 3 ? args[3].getPrivateData<GPUPipelineLayoutInfo>() : nullptr;
 
-            if (!vsInfo || !vsInfo->module || !fsInfo || !fsInfo->module) {
+            if (!vsInfo || !vsInfo->module || (fsInfo && !fsInfo->module)) {
                 log::error("createRenderPipelineWithBuffers: invalid shader module");
                 return c.null();
             }
@@ -1643,7 +1651,7 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
 
             // Vertex state
             pipelineDesc.vertex.module = vsInfo->module;
-            pipelineDesc.vertex.entryPoint = {vsEntry.c_str(), vsEntry.size()};
+            pipelineDesc.vertex.entryPoint = shaderEntry(vsEntry);
             pipelineDesc.vertex.bufferCount = vertexBuffers.size();
             pipelineDesc.vertex.buffers = vertexBuffers.empty() ? nullptr : vertexBuffers.data();
 
@@ -1725,11 +1733,11 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             }
 
             WGPUFragmentState fragmentState{};
-            fragmentState.module = fsInfo->module;
-            fragmentState.entryPoint = {fsEntry.c_str(), fsEntry.size()};
+            fragmentState.module = fsInfo ? fsInfo->module : nullptr;
+            fragmentState.entryPoint = shaderEntry(fsEntry);
             fragmentState.targetCount = colorTargets.size();
             fragmentState.targets = colorTargets.data();
-            pipelineDesc.fragment = &fragmentState;
+            pipelineDesc.fragment = fsInfo ? &fragmentState : nullptr;
 
             // Primitive state
             pipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
@@ -2058,7 +2066,7 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
 
             // Get color texture view from private data
             WGPUTextureView colorView = resolveTextureView(colorViewInfo, registry);
-            if (!colorView) {
+            if (!colorView && !args[1].isNullOrUndefined()) {
                 log::error("beginRenderPassWithDepth: color view not found");
                 return c.null();
             }
@@ -2095,8 +2103,8 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             depthAttachment.stencilClearValue = static_cast<uint32_t>(stencilClearValue);
 
             WGPURenderPassDescriptor passDesc{};
-            passDesc.colorAttachmentCount = 1;
-            passDesc.colorAttachments = &colorAttachment;
+            passDesc.colorAttachmentCount = colorView ? 1 : 0;
+            passDesc.colorAttachments = colorView ? &colorAttachment : nullptr;
             passDesc.depthStencilAttachment = &depthAttachment;
 
             WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(encInfo->encoder, &passDesc);
@@ -2536,7 +2544,7 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
 
             WGPUComputePipelineDescriptor desc{};
             desc.compute.module = shaderInfo->module;
-            desc.compute.entryPoint = {entryPoint.c_str(), entryPoint.size()};
+            desc.compute.entryPoint = shaderEntry(entryPoint);
 
             if (layoutInfo && layoutInfo->layout) {
                 desc.layout = layoutInfo->layout;
@@ -2784,6 +2792,11 @@ class GPUBuffer {
             this._native = null;
         }
     }
+    get mapState() {
+        if (!this._native) return 'unmapped';
+        if (this._pendingMap) return 'pending';
+        return this._mapSize === undefined ? 'unmapped' : 'mapped';
+    }
     async mapAsync(mode, offset = 0, size) {
         if (!this._native) throw new Error('Buffer destroyed');
         const actualSize = size !== undefined ? size : this.size - offset;
@@ -2791,6 +2804,7 @@ class GPUBuffer {
         if (success === undefined) {
             // Where the map cannot be waited for (in a browser) it completes
             // on a later frame
+            this._pendingMap = true;
             success = await new Promise((resolve) => {
                 const poll = () => {
                     const state = this._native ? _buffer_mapState(this._native) : 2;
@@ -2802,6 +2816,7 @@ class GPUBuffer {
                 };
                 poll();
             });
+            this._pendingMap = false;
         }
         if (!success) {
             throw new Error('Failed to map buffer');
@@ -2993,7 +3008,7 @@ class GPUCommandEncoder {
             return new GPURenderPassEncoder(passNative);
         }
 
-        const colorAtt = descriptor.colorAttachments[0];
+        const colorAtt = descriptor.colorAttachments[0] ?? {};
         const view = colorAtt.view;
         const cv = colorAtt.clearValue;
         const clearValue = Array.isArray(cv) ? {r: cv[0], g: cv[1], b: cv[2], a: cv[3]}
@@ -3018,14 +3033,14 @@ class GPUCommandEncoder {
         const depthAtt = descriptor.depthStencilAttachment;
         if (depthAtt) {
             const depthClearValue = depthAtt.depthClearValue !== undefined ? depthAtt.depthClearValue : 1.0;
-            const depthLoadOp = depthAtt.depthLoadOp || 'clear';
-            const depthStoreOp = depthAtt.depthStoreOp || 'store';
+            const depthLoadOp = depthAtt.depthLoadOp ?? 'undefined';
+            const depthStoreOp = depthAtt.depthStoreOp ?? 'undefined';
             const stencilLoadOp = depthAtt.stencilLoadOp || 'undefined';
             const stencilStoreOp = depthAtt.stencilStoreOp || 'undefined';
             const stencilClearValue = depthAtt.stencilClearValue !== undefined ? depthAtt.stencilClearValue : 0;
             const passNative = _encoder_beginRenderPassWithDepth(
                 this._native,
-                view._native,
+                view?._native,
                 clearValue.r, clearValue.g, clearValue.b, clearValue.a,
                 loadOp, storeOp,
                 depthAtt.view._native,
@@ -3187,12 +3202,12 @@ class GPUDevice {
         const hasMultisample = descriptor.multisample;
         const hasMRT = fragment?.targets?.length > 1;
 
-        if (hasVertexBuffers || hasDepthStencil || hasPrimitive || hasLayout || hasBlend || hasMultisample || hasMRT) {
+        if (!fragment || hasVertexBuffers || hasDepthStencil || hasPrimitive || hasLayout || hasBlend || hasMultisample || hasMRT) {
             const pipelineConfig = {
                 // Note: shader modules and layout passed as separate args, not in JSON
-                vertexEntry: vertex.entryPoint || 'main',
+                vertexEntry: vertex.entryPoint ?? '',
                 vertexBuffers: vertex.buffers || [],
-                fragmentEntry: fragment.entryPoint || 'main',
+                fragmentEntry: fragment?.entryPoint ?? '',
                 format: format,
                 topology: descriptor.primitive?.topology || 'triangle-list',
                 frontFace: descriptor.primitive?.frontFace || 'ccw',
@@ -3203,8 +3218,8 @@ class GPUDevice {
                 const ds = descriptor.depthStencil;
                 pipelineConfig.depthStencil = {
                     format: ds.format,
-                    depthWriteEnabled: ds.depthWriteEnabled !== false,
-                    depthCompare: ds.depthCompare || 'less',
+                    depthWriteEnabled: ds.depthWriteEnabled ?? (ds.format !== "stencil8"),
+                    depthCompare: ds.depthCompare ?? (ds.format === 'stencil8' ? 'always' : 'less'),
                     // Depth bias
                     depthBias: ds.depthBias,
                     depthBiasSlopeScale: ds.depthBiasSlopeScale,
@@ -3235,7 +3250,7 @@ class GPUDevice {
             const native = _device_createRenderPipelineWithBuffers(
                 JSON.stringify(pipelineConfig),
                 vertex.module._native,
-                fragment.module._native,
+                fragment?.module._native,
                 descriptor.layout?._native || null
             );
             return new GPURenderPipeline(native);
@@ -3244,9 +3259,9 @@ class GPUDevice {
         // Simple pipeline without vertex buffers
         const native = _device_createRenderPipeline(
             vertex.module._native,
-            vertex.entryPoint || 'main',
+            vertex.entryPoint ?? '',
             fragment.module._native,
-            fragment.entryPoint || 'main',
+            fragment.entryPoint ?? '',
             format
         );
         return new GPURenderPipeline(native);
@@ -3255,7 +3270,7 @@ class GPUDevice {
         const compute = descriptor.compute;
         const native = _device_createComputePipeline(
             compute.module._native,
-            compute.entryPoint || 'main',
+            compute.entryPoint ?? '',
             descriptor.layout?._native || null
         );
         return new GPUComputePipeline(native);
@@ -3618,6 +3633,43 @@ globalThis.document = {
     removeEventListener: canvas.removeEventListener
 };
 _surfaceCanvas.ownerDocument = window.document = document;
+// The document has one layout box. Its physical size follows SDL, independent
+// of changes to the canvas drawing buffer made inside a resize callback.
+globalThis.ResizeObserver = window.ResizeObserver = class ResizeObserver {
+    constructor(callback) {
+        this._callback = callback;
+    }
+    observe(target) {
+        if (target !== _surfaceCanvas) throw new TypeError('Expected the document canvas');
+        if (this._listener) return;
+        const notify = () => {
+            if (this._pending != null) return;
+            this._pending = requestAnimationFrame(() => {
+                this._pending = null;
+                const rect = target.getBoundingClientRect();
+                const width = _gpu_getCanvasWidth(), height = _gpu_getCanvasHeight();
+                const size = [rect.width, rect.height, width, height].join(',');
+                if (size === this._size) return;
+                this._size = size;
+                const box = [{inlineSize: rect.width, blockSize: rect.height}];
+                this._callback([{
+                    target, contentRect: rect, contentBoxSize: box, borderBoxSize: box,
+                    devicePixelContentBoxSize: [{inlineSize: width, blockSize: height}]
+                }], this);
+            });
+        };
+        this._listener = window.addEventListener('resize', notify);
+        notify();
+    }
+    unobserve(target) {
+        if (target === _surfaceCanvas) this.disconnect();
+    }
+    disconnect() {
+        if (this._listener) window.removeEventListener('resize', this._listener);
+        if (this._pending != null) cancelAnimationFrame(this._pending);
+        this._listener = this._pending = this._size = null;
+    }
+};
 globalThis.self = globalThis;
 Object.assign(globalThis, {window, addEventListener: window.addEventListener,
     removeEventListener: window.removeEventListener});

@@ -34,7 +34,7 @@ The MGFX WebGPU JS API closely follows the [W3C WebGPU specification](https://ww
 
 2. **Synchronous Mapping**: `buffer.mapAsync()` completes synchronously in MGFX (Dawn's immediate mode), but the API remains Promise-based for compatibility.
 
-3. **No Feature Limits**: Device limits are not exposed; the full Dawn capabilities are available.
+3. **Device limits**: MGFX exposes `maxTextureDimension2D`, `maxComputeWorkgroupsPerDimension` and `maxUniformBufferBindingSize` on the adapter and device.
 
 4. **MGFX Extensions**: Additional APIs for Skia integration (`Offscreen3DTexture`) and convenience functions (`createTextureFromImage`).
 
@@ -68,6 +68,12 @@ image.close();
 - Run trusted scripts only. This is native resource access with the host's file and network permissions. There is no browser origin sandbox, CORS enforcement, cookie jar or browser HTTP cache. Request bodies and upload methods are unsupported by the transport.
 
 For a full loader example see [Three.js on MGFX](../examples/three_js/README.md).
+
+For TypeScript shaders see [TypeGPU on MGFX](../examples/typegpu/README.md).
+The document canvas supports `ResizeObserver` with logical and device-pixel sizes.
+Render and compute pipelines can omit `entryPoint` when the shader has one entry
+for that stage. Stencil-only passes can use `stencil8`, an empty color attachment
+list and a pipeline without a fragment stage. Buffers expose `mapState`.
 
 ## Quick Start
 

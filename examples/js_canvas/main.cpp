@@ -139,6 +139,8 @@ int main(int argc, char* argv[]) {
     return 1;
 #else
     mgfx::ArgParser args("js_canvas_demo", "JavaScript canvas scripting");
+    bool noHighDPI = false;
+    args.addFlag("no-hidpi", '\0', "Use physical pixel dimensions for reproducible captures", &noHighDPI);
 
     // Add --engine flag for JavaScript engine selection
     std::string engineName;
@@ -189,6 +191,7 @@ int main(int argc, char* argv[]) {
     // Create MGFX context and window
     mgfx::Config config;
     config.title = "MGFX JS Canvas Demo";
+    config.highDPI = !noHighDPI;
     config.width = 800;   // Default width
     config.height = 600;  // Default height
     config.resizable = true;

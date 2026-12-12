@@ -42,6 +42,33 @@ The MGFX WebGPU JS API closely follows the [W3C WebGPU specification](https://ww
 
 ---
 
+## Asset loading
+
+Native JavaScript can load binary resources without converting them to arrays of numbers.
+
+```js
+const controller = new AbortController();
+const request = new Request('res://textures/paint.png', { signal: controller.signal });
+const response = await fetch(request);
+if (!response.ok) throw new Error(`Asset load failed (${response.status})`);
+const image = await createImageBitmap(await response.blob());
+const size = [image.width, image.height];
+const texture = device.createTexture({
+    size, format: 'rgba8unorm',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+});
+device.queue.copyExternalImageToTexture({source: image}, {texture}, size);
+image.close();
+```
+
+- `fetch` accepts a string, URL or Request for GET or HEAD. Relative paths and `res://` use the host's ResourceManager. Local reads run on the script thread. A missing file returns 404. Transport errors and aborts reject the promise.
+- HTTP(S) uses WinHTTP on Windows and libcurl when found by CMake on other native platforms. Transport workers hand complete responses back through the JS timer pump. An embedding host must keep calling `processTimers()`. Cancellation rejects the promise and requests worker shutdown. A pending native read can take until its timeout to stop.
+- Use `response.headers`, `ok`, `status`, `statusText` and `url` to inspect results. Consume a body once with `arrayBuffer()`, `bytes()`, `blob()`, `text()` or `json()`. Clone a buffered response before consumption to read twice. The reader and ProgressEvent support used by Three.js FileLoader delivers the completed buffer as one chunk. There is no incremental network streaming.
+- UTF-8 TextEncoder and TextDecoder, atob/btoa, Blob, data URLs, URL.createObjectURL and URL.revokeObjectURL support inline and embedded assets. Object URLs are scoped to one JS context. Revoke them after use. Skia decodes supported raster formats for Image and ImageBitmap. Bitmap resizing, cropping and browser color-management options are outside this subset.
+- Run trusted scripts only. This is native resource access with the host's file and network permissions. There is no browser origin sandbox, CORS enforcement, cookie jar or browser HTTP cache. Request bodies and upload methods are unsupported by the transport.
+
+For a full loader example see [Three.js on MGFX](../examples/three_js/README.md).
+
 ## Quick Start
 
 ```javascript

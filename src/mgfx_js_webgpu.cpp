@@ -20,10 +20,12 @@
 #include "mgfx_log.h"
 
 #include "include/core/SkImage.h"
+#include "include/core/SkData.h"
 #include "include/core/SkPixmap.h"
 
 #include <jsengine/jsengine.h>
 #include <choc/text/choc_JSON.h>
+#include <cstring>
 #include <iostream>
 #include <memory>
 #include <span>
@@ -100,6 +102,32 @@ WGPUTextureFormat stringToTextureFormat(const std::string& format)
     if (format == "rgba8unorm") return WGPUTextureFormat_RGBA8Unorm;
     if (format == "bgra8unorm-srgb") return WGPUTextureFormat_BGRA8UnormSrgb;
     if (format == "rgba8unorm-srgb") return WGPUTextureFormat_RGBA8UnormSrgb;
+    if (format == "r8uint") return WGPUTextureFormat_R8Uint;
+    if (format == "r8sint") return WGPUTextureFormat_R8Sint;
+    if (format == "r16uint") return WGPUTextureFormat_R16Uint;
+    if (format == "r16sint") return WGPUTextureFormat_R16Sint;
+    if (format == "r32uint") return WGPUTextureFormat_R32Uint;
+    if (format == "r32sint") return WGPUTextureFormat_R32Sint;
+    if (format == "r8unorm") return WGPUTextureFormat_R8Unorm;
+    if (format == "r8snorm") return WGPUTextureFormat_R8Snorm;
+    if (format == "r16float") return WGPUTextureFormat_R16Float;
+    if (format == "r32float") return WGPUTextureFormat_R32Float;
+    if (format == "rg8uint") return WGPUTextureFormat_RG8Uint;
+    if (format == "rg8sint") return WGPUTextureFormat_RG8Sint;
+    if (format == "rg16uint") return WGPUTextureFormat_RG16Uint;
+    if (format == "rg16sint") return WGPUTextureFormat_RG16Sint;
+    if (format == "rg32uint") return WGPUTextureFormat_RG32Uint;
+    if (format == "rg32sint") return WGPUTextureFormat_RG32Sint;
+    if (format == "rg8unorm") return WGPUTextureFormat_RG8Unorm;
+    if (format == "rg8snorm") return WGPUTextureFormat_RG8Snorm;
+    if (format == "rg16float") return WGPUTextureFormat_RG16Float;
+    if (format == "rg32float") return WGPUTextureFormat_RG32Float;
+    if (format == "rgba8uint") return WGPUTextureFormat_RGBA8Uint;
+    if (format == "rgba8sint") return WGPUTextureFormat_RGBA8Sint;
+    if (format == "rgba16uint") return WGPUTextureFormat_RGBA16Uint;
+    if (format == "rgba16sint") return WGPUTextureFormat_RGBA16Sint;
+    if (format == "rgba32uint") return WGPUTextureFormat_RGBA32Uint;
+    if (format == "rgba32sint") return WGPUTextureFormat_RGBA32Sint;
     if (format == "rgba16float") return WGPUTextureFormat_RGBA16Float;
     if (format == "rgba32float") return WGPUTextureFormat_RGBA32Float;
     if (format == "depth24plus") return WGPUTextureFormat_Depth24Plus;
@@ -122,6 +150,44 @@ WGPUStoreOp stringToStoreOp(const std::string& op)
     if (op == "discard") return WGPUStoreOp_Discard;
     if (op == "undefined") return WGPUStoreOp_Undefined;
     return WGPUStoreOp_Store;
+}
+
+WGPUVertexFormat vertexFormat(const std::string& name)
+{
+    static const std::unordered_map<std::string, WGPUVertexFormat> formats = {
+        {"float32", WGPUVertexFormat_Float32},
+        {"float32x2", WGPUVertexFormat_Float32x2},
+        {"float32x3", WGPUVertexFormat_Float32x3},
+        {"float32x4", WGPUVertexFormat_Float32x4},
+        {"uint32", WGPUVertexFormat_Uint32},
+        {"uint32x2", WGPUVertexFormat_Uint32x2},
+        {"uint32x3", WGPUVertexFormat_Uint32x3},
+        {"uint32x4", WGPUVertexFormat_Uint32x4},
+        {"sint32", WGPUVertexFormat_Sint32},
+        {"sint32x2", WGPUVertexFormat_Sint32x2},
+        {"sint32x3", WGPUVertexFormat_Sint32x3},
+        {"sint32x4", WGPUVertexFormat_Sint32x4},
+        {"uint8x2", WGPUVertexFormat_Uint8x2},
+        {"uint8x4", WGPUVertexFormat_Uint8x4},
+        {"sint8x2", WGPUVertexFormat_Sint8x2},
+        {"sint8x4", WGPUVertexFormat_Sint8x4},
+        {"unorm8x2", WGPUVertexFormat_Unorm8x2},
+        {"unorm8x4", WGPUVertexFormat_Unorm8x4},
+        {"snorm8x2", WGPUVertexFormat_Snorm8x2},
+        {"snorm8x4", WGPUVertexFormat_Snorm8x4},
+        {"uint16x2", WGPUVertexFormat_Uint16x2},
+        {"uint16x4", WGPUVertexFormat_Uint16x4},
+        {"sint16x2", WGPUVertexFormat_Sint16x2},
+        {"sint16x4", WGPUVertexFormat_Sint16x4},
+        {"unorm16x2", WGPUVertexFormat_Unorm16x2},
+        {"unorm16x4", WGPUVertexFormat_Unorm16x4},
+        {"snorm16x2", WGPUVertexFormat_Snorm16x2},
+        {"snorm16x4", WGPUVertexFormat_Snorm16x4},
+        {"float16x2", WGPUVertexFormat_Float16x2},
+        {"float16x4", WGPUVertexFormat_Float16x4},
+    };
+    auto it = formats.find(name);
+    return it != formats.end() ? it->second : static_cast<WGPUVertexFormat>(0);
 }
 
 WGPUPrimitiveTopology stringToTopology(const std::string& topology)
@@ -270,33 +336,65 @@ WGPUTextureView resolveTextureView(GPUTextureViewInfo* info, WebGPURegistry& reg
 {
     if (!info) return nullptr;
     // nullptr view means surface texture view
-    return info->view ? info->view : registry.currentSurfaceTextureView;
+    if (info->view) return info->view;
+#ifdef MGFX_HAS_GRAPHITE
+    if (registry.canvasTarget) return registry.canvasTarget->sceneTextureView();
+#endif
+    return registry.currentSurfaceTextureView;
 }
 
 } // anonymous namespace
 
 void WebGPURegistry::cleanup()
 {
-    // Note: All WebGPU objects now use private data pattern with JS finalizers.
-    // Only surface state needs manual cleanup here.
+    releaseSurfaceTextureView(*this);
+#ifdef MGFX_HAS_GRAPHITE
+    canvasTarget.reset();
+#endif
+}
 
-    // Release current surface texture view
-    if (currentSurfaceTextureView) {
-        wgpuTextureViewRelease(currentSurfaceTextureView);
-        currentSurfaceTextureView = nullptr;
+// A document canvas retains its pixels between frames, including when the
+// application renders just once. Present it at the SDL surface resolution.
+void WebGPURegistry::finishFrame(Window* window)
+{
+#ifdef MGFX_HAS_GRAPHITE
+    if (window && canvasTarget) {
+        updateCurrentSurfaceTexture(*this, window->surface());
+        if (!currentSurfaceTexture) return;
+        currentSurfaceTextureView = wgpuTextureCreateView(currentSurfaceTexture, nullptr);
+        if (!currentSurfaceTextureView) {
+            releaseSurfaceTextureView(*this);
+            return;
+        }
+        auto encoder = wgpuDeviceCreateCommandEncoder(window->device(), nullptr);
+        WGPURenderPassColorAttachment attachment{};
+        attachment.view = currentSurfaceTextureView;
+        attachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+        attachment.loadOp = WGPULoadOp_Clear;
+        attachment.storeOp = WGPUStoreOp_Store;
+        WGPURenderPassDescriptor desc{};
+        desc.colorAttachmentCount = 1;
+        desc.colorAttachments = &attachment;
+        auto pass = wgpuCommandEncoderBeginRenderPass(encoder, &desc);
+        canvasTarget->process(pass);
+        wgpuRenderPassEncoderEnd(pass);
+        wgpuRenderPassEncoderRelease(pass);
+        auto commands = wgpuCommandEncoderFinish(encoder, nullptr);
+        wgpuQueueSubmit(window->queue(), 1, &commands);
+        wgpuCommandBufferRelease(commands);
+        wgpuCommandEncoderRelease(encoder);
     }
-    currentSurfaceTexture = nullptr;
+#else
+    (void)window;
+#endif
+    releaseSurfaceTextureView(*this);
 }
 
 void updateCurrentSurfaceTexture(WebGPURegistry& registry, WGPUSurface surface)
 {
     if (!surface) return;
 
-    // Release previous view if any
-    if (registry.currentSurfaceTextureView) {
-        wgpuTextureViewRelease(registry.currentSurfaceTextureView);
-        registry.currentSurfaceTextureView = nullptr;
-    }
+    releaseSurfaceTextureView(registry);
 
     // Get current texture from surface
     WGPUSurfaceTexture surfaceTexture{};
@@ -316,6 +414,7 @@ void releaseSurfaceTextureView(WebGPURegistry& registry)
         wgpuTextureViewRelease(registry.currentSurfaceTextureView);
         registry.currentSurfaceTextureView = nullptr;
     }
+    if (registry.currentSurfaceTexture) wgpuTextureRelease(registry.currentSurfaceTexture);
     registry.currentSurfaceTexture = nullptr;
 }
 
@@ -882,9 +981,29 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             return c.undefined();
         });
 
-    // _gpuContext_getCurrentTexture() -> returns 0 (special marker for surface texture)
+    // _gpuContext_getCurrentTexture(width, height, retain) -> surface marker
     registerFunc(jsContext, "_gpuContext_getCurrentTexture",
-        [window, &registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
+        [window, &registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+#ifdef MGFX_HAS_GRAPHITE
+            if (window) {
+                int width = getArg<int>(args, 0, 0);
+                int height = getArg<int>(args, 1, 0);
+                auto& target = registry.canvasTarget;
+                if (width > 0 && height > 0 && getArg<bool>(args, 2, false)) {
+                    if (!target || target->format() != registry.configuredFormat) {
+                        target = PostProcessPipeline::Create(window->device(), window->queue(),
+                                                             width, height, registry.configuredFormat);
+                    } else if (target->width() != width || target->height() != height) {
+                        if (!target->resize(width, height)) target.reset();
+                    }
+                    if (target) return c.number(0);
+                } else {
+                    target.reset();
+                }
+            }
+#else
+            (void)args;
+#endif
             // Update current surface texture
             if (window) {
                 updateCurrentSurfaceTexture(registry, window->surface());
@@ -893,7 +1012,7 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             return c.number(0);
         });
 
-    // _texture_createView(textureId) -> GPUTextureView object with private data
+    // _texture_createView(textureId) -> GPUTextureView object with private data (surface only)
     // For surface texture (textureId == 0), returns an object with view = nullptr (marker for surface view)
     registerFunc(jsContext, "_texture_createView",
         [window, &registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
@@ -901,7 +1020,14 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
 
             WGPUTexture texture = nullptr;
             if (textureId == 0) {
-                // Surface texture
+#ifdef MGFX_HAS_GRAPHITE
+                if (registry.canvasTarget) {
+                    auto* info = new GPUTextureViewInfo();
+                    auto obj = c.newInstance(gpuTextureViewClassId);
+                    obj.setPrivateData(info);
+                    return obj;
+                }
+#endif
                 texture = registry.currentSurfaceTexture;
             }
             // TODO: Add support for user-created textures
@@ -946,6 +1072,18 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
         });
 
     // ---- Window dimensions ----
+
+    registerFunc(jsContext, "_gpu_getLimits",
+        [window](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
+            auto result = c.object();
+            WGPULimits limits{};
+            if (window && window->device() && wgpuDeviceGetLimits(window->device(), &limits) == WGPUStatus_Success) {
+                result.setProperty("maxComputeWorkgroupsPerDimension", c.number(limits.maxComputeWorkgroupsPerDimension));
+                result.setProperty("maxTextureDimension2D", c.number(limits.maxTextureDimension2D));
+                result.setProperty("maxUniformBufferBindingSize", c.number(static_cast<double>(limits.maxUniformBufferBindingSize)));
+            }
+            return result;
+        });
 
     // _gpu_getCanvasWidth() -> width
     registerFunc(jsContext, "_gpu_getCanvasWidth",
@@ -1041,29 +1179,13 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
                 return c.undefined();
             }
 
-            // Get the data from jsengine::Value (should be an array of numbers)
-            if (args.size() < 3 || !args[2].isArray()) {
-                log::error("writeBuffer: data must be an array");
-                return c.undefined();
+            if (args.size() < 3) return c.undefined();
+            size_t length = 0;
+            auto* data = args[2].getArrayBufferData(&length);
+            if (data && length && window->queue()) {
+                wgpuQueueWriteBuffer(window->queue(), bufInfo->buffer,
+                                     static_cast<uint64_t>(bufferOffset), data, length);
             }
-
-            // Convert array to bytes
-            std::vector<uint8_t> data;
-            auto dataArg = args[2];
-            uint32_t arraySize = dataArg.length();
-            data.reserve(arraySize);
-            for (uint32_t i = 0; i < arraySize; ++i) {
-                auto val = dataArg.getProperty(i);
-                data.push_back(static_cast<uint8_t>(val.toNumber()));
-            }
-
-            WGPUQueue queue = window->queue();
-            if (queue && !data.empty()) {
-                wgpuQueueWriteBuffer(queue, bufInfo->buffer,
-                                     static_cast<uint64_t>(bufferOffset),
-                                     data.data(), data.size());
-            }
-
             return c.undefined();
         });
 
@@ -1492,13 +1614,7 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
                             attr.offset = static_cast<uint64_t>(a["offset"].getWithDefault<int64_t>(0));
 
                             auto formatName = a["format"].toString();
-                            if (formatName == "float32") attr.format = WGPUVertexFormat_Float32;
-                            else if (formatName == "float32x2") attr.format = WGPUVertexFormat_Float32x2;
-                            else if (formatName == "float32x3") attr.format = WGPUVertexFormat_Float32x3;
-                            else if (formatName == "float32x4") attr.format = WGPUVertexFormat_Float32x4;
-                            else if (formatName == "uint32") attr.format = WGPUVertexFormat_Uint32;
-                            else if (formatName == "sint32") attr.format = WGPUVertexFormat_Sint32;
-                            else attr.format = WGPUVertexFormat_Float32;
+                            attr.format = vertexFormat(formatName);
 
                             attrs.push_back(attr);
                         }
@@ -1620,7 +1736,8 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             if (desc.hasObjectMember("topology")) {
                 pipelineDesc.primitive.topology = stringToTopology(desc["topology"].toString());
             }
-            pipelineDesc.primitive.frontFace = WGPUFrontFace_CCW;
+            pipelineDesc.primitive.frontFace = desc["frontFace"].toString() == "cw"
+                ? WGPUFrontFace_CW : WGPUFrontFace_CCW;
             pipelineDesc.primitive.cullMode = WGPUCullMode_None;
             if (desc.hasObjectMember("cullMode")) {
                 auto cullStr = desc["cullMode"].toString();
@@ -1927,7 +2044,7 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             auto storeOpStr = getArgStr(args, 7, "store");
             auto* depthViewInfo = args.size() > 8 ? args[8].getPrivateData<GPUTextureViewInfo>() : nullptr;
             double depthClearValue = getArg<double>(args, 9, 1.0);
-            // Optional stencil parameters (args 10-13)
+            // Optional depth/stencil parameters (10-14) and MSAA resolve target (15)
             auto depthLoadOpStr = getArgStr(args, 10, "clear");
             auto depthStoreOpStr = getArgStr(args, 11, "store");
             auto stencilLoadOpStr = getArgStr(args, 12, "clear");
@@ -1960,6 +2077,12 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             colorAttachment.storeOp = stringToStoreOp(storeOpStr);
             colorAttachment.clearValue = {clearR, clearG, clearB, clearA};
             colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+
+            if (args.size() > 15 && !args[15].isNullOrUndefined()) {
+                auto* resolve = args[15].getPrivateData<GPUTextureViewInfo>();
+                colorAttachment.resolveTarget = resolveTextureView(resolve, registry);
+                if (!colorAttachment.resolveTarget) return c.null();
+            }
 
             // Depth/stencil attachment
             WGPURenderPassDepthStencilAttachment depthAttachment{};
@@ -2006,6 +2129,8 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             samplerDesc.addressModeU = stringToAddressMode(desc["addressModeU"].toString());
             samplerDesc.addressModeV = stringToAddressMode(desc["addressModeV"].toString());
             samplerDesc.addressModeW = stringToAddressMode(desc["addressModeW"].toString());
+            if (desc.hasObjectMember("compare"))
+                samplerDesc.compare = stringToCompareFunction(desc["compare"].toString());
             samplerDesc.magFilter = stringToFilterMode(desc["magFilter"].toString());
             samplerDesc.minFilter = stringToFilterMode(desc["minFilter"].toString());
             samplerDesc.mipmapFilter = stringToMipmapFilterMode(desc["mipmapFilter"].toString());
@@ -2041,7 +2166,7 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
     // _queue_writeTexture(textureNative, data, bytesPerRow, width, height, mipLevel, originX, originY, arrayLayer, depthOrArrayLayers)
     // Parameters:
     //   textureNative: GPUTexture object with private data
-    //   data: array of bytes to write
+    //   data: ArrayBuffer of bytes to write
     //   bytesPerRow: bytes per row in the source data
     //   width, height: size of the region to write
     //   mipLevel: destination mip level (default 0)
@@ -2059,22 +2184,9 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
                 return c.undefined();
             }
 
-            // Get the data array
-            if (args.size() < 2 || !args[1].isArray()) {
-                log::error("writeTexture: data must be an array");
-                return c.undefined();
-            }
-
-            // Convert array to bytes
-            std::vector<uint8_t> data;
-            auto dataArg = args[1];
-            uint32_t arraySize = dataArg.length();
-            data.reserve(arraySize);
-            for (uint32_t i = 0; i < arraySize; ++i) {
-                auto val = dataArg.getProperty(i);
-                data.push_back(static_cast<uint8_t>(val.toNumber()));
-            }
-
+            if (args.size() < 2) return c.undefined();
+            size_t length = 0;
+            auto* data = args[1].getArrayBufferData(&length);
             int bytesPerRow = getArg<int>(args, 2, 0);
             int width = getArg<int>(args, 3, 0);
             int height = getArg<int>(args, 4, 0);
@@ -2085,7 +2197,7 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             int depthOrArrayLayers = getArg<int>(args, 9, 1);
 
             WGPUQueue queue = window->queue();
-            if (!queue || data.empty()) {
+            if (!queue || !data || !length) {
                 return c.undefined();
             }
 
@@ -2102,14 +2214,14 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             WGPUTexelCopyBufferLayout dataLayout{};
             dataLayout.offset = 0;
             dataLayout.bytesPerRow = static_cast<uint32_t>(bytesPerRow);
-            dataLayout.rowsPerImage = static_cast<uint32_t>(height);
+            dataLayout.rowsPerImage = static_cast<uint32_t>(getArg<int>(args, 10, height));
 
             WGPUExtent3D writeSize{};
             writeSize.width = static_cast<uint32_t>(width);
             writeSize.height = static_cast<uint32_t>(height);
             writeSize.depthOrArrayLayers = static_cast<uint32_t>(depthOrArrayLayers);
 
-            wgpuQueueWriteTexture(queue, &destination, data.data(), data.size(), &dataLayout, &writeSize);
+            wgpuQueueWriteTexture(queue, &destination, data, length, &dataLayout, &writeSize);
 
             return c.undefined();
         });
@@ -2121,25 +2233,17 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
     // _loadImageData(path) -> { width, height, data: [bytes] }
     registerFunc(jsContext, "_loadImageData",
         [resources](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto path = getArgStr(args, 0, "");
-            if (path.empty()) {
-                log::warn("loadImageData: empty path");
-                return c.undefined();
+            if (args.empty()) return c.undefined();
+            sk_sp<SkImage> image;
+            if (args[0].isArrayBuffer()) {
+                size_t size = 0;
+                auto* bytes = args[0].getArrayBufferData(&size);
+                if (bytes && size)
+                    image = SkImages::DeferredFromEncodedData(SkData::MakeWithCopy(bytes, size));
+            } else if (resources && *resources) {
+                image = (*resources)->loadImage(args[0].toString());
             }
-
-            // Get ResourceManager (may be null during early initialization)
-            ResourceManager* rm = resources ? *resources : nullptr;
-            if (!rm) {
-                log::warn("loadImageData: no ResourceManager available");
-                return c.undefined();
-            }
-
-            // Load image via ResourceManager
-            auto image = rm->loadImage(path);
-            if (!image) {
-                log::warn("loadImageData: failed to load '{}'", path);
-                return c.undefined();
-            }
+            if (!image) return c.undefined();
 
             int width = image->width();
             int height = image->height();
@@ -2158,7 +2262,7 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             }
 
             // Read pixels as RGBA8 unpremultiplied
-            std::vector<uint8_t> pixels(width * height * 4);
+            std::vector<uint8_t> pixels(static_cast<size_t>(width) * height * 4);
             SkImageInfo dstInfo = SkImageInfo::Make(
                 width, height, kRGBA_8888_SkColorType, kUnpremul_SkAlphaType);
             if (!pixmap.readPixels(dstInfo, pixels.data(), width * 4, 0, 0)) {
@@ -2171,13 +2275,7 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             result.setProperty("width", c.number(width));
             result.setProperty("height", c.number(height));
 
-            // Convert pixels to array (same pattern as writeBuffer)
-            auto dataArray = c.array();
-            uint32_t idx = 0;
-            for (uint8_t byte : pixels) {
-                dataArray.setProperty(idx++, c.number(byte));
-            }
-            result.setProperty("data", dataArray);
+            result.setProperty("data", c.newArrayBuffer(pixels.data(), pixels.size()));
 
             return result;
         });
@@ -2288,7 +2386,7 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             return c.number(state);
         });
 
-    // _buffer_getMappedRange(bufferNative, offset, size) -> array of bytes
+    // _buffer_getMappedRange(bufferNative, offset, size) -> ArrayBuffer
     registerFunc(jsContext, "_buffer_getMappedRange",
         [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             auto* bufInfo = args.size() > 0 ? args[0].getPrivateData<GPUBufferInfo>() : nullptr;
@@ -2311,13 +2409,22 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
                 return c.undefined();
             }
 
-            // Convert to array of bytes
-            auto arr = c.array();
-            const uint8_t* bytes = static_cast<const uint8_t*>(data);
-            for (int64_t i = 0; i < size; i++) {
-                arr.setProperty(static_cast<uint32_t>(i), c.number(bytes[i]));
+            return c.newArrayBuffer(data, static_cast<size_t>(size));
+        });
+
+    // JS holds a copy so a retained ArrayBuffer never points at unmapped memory.
+    registerFunc(jsContext, "_buffer_writeMappedRange",
+        [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (args.size() < 3) return c.undefined();
+            auto* info = args[0].getPrivateData<GPUBufferInfo>();
+            size_t size = 0;
+            auto* src = args[2].getArrayBufferData(&size);
+            if (info && info->buffer && src && size) {
+                auto offset = static_cast<size_t>(getArg<int64_t>(args, 1, 0));
+                if (auto* dst = wgpuBufferGetMappedRange(info->buffer, offset, size))
+                    std::memcpy(dst, src, size);
             }
-            return arr;
+            return c.undefined();
         });
 
     // _buffer_unmap(bufferNative)
@@ -2327,6 +2434,49 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
 
             if (bufInfo && bufInfo->buffer) {
                 wgpuBufferUnmap(bufInfo->buffer);
+            }
+            return c.undefined();
+        });
+
+    // Three.js copies its scene color into a texture before rendering
+    // transmissive glTF materials. Argument zero on a texture means canvas.
+    registerFunc(jsContext, "_encoder_copyTexture",
+        [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (args.size() < 15) return c.undefined();
+            auto* encoder = args[0].getPrivateData<GPUCommandEncoderInfo>();
+            if (!encoder || !encoder->encoder) return c.undefined();
+            auto number = [&](size_t i) { return static_cast<uint32_t>(getArg<int64_t>(args, i, 0)); };
+            auto texture = [&](size_t i) {
+                WGPUTexelCopyTextureInfo info{};
+                if (args[i].isNumber()) {
+#ifdef MGFX_HAS_GRAPHITE
+                    if (registry.canvasTarget) info.texture = registry.canvasTarget->sceneTexture();
+                    else
+#endif
+                    info.texture = registry.currentSurfaceTexture;
+                } else if (auto* tex = args[i].getPrivateData<GPUTextureInfo>()) {
+                    info.texture = tex->texture;
+                }
+                info.mipLevel = number(i + 1);
+                info.origin = {number(i + 2), number(i + 3), number(i + 4)};
+                info.aspect = WGPUTextureAspect_All;
+                return info;
+            };
+            const auto src = texture(1);
+            const WGPUExtent3D size{number(11), number(12), number(13)};
+            if (!src.texture) return c.undefined();
+            if (args[14].toBoolean()) {
+                auto* buffer = args[6].getPrivateData<GPUBufferInfo>();
+                if (!buffer || !buffer->buffer) return c.undefined();
+                WGPUTexelCopyBufferInfo dst{};
+                dst.buffer = buffer->buffer;
+                dst.layout.offset = static_cast<uint64_t>(getArg<int64_t>(args, 7, 0));
+                dst.layout.bytesPerRow = number(8);
+                dst.layout.rowsPerImage = number(9);
+                wgpuCommandEncoderCopyTextureToBuffer(encoder->encoder, &src, &dst, &size);
+            } else {
+                const auto dst = texture(6);
+                if (dst.texture) wgpuCommandEncoderCopyTextureToTexture(encoder->encoder, &src, &dst, &size);
             }
             return c.undefined();
         });
@@ -2598,9 +2748,10 @@ class GPUTexture {
             const format = descriptor.format || this.format;
             const dimension = descriptor.dimension || '2d';
             const baseMipLevel = descriptor.baseMipLevel || 0;
-            const mipLevelCount = descriptor.mipLevelCount !== undefined ? descriptor.mipLevelCount : 1;
+            const mipLevelCount = descriptor.mipLevelCount ?? (this.mipLevelCount - baseMipLevel);
             const baseArrayLayer = descriptor.baseArrayLayer || 0;
-            const arrayLayerCount = descriptor.arrayLayerCount !== undefined ? descriptor.arrayLayerCount : 1;
+            const arrayLayerCount = descriptor.arrayLayerCount ?? (dimension === 'cube' ? 6 :
+                dimension.endsWith('-array') ? this.depthOrArrayLayers - baseArrayLayer : 1);
             const aspect = descriptor.aspect || 'all';
 
             const native = _texture_createViewForTexture(
@@ -2619,7 +2770,10 @@ class GPUTexture {
 }
 
 class GPUBuffer {
-    constructor(native, size) {
+    constructor(native, size, mapped) {
+        this._mapOffset = 0;
+        this._mapSize = mapped ? size : undefined;
+        this._writable = !!mapped;
         this._native = native;
         this.size = size;
         this._mappedRanges = [];
@@ -2652,28 +2806,26 @@ class GPUBuffer {
         if (!success) {
             throw new Error('Failed to map buffer');
         }
+        this._writable = mode === GPUMapMode.WRITE;
         this._mapOffset = offset;
         this._mapSize = actualSize;
     }
     getMappedRange(offset = 0, size) {
         if (!this._native) throw new Error('Buffer destroyed');
-        const actualOffset = this._mapOffset + offset;
-        const actualSize = size !== undefined ? size : this._mapSize - offset;
-        const bytes = _buffer_getMappedRange(this._native, actualOffset, actualSize);
-        if (!bytes) {
-            throw new Error('Failed to get mapped range');
-        }
-        // Convert to ArrayBuffer
-        const arrayBuffer = new ArrayBuffer(actualSize);
-        const view = new Uint8Array(arrayBuffer);
-        for (let i = 0; i < actualSize; i++) {
-            view[i] = bytes[i];
-        }
-        this._mappedRanges.push(arrayBuffer);
-        return arrayBuffer;
+        const end = this._mapOffset + this._mapSize;
+        const length = size === undefined ? end - offset : size;
+        if (this._mapSize === undefined || offset < this._mapOffset || length < 0 || offset + length > end)
+            throw new RangeError('Invalid mapped range');
+        const data = this._writable ? new ArrayBuffer(length)
+            : _buffer_getMappedRange(this._native, offset, length);
+        if (!data) throw new Error('Failed to get mapped range');
+        if (this._writable) this._mappedRanges.push({offset, data});
+        return data;
     }
     unmap() {
         if (this._native) {
+            for (const {offset, data} of this._mappedRanges)
+                _buffer_writeMappedRange(this._native, offset, data);
             _buffer_unmap(this._native);
         }
         this._mappedRanges = [];
@@ -2745,7 +2897,28 @@ class GPUPipelineLayout {
     }
 }
 
+// Record supported bundle commands and replay them through the native pass.
+// This also keeps their resource wrappers alive for repeated mipmap passes.
+class GPURenderBundleEncoder {
+    constructor() { this.commands = []; }
+    setPipeline(...args) { this.commands.push(pass => pass.setPipeline(...args)); }
+    setBindGroup(...args) { this.commands.push(pass => pass.setBindGroup(...args)); }
+    setVertexBuffer(...args) { this.commands.push(pass => pass.setVertexBuffer(...args)); }
+    setIndexBuffer(...args) { this.commands.push(pass => pass.setIndexBuffer(...args)); }
+    draw(...args) { this.commands.push(pass => pass.draw(...args)); }
+    drawIndexed(...args) { this.commands.push(pass => pass.drawIndexed(...args)); }
+    finish() {
+        const bundle = this.commands;
+        this.commands = null;
+        return bundle;
+    }
+}
+
 class GPURenderPassEncoder {
+    executeBundles(bundles) {
+        for (const commands of bundles)
+            for (const command of commands) command(this);
+    }
     constructor(native) {
         this._native = native;
     }
@@ -2822,13 +2995,15 @@ class GPUCommandEncoder {
 
         const colorAtt = descriptor.colorAttachments[0];
         const view = colorAtt.view;
-        const clearValue = colorAtt.clearValue || { r: 0, g: 0, b: 0, a: 1 };
+        const cv = colorAtt.clearValue;
+        const clearValue = Array.isArray(cv) ? {r: cv[0], g: cv[1], b: cv[2], a: cv[3]}
+            : cv || { r: 0, g: 0, b: 0, a: 1 };
         const loadOp = colorAtt.loadOp || 'clear';
         const storeOp = colorAtt.storeOp || 'store';
 
         // Check for MSAA resolve target
         const resolveTarget = colorAtt.resolveTarget;
-        if (resolveTarget) {
+        if (resolveTarget && !descriptor.depthStencilAttachment) {
             const passNative = _encoder_beginRenderPassWithMSAA(
                 this._native,
                 view._native,
@@ -2857,7 +3032,7 @@ class GPUCommandEncoder {
                 depthClearValue,
                 depthLoadOp, depthStoreOp,
                 stencilLoadOp, stencilStoreOp,
-                stencilClearValue
+                stencilClearValue, resolveTarget?._native
             );
             return new GPURenderPassEncoder(passNative);
         }
@@ -2875,6 +3050,18 @@ class GPUCommandEncoder {
         const passNative = _encoder_beginComputePass(this._native);
         return new GPUComputePassEncoder(passNative);
     }
+    _copyTexture(source, destination, size, toBuffer) {
+        const texture = t => {
+            const o = t.origin || {};
+            return [t.texture._native, t.mipLevel ?? 0, o.x ?? o[0] ?? 0, o.y ?? o[1] ?? 0, o.z ?? o[2] ?? 0];
+        };
+        const target = toBuffer ? [destination.buffer._native, destination.offset ?? 0,
+            destination.bytesPerRow ?? 0xffffffff, destination.rowsPerImage ?? 0xffffffff, 0] : texture(destination);
+        _encoder_copyTexture(this._native, ...texture(source), ...target,
+            size.width ?? size[0], size.height ?? size[1] ?? 1, size.depthOrArrayLayers ?? size[2] ?? 1, toBuffer);
+    }
+    copyTextureToTexture(source, destination, size) { this._copyTexture(source, destination, size, false); }
+    copyTextureToBuffer(source, destination, size) { this._copyTexture(source, destination, size, true); }
     copyBufferToBuffer(source, sourceOffset, destination, destinationOffset, size) {
         if (!this._native || !source._native || !destination._native) return;
         _encoder_copyBufferToBuffer(
@@ -2917,45 +3104,44 @@ class GPUQueue {
         _queue_submit(...natives);
     }
     writeBuffer(buffer, bufferOffset, data, dataOffset = 0, size) {
-        // Convert TypedArray to byte array for native function
-        let bytes;
-        if (data instanceof ArrayBuffer) {
-            bytes = Array.from(new Uint8Array(data));
-        } else if (ArrayBuffer.isView(data)) {
-            // TypedArray (Float32Array, Uint8Array, etc.)
-            const byteArray = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-            bytes = Array.from(byteArray);
-        } else if (Array.isArray(data)) {
-            bytes = data;
-        } else {
-            console.warn('writeBuffer: unsupported data type');
-            return;
-        }
-
-        // Apply dataOffset and size
-        if (dataOffset > 0 || size !== undefined) {
-            const actualSize = size !== undefined ? size : bytes.length - dataOffset;
-            bytes = bytes.slice(dataOffset, dataOffset + actualSize);
-        }
-
         if (!buffer._native) return;
-        _queue_writeBuffer(buffer._native, bufferOffset, bytes);
+        if (Array.isArray(data)) data = new Uint8Array(data);
+        const unit = data.BYTES_PER_ELEMENT || 1;
+        const start = dataOffset * unit;
+        const length = size === undefined ? data.byteLength - start : size * unit;
+        if (start < 0 || length < 0 || start + length > data.byteLength)
+            throw new RangeError('writeBuffer range');
+        const source = ArrayBuffer.isView(data) ? data.buffer : data;
+        const offset = (data.byteOffset || 0) + start;
+        _queue_writeBuffer(buffer._native, bufferOffset,
+            offset === 0 && length === source.byteLength ? source : source.slice(offset, offset + length));
+    }
+    copyExternalImageToTexture(source, destination, size) {
+        const image = source.source._pixels ? source.source._pixels() : loadImageData(source.source.src);
+        const width = size.width ?? size[0], height = size.height ?? size[1];
+        const x = source.origin?.x ?? source.origin?.[0] ?? 0;
+        const y = source.origin?.y ?? source.origin?.[1] ?? 0;
+        if (!image || x < 0 || y < 0 || x + width > image.width || y + height > image.height)
+            throw new RangeError('Invalid source image region');
+        const pixels = new Uint8Array(width * height * 4);
+        for (let row = 0; row < height; row++) {
+            const start = ((y + (source.flipY ? height - 1 - row : row)) * image.width + x) * 4;
+            pixels.set(image.data.subarray(start, start + width * 4), row * width * 4);
+        }
+        if (destination.premultipliedAlpha) {
+            for (let i = 0; i < pixels.length; i += 4) {
+                const alpha = pixels[i + 3] / 255;
+                for (let j = 0; j < 3; j++) pixels[i+j] = Math.round(pixels[i+j] * alpha);
+            }
+        }
+        this.writeTexture(destination, pixels, {bytesPerRow: width * 4}, size);
     }
     writeTexture(destination, data, dataLayout, size) {
-        // Convert TypedArray to byte array for native function
-        let bytes;
-        if (data instanceof ArrayBuffer) {
-            bytes = Array.from(new Uint8Array(data));
-        } else if (ArrayBuffer.isView(data)) {
-            const byteArray = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-            bytes = Array.from(byteArray);
-        } else if (Array.isArray(data)) {
-            bytes = data;
-        } else {
-            console.warn('writeTexture: unsupported data type');
-            return;
-        }
-
+        if (Array.isArray(data)) data = new Uint8Array(data);
+        const source = ArrayBuffer.isView(data) ? data.buffer : data;
+        const offset = (data.byteOffset || 0) + (dataLayout.offset || 0);
+        const end = (data.byteOffset || 0) + data.byteLength;
+        const bytes = offset === 0 && end === source.byteLength ? source : source.slice(offset, end);
         const width = size.width || size[0];
         const height = size.height || size[1];
         const depthOrArrayLayers = size.depthOrArrayLayers || size[2] || 1;
@@ -2970,7 +3156,7 @@ class GPUQueue {
         if (!destination.texture._native) return;
         _queue_writeTexture(
             destination.texture._native, bytes, bytesPerRow, width, height, mipLevel,
-            originX, originY, arrayLayer, depthOrArrayLayers
+            originX, originY, arrayLayer, depthOrArrayLayers, dataLayout.rowsPerImage ?? height
         );
     }
 }
@@ -2978,11 +3164,15 @@ class GPUQueue {
 class GPUDevice {
     constructor() {
         this.queue = new GPUQueue();
+        this.limits = _gpu_getLimits();
+        this.features = new Set();
+        this.lost = new Promise(() => {});
     }
     createShaderModule(descriptor) {
         const native = _device_createShaderModule(descriptor.code);
         return new GPUShaderModule(native);
     }
+    async createRenderPipelineAsync(descriptor) { return this.createRenderPipeline(descriptor); }
     createRenderPipeline(descriptor) {
         const vertex = descriptor.vertex;
         const fragment = descriptor.fragment;
@@ -2991,13 +3181,13 @@ class GPUDevice {
         // Check if vertex buffers, depth stencil, cull mode, explicit layout, blend, multisample, or MRT are specified - use extended function
         const hasVertexBuffers = vertex.buffers && vertex.buffers.length > 0;
         const hasDepthStencil = descriptor.depthStencil;
-        const hasCullMode = descriptor.primitive?.cullMode;
+        const hasPrimitive = descriptor.primitive;
         const hasLayout = descriptor.layout && descriptor.layout._native;
         const hasBlend = fragment?.targets?.[0]?.blend;
         const hasMultisample = descriptor.multisample;
         const hasMRT = fragment?.targets?.length > 1;
 
-        if (hasVertexBuffers || hasDepthStencil || hasCullMode || hasLayout || hasBlend || hasMultisample || hasMRT) {
+        if (hasVertexBuffers || hasDepthStencil || hasPrimitive || hasLayout || hasBlend || hasMultisample || hasMRT) {
             const pipelineConfig = {
                 // Note: shader modules and layout passed as separate args, not in JSON
                 vertexEntry: vertex.entryPoint || 'main',
@@ -3005,6 +3195,7 @@ class GPUDevice {
                 fragmentEntry: fragment.entryPoint || 'main',
                 format: format,
                 topology: descriptor.primitive?.topology || 'triangle-list',
+                frontFace: descriptor.primitive?.frontFace || 'ccw',
                 cullMode: descriptor.primitive?.cullMode || 'none'
             };
 
@@ -3096,6 +3287,7 @@ class GPUDevice {
         tex.dimension = dimension;
         return tex;
     }
+    createRenderBundleEncoder() { return new GPURenderBundleEncoder(); }
     createCommandEncoder(descriptor) {
         const native = _device_createCommandEncoder();
         return new GPUCommandEncoder(native);
@@ -3107,7 +3299,7 @@ class GPUDevice {
             descriptor.mappedAtCreation || false
         );
         if (!native) return null;
-        return new GPUBuffer(native, descriptor.size);
+        return new GPUBuffer(native, descriptor.size, descriptor.mappedAtCreation);
     }
     createBindGroupLayout(descriptor) {
         const entries = descriptor.entries.map(e => {
@@ -3134,6 +3326,7 @@ class GPUDevice {
             mipmapFilter: descriptor.mipmapFilter || 'nearest',
             lodMinClamp: descriptor.lodMinClamp || 0,
             lodMaxClamp: descriptor.lodMaxClamp || 32,
+            compare: descriptor.compare,
             maxAnisotropy: descriptor.maxAnisotropy || 1
         };
         const native = _device_createSampler(JSON.stringify(desc));
@@ -3222,7 +3415,7 @@ function loadImageData(path) {
 // Split string literal for MSVC 16KB limit (C2026)
 R"JS(
 class GPUAdapter {
-    constructor() {}
+    constructor() { this.features = new Set(); this.limits = _gpu_getLimits(); }
     requestDevice(descriptor) {
         _gpu_requestDevice();
         return Promise.resolve(new GPUDevice());
@@ -3240,8 +3433,9 @@ class GPUCanvasContext {
         this._configured = true;
     }
     getCurrentTexture() {
-        const textureId = _gpuContext_getCurrentTexture();
-        return new GPUTexture(textureId, _gpu_getCanvasWidth(), _gpu_getCanvasHeight(), this._format, true);
+        const {width, height} = this.canvas;
+        const textureId = _gpuContext_getCurrentTexture(width, height, this._retain);
+        return new GPUTexture(textureId, width, height, this._format, true);
     }
     getPreferredFormat() {
         return _gpu_getSurfaceFormat();
@@ -3352,6 +3546,84 @@ navigator.gpu = {
 // ==========================================================================
 const _originalGetContext = canvas.getContext?.bind(canvas);
 const _webgpuContext = new GPUCanvasContext();
+)JS"
+R"JS(
+// Three tests texture sources with instanceof even when no video is used.
+globalThis.VideoFrame = class VideoFrame {
+    constructor() { throw new Error('VideoFrame decoding is unavailable'); }
+};
+
+// A browser canvas may request a different resolution from the SDL surface.
+const _surfaceCanvas = {
+    style: {},
+    get width() { return this._width ?? _gpu_getCanvasWidth(); },
+    set width(value) { this._width = Math.max(1, Math.floor(value)); },
+    get height() { return this._height ?? _gpu_getCanvasHeight(); },
+    set height(value) { this._height = Math.max(1, Math.floor(value)); },
+    get clientWidth() { return window.innerWidth; },
+    get clientHeight() { return window.innerHeight; },
+    getBoundingClientRect() {
+        return {left: 0, top: 0, width: this.clientWidth, height: this.clientHeight,
+                right: this.clientWidth, bottom: this.clientHeight, x: 0, y: 0};
+    },
+    getContext(type) { return type === 'webgpu' ? _documentContext : canvas.getContext(type); },
+    addEventListener(type, cb) {
+        if (type !== 'wheel') return canvas.addEventListener(type, cb);
+        // SDL reports wheel steps with positive Y upward. Browser clients
+        // expect pixels with positive Y downward.
+        this._wheel ??= new Map();
+        if (!this._wheel.has(cb)) {
+            this._wheel.set(cb, canvas.addEventListener(type, event => {
+                event.deltaMode = 0;
+                event.deltaX *= 100;
+                event.deltaY *= -100;
+                cb(event);
+            }));
+        }
+        return this._wheel.get(cb);
+    },
+    removeEventListener(type, cb) {
+        if (type === 'wheel' && this._wheel?.has(cb)) {
+            canvas.removeEventListener(type, this._wheel.get(cb));
+            this._wheel.delete(cb);
+        } else {
+            canvas.removeEventListener(type, cb);
+        }
+    },
+    setAttribute(name, value) { this[name] = String(value); },
+    getRootNode() { return document; },
+    setPointerCapture(id) { this._capture = id; },
+    hasPointerCapture(id) { return this._capture === id; },
+    releasePointerCapture(id) { if (this._capture === id) delete this._capture; }
+};
+const _documentContext = new GPUCanvasContext();
+_documentContext.canvas = _surfaceCanvas;
+_documentContext._retain = true;
+_webgpuContext.canvas = _surfaceCanvas;
+globalThis.HTMLImageElement = Image;
+globalThis.document = {
+    body: { appendChild(element) { return element; } },
+    createElement(tag) {
+        if (tag.toLowerCase() === 'img') return new Image();
+        if (tag.toLowerCase() === 'canvas') return _surfaceCanvas;
+        throw new Error('Unsupported element: ' + tag);
+    },
+    createElementNS(ns, tag) { return this.createElement(tag); },
+    getElementById(id) { return id === (_surfaceCanvas.id || 'canvas') ? _surfaceCanvas : null; },
+    querySelector(selector) {
+        if (selector.startsWith('#')) return this.getElementById(selector.slice(1));
+        return selector === 'canvas' ? _surfaceCanvas : null;
+    },
+    addEventListener: canvas.addEventListener,
+    removeEventListener: canvas.removeEventListener
+};
+_surfaceCanvas.ownerDocument = window.document = document;
+globalThis.self = globalThis;
+Object.assign(globalThis, {window, addEventListener: window.addEventListener,
+    removeEventListener: window.removeEventListener});
+for (const name of ['innerWidth', 'innerHeight', 'devicePixelRatio'])
+    Object.defineProperty(globalThis, name, {get: () => window[name]});
+Object.assign(globalThis, {GPUShaderStage, GPUBufferUsage, GPUTextureUsage, GPUMapMode});
 
 canvas.getContext = function(type) {
     if (type === 'webgpu') {

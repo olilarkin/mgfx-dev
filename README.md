@@ -89,6 +89,7 @@ A multi-window WebGPU graphics framework using SDL3 for window management, desig
 - **HiDPI fonts** - Automatic font rebuilding on scale changes
 
 ### JavaScript Scripting (Optional)
+- **[Three.js on native WebGPU](examples/three_js/README.md)** - Run ES modules with the npm build of Three.js, including an animated example with OrbitControls
 - **QuickJS integration** - Enable with `MGFX_ENABLE_JS=ON`
 - **ES modules** - Modern JavaScript module loading
 - **Canvas2D bindings** - Full Canvas API accessible from JavaScript

@@ -1,0 +1,17 @@
+{
+  "name": "mgfx-typegpu",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node build.mjs && node smoke.mjs"
+  },
+  "dependencies": {
+    "esbuild": "0.28.2",
+    "typegpu": "0.12.12",
+    "unplugin-typegpu": "0.12.9"
+  },
+  "devDependencies": {
+    "pngjs": "7.0.0"
+  }
+}

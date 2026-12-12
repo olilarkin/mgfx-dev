@@ -91,6 +91,7 @@ A multi-window WebGPU graphics framework using SDL3 for window management, desig
 ### JavaScript Scripting (Optional)
 - **[p5.js on native MGFX](examples/p5_js/README.md)** - Run global and instance-mode 2D sketches with `js_canvas_demo --p5 sketch.js`
 - **[Three.js on native WebGPU](examples/three_js/README.md)** - Run ES modules with the npm build of Three.js, including an animated example with OrbitControls
+- **[TypeGPU on native WebGPU](examples/typegpu/README.md)** - Compile TypeScript shaders and run eight upstream examples, including boids, confetti and ray marching
 - **QuickJS integration** - Enable with `MGFX_ENABLE_JS=ON`
 - **ES modules** - Modern JavaScript module loading
 - **Canvas2D bindings** - Full Canvas API accessible from JavaScript

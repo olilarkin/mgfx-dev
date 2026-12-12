@@ -144,6 +144,42 @@
             return el;
         }
         remove() { this.parentNode?.removeChild(this); }
+        // p5.describe(), describeElement() and textOutput() write fallback
+        // markup into the canvas, then look up its headings and tables by ID.
+        // Keep that subtree queryable without executing HTML or laying it out.
+        get innerHTML() { return this._html ?? ''; }
+        set innerHTML(value) {
+            for (const child of this.children) child.parentNode = child.parentElement = null;
+            this.children.length = 0;
+            this._html = String(value);
+            this._insertMarkup(this._html, 0);
+        }
+        insertAdjacentHTML(where, html) {
+            if (where === 'beforeend' || where === 'afterbegin') {
+                this._html = where === 'beforeend' ? this.innerHTML + html : html + this.innerHTML;
+                this._insertMarkup(html, where === 'beforeend' ? this.children.length : 0);
+            } else if (this.parentNode && (where === 'beforebegin' || where === 'afterend')) {
+                const index = this.parentNode.children.indexOf(this);
+                this.parentNode._insertMarkup(html, index + (where === 'afterend' ? 1 : 0));
+            }
+        }
+        _insertMarkup(html, index) {
+            const stack = [this];
+            for (const [,close,tag,attrs] of html.matchAll(/<(\/?)([a-z][\w-]*)\b([^>]*)>/gi)) {
+                if (close) {
+                    if (stack.length > 1) stack.pop();
+                    continue;
+                }
+                const parent = stack[stack.length - 1];
+                const el = new Element(tag);
+                for (const [,name,,value] of attrs.matchAll(/([\w-]+)\s*=\s*(["'])(.*?)\2/g))
+                    el.setAttribute(name, value);
+                el.parentNode = el.parentElement = parent;
+                if (parent === this) parent.children.splice(index++, 0, el);
+                else parent.children.push(el);
+                if (!/^(br|hr|img|input|meta|link)$/i.test(tag) && !attrs.endsWith('/')) stack.push(el);
+            }
+        }
         get className() { return [...this.classList].join(' '); }
         set className(v) {
             this.classList.clear();
@@ -194,6 +230,25 @@
         }
     }
 
+    // The accessible output helpers map shape positions through the canvas
+    // transform and map the corners back into sketch coordinates.
+    class DOMPoint {
+        constructor(x = 0, y = 0) { this.x = x; this.y = y; }
+        matrixTransform({a,b,c,d,e,f}) {
+            return new DOMPoint(a*this.x + c*this.y + e, b*this.x + d*this.y + f);
+        }
+    }
+    class DOMMatrix {
+        constructor({a,b,c,d,e,f}) { Object.assign(this,{a,b,c,d,e,f}); }
+        inverse() {
+            const {a,b,c,d,e,f} = this;
+            const det = a*d - b*c;
+            return new DOMMatrix({a:d/det, b:-b/det, c:-c/det, d:a/det,
+                e:(c*f-d*e)/det, f:(b*e-a*f)/det});
+        }
+    }
+    Object.assign(browser, { DOMPoint, DOMPointReadOnly: DOMPoint, DOMMatrix });
+
     class Context extends CanvasRenderingContext2D {
         constructor(element) {
             super();
@@ -201,6 +256,7 @@
             this.stack = [];
         }
         get canvas() { return this.element; }
+        getTransform() { return new DOMMatrix(_canvas_getTransform()); }
         save() {
             super.save();
             this.stack.push(Object.fromEntries(Object.entries(this).filter(([k]) => k.startsWith('_'))));
@@ -319,10 +375,46 @@
         lastHeight = el.scrollHeight;
     }
     browser.__installP5Resize = () => {
+        // Resolve website-root assets from the sketch's local assets directory.
+        for (const name of ['loadImage','loadFont','loadSound','loadJSON','loadTable']) {
+            const load = p5.prototype[name];
+            if (load) p5.prototype[name] = function(url, ...args) {
+                if (typeof url === 'string' && url.startsWith('/assets/')) url = url.slice(1);
+                return load.call(this, url, ...args);
+            };
+        }
+        p5.Color.prototype.array ??= function() { return this._array.slice(); };
         p5.prototype.registerMethod('afterSetup', function() {
             if (this.canvas) owners.set(this.canvas, this);
         });
     };
+
+    // Newer global sketches await loaders in async setup(). p5 1.x starts
+    // drawing immediately and returns placeholders, so bridge just that mode.
+    function supportAsyncSetup() {
+        const setup = browser.setup, draw = browser.draw;
+        if (setup?.constructor?.name !== 'AsyncFunction') return;
+        let ready = false;
+        browser.setup = function() {
+            for (const name of ['loadImage','loadFont','loadSound','loadJSON','loadTable']) {
+                const load = browser[name];
+                if (!load) continue;
+                browser[name] = (url, ...args) => new Promise((resolve,reject) => {
+                    const options = args.filter(v => typeof v !== 'function');
+                    const [success, failure] = args.filter(v => typeof v === 'function');
+                    if (name === 'loadTable' && options[0] === ',') options[0] = 'csv';
+                    load(url, ...options, value => {
+                        try { success?.(value); resolve(value); } catch (e) { reject(e); }
+                    }, error => { reject(error); failure?.(error); });
+                });
+            }
+            setup.call(this).then(() => {
+                ready = true;
+                if (draw && !browser.isLooping()) browser.redraw();
+            }, error => console.error('Async setup failed', String(error), error?.stack));
+        };
+        if (draw) browser.draw = function() { if (ready) return draw.call(this); };
+    }
 
     browser.__startP5 = lookup => {
         for (const name of [
@@ -335,7 +427,10 @@
                 if (typeof fn === 'function') browser[name] = fn;
             } catch (e) { if (!(e instanceof ReferenceError)) throw e; }
         }
-        if (!p5.instance && (browser.setup || browser.draw)) new p5();
+        if (!p5.instance && (browser.setup || browser.draw)) {
+            supportAsyncSetup();
+            new p5();
+        }
         function sizeWindowFromCanvas(el) {
             const w = el.scrollWidth, h = el.scrollHeight;
             if (!w || !h) return;

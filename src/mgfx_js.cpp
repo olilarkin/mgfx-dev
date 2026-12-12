@@ -790,6 +790,19 @@ struct JsContext::Impl {
             return c.undefined();
         });
 
+        registerFunc(ctx, "_canvas_getTransform", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
+            if (!currentCanvas) return c.undefined();
+            const auto m = currentCanvas->getTransform();
+            auto result = c.object();
+            result.setProperty("a", c.number(m.a));
+            result.setProperty("b", c.number(m.b));
+            result.setProperty("c", c.number(m.c));
+            result.setProperty("d", c.number(m.d));
+            result.setProperty("e", c.number(m.e));
+            result.setProperty("f", c.number(m.f));
+            return result;
+        });
+
         registerFunc(ctx, "_canvas_resetTransform", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
             if (currentCanvas) currentCanvas->resetTransform();
             return c.undefined();

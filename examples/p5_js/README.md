@@ -90,6 +90,32 @@ in memory for the life of the script. Hardware sensor and touch input are
 not provided by this adapter. p5.js 2.x and ES module sketches are outside
 the supported mode. Omit `--p5` for ordinary MGFX modules.
 
+## Official gallery
+
+After the quick start, install Pillow in your Python environment and run
+the [p5.js examples](https://p5js.org/examples/) against the same executable.
+Use a LabSound build for the sound category.
+
+```powershell
+python examples/p5_js/official.py build/release/js_canvas_demo.exe
+./build/release/js_canvas_demo.exe --p5 build/official-p5/Angles-And-Motion-Sine-Cosine/sketch.js
+```
+
+The runner verifies the pinned English website sources and local assets,
+then launches each unchanged sketch in a separate headless process. Pass
+`--prepare` to fetch and verify without running sketches. Open
+`build/official-p5/report.html` for screenshots, logs and links to the source.
+The command exits nonzero for diagnostics, process failures, timeouts or
+missing captures. A rendered result means the capture has multiple RGB
+values and no detected errors or warnings. Solid frames may need input.
+This check uses dummy audio and camera drivers and cannot establish
+visual fidelity, interactivity or audible playback.
+
+The 1.x host recognizes website paths starting with `/assets/` as local
+to the sketch. It also bridges a few newer conventions such as awaiting
+image, font, data and sound loaders in a global async setup function.
+Accessibility markup is available for p5's internal lookups only.
+
 ## Tests
 
 ```sh

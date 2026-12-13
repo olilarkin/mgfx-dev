@@ -373,7 +373,8 @@ protected:
     void setParent(Container* parent) { mParent = parent; }
 
     /// Set the widget context (called by WidgetContext/Container)
-    void setContext(WidgetContext* context);
+    virtual void setContext(WidgetContext* context);
+    void invalidateBounds();
 
     /// Called when attached to a context
     virtual void onAttached() {}
@@ -529,7 +530,7 @@ public:
 protected:
     friend class WidgetContext;
 
-    void setContext(WidgetContext* context);
+    void setContext(WidgetContext* context) override;
 
     std::vector<std::unique_ptr<Widget>> mChildren;
     LayoutMode mLayoutMode = LayoutMode::Manual;

@@ -32,6 +32,7 @@ Widget::~Widget() = default;
 
 void Widget::setBounds(const Rect& r) {
     if (mBounds != r) {
+        invalidateBounds();
         mBounds = r;
         mTargetBounds = r;
         mMouseOver = false;
@@ -47,6 +48,7 @@ void Widget::setTargetBounds(const Rect& r) {
 
 void Widget::setBoundsAndTarget(const Rect& r) {
     if (mBounds != r || mTargetBounds != r) {
+        invalidateBounds();
         mBounds = r;
         mTargetBounds = r;
         mMouseOver = false;
@@ -75,8 +77,16 @@ void Widget::localToWindow(float& x, float& y) const {
     }
 }
 
+void Widget::invalidateBounds() {
+    if (!mContext || mBounds.isEmpty()) return;
+    float x = mBounds.x(), y = mBounds.y();
+    localToWindow(x, y);
+    mContext->markDirty(Rect(x, y, x + mBounds.width(), y + mBounds.height()));
+}
+
 void Widget::setDirty(bool triggerAction) {
     mDirty = true;
+    invalidateBounds();
 
     if (triggerAction && mActionFunc) {
         mActionFunc(this);

@@ -400,7 +400,7 @@ int main(int argc, char* argv[]) {
 
         // Draw all widgets
         mgfx::Canvas2D canvas2d(canvas);
-        widgetCtx->draw(canvas2d);
+        widgetCtx->drawAll(canvas2d);
     });
 
     // Run

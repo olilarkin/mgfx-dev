@@ -7,16 +7,16 @@
 
 #include "showcase_slide.h"
 
-#include "mgfx_shader.h"
-#include "mgfx_resources.h"
+#include <mgfx/mgfx_shader.h>
+#include <mgfx/mgfx_resources.h>
 
 #ifdef MGFX_HAS_JS
-#include "mgfx_js.h"
-#include "mgfx_canvas.h"
+#include <mgfx/mgfx_js.h>
+#include <mgfx/mgfx_canvas.h>
 #endif
 
 #ifdef MGFX_HAS_MARKDOWN
-#include "mgfx_markdown.h"
+#include <mgfx/mgfx_markdown.h>
 #endif
 
 #include "include/core/SkImage.h"

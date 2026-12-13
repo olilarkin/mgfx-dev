@@ -1,10 +1,10 @@
-#include "mgfx_player.h"
+#include <mgfx/mgfx_player.h>
 #include "example_app.h"
-#include "mgfx_canvas.h"
-#include "mgfx_controls_meters.h"
-#include "mgfx_dialogs.h"
-#include "mgfx_widget_context.h"
-#include "mgfx_sender.h"
+#include <mgfx/mgfx_canvas.h>
+#include <mgfx/mgfx_controls_meters.h>
+#include <mgfx/mgfx_dialogs.h>
+#include <mgfx/mgfx_widget_context.h>
+#include <mgfx/mgfx_sender.h>
 
 #include "include/core/SkCanvas.h"
 #include <SDL3/SDL_log.h>

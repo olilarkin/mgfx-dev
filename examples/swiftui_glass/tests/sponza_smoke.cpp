@@ -1,5 +1,5 @@
 #include "SponzaScene.h"
-#include "mgfx.h"
+#include <mgfx/mgfx.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstdint>

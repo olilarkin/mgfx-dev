@@ -2,8 +2,8 @@
 
 #include "../example.h"
 #include "../view_controls_2d.h"
-#include "mgfx_resources.h"
-#include "mgfx_dialogs.h"
+#include <mgfx/mgfx_resources.h>
+#include <mgfx/mgfx_dialogs.h>
 #include "include/core/SkData.h"
 #include <glm/glm.hpp>
 #include <imgui.h>

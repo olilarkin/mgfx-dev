@@ -1,7 +1,7 @@
 #include "widget_demo.h"
-#include "mgfx_canvas.h"
-#include "mgfx_theme.h"
-#include "mgfx_paragraph.h"
+#include <mgfx/mgfx_canvas.h>
+#include <mgfx/mgfx_theme.h>
+#include <mgfx/mgfx_paragraph.h>
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkSurface.h"

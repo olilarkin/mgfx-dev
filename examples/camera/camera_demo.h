@@ -1,7 +1,7 @@
 #pragma once
 
-#include "mgfx.h"
-#include "mgfx_camera.h"
+#include <mgfx/mgfx.h>
+#include <mgfx/mgfx_camera.h>
 #include <webgpu/webgpu.h>
 #include <vector>
 #include <string>

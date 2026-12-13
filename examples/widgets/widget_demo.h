@@ -1,10 +1,10 @@
 #pragma once
 
-#include "mgfx.h"
-#include "mgfx_widget.h"
-#include "mgfx_widget_context.h"
-#include "mgfx_controls.h"
-#include "mgfx_controls_vector.h"
+#include <mgfx/mgfx.h>
+#include <mgfx/mgfx_widget.h>
+#include <mgfx/mgfx_widget_context.h>
+#include <mgfx/mgfx_controls.h>
+#include <mgfx/mgfx_controls_vector.h>
 #include "include/core/SkImage.h"
 #include <functional>
 

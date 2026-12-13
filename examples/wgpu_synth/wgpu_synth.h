@@ -1,6 +1,6 @@
 #pragma once
 
-#include "mgfx.h"
+#include <mgfx/mgfx.h>
 #include "audio_generator.h"
 #include "gpu_synthesizer.h"
 #include "synth_settings.h"

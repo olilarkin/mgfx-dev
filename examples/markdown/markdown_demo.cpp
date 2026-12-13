@@ -1,11 +1,11 @@
 #include "markdown_demo.h"
 
 #ifdef MGFX_HAS_GRAPHITE
-#include "mgfx_canvas.h"
+#include <mgfx/mgfx_canvas.h>
 #endif
 
 #ifdef MGFX_HAS_SKPARAGRAPH
-#include "mgfx_paragraph.h"
+#include <mgfx/mgfx_paragraph.h>
 #endif
 
 #include "include/core/SkCanvas.h"
@@ -54,16 +54,18 @@ static const char* kCodeAndLists = R"(
 ## Code Block
 
 ```cpp
-#include "mgfx.h"
+#include <mgfx/mgfx.h>
 
 int main() {
-    mgfx::Context ctx;
-    auto* window = ctx.createWindow({
+    auto ctx = mgfx::Context::Create();
+    if (!ctx) return 1;
+    auto* window = ctx->createWindow({
         .title = "Hello MGFX",
         .width = 800,
         .height = 600
     });
-    ctx.run();
+    if (!window) return 1;
+    ctx->run();
     return 0;
 }
 ```
@@ -125,21 +127,23 @@ static const char* kFullDocument = R"(
 Here's a minimal example to get you started:
 
 ```cpp
-#include "mgfx.h"
+#include <mgfx/mgfx.h>
 
 int main() {
-    mgfx::Context ctx;
-    auto* window = ctx.createWindow({
+    auto ctx = mgfx::Context::Create();
+    if (!ctx) return 1;
+    auto* window = ctx->createWindow({
         .title = "My App",
         .width = 800,
         .height = 600
     });
 
+    if (!window) return 1;
     window->setSkiaRenderCallback([](SkCanvas* canvas) {
         // Your rendering code here
     });
 
-    ctx.run();
+    ctx->run();
     return 0;
 }
 ```

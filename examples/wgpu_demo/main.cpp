@@ -1,6 +1,6 @@
 #include "wgpu_demo.h"
 #include "example_app.h"
-#include "mgfx_log.h"
+#include <mgfx/mgfx_log.h>
 
 int main(int argc, char* argv[]) {
     std::string exampleName;

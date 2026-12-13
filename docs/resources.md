@@ -5,7 +5,7 @@ The MGFX ResourceManager provides a unified API for loading images across differ
 ## Quick Start
 
 ```cpp
-#include "mgfx.h"
+#include <mgfx/mgfx.h>
 
 // Create resource manager with base path
 mgfx::ResourceManager resources("assets");
@@ -379,8 +379,8 @@ resources.clearCache();
 Load and decode audio files for use with `SfxEngine`:
 
 ```cpp
-#include "mgfx_sfx.h"
-#include "mgfx_resources.h"
+#include <mgfx/mgfx_sfx.h>
+#include <mgfx/mgfx_resources.h>
 
 mgfx::ResourceManager resources("assets");
 mgfx::SfxEngine sfx;

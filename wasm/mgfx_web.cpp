@@ -18,7 +18,7 @@
 // that calls Context::runFrame(). Nothing here blocks, so no Asyncify is needed;
 // the WebGPU device is acquired by wasm/mgfx_pre.js before the module is ready.
 
-#include <mgfx.h>
+#include <mgfx/mgfx.h>
 
 #ifdef __EMSCRIPTEN__
 
@@ -26,10 +26,10 @@
 #include <emscripten/bind.h>
 #include <emscripten/html5.h>
 
-#include <mgfx_canvas.h>
-#include <mgfx_js.h>
-#include <mgfx_resources.h>
-#include <mgfx_widget_context.h>
+#include <mgfx/mgfx_canvas.h>
+#include <mgfx/mgfx_js.h>
+#include <mgfx/mgfx_resources.h>
+#include <mgfx/mgfx_widget_context.h>
 
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_keycode.h>

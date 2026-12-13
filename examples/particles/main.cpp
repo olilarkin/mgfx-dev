@@ -8,8 +8,8 @@
 #include <vector>
 
 #ifdef MGFX_HAS_WEBVIEW
-#include "mgfx_subview.h"
-#include "mgfx_webview_subview.h"
+#include <mgfx/mgfx_subview.h>
+#include <mgfx/mgfx_webview_subview.h>
 #endif
 
 #ifdef MGFX_HAS_WEBVIEW

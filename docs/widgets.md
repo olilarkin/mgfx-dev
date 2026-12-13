@@ -7,14 +7,15 @@ A retained-mode widget library for building plugin UIs, inspired by iPlug2's IGr
 ## Quick Start
 
 ```cpp
-#include "mgfx.h"
-#include "mgfx_widget.h"
-#include "mgfx_widget_context.h"
-#include "mgfx_controls_vector.h"
+#include <mgfx/mgfx.h>
+#include <mgfx/mgfx_widget.h>
+#include <mgfx/mgfx_widget_context.h>
+#include <mgfx/mgfx_controls_vector.h>
 
 // Create context and window
-mgfx::Context ctx({.title = "My Plugin", .width = 800, .height = 600});
-auto* window = ctx.windows()[0];
+auto ctx = mgfx::Context::Create(mgfx::Config{.title = "My Plugin", .width = 800, .height = 600});
+if (!ctx) return 1;
+auto* window = ctx->windows().front();
 
 // Create widget context for the window
 auto widgetCtx = std::make_unique<mgfx::WidgetContext>(window);
@@ -39,7 +40,7 @@ window->setSkiaRenderCallback([&](SkCanvas* canvas) {
     widgetCtx->drawAll(ctx);
 });
 
-ctx.run();
+ctx->run();
 ```
 
 ## Layout with Rect

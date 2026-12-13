@@ -69,8 +69,8 @@ See the JavaScript scripting documentation for full overlay canvas and ImGui API
 ### Basic Usage
 
 ```cpp
-#include "mgfx_postprocess.h"
-#include "mgfx_postprocess_effects.h"
+#include <mgfx/mgfx_postprocess.h>
+#include <mgfx/mgfx_postprocess_effects.h>
 
 // Create pipeline
 auto pipeline = mgfx::PostProcessPipeline::Create(
@@ -279,8 +279,8 @@ Use the helper methods from `PostProcessEffect`:
 
 | File | Purpose |
 |------|---------|
-| `src/mgfx_postprocess.h` | Pipeline and effect base class |
+| `include/mgfx/mgfx_postprocess.h` | Pipeline and effect base class |
 | `src/graphics/mgfx_postprocess.cpp` | Pipeline implementation |
-| `src/mgfx_postprocess_effects.h` | Built-in effect declarations |
+| `include/mgfx/mgfx_postprocess_effects.h` | Built-in effect declarations |
 | `src/graphics/mgfx_postprocess_effects.cpp` | Effect implementations with WGSL shaders |
 | `examples/postprocess/` | Demo application with ImGui controls |

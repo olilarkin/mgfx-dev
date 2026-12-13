@@ -1,5 +1,5 @@
 #import "MGFXRenderer.h"
-#include "mgfx.h"
+#include <mgfx/mgfx.h>
 #include "oscilloscope.h"
 #include "JavaScriptScene.h"
 #include "SponzaScene.h"

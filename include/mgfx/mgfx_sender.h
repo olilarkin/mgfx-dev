@@ -29,7 +29,7 @@
 //       // Handle data, update widgets, etc.
 //   });
 
-#include "mgfx_widget.h"
+#include "mgfx_widget_context.h"
 #include "mgfx_window_function.h"
 
 #include <algorithm>

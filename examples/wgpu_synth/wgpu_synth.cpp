@@ -1,5 +1,5 @@
 #include "wgpu_synth.h"
-#include "mgfx_fonts.h"
+#include <mgfx/mgfx_fonts.h>
 #ifdef MGFX_HAS_IMGUI
 #include <imgui.h>
 #endif

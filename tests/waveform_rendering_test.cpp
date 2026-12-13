@@ -1,5 +1,5 @@
-#include "mgfx_context.h"
-#include "mgfx_waveform.h"
+#include <mgfx/mgfx_context.h>
+#include <mgfx/mgfx_waveform.h>
 #include "include/core/SkBitmap.h"
 #include "include/core/SkCanvas.h"
 

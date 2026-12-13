@@ -5,8 +5,8 @@
  * @brief JSON configuration parsing for showcase player
  */
 
-#include "mgfx_resources.h"
-#include "mgfx_shader.h"
+#include <mgfx/mgfx_resources.h>
+#include <mgfx/mgfx_shader.h>
 
 #include <cstdint>
 #include <string>

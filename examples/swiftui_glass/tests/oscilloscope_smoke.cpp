@@ -1,4 +1,4 @@
-#include "mgfx.h"
+#include <mgfx/mgfx.h>
 #include "oscilloscope.h"
 #include <cstdio>
 #include <cstdlib>

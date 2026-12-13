@@ -24,8 +24,9 @@
  * Usage:
  * @code
  * // Create graphics context and window
- * mgfx::Context ctx;
- * auto* window = ctx.createWindow({.title = "JS Canvas", .width = 800, .height = 600});
+ * auto ctx = mgfx::Context::Create(mgfx::Config{.title = "JS Canvas", .width = 800, .height = 600});
+ * if (!ctx) return 1;
+ * auto* window = ctx->windows().front();
  *
  * // Create JavaScript context for window
  * auto jsCtx = std::make_unique<mgfx::JsContext>(window);
@@ -36,7 +37,7 @@
  * jsCtx->processAnimationFrame(timestamp);
  *
  * // Run
- * ctx.run();
+ * ctx->run();
  * @endcode
  */
 

@@ -4,6 +4,6 @@
 // The SpectralHistory class is available in the mgfx namespace.
 // For backward compatibility, a using declaration brings it to global scope.
 
-#include "mgfx_spectral_history.h"
+#include <mgfx/mgfx_spectral_history.h>
 
 using mgfx::SpectralHistory;

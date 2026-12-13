@@ -1,15 +1,15 @@
 #pragma once
 
-#include "mgfx.h"
-#include "mgfx_widget.h"
-#include "mgfx_widget_context.h"
-#include "mgfx_controls.h"
-#include "mgfx_controls_vector.h"
-#include "mgfx_controls_bitmap.h"
-#include "mgfx_controls_svg.h"
-#include "mgfx_controls_meters.h"
-#include "mgfx_controls_text.h"
-#include "mgfx_controls_specialty.h"
+#include <mgfx/mgfx.h>
+#include <mgfx/mgfx_widget.h>
+#include <mgfx/mgfx_widget_context.h>
+#include <mgfx/mgfx_controls.h>
+#include <mgfx/mgfx_controls_vector.h>
+#include <mgfx/mgfx_controls_bitmap.h>
+#include <mgfx/mgfx_controls_svg.h>
+#include <mgfx/mgfx_controls_meters.h>
+#include <mgfx/mgfx_controls_text.h>
+#include <mgfx/mgfx_controls_specialty.h>
 
 #include <chrono>
 #include <functional>

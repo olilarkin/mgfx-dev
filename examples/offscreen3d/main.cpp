@@ -9,12 +9,12 @@
 // - Post-processing 3D content with Skia effects
 // - Mixing 3D and 2D content freely
 
-#include "mgfx.h"
-#include "mgfx_graphite.h"
-#include "mgfx_offscreen3d.h"
-#include "mgfx_paragraph.h"
-#include "mgfx_resources.h"
-#include "mgfx_svg.h"
+#include <mgfx/mgfx.h>
+#include <mgfx/mgfx_graphite.h>
+#include <mgfx/mgfx_offscreen3d.h>
+#include <mgfx/mgfx_paragraph.h>
+#include <mgfx/mgfx_resources.h>
+#include <mgfx/mgfx_svg.h>
 #include "example_app.h"
 
 #ifdef MGFX_HAS_IMGUI

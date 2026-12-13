@@ -7,9 +7,9 @@ How to get audio data from the real-time audio thread to the screen. Covers the 
 The simplest path from audio file to visualization:
 
 ```cpp
-#include "mgfx_player.h"
-#include "mgfx_sender.h"
-#include "mgfx_controls_meters.h"
+#include <mgfx/mgfx_player.h>
+#include <mgfx/mgfx_sender.h>
+#include <mgfx/mgfx_controls_meters.h>
 
 // 1. Create senders (global or member, lock-free SPSC queues)
 mgfx::SpectrumSender<1024, 2> spectrumSender;
@@ -150,7 +150,7 @@ Used by `spectrogram_demo` and `spectral3d_demo`.
 Standalone header with no widget/sender dependencies:
 
 ```cpp
-#include "mgfx_window_function.h"
+#include <mgfx/mgfx_window_function.h>
 
 std::vector<float> window(fftSize);
 mgfx::computeWindow(window.data(), fftSize, mgfx::WindowType::Hann);
@@ -200,9 +200,9 @@ The callback uses atomic `shared_ptr` swap for lock-free registration. Pre-alloc
 
 | File | Purpose |
 |------|---------|
-| `src/mgfx_player.h/.cpp` | AudioPlayer with transport and sample callback |
-| `src/mgfx_sender.h` | `Sender<T>`, `PeakSender`, `SpectrumSender`, `BufferSender`, `SimpleFFT` |
-| `src/mgfx_window_function.h` | `WindowType` enum and `computeWindow()` |
-| `src/mgfx_spectral_history.h` | `SpectralHistory<NumBins, HistorySize>` ring buffer |
-| `src/mgfx_audio.h/.cpp` | `AudioDataBridge` (double-buffered, optional JS bindings) |
-| `src/mgfx_controls_meters.h/.cpp` | Meter and visualization widgets |
+| `include/mgfx/mgfx_player.h`, `src/audio/mgfx_player.cpp` | AudioPlayer with transport and sample callback |
+| `include/mgfx/mgfx_sender.h` | `Sender<T>`, `PeakSender`, `SpectrumSender`, `BufferSender`, `SimpleFFT` |
+| `include/mgfx/mgfx_window_function.h` | `WindowType` enum and `computeWindow()` |
+| `include/mgfx/mgfx_spectral_history.h` | `SpectralHistory<NumBins, HistorySize>` ring buffer |
+| `include/mgfx/mgfx_audio.h`, `src/audio/mgfx_audio.cpp` | `AudioDataBridge` (double-buffered, optional JS bindings) |
+| `include/mgfx/mgfx_controls_meters.h`, `src/widgets/mgfx_controls_meters.cpp` | Meter and visualization widgets |

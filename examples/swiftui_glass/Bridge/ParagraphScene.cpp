@@ -1,5 +1,5 @@
 #include "ParagraphScene.h"
-#include "mgfx_theme.h"
+#include <mgfx/mgfx_theme.h>
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPictureRecorder.h"
 #include <algorithm>

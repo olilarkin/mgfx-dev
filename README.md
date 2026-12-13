@@ -157,6 +157,25 @@ brew install ninja ccache
 
 ## Usage
 
+### CMake integration
+
+When embedding the checkout in a host project, link the `mgfx` target.
+
+```cmake
+set(MGFX_BUILD_EXAMPLES OFF CACHE BOOL "")
+add_subdirectory(mgfx)
+target_link_libraries(my_app PRIVATE mgfx)
+```
+
+Use `#include <mgfx/mgfx.h>` or a specific header such as
+`#include <mgfx/mgfx_canvas.h>`. The target also supports existing short
+includes such as `#include "mgfx_canvas.h"`.
+
+For manual builds, replace the old `src/` include path with `include/`.
+Add `include/mgfx/` as well if your code uses short includes. Installed
+headers have the same layout under the configured install include directory.
+Optional headers depend on the enabled features.
+
 ### Standalone App
 
 ```cpp

@@ -1,5 +1,5 @@
 #pragma once
-#include "mgfx_js.h"
+#include <mgfx/mgfx_js.h>
 #include "include/core/SkPicture.h"
 #include <memory>
 #include <string>

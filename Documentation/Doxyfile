@@ -112,6 +112,7 @@ WARN_LOGFILE           = doxygen_warnings.txt
 #---------------------------------------------------------------------------
 
 INPUT                  = . \
+                         ../include/mgfx \
                          ../src \
                          ../docs
 USE_MDFILE_AS_MAINPAGE = ./README.md

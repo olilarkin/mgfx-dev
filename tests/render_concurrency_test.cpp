@@ -1,8 +1,8 @@
-#include "mgfx_context.h"
-#include "mgfx_waveform.h"
+#include <mgfx/mgfx_context.h>
+#include <mgfx/mgfx_waveform.h>
 #ifdef MGFX_TEST_PLAYER
-#include "mgfx_audio_decode.h"
-#include "mgfx_player.h"
+#include <mgfx/mgfx_audio_decode.h>
+#include <mgfx/mgfx_player.h>
 #include <SDL3/SDL.h>
 #endif
 

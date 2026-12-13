@@ -1,6 +1,6 @@
-#include "mgfx_waveform.h"
+#include <mgfx/mgfx_waveform.h>
 #include "waveform/mgfx_waveform_cache.h"
-#include "mgfx_context.h"
+#include <mgfx/mgfx_context.h>
 #include "include/core/SkBitmap.h"
 #include "include/core/SkCanvas.h"
 #include <chrono>

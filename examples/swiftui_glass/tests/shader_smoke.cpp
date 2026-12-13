@@ -1,5 +1,5 @@
 #include "ShaderScene.h"
-#include "mgfx.h"
+#include <mgfx/mgfx.h>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>

@@ -1,6 +1,6 @@
 #include "showcase_slides.h"
 
-#include <mgfx.h>
+#include <mgfx/mgfx.h>
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"

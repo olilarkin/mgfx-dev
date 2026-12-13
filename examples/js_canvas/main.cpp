@@ -1,22 +1,22 @@
 // JavaScript Canvas Example
 // Demonstrates QuickJS JavaScript integration with Canvas API bindings
 
-#include <mgfx.h>
+#include <mgfx/mgfx.h>
 #include "../common/example_app.h"
 
 #ifdef MGFX_HAS_JS
-#include <mgfx_js.h>
-#include <mgfx_canvas.h>
-#include <mgfx_resources.h>
-#include <mgfx_widget_context.h>
-#include <mgfx_controls_vector.h>
+#include <mgfx/mgfx_js.h>
+#include <mgfx/mgfx_canvas.h>
+#include <mgfx/mgfx_resources.h>
+#include <mgfx/mgfx_widget_context.h>
+#include <mgfx/mgfx_controls_vector.h>
 #include <include/core/SkCanvas.h>
 #include <include/core/SkPaint.h>
 #include <include/core/SkFont.h>
 #include <include/core/SkFontMgr.h>
 #include <include/core/SkPathEffect.h>
 #include <include/effects/SkDashPathEffect.h>
-#include <mgfx_fonts.h>
+#include <mgfx/mgfx_fonts.h>
 #endif
 
 #include <iostream>

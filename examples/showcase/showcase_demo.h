@@ -1,10 +1,10 @@
 #pragma once
 
-#include "mgfx.h"
-#include "mgfx_shader.h"
-#include "mgfx_resources.h"
-#include "mgfx_postprocess.h"
-#include "mgfx_offscreen3d.h"
+#include <mgfx/mgfx.h>
+#include <mgfx/mgfx_shader.h>
+#include <mgfx/mgfx_resources.h>
+#include <mgfx/mgfx_postprocess.h>
+#include <mgfx/mgfx_offscreen3d.h>
 
 #include <functional>
 #include <unordered_map>

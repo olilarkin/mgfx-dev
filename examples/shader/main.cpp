@@ -1,6 +1,6 @@
 #include "shader_demo.h"
 #include "example_app.h"
-#include "mgfx_resources.h"
+#include <mgfx/mgfx_resources.h>
 
 #ifdef MGFX_HAS_IMGUI
 #include <imgui.h>

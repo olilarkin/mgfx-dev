@@ -1,6 +1,6 @@
 #pragma once
 
-#include "mgfx.h"
+#include <mgfx/mgfx.h>
 #include "include/core/SkImage.h"
 #include "include/effects/SkImageFilters.h"
 

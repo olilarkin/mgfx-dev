@@ -2,7 +2,7 @@
 
 #include "../example.h"
 #include "../orbit_controls.h"
-#include "mgfx_bloom.h"
+#include <mgfx/mgfx_bloom.h>
 #include <webgpu/webgpu.h>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>

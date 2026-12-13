@@ -19,6 +19,7 @@
 
 #include <cmath>
 #include <functional>
+#include <numbers>
 
 namespace mgfx {
 namespace anim {
@@ -74,13 +75,13 @@ inline double easeInOutQuint(double t) {
 
 // Sine
 inline double easeInSine(double t) {
-    return 1.0 - std::cos(t * M_PI * 0.5);
+    return 1.0 - std::cos(t * std::numbers::pi * 0.5);
 }
 inline double easeOutSine(double t) {
-    return std::sin(t * M_PI * 0.5);
+    return std::sin(t * std::numbers::pi * 0.5);
 }
 inline double easeInOutSine(double t) {
-    return 0.5 * (1.0 - std::cos(M_PI * t));
+    return 0.5 * (1.0 - std::cos(std::numbers::pi * t));
 }
 
 // Exponential
@@ -136,21 +137,21 @@ inline double easeInOutBack(double t) {
 inline double easeInElastic(double t) {
     if (t == 0.0 || t == 1.0) return t;
     return -std::pow(2.0, 10.0 * t - 10.0) *
-           std::sin((t * 10.0 - 10.75) * (2.0 * M_PI / 3.0));
+           std::sin((t * 10.0 - 10.75) * (2.0 * std::numbers::pi / 3.0));
 }
 inline double easeOutElastic(double t) {
     if (t == 0.0 || t == 1.0) return t;
     return std::pow(2.0, -10.0 * t) *
-           std::sin((t * 10.0 - 0.75) * (2.0 * M_PI / 3.0)) + 1.0;
+           std::sin((t * 10.0 - 0.75) * (2.0 * std::numbers::pi / 3.0)) + 1.0;
 }
 inline double easeInOutElastic(double t) {
     if (t == 0.0 || t == 1.0) return t;
     if (t < 0.5) {
         return -0.5 * std::pow(2.0, 20.0 * t - 10.0) *
-               std::sin((20.0 * t - 11.125) * (2.0 * M_PI / 4.5));
+               std::sin((20.0 * t - 11.125) * (2.0 * std::numbers::pi / 4.5));
     }
     return 0.5 * std::pow(2.0, -20.0 * t + 10.0) *
-           std::sin((20.0 * t - 11.125) * (2.0 * M_PI / 4.5)) + 1.0;
+           std::sin((20.0 * t - 11.125) * (2.0 * std::numbers::pi / 4.5)) + 1.0;
 }
 
 // Bounce

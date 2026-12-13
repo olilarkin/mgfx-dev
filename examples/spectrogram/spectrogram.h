@@ -1,11 +1,11 @@
 #pragma once
 
-#include "mgfx_context.h"
-#include "mgfx_bloom.h"
-#include "mgfx_dialogs.h"
-#include "mgfx_player.h"
-#include "mgfx_rtsan.h"
-#include "mgfx_window_function.h"
+#include <mgfx/mgfx_context.h>
+#include <mgfx/mgfx_bloom.h>
+#include <mgfx/mgfx_dialogs.h>
+#include <mgfx/mgfx_player.h>
+#include <mgfx/mgfx_rtsan.h>
+#include <mgfx/mgfx_window_function.h>
 #include "resonate_analyzer.h"
 #include <webgpu/webgpu.h>
 #include <SDL3/SDL_audio.h>

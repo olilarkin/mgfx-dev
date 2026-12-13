@@ -29,7 +29,7 @@ void* getNativeWindowHandle(SDL_Window* sdlWindow)
         nullptr
     );
 #elif defined(__linux__)
-    // On Linux, dialogs belong to the SDL window
+    // Linux dialogs and WebViews use the owning SDL window.
     return sdlWindow;
 #else
     return nullptr;

@@ -1813,6 +1813,13 @@ struct Context::Impl {
             }
 #endif
 
+#ifdef MGFX_HAS_GRAPHITE
+            // Layers (views MGFX draws itself) get first refusal
+            if (shouldDispatch && targetWindow && targetWindow->dispatchEventToLayers(event)) {
+                shouldDispatch = false;
+            }
+#endif
+
             // Dispatch to window callback
             if (shouldDispatch && targetWindow && targetWindow->hasEventCallback()) {
                 targetWindow->dispatchEvent(event);

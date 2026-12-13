@@ -3,7 +3,8 @@
  * @file mgfx_webview.h
  * @brief Cross-platform WebView integration for MGFX
  *
- * Provides native WebView support using WKWebView (macOS/iOS) or WebView2 (Windows).
+ * Provides native WebView support using WKWebView (macOS/iOS), WebView2 (Windows) or
+ * WebKitGTK (Linux, rendered offscreen and drawn by MGFX; see mgfx_webview_linux.h).
  * Enable with CMake option: `-DMGFX_ENABLE_WEBVIEW=ON`
  *
  * Features:
@@ -131,7 +132,8 @@ public:
     // Lifecycle
     // -------------------------------------------------------------------------
 
-    /// Open the WebView attached to a parent view (NSView* on macOS, HWND on Windows)
+    /// Open the WebView attached to a parent view (NSView* or NSWindow* on macOS, HWND on Windows,
+    /// the window's SDL_Window* on Linux)
     /// @param parentView Native view handle from Window::nativeHandle()
     /// @param x Left position in pixels
     /// @param y Top position in pixels
@@ -195,7 +197,7 @@ public:
     /// Get the current configuration
     const WebViewConfig& config() const;
 
-    /// Get the native WebView handle (WKWebView* on macOS, ICoreWebView2* on Windows)
+    /// Get the native WebView handle (WKWebView* on macOS, ICoreWebView2* on Windows, WebKitWebView* on Linux)
     void* nativeHandle() const;
 
     /// Enable or disable mouse/keyboard interaction with the WebView

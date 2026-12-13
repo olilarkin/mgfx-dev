@@ -16,8 +16,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: recursive
           persist-credentials: false
+      - name: Fetch native dependencies only
+        run: |
+          git -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1 -- modules/SDL modules/choc modules/sdl3webgpu modules/glm modules/signalsmith-linear modules/stb modules/cgltf
       - name: Configure and build native tests
         shell: cmd
         run: |

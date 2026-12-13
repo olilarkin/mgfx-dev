@@ -1973,7 +1973,6 @@ if(SKIA_USE_GRAPHITE AND MGFX_BUILD_EXAMPLES
 endif()
 
 # CLARITY Studio Parametric EQ & Stereo Field Suite demo (requires Graphite)
-# (the sources are not in the repository: built only where they exist)
 if(SKIA_USE_GRAPHITE AND MGFX_BUILD_EXAMPLES
    AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/examples/parametric_eq/main.cpp")
   add_executable(parametric_eq_demo

@@ -37,7 +37,8 @@ public:
     virtual uint64_t cacheRevision() const { return 0; }
 
     // Opt in to a second decode pass and uncompressed on-disk samples for
-    // WaveformCache::loadChunk. Peak-only files remain the default.
+    // sample-level display without a second live decoder. Peak-only files
+    // remain the default. Keep the cache file available while viewing it.
     virtual bool cacheRawSamples() const { return false; }
 
     // Decode samples into buffer

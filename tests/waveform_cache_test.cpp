@@ -1,5 +1,8 @@
 #include "mgfx_waveform.h"
 #include "mgfx_waveform_cache.h"
+#include "mgfx_context.h"
+#include "include/core/SkBitmap.h"
+#include "include/core/SkCanvas.h"
 #include <chrono>
 #include <filesystem>
 
@@ -46,6 +49,27 @@ int main() {
     }
     if (cache.loadChunk(path, 2, 0, actual).success ||
         cache.loadChunk(path, 0, UINT64_MAX, actual).success) return 4;
+    // A cached editor needs no second user decoder. The sawtooth ramp rises
+    // through the midpoint many times between the widely spaced peak bins.
+    mgfx::ContextOptions options;
+    options.pluginMode = true;
+    auto ctx = mgfx::Context::Create(options);
+    if (!ctx) return 6;
+    mgfx::WaveformEditor editor(*ctx);
+    editor.load(std::make_unique<Signal>(signal), path);
+    if (!editor.isLoaded()) return 7;
+    mgfx::WaveformStyle style;
+    style.showGrid = style.showDbScale = style.showTimeRuler = false;
+    editor.setStyle(style);
+    SkBitmap image;
+    image.allocN32Pixels(4096, 404);
+    SkCanvas canvas(image);
+    editor.render(&canvas, 0, 0, 4096, 404);
+    int crossings = 0;
+    for (int x = 0; x < image.width(); ++x)
+        if (SkColorGetG(image.getColor(x, 52)) > 80) ++crossings;
+    if (crossings < 500 || crossings > 3500) return 8;
+    editor.unload();
     std::filesystem::resize_file(path, std::filesystem::file_size(path) - 1);
     const bool truncated = !cache.loadChunk(path, 1, 1, actual).success;
     std::filesystem::remove(path);

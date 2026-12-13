@@ -41,6 +41,7 @@ bool WaveformCache::isCacheValidFor(const std::string& cachePath, const Waveform
     if (header.totalSamples != decoder.totalSamples()) return false;
     if (header.channelCount != decoder.channelCount()) return false;
 
+    if (decoder.cacheRawSamples() && !header.rawOffset) return false;
     return header.hasColors() == decoder.hasColors() && header.sourceRevision != 0 &&
            header.sourceRevision == decoder.cacheRevision();
 }
@@ -238,7 +239,7 @@ void WaveformCache::buildLODPyramid(WaveformDecoder& decoder, WaveformData& data
 }
 
 CacheResult WaveformCache::writeToFile(const std::string& path, const WaveformData& data,
-                                        const WaveformDecoder& decoder) {
+                                        WaveformDecoder& decoder) {
     std::ofstream file(path, std::ios::binary | std::ios::trunc);
     if (!file) {
         return CacheResult::fail("Cannot create cache file");
@@ -291,6 +292,29 @@ CacheResult WaveformCache::writeToFile(const std::string& path, const WaveformDa
             file.write(reinterpret_cast<const char*>(lod.mips.data()),
                        lod.mips.size() * sizeof(WaveformMip));
         }
+    }
+
+    // Channel-major, fixed-stride chunks. Only the last chunk can be short.
+    // Publish the offset after writing all samples, so interrupted builds
+    // never advertise a complete sample section.
+    if (decoder.cacheRawSamples()) {
+        WaveformChunk chunk;
+        for (uint32_t ch = 0; ch < header.channelCount; ++ch) {
+            for (uint64_t i = 0; i * WaveformConfig::CHUNK_SIZE < header.totalSamples; ++i) {
+                if (buildCancelled_) return CacheResult::fail("Build cancelled");
+                auto result = loadChunkFromDecoder(decoder, ch, i, chunk);
+                if (!result.success) return result;
+                file.write(reinterpret_cast<const char*>(chunk.samples.data()),
+                           chunk.samples.size() * sizeof(float));
+                if (header.hasColors())
+                    file.write(reinterpret_cast<const char*>(chunk.colors.data()),
+                               chunk.colors.size() * sizeof(SampleColor));
+                if (!file) return CacheResult::fail("Cannot write waveform chunk");
+            }
+        }
+        header.rawOffset = dataOffset;
+        file.seekp(0);
+        file.write(reinterpret_cast<const char*>(&header), sizeof(header));
     }
 
     file.close();
@@ -359,12 +383,41 @@ void WaveformCache::buildFromDecoderAsync(std::unique_ptr<WaveformDecoder> decod
     }
 }
 
-CacheResult WaveformCache::loadChunk(const std::string& /*cachePath*/,
-                                      uint32_t /*channel*/, uint64_t /*chunkIndex*/,
-                                      WaveformChunk& /*outChunk*/) {
-    // TODO: Implement raw chunk loading from cache file
-    // For now, we only support loading from decoder
-    return CacheResult::fail("Chunk loading from cache not yet implemented");
+CacheResult WaveformCache::loadChunk(const std::string& path, uint32_t channel,
+                                      uint64_t chunkIndex, WaveformChunk& outChunk) {
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    const auto length = file.tellg();
+    WaveformCacheHeader header{};
+    file.seekg(0);
+    file.read(reinterpret_cast<char*>(&header), sizeof(header));
+    if (!file || length < 0 || !header.isValid() || header.rawOffset < sizeof(header) ||
+        header.rawOffset > static_cast<uint64_t>(length))
+        return CacheResult::fail("Missing waveform sample section");
+
+    constexpr uint64_t step = WaveformConfig::CHUNK_SIZE;
+    if (channel >= header.channelCount || !header.totalSamples ||
+        chunkIndex > (header.totalSamples - 1) / step)
+        return CacheResult::fail("Chunk index out of range");
+
+    const auto stride = sizeof(float) + (header.hasColors() ? sizeof(SampleColor) : 0);
+    const uint64_t bytes = static_cast<uint64_t>(length) - header.rawOffset;
+    if (header.totalSamples > bytes / stride / header.channelCount)
+        return CacheResult::fail("Truncated waveform samples");
+
+    WaveformChunk chunk;
+    chunk.startSample = chunkIndex * step;
+    const auto count = std::min(step, header.totalSamples - chunk.startSample);
+    const auto index = channel * header.totalSamples + chunk.startSample;
+    file.seekg(static_cast<std::streamoff>(header.rawOffset + index * stride));
+    chunk.samples.resize(count);
+    file.read(reinterpret_cast<char*>(chunk.samples.data()), count * sizeof(float));
+    if (header.hasColors()) {
+        chunk.colors.resize(count);
+        file.read(reinterpret_cast<char*>(chunk.colors.data()), count * sizeof(SampleColor));
+    }
+    if (!file) return CacheResult::fail("Failed to read waveform chunk");
+    outChunk = std::move(chunk);
+    return CacheResult::ok();
 }
 
 CacheResult WaveformCache::loadChunkFromDecoder(WaveformDecoder& decoder,
@@ -374,6 +427,8 @@ CacheResult WaveformCache::loadChunkFromDecoder(WaveformDecoder& decoder,
         return CacheResult::fail("Invalid channel");
     }
 
+    if (!decoder.totalSamples() || chunkIndex > (decoder.totalSamples() - 1) / WaveformConfig::CHUNK_SIZE)
+        return CacheResult::fail("Chunk index out of range");
     uint64_t startSample = chunkIndex * WaveformConfig::CHUNK_SIZE;
     if (startSample >= decoder.totalSamples()) {
         return CacheResult::fail("Chunk index out of range");

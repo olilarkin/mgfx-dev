@@ -11,13 +11,14 @@ Drag to orbit and scroll to zoom. The example uses the same ES module imports an
 
 ## Experimental WebGL
 
-WebGL runs on [ANGLE](https://github.com/google/angle) and is off by default. Enable it on macOS or Windows with `-DMGFX_ENABLE_WEBGL=ON`, or with `WEBGL=1` for the make targets:
+WebGL runs on [ANGLE](https://github.com/google/angle) and is off by default. Enable it on macOS, Windows or Linux with `-DMGFX_ENABLE_WEBGL=ON`, or with `WEBGL=1` for the make targets:
 
 ```bash
 make release WEBGL=1
 ```
 
 - **macOS**: ANGLE's Metal backend is built from source, at the revision that the pinned Skia uses. The first configure downloads about 60 MB of sources with git, and the first build takes about a minute longer. ANGLE is linked into `libmgfx` with hidden symbols, so there is nothing more to distribute. Static builds work too.
+- **Linux**: ANGLE's OpenGL backend is built from source, at the same revision, and linked into `libmgfx` the same way. It runs on the driver's surfaceless EGL platform (Mesa, or NVIDIA's EGL), which ANGLE opens at run time, so the build needs only zlib and nothing more is distributed. No X11 or Wayland connection is used.
 - **Windows**: uses the ANGLE DLLs in the Skia GPU archive. Distribute `libEGL.dll` and `libGLESv2.dll` alongside `mgfx.dll`. Static builds are not supported.
 
 Other platforms, and builds without the option, keep the WebGPU path.

@@ -1,5 +1,5 @@
 // WebGL subset backed by ANGLE: Skia's prebuilt DLLs on Windows, built from source
-// on macOS (cmake/WebGL.cmake).
+// on macOS and Linux (cmake/WebGL.cmake).
 #include "mgfx_canvas.h"
 #include "include/core/SkPixmap.h"
 #include "include/core/SkImage.h"
@@ -21,7 +21,10 @@ namespace {
 using namespace jsengine;
 using Args = std::span<const Value>;
 
-// An embedding application may already use EGL on this thread.
+// An embedding application may already use EGL on this thread. Give its context
+// back, but leave ours current when there was none: on ANGLE's OpenGL backend
+// (Linux), releasing and rebinding the context between calls loses draws on
+// some drivers (Mesa Iris).
 struct RestoreEGL {
     EGLContext context = eglGetCurrentContext();
     EGLDisplay display = context ? eglGetCurrentDisplay() : EGL_NO_DISPLAY;
@@ -29,8 +32,8 @@ struct RestoreEGL {
     EGLSurface read = context ? eglGetCurrentSurface(EGL_READ) : EGL_NO_SURFACE;
 
     ~RestoreEGL() {
-        if (context != eglGetCurrentContext())
-            eglMakeCurrent(context ? display : eglGetCurrentDisplay(), draw, read, context);
+        if (context && context != eglGetCurrentContext())
+            eglMakeCurrent(display, draw, read, context);
     }
 };
 
@@ -56,7 +59,14 @@ struct DrawingBuffer {
     bool resize(int w, int h, int version) {
         if (w < 1 || h < 1 || int64_t(w) * h > 16777216) return false;
         if (!context) {
+#ifdef __linux__
+            // Without a window system, ANGLE runs on the driver's surfaceless EGL platform.
+            const EGLAttrib platform[] = { EGL_PLATFORM_ANGLE_NATIVE_PLATFORM_TYPE_ANGLE,
+                EGL_PLATFORM_SURFACELESS_MESA, EGL_NONE };
+            display = eglGetPlatformDisplay(EGL_PLATFORM_ANGLE_ANGLE, EGL_DEFAULT_DISPLAY, platform);
+#else
             display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+#endif
             if (!eglInitialize(display, nullptr, nullptr)) return false;
             const EGLint attrs[] = { EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE,
                 EGL_OPENGL_ES3_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8,

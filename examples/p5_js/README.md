@@ -21,7 +21,7 @@ library. It checks the SHA-256 digest of the p5.js 1.11.11 npm archive, caches
 it under `build/p5-tests`, and installs `p5.min.js` and `p5.sound.js` in the built
 `js_canvas_scripts/p5` directory. Sketches run offline after installation.
 
-On macOS and Windows builds with [ANGLE WebGL enabled](../three_js/README.md#experimental-webgl)
+On macOS, Windows and Linux builds with [ANGLE WebGL enabled](../three_js/README.md#experimental-webgl)
 (`MGFX_ENABLE_WEBGL`, off by default), use `createCanvas(400, 300, WEBGL)` in a sketch. The main canvas can use
 WebGL 2 or WebGL 1. Additional WebGL canvases, including `createGraphics` with
 `WEBGL`, are unsupported. Use `pixelDensity(1)` to reduce frame readback costs.

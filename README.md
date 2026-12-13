@@ -143,6 +143,7 @@ brew install ninja ccache
 | `MGFX_STATIC` | OFF | Static linking: self-contained apps and plugins. On Windows this gives a single `.exe`; see [Distributing a Windows App](Documentation/README.md#distributing-a-windows-app) |
 | `MGFX_ENABLE_IMGUI` | ON | Enable Dear ImGui integration |
 | `SKIA_USE_GRAPHITE` | ON | Use Skia Graphite GPU backend with Dawn |
+| `MGFX_ENABLE_CAMERA` | OFF | Enable SDL3 camera capture. Web Make targets enable this automatically. |
 
 ## Examples
 
@@ -162,13 +163,15 @@ brew install ninja ccache
 #include <mgfx/mgfx.h>
 
 int main() {
-    mgfx::Context ctx;
+    auto ctx = mgfx::Context::Create();
+    if (!ctx) return 1;
 
-    auto* win = ctx.createWindow({.title = "My App", .width = 800, .height = 600});
-    win->setRenderCallback([](WGPURenderPassEncoder e) { /* render */ });
-    win->setEventCallback([](const mgfx::Event& e) { /* handle events */ });
+    auto* win = ctx->createWindow({.title = "My App", .width = 800, .height = 600});
+    if (!win) return 1;
+    win->setRenderCallback([](WGPURenderPassEncoder) { /* render */ });
+    win->setEventCallback([](const mgfx::Event&) { /* handle events */ });
 
-    ctx.run();  // Blocking event loop
+    ctx->run();  // Blocking event loop
     return 0;
 }
 ```
@@ -176,16 +179,27 @@ int main() {
 ### Plugin Integration
 
 ```cpp
-// Attach to existing NSView (macOS) or HWND (Windows)
-mgfx::Config config;
-config.nativeView = parentView;
-config.width = 800;
-config.height = 600;
+#include <mgfx/mgfx.h>
 
-auto ctx = std::make_unique<mgfx::Context>(config);
-ctx->setRenderCallback([](WGPURenderPassEncoder e) { /* render */ });
-ctx->start();  // Vsync-driven thread (non-blocking)
+// Pass an NSView on macOS or an HWND on Windows.
+std::unique_ptr<mgfx::Context> attachEditor(void* parentView) {
+    mgfx::Config config;
+    config.nativeView = parentView;
+    config.width = 800;
+    config.height = 600;
+
+    auto ctx = mgfx::Context::Create(config);
+    if (!ctx) return nullptr;
+    auto* window = ctx->windows().front();
+    window->setRenderCallback([](WGPURenderPassEncoder) { /* render */ });
+    ctx->start();
+    return ctx;
+}
 ```
+
+Keep the returned context alive for the lifetime of the editor. Call
+`ctx->pollEvents()` from the host UI thread and `ctx->stop()` before
+destroying the parent view.
 
 ## License
 

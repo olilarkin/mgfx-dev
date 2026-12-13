@@ -26,6 +26,43 @@
 
 namespace mgfx {
 
+namespace {
+// The editor requests aligned chunks through its existing sample decoder and
+// LRU. A raw cache can supply these after the build decoder has been released.
+class CachedSamples final : public WaveformDecoder {
+public:
+    CachedSamples(WaveformCache& cache, const std::string& path, const WaveformDecoder& source)
+        : cache_(cache), path_(path), rate_(source.sampleRate()),
+          channels_(source.channelCount()), frames_(source.totalSamples()) {}
+
+    uint32_t sampleRate() const override { return rate_; }
+    uint32_t channelCount() const override { return channels_; }
+    uint64_t totalSamples() const override { return frames_; }
+
+    uint64_t decode(uint64_t start, uint64_t count, float* buffer, uint32_t channel) override {
+        uint64_t copied = 0;
+        while (copied < count && start < frames_) {
+            WaveformChunk chunk;
+            if (!cache_.loadChunk(path_, channel, start / WaveformConfig::CHUNK_SIZE, chunk).success)
+                break;
+            const auto offset = start - chunk.startSample;
+            if (offset >= chunk.samples.size()) break;
+            const auto n = std::min<uint64_t>(count - copied, chunk.samples.size() - offset);
+            std::copy_n(chunk.samples.data() + offset, n, buffer + copied);
+            copied += n;
+            start += n;
+        }
+        return copied;
+    }
+
+private:
+    WaveformCache& cache_;
+    std::string path_;
+    uint32_t rate_, channels_;
+    uint64_t frames_;
+};
+} // namespace
+
 // =============================================================================
 // Sinc Interpolation for Sample-Level Rendering
 // =============================================================================
@@ -211,6 +248,9 @@ void WaveformEditor::load(std::unique_ptr<WaveformDecoder> decoder,
     unload();
 
     if (!decoder) return;
+
+    if (decoder->cacheRawSamples())
+        impl_->sampleDecoder = std::make_unique<CachedSamples>(impl_->cache, cachePath, *decoder);
 
     WaveformData cached;
     if (impl_->cache.isCacheValidFor(cachePath, *decoder) &&

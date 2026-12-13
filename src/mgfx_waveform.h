@@ -36,6 +36,11 @@ public:
     // Zero disables reuse when the decoder cannot identify its content cheaply.
     virtual uint64_t cacheRevision() const { return 0; }
 
+    // Opt in to a second decode pass and uncompressed on-disk samples for
+    // sample-level display without a second live decoder. Peak-only files
+    // remain the default. Keep the cache file available while viewing it.
+    virtual bool cacheRawSamples() const { return false; }
+
     // Decode samples into buffer
     // Returns number of samples actually decoded
     virtual uint64_t decode(uint64_t startSample, uint64_t count,

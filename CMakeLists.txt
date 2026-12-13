@@ -1953,7 +1953,6 @@ if(SKIA_USE_GRAPHITE AND MGFX_BUILD_EXAMPLES)
 endif()
 
 # AURA 3D Wavetable Synthesizer plugin UI demo (requires Graphite)
-# (the sources are not in the repository: built only where they exist)
 if(SKIA_USE_GRAPHITE AND MGFX_BUILD_EXAMPLES
    AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/examples/wavetable_synth/main.cpp")
   add_executable(wavetable_synth_demo

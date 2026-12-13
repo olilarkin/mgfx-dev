@@ -1,6 +1,9 @@
 #include "mgfx_dialogs.h"
 
+#include <SDL3/SDL.h>
+
 #include <cstring>
+#include <string>
 
 namespace mgfx::dialogs {
 
@@ -8,21 +11,94 @@ namespace mgfx::dialogs {
 // Clipboard Operations
 //------------------------------------------------------------------------------
 
+// Through SDL, which talks to the Wayland or X11 clipboard. It needs SDL's
+// video subsystem, which an mgfx::Context starts. On Linux the clipboard's
+// contents are served by the app that set them, so they last as long as it runs.
+
+static bool clipboardAvailable() {
+    return SDL_GetCurrentVideoDriver() != nullptr;  // a video device exists
+}
+
 std::optional<std::string> getClipboardText() {
-    // TODO: Implement using GTK or X11 clipboard
-    return std::nullopt;
+    if (!clipboardAvailable() || !SDL_HasClipboardText()) {
+        return std::nullopt;
+    }
+    char* text = SDL_GetClipboardText();
+    if (!text) return std::nullopt;
+    std::string result = text;
+    SDL_free(text);
+    return result;
 }
 
 bool setClipboardText(std::string_view text) {
-    (void)text;
-    // TODO: Implement using GTK or X11 clipboard
-    return false;
+    if (!clipboardAvailable()) return false;
+    if (text.empty()) {
+        return SDL_ClearClipboardData();
+    }
+    const std::string str(text);
+    return SDL_SetClipboardText(str.c_str());
 }
 
+namespace {
+
+// file:// URI for an absolute path, percent-encoding all but unreserved characters
+std::string fileUri(const std::filesystem::path& path) {
+    static const char* hex = "0123456789ABCDEF";
+    std::string uri = "file://";
+    for (unsigned char c : path.string()) {
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+            c == '/' || c == '-' || c == '_' || c == '.' || c == '~') {
+            uri += static_cast<char>(c);
+        } else {
+            uri += '%';
+            uri += hex[c >> 4];
+            uri += hex[c & 0xF];
+        }
+    }
+    return uri;
+}
+
+// What the clipboard serves for a copied file, by MIME type
+struct ClipboardFile {
+    std::string uriList;      // text/uri-list
+    std::string gnomeCopied;  // x-special/gnome-copied-files (GNOME Files)
+    std::string text;         // the path, for pasting as text
+};
+
+const void* provideClipboardFile(void* userdata, const char* mimeType, size_t* size) {
+    const auto* file = static_cast<const ClipboardFile*>(userdata);
+    const std::string* data = &file->text;
+    if (std::strcmp(mimeType, "text/uri-list") == 0) {
+        data = &file->uriList;
+    } else if (std::strcmp(mimeType, "x-special/gnome-copied-files") == 0) {
+        data = &file->gnomeCopied;
+    }
+    *size = data->size();
+    return data->data();
+}
+
+} // namespace
+
 bool setClipboardFilePath(const std::filesystem::path& path) {
-    (void)path;
-    // TODO: Implement using GTK or X11 clipboard
-    return false;
+    if (!clipboardAvailable() || path.empty()) return false;
+    std::error_code ec;
+    const std::filesystem::path absolute = std::filesystem::absolute(path, ec);
+    if (ec) return false;
+
+    auto* file = new ClipboardFile;
+    const std::string uri = fileUri(absolute);
+    file->uriList = uri + "\r\n";
+    file->gnomeCopied = "copy\n" + uri;
+    file->text = absolute.string();
+
+    static const char* mimeTypes[] = {
+        "text/uri-list", "x-special/gnome-copied-files",
+        "text/plain;charset=utf-8", "text/plain", "UTF8_STRING",
+    };
+    // SDL owns the data from here on, and frees it with the cleanup callback
+    return SDL_SetClipboardData(provideClipboardFile,
+                                [](void* userdata) { delete static_cast<ClipboardFile*>(userdata); },
+                                file, mimeTypes, SDL_arraysize(mimeTypes));
 }
 
 //------------------------------------------------------------------------------

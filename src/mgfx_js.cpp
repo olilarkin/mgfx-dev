@@ -5431,6 +5431,9 @@ struct JsContext::Impl {
             SDL_PROP_WINDOW_WIN32_HWND_POINTER,
             nullptr
         );
+#elif defined(__linux__)
+        // Linux WebViews draw through the mgfx::Window that owns the SDL window
+        return sdlWindow;
 #else
         return nullptr;
 #endif

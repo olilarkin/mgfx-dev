@@ -1,4 +1,5 @@
 #include "mgfx_audio_decode.h"
+#include "mgfx_rtsan.h"
 #include <jsengine/jsengine.h>
 #include <SDL3/SDL.h>
 #ifdef _MSC_VER
@@ -15,6 +16,7 @@
 #include <algorithm>
 #include <unordered_map>
 #include <atomic>
+#include <chrono>
 #include <climits>
 #include <cmath>
 #include <cstring>
@@ -27,25 +29,61 @@ namespace {
 using Args = std::span<const jsengine::Value>;
 using jsengine::Value;
 
+// Lock for state shared between the UI thread and the render worker. The
+// worker only ever try-locks, so it never blocks or makes a syscall on it; the
+// UI thread spins (yielding) for at most one render quantum.
+class SpinGate {
+    std::atomic_bool held{false};
+public:
+    bool try_lock() noexcept {
+        return !held.load(std::memory_order_relaxed) && !held.exchange(true, std::memory_order_acquire);
+    }
+    void lock() noexcept { while (!try_lock()) std::this_thread::yield(); }
+    void unlock() noexcept { held.store(false, std::memory_order_release); }
+};
+
 // A worklet owns an isolated JS engine on the render worker. Only copied
-// messages and PCM cross the boundary. All queues are guarded by AudioGraph.
+// messages and PCM cross the boundary, through mailboxes the worker try-locks.
+// After open() a quantum without messages allocates nothing in this glue: PCM
+// and control values go through one ArrayBuffer created at open().
 struct Worklet final : lab::AudioNode {
+    static constexpr int frames = lab::AudioNode::ProcessingSizeInFrames;
+    static constexpr int maxInputs = 8;
+    static constexpr size_t capacity = 512;
     struct Message {
         std::string json;
         std::vector<std::vector<uint8_t>> buffers;
     };
-    std::vector<Message> outgoing;
-    std::vector<std::string> incoming;
-    std::string code;
+
+    // Shared with the UI thread, guarded by mailbox.
+    SpinGate mailbox;
+    std::vector<std::string> inbox;
+    std::vector<Message> outbox;
+    std::string outError;
+
+    // UI thread only.
+    std::vector<Message> draining;
+
+    // Render worker only.
+    std::vector<std::string> receiving;
+    std::vector<Message> sending;
     std::string error;
+    std::string code;
+    int channels;
     bool active = true;
+    double* ctl = nullptr;     // [time, input channels, active, frame count]
+    float* inputs = nullptr;   // maxInputs + 1 channels of `frames`
+    float* outputs = nullptr;  // `channels` channels of `frames`
     std::unique_ptr<jsengine::Engine> engine;
     std::unique_ptr<jsengine::Context> js;
+    jsengine::Value io, render, deliver;
 
     Worklet(lab::AudioContext& ac, int channels, std::string source)
-        : AudioNode(ac, {nullptr, nullptr, channels}), code(std::move(source)) {
+        : AudioNode(ac, {nullptr, nullptr, channels}), code(std::move(source)), channels(channels) {
         addInput(std::make_unique<lab::AudioNodeInput>(this));
         initialize();
+        for (auto* v : {&inbox, &receiving}) v->reserve(capacity);
+        for (auto* v : {&outbox, &draining, &sending}) v->reserve(capacity);
     }
 
     const char* name() const override { return "AudioWorklet"; }
@@ -56,33 +94,67 @@ struct Worklet final : lab::AudioNode {
 
     void shutdown() {
         active = false;
+        ctl = nullptr;
+        io = render = deliver = jsengine::Value();
         js.reset();
         engine.reset();
     }
 
+    // Runs on the render worker, outside the realtime section.
     void open() {
-        engine = jsengine::createEngine();
-        js = engine->createContext();
-        js->setGlobal("_send", js->function("_send", [this](jsengine::Context& c, Value, Args args) {
-            if (args.empty() || outgoing.size() >= 512) return c.undefined();
-            Message message{args[0].toString(), {}};
-            for (size_t i = 1; i < args.size(); ++i) {
-                size_t size = 0;
-                auto* ptr = static_cast<uint8_t*>(args[i].getArrayBufferData(&size));
-                if (!ptr) return c.undefined();
-                message.buffers.emplace_back(ptr, ptr + size);
+        if (js || !active) return;
+        try {
+            engine = jsengine::createEngine();
+            js = engine->createContext();
+            js->setGlobal("_send", js->function("_send", [this](jsengine::Context& c, Value, Args args) {
+                if (args.empty() || sending.size() >= capacity) return c.undefined();
+                Message message{args[0].toString(), {}};
+                for (size_t i = 1; i < args.size(); ++i) {
+                    size_t size = 0;
+                    auto* ptr = static_cast<uint8_t*>(args[i].getArrayBufferData(&size));
+                    if (!ptr) return c.undefined();
+                    message.buffers.emplace_back(ptr, ptr + size);
+                }
+                sending.push_back(std::move(message));
+                return c.undefined();
+            }));
+            js->eval(code, "audio-worklet.js");
+            std::string().swap(code);
+            if (!js->hasException())
+                js->eval("_bind(" + std::to_string(channels) + "," + std::to_string(frames) + "," +
+                         std::to_string(maxInputs) + ")", "audio-worklet-bind.js");
+            if (js->hasException()) {
+                error = js->getExceptionMessage();
+                active = false;
+                return;
             }
-            outgoing.push_back(std::move(message));
-            return c.undefined();
-        }));
-        js->eval(code, "audio-worklet.js");
-        code.clear();
+            io = js->getGlobal("_io");
+            render = js->getGlobal("_render");
+            deliver = js->getGlobal("_deliver");
+            size_t size = 0;
+            auto* base = static_cast<uint8_t*>(io.getArrayBufferData(&size));
+            const size_t floats = static_cast<size_t>(maxInputs + 1 + channels) * frames;
+            if (!base || size != 64 + floats * sizeof(float)) throw std::runtime_error("Invalid worklet I/O buffer");
+            ctl = reinterpret_cast<double*>(base);
+            inputs = reinterpret_cast<float*>(base + 64);
+            outputs = inputs + static_cast<size_t>(maxInputs + 1) * frames;
+        } catch (const std::exception& e) {
+            error = e.what();
+            active = false;
+        }
     }
 
+    // UI thread. Returns [[json, ...buffers], ...] with an optional error.
     Value drain(jsengine::Context& c) {
+        std::string failure;
+        {
+            std::lock_guard lock(mailbox);
+            draining.swap(outbox);
+            failure.swap(outError);
+        }
         auto result = c.array();
         uint32_t index = 0;
-        for (const auto& msg : outgoing) {
+        for (const auto& msg : draining) {
             auto parts = c.array();
             parts.setProperty(0u, c.string(msg.json));
             uint32_t i = 1;
@@ -90,51 +162,74 @@ struct Worklet final : lab::AudioNode {
                 parts.setProperty(i++, c.newArrayBuffer(bytes.data(), bytes.size()));
             result.setProperty(index++, std::move(parts));
         }
-        outgoing.clear();
-        if (!error.empty()) {
-            result.setProperty("error", c.string(error));
-            error.clear();
-        }
+        draining.clear();
+        if (!failure.empty()) result.setProperty("error", c.string(failure));
         return result;
+    }
+
+    // UI thread.
+    bool post(std::string message) {
+        std::lock_guard lock(mailbox);
+        if (inbox.size() >= capacity) return false;
+        inbox.push_back(std::move(message));
+        return true;
+    }
+
+    // Render worker. If the UI holds the mailbox, try again next quantum.
+    void exchange() {
+        if (!mailbox.try_lock()) return;
+        std::lock_guard lock(mailbox, std::adopt_lock);
+        if (receiving.empty() && ctl) receiving.swap(inbox);
+        for (auto& msg : sending) {
+            if (outbox.size() >= capacity) break;
+            outbox.push_back(std::move(msg));
+        }
+        sending.clear();
+        if (!error.empty() && outError.empty()) outError.swap(error);
     }
 
     void process(lab::ContextRenderLock& r, int count) override {
         auto* out = output(0)->bus(r);
-        out->zero();
-        if (!active) return;
+        exchange();
+        if (!active || !ctl || count > frames) {
+            out->zero();
+            if (!active) receiving.clear();
+            return;
+        }
         try {
-            if (!js) open();
-            if (!js->hasException()) {
-                auto* in = input(0)->bus(r);
-                auto channels = js->array();
-                const auto bytes = static_cast<size_t>(count) * sizeof(float);
-                if (in && input(0)->isConnected()) {
-                    for (int i = 0; i < in->numberOfChannels(); ++i)
-                        channels.setProperty(static_cast<uint32_t>(i), js->newArrayBuffer(in->channel(i)->data(), bytes));
-                }
+            const auto bytes = static_cast<size_t>(count) * sizeof(float);
+            auto* in = input(0)->bus(r);
+            int connected = 0;
+            if (in && input(0)->isConnected()) {
+                connected = std::min(in->numberOfChannels(), maxInputs);
+                for (int i = 0; i < connected; ++i)
+                    std::memcpy(inputs + static_cast<size_t>(i) * frames, in->channel(i)->data(), bytes);
+            }
+            ctl[0] = r.context()->currentTime();
+            ctl[1] = connected;
+            ctl[3] = count;
+            if (!receiving.empty()) {
+                // Messages allocate (JSON) whatever we do; only quanta that carry them pay.
                 auto messages = js->array();
                 uint32_t index = 0;
-                for (auto& msg : incoming) messages.setProperty(index++, js->string(msg));
-                incoming.clear();
-                Value args[] = {std::move(channels), std::move(messages), js->number(r.context()->currentTime()),
-                                js->number(out->numberOfChannels()), js->number(count)};
-                auto result = js->getGlobal("_render").call(args);
-                if (!js->hasException()) {
-                    for (int i = 0; i < out->numberOfChannels(); ++i) {
-                        auto channel = result.getProperty(static_cast<uint32_t>(i));
-                        size_t size = 0;
-                        auto* data = channel.getArrayBufferData(&size);
-                        if (data && size == bytes) std::memcpy(out->channel(i)->mutableData(), data, bytes);
-                    }
-                    out->clearSilentFlag();
-                    active = result.getProperty("active").toBoolean();
-                    return;
-                }
+                for (auto& msg : receiving) messages.setProperty(index++, js->string(msg));
+                receiving.clear();
+                Value args[] = {std::move(messages)};
+                deliver.call(args);
+            }
+            if (!js->hasException()) render.callVoid();
+            if (!js->hasException()) {
+                for (int i = 0; i < out->numberOfChannels() && i < channels; ++i)
+                    std::memcpy(out->channel(i)->mutableData(), outputs + static_cast<size_t>(i) * frames, bytes);
+                out->clearSilentFlag();
+                active = ctl[2] != 0;
+                return;
             }
             error = js->getExceptionMessage();
         } catch (const std::exception& e) {
             error = e.what();
         }
+        out->zero();
         active = false;
     }
 };
@@ -198,13 +293,17 @@ Value decode(jsengine::Context& c, Args args) {
 }
 
 // SDL consumes queued PCM. Only this worker renders, and JS edits the graph
-// between quanta. No JS or LabSound locks on SDL's device callback.
+// between quanta. No JS or LabSound locks on SDL's device callback. The worker
+// renders a quantum only when it wins the gate with try_lock, so a busy UI
+// thread delays it instead of blocking it; ~21 ms of queued PCM covers that.
 struct AudioGraph {
     static constexpr int frames = lab::AudioNode::ProcessingSizeInFrames;
     lab::AudioContext context{true};
     lab::AudioBus block{2, frames};
     std::vector<std::shared_ptr<lab::AudioNode>> nodes;
-    std::mutex mutex;
+    std::vector<std::shared_ptr<Worklet>> pending;  // created, not yet opened
+    SpinGate mutex;
+    std::atomic<double> renderedTime{0};
     SDL_AudioStream* stream = nullptr;
     std::jthread worker;
 
@@ -212,6 +311,7 @@ struct AudioGraph {
     std::unordered_map<lab::AudioNode*, std::shared_ptr<std::atomic_bool>> ended;
     std::atomic_bool paused{true};
     explicit AudioGraph(std::shared_ptr<Inputs> devices) : inputs(std::move(devices)) {
+        pending.reserve(16);
         lab::AudioStreamConfig out{};
         out.desired_channels = 2;
         out.desired_samplerate = 48000;
@@ -251,25 +351,46 @@ struct AudioGraph {
         paused.notify_all();
         if (worker.joinable()) return true;
         worker = std::jthread([this](std::stop_token stop) {
+            // Best effort: needs rtkit or RLIMIT_RTPRIO on Linux.
+            SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_TIME_CRITICAL);
             float samples[2 * frames];
+            std::vector<std::shared_ptr<Worklet>> opening;
+            opening.reserve(16);
             while (!stop.stop_requested()) {
                 paused.wait(true);
                 if (stop.stop_requested()) break;
+                // Starting a JS engine allocates, so do it outside the realtime section.
+                for (auto& w : opening) w->open();
+                opening.clear();
                 const int queued = SDL_GetAudioStreamQueued(stream);
                 if (queued < 0) break;
                 if (queued >= 8 * static_cast<int>(sizeof(samples))) {
                     SDL_Delay(1);
                     continue;
                 }
+                bool rendered = false;
                 {
-                    std::lock_guard lock(mutex);
-                    if (paused) continue;
-                    context.destinationNode()->offlineRender(&block, frames);
-                    context.dispatchEvents();
-                    for (int i = 0; i < frames; ++i) {
-                        samples[i * 2] = block.channel(0)->data()[i];
-                        samples[i * 2 + 1] = block.channel(1)->data()[i];
+                    ScopedRealtimeCheck realtime;
+                    if (mutex.try_lock()) {
+                        std::lock_guard lock(mutex, std::adopt_lock);
+                        if (!pending.empty()) opening.swap(pending);
+                        else if (!paused) {
+                            context.destinationNode()->offlineRender(&block, frames);
+                            context.dispatchEvents();
+                            for (int i = 0; i < frames; ++i) {
+                                samples[i * 2] = block.channel(0)->data()[i];
+                                samples[i * 2 + 1] = block.channel(1)->data()[i];
+                            }
+                            renderedTime.store(context.currentTime(), std::memory_order_relaxed);
+                            rendered = true;
+                        }
                     }
+                }
+                if (!rendered) {
+                    // Sleep rather than yield: at realtime priority a yield would not let a
+                    // lower-priority UI thread that holds the gate run on this core.
+                    if (opening.empty()) std::this_thread::sleep_for(std::chrono::microseconds(100));
+                    continue;
                 }
                 if (!SDL_PutAudioStreamData(stream, samples, sizeof(samples))) break;
             }
@@ -305,22 +426,25 @@ struct AudioGraph {
             suspend();
             return c.number(1);
         }
+        if (op == "time") return c.number(renderedTime.load(std::memory_order_relaxed));
+        // Only this (UI) thread changes `nodes`, so it can read it without the
+        // gate; worklet mailboxes have their own lock.
+        if (op == "post" || op == "poll") {
+            auto w = std::dynamic_pointer_cast<Worklet>(node(id));
+            if (!w) return c.undefined();
+            if (op == "poll") return w->drain(c);
+            if (!w->post(key)) return c.undefined();
+            return c.number(1);
+        }
         std::lock_guard lock(mutex);
         auto n = node(id);
         if (!n) return c.undefined();
-        if (op == "time") return c.number(context.currentTime());
         if (op == "worklet") {
             if (value != 1 && value != 2) return c.undefined();
-            nodes.push_back(std::make_shared<Worklet>(context, static_cast<int>(value), key));
+            auto w = std::make_shared<Worklet>(context, static_cast<int>(value), key);
+            nodes.push_back(w);
+            pending.push_back(std::move(w));
             return c.number(static_cast<double>(nodes.size() - 1));
-        }
-        if (op == "post" || op == "poll") {
-            auto w = std::dynamic_pointer_cast<Worklet>(n);
-            if (!w) return c.undefined();
-            if (op == "poll") return w->drain(c);
-            if (w->incoming.size() >= 512) return c.undefined();
-            w->incoming.push_back(key);
-            return c.number(1);
         }
         if (op == "mic") {
             if (value < 1 || value >= 1e9) return c.undefined();
@@ -703,23 +827,43 @@ function setupProcessor(name, options) {
     const params = {};
     for (const desc of Ctor.parameterDescriptors || [])
         params[desc.name] = new Float32Array([options.parameterData?.[desc.name] ?? desc.defaultValue ?? 0]);
-    globalThis._render = (input, messages, time, channels, count) => {
-        globalThis.currentTime = time;
-        globalThis.currentFrame = Math.round(time * sampleRate);
-        for (const msg of messages) {
-            const event = JSON.parse(msg);
+    // p5's recorder and amplitude processors request stereo even for a mono source.
+    const stereo = options.processorOptions?.numInputChannels === 2;
+    let ctl, inPool, outPool, inputList, outputList, length = -1, connected = -1, duplicate = false;
+    // The host reads and writes PCM and control values in _io directly, so a
+    // quantum allocates nothing here unless the channel layout changes.
+    globalThis._bind = (channels, frames, maxInputs) => {
+        const io = new ArrayBuffer(64 + (maxInputs + 1 + channels) * frames * 4);
+        const view = i => new Float32Array(io, 64 + i * frames * 4, frames);
+        ctl = new Float64Array(io, 0, 8);
+        inPool = Array.from({length:maxInputs + 1}, (_, i) => view(i));
+        outPool = Array.from({length:channels}, (_, i) => view(maxInputs + 1 + i));
+        globalThis._io = io;
+    };
+    function layout(count, inputs) {
+        length = count;
+        connected = inputs;
+        outputList = [outPool.map(a => a.subarray(0, count))];
+        duplicate = inputs === 1 && stereo && options.numberOfInputs !== 0;
+        const channels = inPool.slice(0, inputs).map(a => a.subarray(0, count));
+        if (duplicate) channels.push(inPool[inPool.length - 1].subarray(0, count));
+        inputList = options.numberOfInputs === 0 ? [] : [channels];
+    }
+    globalThis._deliver = messages => {
+        for (let i = 0; i < messages.length; i++) {
+            const event = JSON.parse(messages[i]);
             if (event.param !== undefined) params[event.param][0] = event.value;
             else processor.port.onmessage?.(event);
         }
-        const output = Array.from({length:channels}, () => new Float32Array(count));
-        const inputs = options.numberOfInputs === 0 ? [] : [input.map(b => new Float32Array(b))];
-        // p5's recorder and amplitude processors request stereo even for a mono source.
-        if (inputs[0]?.length === 1 && options.processorOptions?.numInputChannels === 2)
-            inputs[0].push(inputs[0][0].slice());
-        const active = processor.process(inputs, [output], params);
-        const result = output.map(a => a.buffer);
-        result.active = !!active;
-        return result;
+    };
+    globalThis._render = () => {
+        globalThis.currentTime = ctl[0];
+        globalThis.currentFrame = Math.round(ctl[0] * sampleRate);
+        if (ctl[3] !== length || ctl[1] !== connected) layout(ctl[3], ctl[1]);
+        const output = outputList[0];
+        for (let i = 0; i < output.length; i++) output[i].fill(0);
+        if (duplicate) inputList[0][1].set(inputList[0][0]);
+        ctl[2] = processor.process(inputList, outputList, params) ? 1 : 0;
     };
 }
 `;

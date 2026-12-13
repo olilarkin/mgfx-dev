@@ -126,6 +126,9 @@ public:
 
     // Platform handles
     SDL_Window* sdlWindow() const;
+    /// The mgfx::Window that owns an SDL window, or nullptr
+    static Window* fromSdlWindow(SDL_Window* sdlWindow);
+    static constexpr const char* kSdlWindowProperty = "mgfx.window";
     WGPUSurface surface() const;
 
     // Internal use by Context
@@ -183,6 +186,17 @@ public:
     // Overlay canvas - renders AFTER post-processing, BEFORE ImGui
     // Use for HUD elements that should not be affected by CRT/bloom effects
     void setOverlayRenderCallback(SkiaRenderCallback callback);
+
+    // Layers - views that MGFX draws itself (e.g. WebViews on Linux, which
+    // render offscreen). Each frame, after the overlay canvas and before ImGui,
+    // every layer draws onto a canvas in pixels. Layers also see the window's
+    // events before its event callback: returning true consumes the event.
+    using LayerEventCallback = std::function<bool(const Event& event)>;
+    /// Add a layer; returns its id for removeLayer()
+    int addLayer(SkiaRenderCallback draw, LayerEventCallback onEvent = nullptr);
+    void removeLayer(int id);
+    /// Offer an event to the layers, topmost first. Returns true if one consumed it.
+    bool dispatchEventToLayers(const Event& event);
 #endif
 
 #ifdef MGFX_HAS_WEBVIEW

@@ -11,6 +11,8 @@
 #include "mgfx_webview_mac.h"
 #elif defined(_WIN32)
 // #include "mgfx_webview_win.h"  // TODO: Windows implementation
+#elif defined(__linux__)
+#include "mgfx_webview_linux.h"
 #endif
 
 namespace mgfx {

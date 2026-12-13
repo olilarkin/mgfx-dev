@@ -33,6 +33,9 @@ static void* getNativeViewFromWindow(Window* window)
         SDL_PROP_WINDOW_WIN32_HWND_POINTER,
         nullptr
     );
+#elif defined(__linux__)
+    // On Linux, the SDL window itself (the WebView draws through its mgfx::Window)
+    return sdlWindow;
 #else
     return nullptr;
 #endif

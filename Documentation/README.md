@@ -10,13 +10,13 @@ A multi-window WebGPU graphics framework using SDL3 for window management, desig
 #include <mgfx/mgfx.h>
 
 int main() {
-    mgfx::Context ctx;
-
-    auto* win = ctx.createWindow({.title = "My App", .width = 800, .height = 600});
+    auto ctx = mgfx::Context::Create(mgfx::Config{.title = "My App", .width = 800, .height = 600});
+    if (!ctx) return 1;
+    auto* win = ctx->windows().front();
     win->setRenderCallback([](WGPURenderPassEncoder e) { /* render */ });
     win->setEventCallback([](const mgfx::Event& e) { /* handle events */ });
 
-    ctx.run();  // Blocking event loop
+    ctx->run();  // Blocking event loop
     return 0;
 }
 ```
@@ -30,10 +30,47 @@ config.nativeView = parentView;
 config.width = 800;
 config.height = 600;
 
-auto ctx = std::make_unique<mgfx::Context>(config);
-ctx->setRenderCallback([](WGPURenderPassEncoder e) { /* render */ });
+auto ctx = mgfx::Context::Create(config);
+if (!ctx) return;
+ctx->windows().front()->setRenderCallback([](WGPURenderPassEncoder e) { /* render */ });
 ctx->start();  // Vsync-driven thread (non-blocking)
 ```
+
+### Window lifetime
+
+Create a context and its windows on the platform UI thread. The context owns
+each window at a fixed address. A pointer returned by `createWindow()` or
+`windowById()` is borrowed. The vector returned by `windows()` is a live view.
+Do not retain its iterators across callbacks or changes to the window list.
+
+Use `mgfx::WindowRef` on the owner thread to keep a reference across frames.
+It becomes null when teardown begins. For a close request from another thread,
+save the window ID while the window is alive and call `ctx->requestWindowClose(id)`.
+The context must outlive the request. A reference or lookup does not keep a
+window alive across threads.
+
+`Window::close()`, `Context::destroyWindow()` and native close requests all mark
+a window closing immediately. Repeated requests are harmless. A native request
+delivers one `WindowCloseRequested` event. Programmatic closure does not synthesize
+an input event. A closing window skips subsequent render and event turns.
+A window created during a render or broadcast joins the next traversal.
+Closing a parent also closes its popup children, which are destroyed first.
+
+`run()` and `runFrame()` retire closed windows after dispatch and rendering.
+The standalone loop exits after the last window is removed. Recording ends
+when its original target closes. In threaded hosts, call `pollEvents()` on the
+owner thread to process closes. If callbacks are active, destruction waits for
+a later pass. For synchronous plugin teardown, call `stop()` followed by
+`flushPendingWindowDestruction()` on the owner thread. The host can create new
+windows on the same context. Move a context only when stopped and outside
+callbacks.
+
+### Lifecycle tests
+
+Configure a native Graphite build with `-DMGFX_BUILD_TESTS=ON`, build
+`window_lifecycle_test`, then run `ctest --test-dir build/release -R window_lifecycle --output-on-failure`
+using your build directory. The test uses hidden SDL windows and requires a
+working GPU adapter and window system.
 
 ## API Modules
 

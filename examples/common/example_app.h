@@ -238,7 +238,7 @@ public:
 
 private:
     Context& ctx_;
-    Window* window_;
+    WindowRef window_;
     bool pending_ = false;
     bool captureComplete_ = false;
     ScreenshotCallback callback_;

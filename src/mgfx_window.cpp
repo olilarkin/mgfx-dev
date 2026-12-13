@@ -98,7 +98,7 @@ static SDL_Cursor* getSDLCursor(CursorType type)
 }
 
 struct Window::Impl {
-    Context& context;
+    Context* context;
     Config config;
 
     // SDL
@@ -120,7 +120,7 @@ struct Window::Impl {
     int logicalHeight_ = 0;
 
     // State
-    bool shouldClose_ = false;
+    std::atomic<bool> shouldClose_{false};
     CursorType currentCursor_ = CursorType::Arrow;
     std::atomic<bool> isDirty_{true};  // Start dirty for initial draw
     std::atomic<bool> redrawRequested_{false};  // Set by invalidate() during render
@@ -146,9 +146,9 @@ struct Window::Impl {
             *static_cast<bool*>(userdata1) = true;
         };
         info.userdata1 = &done;
-        wgpuQueueOnSubmittedWorkDone(context.queue(), info);
+        wgpuQueueOnSubmittedWorkDone(context->queue(), info);
         while (!done) {
-            wgpuInstanceProcessEvents(context.instance());
+            wgpuInstanceProcessEvents(context->instance());
             if (!done) std::this_thread::yield();
         }
     }
@@ -158,6 +158,7 @@ struct Window::Impl {
     RawWgpuRenderCallback rawWgpuRenderCallback;
     EventCallback eventCallback;
     PostRenderCallback postRenderCallback;
+    PostRenderCallback runCaptureCallback;
 
 #ifdef MGFX_HAS_GRAPHITE
     std::unique_ptr<GraphiteRecorder> graphiteRecorder;
@@ -186,7 +187,7 @@ struct Window::Impl {
     std::vector<std::unique_ptr<SubView>> subViews;
 #endif
 
-    Impl(Context& ctx, const Config& cfg) : context(ctx), config(cfg) {
+    Impl(Context& ctx, const Config& cfg) : context(&ctx), config(cfg) {
         initSDL();
 #ifdef MGFX_HAS_GRAPHITE
         // Only initialize WebGPU surface for Graphite builds
@@ -373,11 +374,11 @@ struct Window::Impl {
             canvasSource.selector.length = std::strlen(selector);
             WGPUSurfaceDescriptor surfaceDesc = {};
             surfaceDesc.nextInChain = &canvasSource.chain;
-            surface = wgpuInstanceCreateSurface(context.instance(), &surfaceDesc);
+            surface = wgpuInstanceCreateSurface(context->instance(), &surfaceDesc);
         }
 #else
         // Get surface from SDL window using shared instance
-        surface = SDL_GetWGPUSurface(context.instance(), window);
+        surface = SDL_GetWGPUSurface(context->instance(), window);
 #endif
         if (!surface) {
             log::error("MGFX: Failed to create WebGPU surface");
@@ -390,7 +391,7 @@ struct Window::Impl {
 
         // Determine surface format and alpha mode from capabilities
         WGPUSurfaceCapabilities caps = {};
-        wgpuSurfaceGetCapabilities(surface, context.adapter(), &caps);
+        wgpuSurfaceGetCapabilities(surface, context->adapter(), &caps);
 
         // Prefer linear formats to avoid double gamma when using Skia
         surfaceFormat = WGPUTextureFormat_Undefined;
@@ -432,7 +433,7 @@ struct Window::Impl {
 
     // Returns true if the surface was (re)configured, false if unchanged/skipped
     bool configureSurface(int explicitPixelWidth = 0, int explicitPixelHeight = 0) {
-        if (!surface || !context.device()) return false;
+        if (!surface || !context->device()) return false;
 
         int w, h;
         if (explicitPixelWidth > 0 && explicitPixelHeight > 0) {
@@ -458,7 +459,7 @@ struct Window::Impl {
         }
 
         surfaceConfig = {};
-        surfaceConfig.device = context.device();
+        surfaceConfig.device = context->device();
         surfaceConfig.format = surfaceFormat;
         // Graphite needs TextureBinding and CopySrc/CopyDst in addition to RenderAttachment
         surfaceConfig.usage = WGPUTextureUsage_RenderAttachment |
@@ -490,7 +491,7 @@ struct Window::Impl {
 
         // Renderer backend
         ImGui_ImplWGPU_InitInfo init_info{};
-        init_info.Device = context.device();
+        init_info.Device = context->device();
         init_info.NumFramesInFlight = 3;
         init_info.RenderTargetFormat = static_cast<WGPUTextureFormat>(surfaceFormat);
         ImGui_ImplWGPU_Init(&init_info);
@@ -794,7 +795,7 @@ struct Window::Impl {
             WGPUTextureView swapchainView = wgpuTextureCreateView(surfaceTexture.texture, &viewDesc);
 
             WGPUCommandEncoderDescriptor encoderDesc = {};
-            WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(context.device(), &encoderDesc);
+            WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(context->device(), &encoderDesc);
 
             // Create render pass for post-process output
             WGPURenderPassColorAttachment colorAttachment = {};
@@ -819,7 +820,7 @@ struct Window::Impl {
             // Submit
             WGPUCommandBufferDescriptor cmdBufDesc = {};
             WGPUCommandBuffer cmdBuffer = wgpuCommandEncoderFinish(encoder, &cmdBufDesc);
-            wgpuQueueSubmit(context.queue(), 1, &cmdBuffer);
+            wgpuQueueSubmit(context->queue(), 1, &cmdBuffer);
             wgpuCommandBufferRelease(cmdBuffer);
             wgpuCommandEncoderRelease(encoder);
             wgpuTextureViewRelease(swapchainView);
@@ -866,7 +867,7 @@ struct Window::Impl {
 
             // Create command encoder
             WGPUCommandEncoderDescriptor encoderDesc = {};
-            WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(context.device(), &encoderDesc);
+            WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(context->device(), &encoderDesc);
 
             // Call raw WebGPU callback first (it creates its own render pass for stencil support)
             if (rawWgpuRenderCallback) {
@@ -926,7 +927,7 @@ struct Window::Impl {
                 MGFX_TRACE_SCOPE("mgfx.gpu", "queueSubmit");
                 WGPUCommandBufferDescriptor cmdBufferDesc = {};
                 WGPUCommandBuffer cmdBuffer = wgpuCommandEncoderFinish(encoder, &cmdBufferDesc);
-                wgpuQueueSubmit(context.queue(), 1, &cmdBuffer);
+                wgpuQueueSubmit(context->queue(), 1, &cmdBuffer);
                 wgpuCommandBufferRelease(cmdBuffer);
             }
 
@@ -939,6 +940,11 @@ struct Window::Impl {
         if (postRenderCallback) {
             postRenderCallback(surfaceTexture.texture,
                                static_cast<int>(textureWidth),
+                               static_cast<int>(textureHeight));
+        }
+
+        if (runCaptureCallback) {
+            runCaptureCallback(surfaceTexture.texture, static_cast<int>(textureWidth),
                                static_cast<int>(textureHeight));
         }
 
@@ -979,10 +985,13 @@ struct Window::Impl {
 Window::Window(Context& ctx, const Config& config)
     : impl_(std::make_unique<Impl>(ctx, config)) {}
 
-Window::~Window() = default;
+Window::~Window() {
+    lifetime_.reset();
+}
 
-Window::Window(Window&&) noexcept = default;
-Window& Window::operator=(Window&&) noexcept = default;
+void Window::rebindContext(Context& ctx) {
+    impl_->context = &ctx;
+}
 
 WindowID Window::id() const {
     return impl_->windowId;
@@ -1002,6 +1011,10 @@ void Window::setEventCallback(EventCallback callback) {
 
 void Window::setPostRenderCallback(PostRenderCallback callback) {
     impl_->postRenderCallback = std::move(callback);
+}
+
+void Window::setRunCaptureCallback(PostRenderCallback callback) {
+    impl_->runCaptureCallback = std::move(callback);
 }
 
 int Window::width() const {
@@ -1052,15 +1065,15 @@ WGPUTextureFormat Window::surfaceFormat() const {
 }
 
 WGPUDevice Window::device() const {
-    return impl_->context.device();
+    return impl_->context->device();
 }
 
 WGPUQueue Window::queue() const {
-    return impl_->context.queue();
+    return impl_->context->queue();
 }
 
 WGPUInstance Window::instance() const {
-    return impl_->context.instance();
+    return impl_->context->instance();
 }
 
 void Window::setTitle(const char* title) {
@@ -1171,6 +1184,14 @@ void Window::setPositionRelativeTo(Window* parent, int offsetX, int offsetY) {
 }
 
 void Window::close() {
+    impl_->context->requestWindowClose(id());
+}
+
+Window* Window::popupParent() const {
+    return impl_->isPopupChild ? impl_->config.parent : nullptr;
+}
+
+void Window::markClosing() {
     impl_->shouldClose_ = true;
 }
 
@@ -1256,7 +1277,7 @@ void Window::invalidate() {
     bool wasClean = !impl_->isDirty_.exchange(true, std::memory_order_acq_rel);
     if (wasClean) {
         // Notify context that a window needs redraw
-        impl_->context.notifyDirty();
+        impl_->context->notifyDirty();
     }
 }
 
@@ -1269,7 +1290,7 @@ void Window::clearDirty() {
     bool wasRequested = impl_->redrawRequested_.exchange(false, std::memory_order_acq_rel);
     if (wasRequested) {
         // Keep dirty and notify CV for next frame
-        impl_->context.notifyDirty();
+        impl_->context->notifyDirty();
     } else {
         impl_->isDirty_.store(false, std::memory_order_release);
     }
@@ -1410,7 +1431,7 @@ void Window::setSkiaRenderCallback(SkiaRenderCallback callback) {
 
     // Create recorder if we have a callback and don't have one yet
     if (impl_->skiaRenderCallback && !impl_->graphiteRecorder) {
-        GraphiteContext* graphiteCtx = impl_->context.graphiteContext();
+        GraphiteContext* graphiteCtx = impl_->context->graphiteContext();
         if (graphiteCtx) {
             impl_->graphiteRecorder = graphiteCtx->makeRecorder();
         }
@@ -1442,7 +1463,7 @@ void Window::setOverlayRenderCallback(SkiaRenderCallback callback) {
 
     // Create recorder if we have a callback and don't have one yet
     if (impl_->overlayRenderCallback && !impl_->graphiteRecorder) {
-        GraphiteContext* graphiteCtx = impl_->context.graphiteContext();
+        GraphiteContext* graphiteCtx = impl_->context->graphiteContext();
         if (graphiteCtx) {
             impl_->graphiteRecorder = graphiteCtx->makeRecorder();
         }
@@ -1460,11 +1481,6 @@ void Window::renderFrame() {
 }
 
 void Window::dispatchEvent(const Event& event) {
-    // Handle close event automatically (even without user callback)
-    if (event.type == Event::Type::WindowCloseRequested) {
-        impl_->shouldClose_ = true;
-    }
-
     if (impl_->eventCallback) {
         impl_->eventCallback(event);
     }

@@ -102,6 +102,8 @@ WaveformDemo::WaveformDemo(mgfx::Context& ctx, mgfx::Window* window)
             SDL_PROP_WINDOW_WIN32_HWND_POINTER,
             nullptr
         );
+#elif defined(__linux__)
+        nativeHandle = sdlWindow;  // dialogs belong to the SDL window on Linux
 #endif
     }
     dialogContext_ = std::make_unique<mgfx::dialogs::DialogContext>(nativeHandle);

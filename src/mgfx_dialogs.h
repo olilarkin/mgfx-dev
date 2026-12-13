@@ -59,8 +59,11 @@ MGFX_API bool openURL(std::string_view url);
 class MGFX_API DialogContext {
 public:
     /// Create dialog context
-    /// @param nativeWindow Platform window handle (NSView*/NSWindow* on macOS, HWND on Windows)
-    ///                     Pass nullptr for standalone dialogs
+    /// @param nativeWindow Platform window handle (NSView*/NSWindow* on macOS, HWND on Windows,
+    ///                     SDL_Window* on Linux). Pass nullptr for standalone dialogs; on Linux
+    ///                     they then belong to the focused window, and popup menu coordinates
+    ///                     are relative to it. Linux needs zenity or kdialog for the color picker
+    ///                     and text prompt.
     explicit DialogContext(void* nativeWindow = nullptr);
     ~DialogContext();
 

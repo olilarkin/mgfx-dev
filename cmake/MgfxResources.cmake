@@ -20,6 +20,10 @@
 #   res://images/logo.png
 #   res://images/icon.png
 #
+# This file's folder, for the helper script; projects that use MGFX from
+# outside its source tree call these functions with their own source dir.
+set(_MGFX_RESOURCES_CMAKE_DIR "${CMAKE_CURRENT_LIST_DIR}" CACHE INTERNAL "")
+
 function(mgfx_embed_resources)
     cmake_parse_arguments(PARSE_ARGV 0 ARG "" "TARGET;BASE_DIR" "RESOURCES")
 
@@ -65,8 +69,8 @@ function(mgfx_embed_resources)
                 -DINPUT_FILE=${INPUT_FILE}
                 -DOUTPUT_FILE=${OUTPUT_FILE}
                 -DVIRTUAL_PATH=${VIRTUAL_PATH}
-                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_resource.cmake
-            DEPENDS "${INPUT_FILE}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_resource.cmake"
+                -P ${_MGFX_RESOURCES_CMAKE_DIR}/embed_resource.cmake
+            DEPENDS "${INPUT_FILE}" "${_MGFX_RESOURCES_CMAKE_DIR}/embed_resource.cmake"
             COMMENT "Embedding resource: ${RESOURCE}"
         )
 

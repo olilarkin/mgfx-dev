@@ -173,9 +173,25 @@ void testAudioReload() {
             retired = std::this_thread::get_id() == owner;
             delete p;
         });
-        player.setSampleCallback([token](const float*, size_t, int) {});
+        entered = false;
+        release = false;
+        player.setSampleCallback([&, token](const float*, size_t, int) {
+            entered = true;
+            while (!release.load()) std::this_thread::yield();
+        });
         token.reset();
+        player.play();
+        limit = std::chrono::steady_clock::now() + 5s;
+        while (!entered && std::chrono::steady_clock::now() < limit)
+            std::this_thread::sleep_for(1ms);
+        check(entered, "visualization callback started");
+        std::thread finish([&] {
+            std::this_thread::sleep_for(20ms);
+            release = true;
+        });
         player.setSampleCallback({});
+        finish.join();
+        player.stop();
         check(retired, "control thread retires visualization callback");
     }
     SDL_QuitSubSystem(SDL_INIT_AUDIO);

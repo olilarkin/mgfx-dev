@@ -40,6 +40,7 @@ struct AudioPlayer::Impl {
 
     // SDL already holds the stream lock during fillAudioBuffer.
     SampleCallback activeCallback;
+    bool invokingCallback = false;
 
     // Pre-allocated audio buffers (sized once at init, reused every callback)
     static constexpr size_t kMaxFramesPerCallback = 4096;
@@ -291,7 +292,9 @@ struct AudioPlayer::Impl {
                         ? outputBuffer[outIdx + 1] : outputBuffer[outIdx];
                 }
             }
+            invokingCallback = true;
             activeCallback(callbackBuffer.data(), static_cast<size_t>(framesWritten), sourceChannels);
+            invokingCallback = false;
         }
 
         // Put data into stream for playback (SDL3 takes an internal lock here - suppress RTSan)
@@ -407,7 +410,8 @@ int AudioPlayer::sampleRate() const {
 
 void AudioPlayer::setSampleCallback(SampleCallback cb) {
     if (!impl_ || !impl_->valid() || !SDL_LockAudioStream(impl_->stream)) return;
-    impl_->activeCallback.swap(cb);
+    // SDL's recursive lock also admits reentry from the callback itself.
+    if (!impl_->invokingCallback) impl_->activeCallback.swap(cb);
     SDL_UnlockAudioStream(impl_->stream);
     // The old callable is destroyed here on the caller's thread, outside the lock.
 }

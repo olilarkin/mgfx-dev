@@ -227,6 +227,7 @@ private:
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
 #if !TARGET_OS_IPHONE
+void platformPrepareFullscreenTransitions(SDL_Window* window);
 void platformHideCursor();
 void platformShowCursor();
 #endif

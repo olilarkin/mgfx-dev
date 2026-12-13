@@ -511,6 +511,9 @@ void* getNativeWindowHandle(SDL_Window* sdlWindow) {
         SDL_PROP_WINDOW_WIN32_HWND_POINTER,
         nullptr
     );
+#elif defined(__linux__)
+    // Linux WebViews draw through the window that owns the SDL window
+    return sdlWindow;
 #else
     return nullptr;
 #endif
@@ -530,10 +533,9 @@ void MultiWindowDemo::openWebViewWindow() {
     if (!webViewWindow_) return;
 
     // Create WebView (no custom scheme needed for inline HTML)
-    mgfx::WebViewConfig wvConfig{
-        .opaque = true,
-        .enableDevTools = true,
-    };
+    mgfx::WebViewConfig wvConfig;
+    wvConfig.opaque = true;
+    wvConfig.enableDevTools = true;
 
     webView_ = std::make_unique<mgfx::WebView>(wvConfig);
 

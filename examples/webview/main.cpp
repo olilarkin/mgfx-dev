@@ -41,6 +41,9 @@ void* getNativeWindowHandle(SDL_Window* sdlWindow) {
         SDL_PROP_WINDOW_WIN32_HWND_POINTER,
         nullptr
     );
+#elif defined(__linux__)
+    // Linux WebViews draw through the window that owns the SDL window
+    return sdlWindow;
 #else
     return nullptr;
 #endif
@@ -253,7 +256,7 @@ int main(int argc, char* argv[]) {
     });
 
     std::cout << "WebView demo started. Open Developer Tools with right-click -> Inspect Element\n";
-    ctx->run();
+    ctx->run(args.toRunOptions());
 
     return 0;
 #endif // MGFX_HAS_WEBVIEW

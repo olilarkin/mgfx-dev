@@ -40,7 +40,7 @@ option(MGFX_BUILD_EXAMPLES "Build example applications" ON)
 option(MGFX_BUILD_SWIFTUI_DEMO "Build the Apple SwiftUI glass app sketch" OFF)
 option(MGFX_FETCH_SPONZA "Download the Sponza glTF scene (~53 MB) for the WebGPU and SwiftUI demos" ON)
 option(MGFX_ENABLE_TRACING "Enable Perfetto tracing for performance profiling" OFF)
-option(MGFX_ENABLE_WEBVIEW "Enable WebView support (WKWebView on macOS, WebView2 on Windows)" ON)
+option(MGFX_ENABLE_WEBVIEW "Enable WebView support (WKWebView on macOS, WebView2 on Windows, WebKitGTK on Linux)" ON)
 option(MGFX_ENABLE_RTSAN "Enable RealtimeSanitizer for audio thread safety checking" OFF)
 
 if(APPLE AND MGFX_BUILD_SWIFTUI_DEMO)
@@ -539,6 +539,27 @@ if(MGFX_ENABLE_WEBVIEW)
     )
   elseif(WIN32)
     # TODO: Windows WebView2 implementation
+  elseif(UNIX AND NOT ANDROID AND NOT EMSCRIPTEN AND SKIA_USE_GRAPHITE)
+    # WebKitGTK, rendered offscreen and drawn by MGFX (see mgfx_webview_linux.h)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+      pkg_check_modules(MGFX_WEBKITGTK IMPORTED_TARGET webkit2gtk-4.1 gtk+-3.0)
+    endif()
+    if(MGFX_WEBKITGTK_FOUND)
+      set(MGFX_WEBVIEW_LINUX ON)
+      list(APPEND MGFX_SOURCES
+        src/mgfx_webview.h
+        src/mgfx_webview.cpp
+        src/mgfx_subview.h
+        src/mgfx_subview.cpp
+        src/mgfx_webview_subview.h
+        src/mgfx_webview_subview.cpp
+        src/mgfx_webview_linux.h
+        src/mgfx_webview_linux.cpp
+      )
+    else()
+      message(STATUS "WebView: webkit2gtk-4.1 not found, building without WebView support")
+    endif()
   endif()
 endif()
 
@@ -716,6 +737,10 @@ endif()
 if(MGFX_ENABLE_WEBVIEW AND APPLE AND NOT IOS AND NOT VISIONOS)
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_WEBVIEW)
   target_link_libraries(mgfx PRIVATE "-framework WebKit")
+endif()
+if(MGFX_WEBVIEW_LINUX)
+  target_compile_definitions(mgfx PUBLIC MGFX_HAS_WEBVIEW)
+  target_link_libraries(mgfx PRIVATE PkgConfig::MGFX_WEBKITGTK)
 endif()
 
 # Platform-specific dialog linking

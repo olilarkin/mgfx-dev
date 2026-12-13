@@ -12,6 +12,7 @@ MGFX provides WebView integration for embedding web content within windows. Two 
 **Requirements:**
 - `MGFX_ENABLE_WEBVIEW=ON` (default: ON)
 - macOS: WKWebView (always available)
+- Linux: WebKitGTK (`webkit2gtk-4.1` and `gtk+-3.0`, found with pkg-config; without them the build has no WebView support)
 - Windows: WebView2 (planned, not yet implemented)
 
 ## SubView Architecture (Recommended)
@@ -162,10 +163,14 @@ webView.setReadyCallback([&]() {
     webView.loadFile("index.html");
 });
 
-// Get native handle and open
+// Get native handle and open (on Linux, pass the SDL_Window* itself)
+#ifdef __linux__
+void* nativeHandle = window->sdlWindow();
+#else
 void* nativeHandle = SDL_GetPointerProperty(
     SDL_GetWindowProperties(window->sdlWindow()),
     SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr);
+#endif
 
 webView.open(nativeHandle, 0, 0, window->width(), window->height(),
              window->displayScale());
@@ -312,3 +317,15 @@ window->setEventCallback([&](const mgfx::Event& event) {
 4. **Z-Order**: SubViews are added above SDL's Metal view. Multiple SubViews are ordered by their `zOrder` value.
 
 5. **Thread Safety**: WebView operations should be called from the main thread.
+
+## Linux (WebKitGTK)
+
+A GTK widget can't be placed inside an SDL window (on Wayland not at all), so on Linux the WebView renders offscreen and MGFX draws it:
+
+- The WebKitWebView lives in a `GtkOffscreenWindow`. Its pixels are drawn onto the parent window each frame as a *layer* (`Window::addLayer()`), after the overlay canvas and before ImGui, so ImGui draws over WebViews.
+- The window's mouse, wheel and keyboard events over the WebView are sent to WebKit and not to the window's event callback; a click elsewhere takes the keyboard focus away from it. A transparent WebView (`opaque = false`) only takes the events over pixels it drew.
+- GTK's main loop runs once per frame, from the layer. Use `Context::run()` (or `runFrame()`); the WebView's thread is the one that renders its window.
+- WebKit paints in software (an offscreen window has no GL context): fine for UI panels and editors, slow for WebGL or large animated pages. Opaque views are copied straight from WebKit; transparent ones go through `webkit_web_view_get_snapshot()`, because WebKitGTK loses content when it repaints part of a transparent page.
+- Clipboard: Ctrl+C/X/V (and Ctrl/Shift+Insert, Shift+Delete), `navigator.clipboard` and `document.execCommand('copy'/'cut')` go through SDL's clipboard. WebKitGTK's own clipboard doesn't work from an offscreen window, so middle-click paste is disabled.
+- Not available: the context menu and `<select>` drop-down lists (GTK menus can't open from an offscreen window), IME composition (text arrives as committed text). Developer tools open in their own window with F12 or Ctrl+Shift+I when `enableDevTools` is set.
+

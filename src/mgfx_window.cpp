@@ -169,6 +169,14 @@ struct Window::Impl {
 
     // Overlay canvas - renders AFTER post-processing, BEFORE ImGui
     SkiaRenderCallback overlayRenderCallback;
+    struct Layer {
+        int id;
+        SkiaRenderCallback draw;
+        LayerEventCallback onEvent;
+        std::function<void()> onDetach;
+    };
+    std::vector<Layer> layers;
+    int nextLayerId = 1;
 #endif
 
 #ifdef MGFX_HAS_IMGUI
@@ -829,7 +837,7 @@ struct Window::Impl {
 
         // Overlay canvas - renders AFTER post-processing, BEFORE ImGui
         // This is for HUD elements that should NOT be affected by post-processing effects
-        if (overlayRenderCallback && graphiteRecorder) {
+        if ((overlayRenderCallback || !layers.empty()) && graphiteRecorder) {
             MGFX_TRACE_SCOPE("mgfx.skia", "OverlayRender");
 
             // Create SkSurface wrapping the swapchain texture
@@ -841,7 +849,12 @@ struct Window::Impl {
 
             if (overlaySurface) {
                 SkCanvas* overlayCanvas = overlaySurface->getCanvas();
-                overlayRenderCallback(overlayCanvas);
+                if (overlayRenderCallback) overlayRenderCallback(overlayCanvas);
+                // Copy: a layer may add or remove layers while drawing
+                auto layersNow = layers;
+                for (auto& layer : layersNow) {
+                    if (layer.draw) layer.draw(overlayCanvas);
+                }
                 graphiteRecorder->snapAndSubmit(true);
                 overlaySurface.reset();
             }
@@ -982,10 +995,33 @@ struct Window::Impl {
 // Window public interface
 
 Window::Window(Context& ctx, const Config& config)
-    : impl_(std::make_unique<Impl>(ctx, config)) {}
+    : impl_(std::make_unique<Impl>(ctx, config)) {
+    // Lets code that is only given the SDL window find its mgfx::Window
+    // (e.g. Linux WebViews, which draw through it)
+    if (impl_->window) {
+        SDL_SetPointerProperty(SDL_GetWindowProperties(impl_->window), kSdlWindowProperty, this);
+    }
+}
+
+Window* Window::fromSdlWindow(SDL_Window* sdlWindow) {
+    if (!sdlWindow) return nullptr;
+    return static_cast<Window*>(
+        SDL_GetPointerProperty(SDL_GetWindowProperties(sdlWindow), kSdlWindowProperty, nullptr));
+}
 
 Window::~Window() {
     lifetime_.reset();
+#ifdef MGFX_HAS_GRAPHITE
+    // Layers can outlive the window (e.g. a WebView kept after its window
+    // closed): tell them before it goes
+    if (impl_) {
+        auto layers = std::move(impl_->layers);
+        impl_->layers.clear();
+        for (auto& layer : layers) {
+            if (layer.onDetach) layer.onDetach();
+        }
+    }
+#endif
 }
 
 void Window::rebindContext(Context& ctx) {
@@ -1447,6 +1483,31 @@ PostProcessPipeline* Window::postProcessPipeline() const {
 
 void Window::setPostProcessTime(float time) {
     impl_->postProcessTime = time;
+}
+
+int Window::addLayer(SkiaRenderCallback draw, LayerEventCallback onEvent, std::function<void()> onDetach) {
+    // Layers draw with Skia even in a window that doesn't otherwise
+    if (draw && !impl_->graphiteRecorder) {
+        if (GraphiteContext* graphiteCtx = impl_->context->graphiteContext()) {
+            impl_->graphiteRecorder = graphiteCtx->makeRecorder();
+        }
+    }
+    const int id = impl_->nextLayerId++;
+    impl_->layers.push_back({id, std::move(draw), std::move(onEvent), std::move(onDetach)});
+    return id;
+}
+
+void Window::removeLayer(int id) {
+    std::erase_if(impl_->layers, [id](const Impl::Layer& l) { return l.id == id; });
+}
+
+bool Window::dispatchEventToLayers(const Event& event) {
+    if (impl_->layers.empty()) return false;
+    auto layersNow = impl_->layers;
+    for (auto it = layersNow.rbegin(); it != layersNow.rend(); ++it) {
+        if (it->onEvent && it->onEvent(event)) return true;
+    }
+    return false;
 }
 
 void Window::setOverlayRenderCallback(SkiaRenderCallback callback) {

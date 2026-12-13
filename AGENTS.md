@@ -149,7 +149,7 @@ For JavaScript scripting documentation, see the **mgfx-js** skill.
 - `MGFX_ENABLE_CAMERA` - Enable camera capture via SDL3 (default: OFF; `make CAMERA=1` turns it on, the web make targets always do)
 - `MGFX_ENABLE_SFX` - Enable simple sound effects via SDL3 audio (default: ON)
 - `MGFX_ENABLE_TRACING` - Enable Perfetto tracing for performance profiling (default: OFF)
-- `MGFX_ENABLE_WEBVIEW` - Enable WebView support (WKWebView on macOS) (default: ON)
+- `MGFX_ENABLE_WEBVIEW` - Enable WebView support (WKWebView on macOS; WebKitGTK on Linux when `webkit2gtk-4.1` is installed, rendered offscreen and drawn by MGFX) (default: ON)
 
 ## Build Notes
 

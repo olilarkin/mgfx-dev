@@ -33,6 +33,7 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -104,6 +105,72 @@ void paintWindow(SDL_Window* window, float logicalWidth, const std::function<voi
     SDL_UpdateWindowSurface(window);
 }
 
+// Events a modal loop took off the queue but that belong to the app, put back
+// when the loop ends. SDL frees the strings some events point to (text input,
+// drops, clipboard MIME types) at its next pump, so those are copied here, and
+// the copies live until the next loop puts its own events back, by which time
+// the app has handled these. (A loop run while some are still queued copies
+// them before they go.)
+class DeferredEvents {
+public:
+    void add(SDL_Event event) {
+        switch (event.type) {
+        case SDL_EVENT_TEXT_EDITING: event.edit.text = copy(event.edit.text); break;
+        case SDL_EVENT_TEXT_INPUT: event.text.text = copy(event.text.text); break;
+        case SDL_EVENT_TEXT_EDITING_CANDIDATES:
+            event.edit_candidates.candidates =
+                copy(event.edit_candidates.candidates, event.edit_candidates.num_candidates);
+            break;
+        case SDL_EVENT_DROP_BEGIN:
+        case SDL_EVENT_DROP_FILE:
+        case SDL_EVENT_DROP_TEXT:
+        case SDL_EVENT_DROP_COMPLETE:
+        case SDL_EVENT_DROP_POSITION:
+            event.drop.source = copy(event.drop.source);
+            event.drop.data = copy(event.drop.data);
+            break;
+        case SDL_EVENT_CLIPBOARD_UPDATE:
+            event.clipboard.mime_types = const_cast<const char**>(
+                copy(event.clipboard.mime_types, event.clipboard.num_mime_types));
+            break;
+        default: break;
+        }
+        events_.push_back(event);
+    }
+
+    void replay() {
+        for (auto& event : events_) SDL_PushEvent(&event);
+        events_.clear();
+        // Free the previous loop's copies, keep these until the next loop
+        static Storage replayed;
+        replayed = std::move(storage_);
+    }
+
+private:
+    struct Storage {
+        std::vector<std::unique_ptr<std::string>> strings;
+        std::vector<std::unique_ptr<std::vector<const char*>>> lists;
+    };
+
+    const char* copy(const char* text) {
+        if (!text) return nullptr;
+        storage_.strings.push_back(std::make_unique<std::string>(text));
+        return storage_.strings.back()->c_str();
+    }
+
+    const char* const* copy(const char* const* list, int count) {
+        if (!list) return nullptr;
+        auto copied = std::make_unique<std::vector<const char*>>();
+        for (int i = 0; i < count; ++i) copied->push_back(copy(list[i]));
+        copied->push_back(nullptr);
+        storage_.lists.push_back(std::move(copied));
+        return storage_.lists.back()->data();
+    }
+
+    std::vector<SDL_Event> events_;
+    Storage storage_;
+};
+
 float baselineFor(const SkFont& font, float top, float height) {
     SkFontMetrics m;
     font.getMetrics(&m);
@@ -135,17 +202,17 @@ public:
         if (!openLevel(std::move(level), parent_, x, y)) return {};
 
         SDL_GetGlobalMouseState(&startX_, &startY_);
-        std::vector<SDL_Event> deferred;
+        DeferredEvents deferred;
         while (!done_) {
             SDL_Event event;
             if (SDL_WaitEventTimeout(&event, 50)) {
-                if (!handle(event)) deferred.push_back(event);
+                if (!handle(event)) deferred.add(event);
             }
             checkFocus();
         }
         while (!levels_.empty()) closeLevel();
         // Everything that wasn't the menu's goes back to the app
-        for (auto& event : deferred) SDL_PushEvent(&event);
+        deferred.replay();
         return result_;
     }
 
@@ -513,13 +580,13 @@ public:
         id_ = SDL_GetWindowID(window_);
         render();
 
-        std::vector<SDL_Event> deferred;
+        DeferredEvents deferred;
         while (chosen_ < 0) {
             SDL_Event event;
-            if (SDL_WaitEventTimeout(&event, 100) && !handle(event)) deferred.push_back(event);
+            if (SDL_WaitEventTimeout(&event, 100) && !handle(event)) deferred.add(event);
         }
         SDL_DestroyWindow(window_);
-        for (auto& event : deferred) SDL_PushEvent(&event);
+        deferred.replay();
         return chosen_;
     }
 

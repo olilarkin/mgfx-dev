@@ -567,7 +567,7 @@ struct Context::Impl {
                 // e.g. setSize() called from an event handler — the main loop renders
                 // the new size right after), and in threaded mode where the render
                 // thread owns all drawing.
-                if (reconfigured && !impl->renderThread.joinable() &&
+                if (reconfigured && !impl->threaded &&
                     !impl->mainThreadBusy.exchange(true)) {
                     impl->renderAllWindows();
                     impl->lastRenderEnd = std::chrono::steady_clock::now();
@@ -593,7 +593,7 @@ struct Context::Impl {
             pwtWindow->setPresentsWithTransaction(false);
             pwtWindow = nullptr;
         }
-        const bool allowed = !isEmbedded && !renderThread.joinable();
+        const bool allowed = !isEmbedded && !threaded;
         if (allowed && window->inLiveResize()) {
             window->setPresentsWithTransaction(true);
             pwtWindow = window;
@@ -686,15 +686,19 @@ struct Context::Impl {
     GlobalEventCallback globalEventCallback;
 
     // Thread state
+    // Serialize host start/join operations. The worker never takes this lock:
+    // a callback may request a stop while the host is already joining it.
+    std::mutex lifecycleMutex;
     std::thread renderThread;
+    std::thread::id workerId;  // Protected by dirtyMutex
+    std::atomic<bool> threaded{false};
     std::atomic<bool> running{false};
     std::atomic<bool> shouldStop{false};
 
     // On-demand rendering: condition variable for sleeping when all windows clean
     std::condition_variable dirtyCV;
 
-    // Update queue
-    std::mutex updateMutex;
+    // Queue membership is part of the dirtyCV predicate, protected by dirtyMutex.
     std::queue<std::function<void()>> updateQueue;
 
     // SDL initialized flag
@@ -1065,7 +1069,7 @@ struct Context::Impl {
         std::queue<std::function<void()>> pending;
         {
             MGFX_TRACE_SCOPE("mgfx.updates", "acquireLock");
-            std::lock_guard<std::mutex> lock(updateMutex);
+            std::lock_guard lock(dirtyMutex);
             std::swap(pending, updateQueue);
         }
         while (!pending.empty()) {
@@ -1108,7 +1112,7 @@ struct Context::Impl {
 
     bool pollEvent(SDL_Event* event, [[maybe_unused]] bool allowLiveRender) {
 #ifdef _WIN32
-        if (allowLiveRender && !isEmbedded && !renderThread.joinable() && SDL_IsMainThread()) {
+        if (allowLiveRender && !isEmbedded && !threaded && SDL_IsMainThread()) {
             PumpRenderScope scope(canRenderInPump, true);
             return SDL_PollEvent(event);
         }
@@ -1846,28 +1850,34 @@ struct Context::Impl {
     }
 
     void threadMain() {
-        running = true;
+        {
+            std::lock_guard lock(dirtyMutex);
+            workerId = std::this_thread::get_id();
+        }
         while (!shouldStop) {
             MGFX_TRACE_SCOPE("mgfx.frame", "threadFrame");
-            // Wait until a window needs redrawing or we should stop
+            // Work can arrive while every window is clean or even with no windows.
             {
                 std::unique_lock<std::mutex> lock(dirtyMutex);
                 dirtyCV.wait(lock, [this] {
-                    return shouldStop || anyWindowDirty();
+                    return shouldStop || !updateQueue.empty() || anyWindowDirty();
                 });
+                if (shouldStop) break;
+                // Consume only requests preceding this frame. Invalidation from
+                // an update, render callback or another thread survives for the next.
+                for (auto* window : windowPtrs) window->clearDirty();
             }
 
-            if (shouldStop) break;
-
             processUpdates();
+            if (shouldStop) break;
             // In embedded mode, skip event polling here - host calls pollEvents() from main thread
             if (!isEmbedded) {
                 processEvents();
             }
-            WindowScope frame(*this);
-            renderAllWindows();
-            frame.forEachOpen([](Window* w) { w->clearDirty(); });
+            if (!shouldStop) renderAllWindows();
         }
+        std::lock_guard lock(dirtyMutex);
+        workerId = {};
         running = false;
     }
 
@@ -2400,7 +2410,11 @@ void Context::run(const RunOptions& options) {
 }
 
 void Context::quit() {
-    impl_->shouldStop = true;
+    {
+        std::lock_guard lock(impl_->dirtyMutex);
+        impl_->shouldStop = true;
+    }
+    impl_->dirtyCV.notify_one();
 }
 
 void Context::runFrame() {
@@ -2440,7 +2454,11 @@ void Context::start() {
     log::warn("MGFX: start()/stop() not supported on web, use run()");
     return;
 #else
-    if (impl_->running || impl_->renderThread.joinable()) return;
+    if (impl_->running) return;
+    std::lock_guard lifecycle(impl_->lifecycleMutex);
+    if (impl_->running) return;
+    // A previous worker may have exited via quit() or a render callback.
+    if (impl_->renderThread.joinable()) impl_->renderThread.join();
     impl_->initDeferredSubsystems();
     // presentsWithTransaction requires main-thread presentation; make sure it's
     // off before the render thread starts presenting (see eventWatcherCallback)
@@ -2449,7 +2467,15 @@ void Context::start() {
         impl_->pwtWindow = nullptr;
     }
     impl_->shouldStop = false;
-    impl_->renderThread = std::thread(&Impl::threadMain, impl_.get());
+    impl_->threaded = true;
+    impl_->running = true;
+    try {
+        impl_->renderThread = std::thread(&Impl::threadMain, impl_.get());
+    } catch (...) {
+        impl_->running = false;
+        impl_->threaded = false;
+        throw;
+    }
 #endif
 }
 
@@ -2457,16 +2483,17 @@ void Context::stop() {
 #ifdef __EMSCRIPTEN__
     return;
 #else
-    if (!impl_->running && !impl_->renderThread.joinable()) return;
     {
         std::lock_guard lock(impl_->dirtyMutex);
-        impl_->shouldStop = true;
+        if (impl_->workerId == std::this_thread::get_id()) {
+            impl_->shouldStop = true;
+            return;
+        }
     }
-    impl_->dirtyCV.notify_one();  // Wake thread if waiting
-    if (impl_->renderThread.joinable() &&
-        impl_->renderThread.get_id() != std::this_thread::get_id()) {
-        impl_->renderThread.join();
-    }
+    std::lock_guard lifecycle(impl_->lifecycleMutex);
+    quit();
+    if (impl_->renderThread.joinable()) impl_->renderThread.join();
+    impl_->threaded = false;
 #endif
 }
 
@@ -2475,8 +2502,12 @@ bool Context::isRunning() const {
 }
 
 void Context::postUpdate(std::function<void()> fn) {
-    std::lock_guard<std::mutex> lock(impl_->updateMutex);
-    impl_->updateQueue.push(std::move(fn));
+    if (!fn) return;
+    {
+        std::lock_guard lock(impl_->dirtyMutex);
+        impl_->updateQueue.push(std::move(fn));
+    }
+    impl_->dirtyCV.notify_one();
 }
 
 void Context::notifyDirty() {

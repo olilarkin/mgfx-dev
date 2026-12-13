@@ -59,13 +59,14 @@ public:
 
     // Plugin mode: vsync-driven render thread
     void start();           // Spawns render thread, returns immediately
-    void stop();            // Stops render thread, blocks until finished
+    void stop();            // Joins on the host. A render callback only requests stop.
     bool isRunning() const;
 
     // Event polling (call from main thread in plugin mode)
     void pollEvents();      // Poll and dispatch SDL events
 
-    // Thread-safe update queue (call from any thread, executed on render thread)
+    // Wakes an idle render thread, even with no windows. Callbacks run before
+    // rendering, outside the queue lock. Nested posts run in the next batch.
     void postUpdate(std::function<void()> fn);
 
     // On-demand rendering (power efficiency)

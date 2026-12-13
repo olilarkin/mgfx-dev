@@ -95,16 +95,21 @@ public:
 
     // --- Loading ---
 
+    // Use the editor on the context render thread (or while stopped).
+    // The context must outlive the editor. Threaded hosts can postUpdate()
+    // to change the editor while rendering.
     // Load audio from a decoder
     // cachePath: where to store/load the LOD cache (.mgfx_wave file)
     // If cache exists and is valid (matches source), loads instantly
     // Otherwise, builds cache in background
-    // onProgress: called with progress 0.0-1.0 during cache building
+    // Progress is delivered by context updates, at most once per percentage
+    // point. 1.0 means the asynchronous result is ready to use. A cache hit
+    // loads synchronously without progress callbacks.
     void load(std::unique_ptr<WaveformDecoder> decoder,
               const std::string& cachePath,
               std::function<void(float)> onProgress = nullptr);
 
-    // Clear loaded data
+    // Cancel and join the decoder, discard queued callbacks and clear loaded data.
     void unload();
 
     // Set a decoder for sample-level rendering (optional)
@@ -114,7 +119,7 @@ public:
 
     // Check loading state
     bool isLoaded() const;
-    bool isBuilding() const;     // True while cache is being built
+    bool isBuilding() const;     // Includes waiting for the context to publish the result
     float buildProgress() const; // 0.0-1.0 during building
 
     // --- Audio Info ---

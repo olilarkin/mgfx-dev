@@ -3,7 +3,6 @@
 #include "mgfx_waveform.h"
 #include "mgfx_dialogs.h"
 #include "mgfx_player.h"
-#include <atomic>
 #include <string>
 #include <memory>
 
@@ -36,7 +35,6 @@ private:
 
     // Audio playback
     std::unique_ptr<mgfx::AudioPlayer> player_;
-    std::atomic<uint64_t> currentPlayheadSample_{0};
     bool isPlaying_ = false;
     bool loopSelection_ = false;
 

@@ -135,8 +135,14 @@ struct WaveformEditor::Impl {
     std::unique_ptr<WaveformRenderer> renderer;
     WaveformChunkCache chunkCache;
 
-    std::unique_ptr<WaveformDecoder> decoder;
-    std::string cachePath;
+    // Each load owns its queued work. The queue holds only weak references,
+    // so cancelling also releases unpublished data when the context is idle.
+    struct Load {
+        Impl* editor;
+        std::function<void(float)> progress;
+        WaveformData result;
+    };
+    std::shared_ptr<Load> loading;
 
     // Decoder for sample-level access (kept alive after loading)
     std::unique_ptr<WaveformDecoder> sampleDecoder;
@@ -172,6 +178,24 @@ struct WaveformEditor::Impl {
     // Timing for animation
     std::chrono::steady_clock::time_point lastFrameTime;
 
+    void publish(WaveformData loaded) {
+        data = std::move(loaded);
+        view.channelVisible.resize(data.channels.size(), true);
+        view.zoomFit(data.totalSamples);
+        view.startSample = view.targetStartSample;
+        view.endSample = view.targetEndSample;
+        view.zoomProgress = 1.0f;
+        renderer->initialize();
+    }
+
+    void cancelLoad() {
+        cache.cancelAndWait();
+        if (loading) loading->editor = nullptr;
+        loading.reset();
+    }
+
+    ~Impl() { cancelLoad(); }
+
     explicit Impl(Context& context)
         : ctx(context)
         , renderer(std::make_unique<WaveformRenderer>(context))
@@ -193,54 +217,57 @@ void WaveformEditor::load(std::unique_ptr<WaveformDecoder> decoder,
                            std::function<void(float)> onProgress) {
     unload();
 
-    impl_->cachePath = cachePath;
+    if (!decoder) return;
 
-    // Try to load from existing cache
-    if (impl_->cache.isCacheValidFor(cachePath, *decoder)) {
-        auto result = impl_->cache.loadFromFile(cachePath, impl_->data);
-        if (result.success) {
-            // Initialize view for loaded data
-            impl_->view.channelVisible.resize(impl_->data.channels.size(), true);
-            impl_->view.zoomFit(impl_->data.totalSamples);
-            impl_->view.startSample = impl_->view.targetStartSample;
-            impl_->view.endSample = impl_->view.targetEndSample;
-            impl_->view.zoomProgress = 1.0f;
-
-            // Initialize renderer
-            impl_->renderer->initialize();
-            return;
-        }
+    WaveformData cached;
+    if (impl_->cache.isCacheValidFor(cachePath, *decoder) &&
+        impl_->cache.loadFromFile(cachePath, cached).success) {
+        impl_->publish(std::move(cached));
+        return;
     }
 
-    // Build cache from decoder
-    impl_->decoder = std::move(decoder);
+    auto load = std::make_shared<Impl::Load>();
+    load->editor = impl_.get();
+    load->progress = std::move(onProgress);
+    std::weak_ptr<Impl::Load> weak = load;
+    auto* context = &impl_->ctx;
 
     impl_->cache.buildFromDecoderAsync(
-        std::move(impl_->decoder),
-        cachePath,
-        onProgress,
-        [this](CacheResult result, WaveformData data) {
-            if (result.success) {
-                impl_->data = std::move(data);
-                impl_->view.channelVisible.resize(impl_->data.channels.size(), true);
-                impl_->view.zoomFit(impl_->data.totalSamples);
-                impl_->view.startSample = impl_->view.targetStartSample;
-                impl_->view.endSample = impl_->view.targetEndSample;
-                impl_->view.zoomProgress = 1.0f;
-                impl_->renderer->initialize();
-            }
-        }
-    );
+        std::move(decoder), cachePath,
+        [weak, context, lastPercent = 0](float progress) mutable {
+            // Decoding can report millions of blocks. Bound queued notifications
+            // and deliver 100% only after the editor has published the data.
+            int percent = static_cast<int>(progress * 100);
+            if (percent <= lastPercent || percent >= 100) return;
+            lastPercent = percent;
+            context->postUpdate([weak, progress] {
+                auto pending = weak.lock();
+                if (pending && pending->editor && pending->progress) pending->progress(progress);
+            });
+        },
+        [weak, context](CacheResult result, WaveformData data) {
+            if (auto pending = weak.lock()) pending->result = std::move(data);
+            context->postUpdate([weak, success = result.success] {
+                auto pending = weak.lock();
+                if (!pending || !pending->editor) return;
+                auto& editor = *pending->editor;
+                pending->editor = nullptr;
+                editor.loading.reset();
+                if (!success) return;
+                editor.publish(std::move(pending->result));
+                // The callback may unload, replace or destroy the editor.
+                if (pending->progress) pending->progress(1.0f);
+            });
+        });
+    impl_->loading = std::move(load);
 }
 
 void WaveformEditor::unload() {
-    impl_->cache.cancelBuild();
+    impl_->cancelLoad();
     impl_->data = WaveformData{};
     impl_->view = WaveformView{};
     impl_->chunkCache.clear();
-    impl_->decoder.reset();
     impl_->sampleDecoder.reset();
-    impl_->cachePath.clear();
 }
 
 void WaveformEditor::setSampleDecoder(std::unique_ptr<WaveformDecoder> decoder) {
@@ -252,11 +279,12 @@ bool WaveformEditor::isLoaded() const {
 }
 
 bool WaveformEditor::isBuilding() const {
-    return impl_->cache.isBuilding();
+    return impl_->loading != nullptr;
 }
 
 float WaveformEditor::buildProgress() const {
-    return impl_->cache.buildProgress();
+    if (!isBuilding()) return isLoaded() ? 1.0f : 0.0f;
+    return std::min(0.99f, impl_->cache.buildProgress());
 }
 
 uint32_t WaveformEditor::sampleRate() const {

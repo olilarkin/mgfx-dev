@@ -6,7 +6,6 @@
 #include <memory>
 #include <thread>
 #include <atomic>
-#include <mutex>
 #include <fstream>
 
 namespace mgfx {
@@ -99,8 +98,8 @@ public:
                                   WaveformData& outData,
                                   std::function<void(float)> onProgress = nullptr);
 
-    // Build cache asynchronously
-    // Call isBuildingComplete() to check status
+    // Start and join builds on the owning thread. These low-level callbacks
+    // run on the worker. WaveformEditor marshals UI callbacks to its context.
     void buildFromDecoderAsync(std::unique_ptr<WaveformDecoder> decoder,
                                 const std::string& cachePath,
                                 std::function<void(float)> onProgress = nullptr,
@@ -110,6 +109,7 @@ public:
     bool isBuilding() const;
     float buildProgress() const;
     void cancelBuild();
+    void cancelAndWait();
 
     // --- Raw Sample Loading ---
 
@@ -132,15 +132,14 @@ private:
     CacheResult writeToFile(const std::string& path, const WaveformData& data,
                             const WaveformDecoder& decoder);
 
-    // Async build thread
-    std::unique_ptr<std::thread> buildThread_;
+    void beginBuild();
+    CacheResult runBuild(WaveformDecoder& decoder, const std::string& path,
+                         WaveformData& data, const std::function<void(float)>& onProgress);
+
+    std::thread buildThread_;
     std::atomic<bool> buildCancelled_{false};
     std::atomic<float> buildProgress_{0.0f};
     std::atomic<bool> isBuilding_{false};
-
-    // Decoder ownership during async build
-    std::unique_ptr<WaveformDecoder> asyncDecoder_;
-    std::mutex buildMutex_;
 };
 
 // Simple xxHash64 for cache validation

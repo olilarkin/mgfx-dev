@@ -65,12 +65,34 @@ a later pass. For synchronous plugin teardown, call `stop()` followed by
 windows on the same context. Move a context only when stopped and outside
 callbacks.
 
-### Lifecycle tests
+### Render scheduling and waveform loading
 
-Configure a native Graphite build with `-DMGFX_BUILD_TESTS=ON`, build
-`window_lifecycle_test`, then run `ctest --test-dir build/release -R window_lifecycle --output-on-failure`
-using your build directory. The test uses hidden SDL windows and requires a
-working GPU adapter and window system.
+In threaded mode, `postUpdate()` wakes the render worker even when there are no
+windows. Updates run before rendering. An update posted by a callback runs in
+the next batch. Multiple invalidations before a frame coalesce. An invalidation
+during a frame schedules another one. Call `stop()` on the host to join the
+worker. Inside a render callback it requests a stop and returns.
+
+Keep a `WaveformEditor` on the render thread or use it while rendering is
+stopped. Its context must outlive it. A cache hit is synchronous. On a miss,
+the decoder builds the cache in the background. The context delivers progress
+and publishes the waveform before rendering. A progress value of 1 means the
+data is available. Hosts driving `runFrame()` must keep pumping frames while
+loading. In threaded hosts use `postUpdate()` for editor changes.
+
+Unloading, replacing or destroying the editor discards queued results and
+waits for the worker to finish its current decoder or file operation. Keep
+these operations off the audio callback.
+
+### Native regression tests
+
+Configure a native Graphite build with `-DMGFX_BUILD_TESTS=ON`. The tests use
+hidden SDL windows and require a working GPU adapter and window system.
+
+```sh
+cmake --build build/release --target window_lifecycle_test render_concurrency_test
+ctest --test-dir build/release -R '^(window_lifecycle|render_concurrency)$' --output-on-failure
+```
 
 ## API Modules
 

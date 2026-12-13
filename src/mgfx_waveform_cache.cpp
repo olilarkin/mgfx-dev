@@ -132,10 +132,12 @@ uint64_t computeDecoderHash(WaveformDecoder& decoder) {
 WaveformCache::WaveformCache() = default;
 
 WaveformCache::~WaveformCache() {
+    cancelAndWait();
+}
+
+void WaveformCache::cancelAndWait() {
     cancelBuild();
-    if (buildThread_ && buildThread_->joinable()) {
-        buildThread_->join();
-    }
+    if (buildThread_.joinable()) buildThread_.join();
 }
 
 bool WaveformCache::isBuilding() const {
@@ -296,6 +298,7 @@ void WaveformCache::buildLODPyramid(WaveformDecoder& decoder, WaveformData& data
 
         for (uint32_t ch = 0; ch < numChannels; ++ch) {
             decoder.decode(startSample, count, sampleBuffer.data(), ch);
+            if (buildCancelled_.load()) return;
 
             const SampleColor* colors = nullptr;
             if (hasColors) {
@@ -308,13 +311,9 @@ void WaveformCache::buildLODPyramid(WaveformDecoder& decoder, WaveformData& data
         }
 
         processedSamples += count;
-        if (onProgress) {
-            // Level 0 is 80% of the work
-            float progress = 0.8f * static_cast<float>(processedSamples) /
-                             static_cast<float>(totalSamples);
-            onProgress(progress);
-            buildProgress_.store(progress);
-        }
+        float progress = 0.8f * static_cast<float>(processedSamples) / static_cast<float>(totalSamples);
+        buildProgress_.store(progress);
+        if (onProgress) onProgress(progress);
     }
 
     // Build higher LOD levels by combining lower levels
@@ -326,6 +325,7 @@ void WaveformCache::buildLODPyramid(WaveformDecoder& decoder, WaveformData& data
             auto& currLod = data.channels[ch].lodLevels[level];
 
             for (size_t i = 0; i < currLod.mips.size(); ++i) {
+                if ((i % 1024) == 0 && buildCancelled_.load()) return;
                 size_t startIdx = i * WaveformConfig::MIP_FACTOR;
                 size_t endIdx = std::min(startIdx + WaveformConfig::MIP_FACTOR,
                                          prevLod.mips.size());
@@ -337,12 +337,10 @@ void WaveformCache::buildLODPyramid(WaveformDecoder& decoder, WaveformData& data
             }
         }
 
-        if (onProgress) {
-            float progress = 0.8f + 0.2f * static_cast<float>(level) /
-                             static_cast<float>(numLevels - 1);
-            onProgress(progress);
-            buildProgress_.store(progress);
-        }
+        // Reserve the final percent for writing the cache.
+        float progress = 0.8f + 0.19f * static_cast<float>(level) / static_cast<float>(numLevels - 1);
+        buildProgress_.store(progress);
+        if (onProgress) onProgress(progress);
     }
 
     // Compute peak value for each channel from coarsest LOD
@@ -354,11 +352,6 @@ void WaveformCache::buildLODPyramid(WaveformDecoder& decoder, WaveformData& data
             peak = std::max(peak, std::abs(mip.max));
         }
         data.channels[ch].peakValue = peak > 0.0f ? peak : 1.0f;
-    }
-
-    if (onProgress) {
-        onProgress(1.0f);
-        buildProgress_.store(1.0f);
     }
 }
 
@@ -419,6 +412,7 @@ CacheResult WaveformCache::writeToFile(const std::string& path, const WaveformDa
         }
     }
 
+    file.close();
     if (!file) {
         return CacheResult::fail("Failed to write cache data");
     }
@@ -430,54 +424,58 @@ CacheResult WaveformCache::buildFromDecoder(WaveformDecoder& decoder,
                                              const std::string& cachePath,
                                              WaveformData& outData,
                                              std::function<void(float)> onProgress) {
-    buildCancelled_.store(false);
-    buildProgress_.store(0.0f);
-    isBuilding_.store(true);
-
-    // Build LOD pyramid
-    buildLODPyramid(decoder, outData, onProgress);
-
-    if (buildCancelled_.load()) {
-        isBuilding_.store(false);
-        return CacheResult::fail("Build cancelled");
-    }
-
-    // Write to file
-    auto result = writeToFile(cachePath, outData, decoder);
-
+    beginBuild();
+    auto result = runBuild(decoder, cachePath, outData, onProgress);
     isBuilding_.store(false);
     return result;
 }
 
-void WaveformCache::buildFromDecoderAsync(std::unique_ptr<WaveformDecoder> decoder,
-                                           const std::string& cachePath,
-                                           std::function<void(float)> onProgress,
-                                           std::function<void(CacheResult, WaveformData)> onComplete) {
-    // Wait for any previous build
-    if (buildThread_ && buildThread_->joinable()) {
-        cancelBuild();
-        buildThread_->join();
-    }
-
+void WaveformCache::beginBuild() {
+    cancelAndWait();
+    // Reset before launching. A worker must never undo a cancellation that
+    // arrived between thread creation and its first instruction.
     buildCancelled_.store(false);
     buildProgress_.store(0.0f);
     isBuilding_.store(true);
+}
 
-    // Move decoder to member for thread lifetime
-    asyncDecoder_ = std::move(decoder);
-
-    buildThread_ = std::make_unique<std::thread>([this, cachePath, onProgress, onComplete]() {
-        WaveformData data;
-        auto result = buildFromDecoder(*asyncDecoder_, cachePath, data, onProgress);
-
-        if (onComplete) {
-            onComplete(result, std::move(data));
+CacheResult WaveformCache::runBuild(WaveformDecoder& decoder, const std::string& path,
+                                    WaveformData& data,
+                                    const std::function<void(float)>& onProgress) {
+    try {
+        if (buildCancelled_.load()) return CacheResult::fail("Build cancelled");
+        buildLODPyramid(decoder, data, onProgress);
+        if (buildCancelled_.load()) return CacheResult::fail("Build cancelled");
+        auto result = writeToFile(path, data, decoder);
+        if (buildCancelled_.load()) return CacheResult::fail("Build cancelled");
+        if (result.success) {
+            buildProgress_.store(1.0f);
+            if (onProgress) onProgress(1.0f);
         }
+        return result;
+    } catch (...) {
+        return CacheResult::fail("Waveform build failed");
+    }
+}
 
-        std::lock_guard<std::mutex> lock(buildMutex_);
-        asyncDecoder_.reset();
+void WaveformCache::buildFromDecoderAsync(std::unique_ptr<WaveformDecoder> decoder,
+                                          const std::string& cachePath,
+                                          std::function<void(float)> onProgress,
+                                          std::function<void(CacheResult, WaveformData)> onComplete) {
+    beginBuild();
+    try {
+        buildThread_ = std::thread([this, decoder = std::move(decoder), cachePath,
+                                    onProgress = std::move(onProgress),
+                                    onComplete = std::move(onComplete)] {
+            WaveformData data;
+            auto result = runBuild(*decoder, cachePath, data, onProgress);
+            if (onComplete) onComplete(std::move(result), std::move(data));
+            isBuilding_.store(false);
+        });
+    } catch (...) {
         isBuilding_.store(false);
-    });
+        throw;
+    }
 }
 
 CacheResult WaveformCache::loadChunk(const std::string& /*cachePath*/,

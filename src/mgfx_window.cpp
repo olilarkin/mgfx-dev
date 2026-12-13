@@ -123,7 +123,6 @@ struct Window::Impl {
     std::atomic<bool> shouldClose_{false};
     CursorType currentCursor_ = CursorType::Arrow;
     std::atomic<bool> isDirty_{true};  // Start dirty for initial draw
-    std::atomic<bool> redrawRequested_{false};  // Set by invalidate() during render
     bool isRenderingFrame_ = false;  // True while inside renderFrame()
     bool pendingResize_ = false;  // True if setSize() was called during renderFrame()
     int pendingPixelWidth_ = 0;   // If >0, explicit pixel size for the deferred reconfigure
@@ -1273,7 +1272,6 @@ bool Window::hasFocus() const {
 }
 
 void Window::invalidate() {
-    impl_->redrawRequested_.store(true, std::memory_order_release);
     bool wasClean = !impl_->isDirty_.exchange(true, std::memory_order_acq_rel);
     if (wasClean) {
         // Notify context that a window needs redraw
@@ -1286,14 +1284,7 @@ bool Window::isDirty() const {
 }
 
 void Window::clearDirty() {
-    // Check if invalidate() was called during render
-    bool wasRequested = impl_->redrawRequested_.exchange(false, std::memory_order_acq_rel);
-    if (wasRequested) {
-        // Keep dirty and notify CV for next frame
-        impl_->context->notifyDirty();
-    } else {
-        impl_->isDirty_.store(false, std::memory_order_release);
-    }
+    impl_->isDirty_.exchange(false, std::memory_order_acq_rel);
 }
 
 void Window::setCursor(CursorType type) {

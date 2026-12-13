@@ -829,15 +829,20 @@ install(FILES ${MGFX_PUBLIC_HEADERS}
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/mgfx
 )
 
-option(MGFX_BUILD_TESTS "Build native MGFX lifecycle tests" OFF)
+option(MGFX_BUILD_TESTS "Build native MGFX tests" OFF)
 if(MGFX_BUILD_TESTS AND SKIA_USE_GRAPHITE AND NOT EMSCRIPTEN AND NOT IOS)
   enable_testing()
-  add_executable(window_lifecycle_test tests/window_lifecycle_test.cpp)
-  target_link_libraries(window_lifecycle_test PRIVATE mgfx)
-  target_compile_features(window_lifecycle_test PRIVATE cxx_std_20)
-  target_treat_all_warnings_as_errors(window_lifecycle_test)
-  add_test(NAME window_lifecycle COMMAND window_lifecycle_test)
-  set_tests_properties(window_lifecycle PROPERTIES TIMEOUT 60)
+  foreach(test_name IN ITEMS window_lifecycle render_concurrency)
+    add_executable(${test_name}_test tests/${test_name}_test.cpp)
+    target_link_libraries(${test_name}_test PRIVATE mgfx)
+    target_compile_features(${test_name}_test PRIVATE cxx_std_20)
+    target_treat_all_warnings_as_errors(${test_name}_test)
+    add_test(NAME ${test_name} COMMAND ${test_name}_test)
+    set_tests_properties(${test_name} PROPERTIES TIMEOUT 60)
+  endforeach()
+  if(MGFX_ENABLE_PLAYER)
+    target_compile_definitions(render_concurrency_test PRIVATE MGFX_TEST_PLAYER)
+  endif()
 endif()
 
 # Native SwiftUI app; independently selectable from the SDL example executables.

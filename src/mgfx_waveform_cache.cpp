@@ -1,133 +1,9 @@
 #include "mgfx_waveform_cache.h"
 #include "mgfx_waveform.h"
-#include <cstring>
+#include <stdexcept>
 #include <cmath>
 
 namespace mgfx {
-
-// xxHash64 constants
-static constexpr uint64_t PRIME64_1 = 0x9E3779B185EBCA87ULL;
-static constexpr uint64_t PRIME64_2 = 0xC2B2AE3D27D4EB4FULL;
-static constexpr uint64_t PRIME64_3 = 0x165667B19E3779F9ULL;
-static constexpr uint64_t PRIME64_4 = 0x85EBCA77C2B2AE63ULL;
-static constexpr uint64_t PRIME64_5 = 0x27D4EB2F165667C5ULL;
-
-static inline uint64_t rotl64(uint64_t x, int r) {
-    return (x << r) | (x >> (64 - r));
-}
-
-static inline uint64_t xxh64_round(uint64_t acc, uint64_t input) {
-    acc += input * PRIME64_2;
-    acc = rotl64(acc, 31);
-    acc *= PRIME64_1;
-    return acc;
-}
-
-static inline uint64_t xxh64_mergeRound(uint64_t acc, uint64_t val) {
-    val = xxh64_round(0, val);
-    acc ^= val;
-    acc = acc * PRIME64_1 + PRIME64_4;
-    return acc;
-}
-
-uint64_t xxHash64(const void* data, size_t length, uint64_t seed) {
-    const uint8_t* p = static_cast<const uint8_t*>(data);
-    const uint8_t* const end = p + length;
-    uint64_t h64;
-
-    if (length >= 32) {
-        const uint8_t* const limit = end - 32;
-        uint64_t v1 = seed + PRIME64_1 + PRIME64_2;
-        uint64_t v2 = seed + PRIME64_2;
-        uint64_t v3 = seed + 0;
-        uint64_t v4 = seed - PRIME64_1;
-
-        do {
-            uint64_t k1, k2, k3, k4;
-            std::memcpy(&k1, p, 8); p += 8;
-            std::memcpy(&k2, p, 8); p += 8;
-            std::memcpy(&k3, p, 8); p += 8;
-            std::memcpy(&k4, p, 8); p += 8;
-            v1 = xxh64_round(v1, k1);
-            v2 = xxh64_round(v2, k2);
-            v3 = xxh64_round(v3, k3);
-            v4 = xxh64_round(v4, k4);
-        } while (p <= limit);
-
-        h64 = rotl64(v1, 1) + rotl64(v2, 7) + rotl64(v3, 12) + rotl64(v4, 18);
-        h64 = xxh64_mergeRound(h64, v1);
-        h64 = xxh64_mergeRound(h64, v2);
-        h64 = xxh64_mergeRound(h64, v3);
-        h64 = xxh64_mergeRound(h64, v4);
-    } else {
-        h64 = seed + PRIME64_5;
-    }
-
-    h64 += static_cast<uint64_t>(length);
-
-    while (p + 8 <= end) {
-        uint64_t k1;
-        std::memcpy(&k1, p, 8);
-        k1 *= PRIME64_2;
-        k1 = rotl64(k1, 31);
-        k1 *= PRIME64_1;
-        h64 ^= k1;
-        h64 = rotl64(h64, 27) * PRIME64_1 + PRIME64_4;
-        p += 8;
-    }
-
-    if (p + 4 <= end) {
-        uint32_t k1;
-        std::memcpy(&k1, p, 4);
-        h64 ^= static_cast<uint64_t>(k1) * PRIME64_1;
-        h64 = rotl64(h64, 23) * PRIME64_2 + PRIME64_3;
-        p += 4;
-    }
-
-    while (p < end) {
-        h64 ^= static_cast<uint64_t>(*p) * PRIME64_5;
-        h64 = rotl64(h64, 11) * PRIME64_1;
-        p++;
-    }
-
-    h64 ^= h64 >> 33;
-    h64 *= PRIME64_2;
-    h64 ^= h64 >> 29;
-    h64 *= PRIME64_3;
-    h64 ^= h64 >> 32;
-
-    return h64;
-}
-
-uint64_t computeDecoderHash(WaveformDecoder& decoder) {
-    // Hash based on metadata + samples from start, middle, and end
-    uint64_t hash = 0;
-
-    // Include metadata (need local vars to take address)
-    uint32_t sampleRate = decoder.sampleRate();
-    uint64_t totalSamples = decoder.totalSamples();
-    uint32_t channelCount = decoder.channelCount();
-    hash = xxHash64(&sampleRate, sizeof(uint32_t), hash);
-    hash = xxHash64(&totalSamples, sizeof(uint64_t), hash);
-    hash = xxHash64(&channelCount, sizeof(uint32_t), hash);
-
-    // Sample first, middle, and last chunks of channel 0
-    const size_t sampleCount = 1024;
-    std::vector<float> samples(sampleCount);
-
-    uint64_t total = decoder.totalSamples();
-    uint64_t positions[] = {0, total / 2, total > sampleCount ? total - sampleCount : 0};
-
-    for (uint64_t pos : positions) {
-        uint64_t count = std::min(static_cast<uint64_t>(sampleCount), total - pos);
-        if (count > 0) {
-            decoder.decode(pos, count, samples.data(), 0);
-            hash = xxHash64(samples.data(), count * sizeof(float), hash);
-        }
-    }
-
-    return hash;
-}
 
 WaveformCache::WaveformCache() = default;
 
@@ -165,9 +41,8 @@ bool WaveformCache::isCacheValidFor(const std::string& cachePath, const Waveform
     if (header.totalSamples != decoder.totalSamples()) return false;
     if (header.channelCount != decoder.channelCount()) return false;
 
-    // Note: Could also verify sourceFileHash here if we want stricter validation
-
-    return true;
+    return header.hasColors() == decoder.hasColors() && header.sourceRevision != 0 &&
+           header.sourceRevision == decoder.cacheRevision();
 }
 
 CacheResult WaveformCache::loadFromFile(const std::string& cachePath, WaveformData& outData) {
@@ -182,6 +57,10 @@ CacheResult WaveformCache::loadFromFile(const std::string& cachePath, WaveformDa
     if (!file || !header.isValid()) {
         return CacheResult::fail("Invalid cache file header");
     }
+
+    if (!header.channelCount || !header.totalSamples || !header.lodLevelCount ||
+        header.lodLevelCount > WaveformConfig::MAX_LOD_LEVELS)
+        return CacheResult::fail("Invalid waveform dimensions");
 
     outData.sampleRate = header.sampleRate;
     outData.totalSamples = header.totalSamples;
@@ -210,6 +89,8 @@ CacheResult WaveformCache::loadFromFile(const std::string& cachePath, WaveformDa
 
             lod.level = level;
             lod.samplesPerMip = samplesPerMip;
+            if (entry.mipCount != WaveformLOD::mipCountForSamples(header.totalSamples, samplesPerMip))
+                return CacheResult::fail("Incorrect waveform level size");
             lod.mips.resize(entry.mipCount);
 
             // Seek to LOD data
@@ -297,7 +178,8 @@ void WaveformCache::buildLODPyramid(WaveformDecoder& decoder, WaveformData& data
         uint64_t mipIndex = startSample / WaveformConfig::BASE_SAMPLES_PER_MIP;
 
         for (uint32_t ch = 0; ch < numChannels; ++ch) {
-            decoder.decode(startSample, count, sampleBuffer.data(), ch);
+            if (decoder.decode(startSample, count, sampleBuffer.data(), ch) != count)
+                throw std::runtime_error("Incomplete waveform block");
             if (buildCancelled_.load()) return;
 
             const SampleColor* colors = nullptr;
@@ -371,8 +253,7 @@ CacheResult WaveformCache::writeToFile(const std::string& path, const WaveformDa
     header.channelCount = static_cast<uint32_t>(data.channels.size());
     header.lodLevelCount = data.channels.empty() ? 0 :
                            static_cast<uint32_t>(data.channels[0].lodLevels.size());
-    header.sourceFileHash = computeDecoderHash(const_cast<WaveformDecoder&>(decoder));
-    header.sourceModTime = 0; // TODO: Get file mod time if applicable
+    header.sourceRevision = decoder.cacheRevision();
     header.setHasColors(decoder.hasColors());
 
     // Write header

@@ -1980,7 +1980,7 @@ std::unique_ptr<Context> Context::Create(const Config& config) {
         return nullptr;
     }
     // Window already created in constructor; check it succeeded
-    if (ctx->windows().empty()) {
+    if (ctx->windowCount() == 0) {
         return nullptr;
     }
     return ctx;
@@ -2038,7 +2038,8 @@ Window* Context::windowById(WindowID id) {
     return impl_->findWindow(id);
 }
 
-const std::vector<Window*>& Context::windows() const {
+std::vector<Window*> Context::windows() const {
+    std::lock_guard lock(impl_->dirtyMutex);
     return impl_->windowPtrs;
 }
 

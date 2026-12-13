@@ -7,10 +7,10 @@
 // This demonstrates the IOSurfaceTexture bridge:
 //   Metal renderer → IOSurface → Dawn SharedTextureMemory → SkImage → SkCanvas
 
-#include "mgfx.h"
-#include "mgfx_graphite.h"
-#include "mgfx_iosurface_texture.h"
-#include "mgfx_resources.h"
+#include <mgfx/mgfx.h>
+#include <mgfx/mgfx_graphite.h>
+#include <mgfx/mgfx_iosurface_texture.h>
+#include <mgfx/mgfx_resources.h>
 #include "example_app.h"
 
 #ifdef MGFX_HAS_IMGUI

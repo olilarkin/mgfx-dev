@@ -11,13 +11,13 @@
  * - Keyboard event forwarding
  */
 
-#include "mgfx.h"
+#include <mgfx/mgfx.h>
 #include "example_app.h"
 #include <iostream>
 #include <SDL3/SDL.h>
 
 #ifdef MGFX_HAS_WEBVIEW
-#include "mgfx_webview.h"
+#include <mgfx/mgfx_webview.h>
 #endif
 
 #ifdef MGFX_HAS_WEBVIEW

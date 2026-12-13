@@ -1,18 +1,18 @@
 // JavaScript Audio Visualizer Example
 // Demonstrates AudioPlayer → FFT → AudioDataBridge → JS Canvas 2D drawing
 
-#include "mgfx_player.h"
+#include <mgfx/mgfx_player.h>
 #include "../common/example_app.h"
 
 #ifdef MGFX_HAS_JS
-#include <mgfx_js.h>
-#include <mgfx_canvas.h>
-#include <mgfx_audio.h>
-#include <mgfx_controls_meters.h>
-#include <mgfx_dialogs.h>
-#include <mgfx_widget_context.h>
-#include <mgfx_sender.h>
-#include <mgfx_window_function.h>
+#include <mgfx/mgfx_js.h>
+#include <mgfx/mgfx_canvas.h>
+#include <mgfx/mgfx_audio.h>
+#include <mgfx/mgfx_controls_meters.h>
+#include <mgfx/mgfx_dialogs.h>
+#include <mgfx/mgfx_widget_context.h>
+#include <mgfx/mgfx_sender.h>
+#include <mgfx/mgfx_window_function.h>
 
 #include <include/core/SkCanvas.h>
 #include <SDL3/SDL_log.h>

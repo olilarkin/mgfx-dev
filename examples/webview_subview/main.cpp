@@ -10,14 +10,14 @@
  * - Sub-view bounds update on window resize
  */
 
-#include "mgfx.h"
+#include <mgfx/mgfx.h>
 #include "example_app.h"
 #include <iostream>
 #include <cmath>
 
 #ifdef MGFX_HAS_WEBVIEW
-#include "mgfx_subview.h"
-#include "mgfx_webview_subview.h"
+#include <mgfx/mgfx_subview.h>
+#include <mgfx/mgfx_webview_subview.h>
 #endif
 
 #ifdef MGFX_HAS_GRAPHITE

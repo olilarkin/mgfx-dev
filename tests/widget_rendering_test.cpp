@@ -1,5 +1,5 @@
-#include "mgfx_widget_context.h"
-#include "mgfx_canvas.h"
+#include <mgfx/mgfx_widget_context.h>
+#include <mgfx/mgfx_canvas.h>
 #include "include/core/SkBitmap.h"
 #include "include/core/SkCanvas.h"
 

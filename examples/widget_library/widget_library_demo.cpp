@@ -1,8 +1,8 @@
 #include "widget_library_demo.h"
-#include "mgfx_canvas.h"
-#include "mgfx_resources.h"
-#include "mgfx_svg.h"
-#include "mgfx_theme.h"
+#include <mgfx/mgfx_canvas.h>
+#include <mgfx/mgfx_resources.h>
+#include <mgfx/mgfx_svg.h>
+#include <mgfx/mgfx_theme.h>
 
 #include "include/core/SkCanvas.h"
 #include <SDL3/SDL_keycode.h>

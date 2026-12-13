@@ -4,8 +4,8 @@
 #include "showcase_player.h"
 #include "../common/example_app.h"
 
-#include <mgfx.h>
-#include <mgfx_graphite.h>
+#include <mgfx/mgfx.h>
+#include <mgfx/mgfx_graphite.h>
 
 #ifdef MGFX_HAS_IMGUI
 #include <imgui.h>

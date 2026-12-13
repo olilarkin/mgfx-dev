@@ -1,11 +1,11 @@
 #define _USE_MATH_DEFINES
 #include "showcase_demo.h"
-#include "mgfx_postprocess_effects.h"
-#include "mgfx_graphite.h"
-#include "mgfx_canvas.h"
-#include "mgfx_paragraph.h"
-#include "mgfx_fonts.h"
-#include "mgfx_svg.h"
+#include <mgfx/mgfx_postprocess_effects.h>
+#include <mgfx/mgfx_graphite.h>
+#include <mgfx/mgfx_canvas.h>
+#include <mgfx/mgfx_paragraph.h>
+#include <mgfx/mgfx_fonts.h>
+#include <mgfx/mgfx_svg.h>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>

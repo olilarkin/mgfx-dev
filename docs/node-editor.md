@@ -11,7 +11,7 @@ The node editor allows you to create visual data flow graphs where nodes process
 ## Quick Start
 
 ```cpp
-#include "mgfx_node_editor.h"
+#include <mgfx/mgfx_node_editor.h>
 
 using namespace mgfx::nodes;
 
@@ -346,7 +346,7 @@ graph.addNode(std::move(gain));
 ## Example: Building a Math Graph
 
 ```cpp
-#include "mgfx_node_editor.h"
+#include <mgfx/mgfx_node_editor.h>
 
 void createMathGraph(NodeCanvas* canvas) {
     auto& graph = canvas->graph();

@@ -1,6 +1,6 @@
 #include "glass_widgets_demo.h"
-#include "mgfx_canvas.h"
-#include "mgfx_theme.h"
+#include <mgfx/mgfx_canvas.h>
+#include <mgfx/mgfx_theme.h>
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"

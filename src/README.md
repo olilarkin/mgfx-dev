@@ -1,7 +1,8 @@
 # MGFX source layout
 
-Public headers stay directly in `src/` so applications can keep their existing
-includes. CMake lists the installed headers in `MGFX_PUBLIC_HEADERS`. Put
+Public headers live in [include/mgfx](../include/mgfx). Applications can use
+`#include <mgfx/mgfx.h>` from a checkout or an installation. CMake lists the
+installed headers in `MGFX_PUBLIC_HEADERS`. Put
 implementation files and feature-specific private headers together, including
 platform variants such as `dialogs/mgfx_dialogs_mac.mm`.
 

@@ -8,7 +8,7 @@ MGFX provides a centralized theming system that allows applications to switch be
 
 ## Current Implementation
 
-### Theme Definition (`src/mgfx_theme.h`)
+### Theme Definition (`include/mgfx/mgfx_theme.h`)
 
 Themes are defined as `mgfx::theme::Colors` structs containing semantic color values in ARGB format (`0xAARRGGBB`).
 
@@ -58,7 +58,7 @@ struct Colors {
 ### C++ API
 
 ```cpp
-#include "mgfx_theme.h"
+#include <mgfx/mgfx_theme.h>
 
 // Get current theme
 const auto& colors = mgfx::theme::current();
@@ -352,7 +352,7 @@ Info:           #1976D2 (blue)
 
 ## See Also
 
-- `src/mgfx_theme.h` - Theme definitions
+- `include/mgfx/mgfx_theme.h` - Theme definitions
 - `src/js/mgfx_js_runtime.cpp` - JavaScript Theme object (search for "const Theme")
 - `examples/common/example_app.h` - ArgParser with `--theme` support
-- `src/mgfx_controls_vector.h` - VectorStyle for widgets
+- `include/mgfx/mgfx_controls_vector.h` - VectorStyle for widgets

@@ -1,5 +1,5 @@
 #include "audio_generator.h"
-#include "mgfx_rtsan.h"
+#include <mgfx/mgfx_rtsan.h>
 #include <SDL3/SDL_log.h>
 #include <SDL3/SDL_init.h>
 #include <algorithm>

@@ -64,7 +64,7 @@ canvas->drawString("Hello World", 100, 100, font, paint);
 MGFX's `Canvas2D` class provides an HTML5-like text API:
 
 ```cpp
-#include "mgfx_canvas.h"
+#include <mgfx/mgfx_canvas.h>
 
 mgfx::Canvas2D ctx(skCanvas);
 
@@ -118,7 +118,7 @@ Supported styles: `normal`, `italic`, `oblique`
 SkParagraph is Skia's full text layout engine, providing browser-grade text rendering:
 
 ```cpp
-#include "mgfx_paragraph.h"
+#include <mgfx/mgfx_paragraph.h>
 
 // Configure paragraph style
 mgfx::ParagraphStyleConfig paraStyle;
@@ -302,8 +302,8 @@ para->paint(canvas, x, y);
 
 ## See Also
 
-- `src/mgfx_canvas.h` - Canvas2D API
-- `src/mgfx_paragraph.h` - ParagraphBuilder API
+- `include/mgfx/mgfx_canvas.h` - Canvas2D API
+- `include/mgfx/mgfx_paragraph.h` - ParagraphBuilder API
 - `examples/paragraph/` - Rich text examples
 - [Skia Text Overview](https://skia.org/docs/user/text/)
 - [SkParagraph Documentation](https://skia.org/docs/modules/skparagraph/)

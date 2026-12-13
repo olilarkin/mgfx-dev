@@ -1,8 +1,8 @@
 #pragma once
 
-#include "mgfx.h"
-#include "mgfx_postprocess.h"
-#include "mgfx_postprocess_effects.h"
+#include <mgfx/mgfx.h>
+#include <mgfx/mgfx_postprocess.h>
+#include <mgfx/mgfx_postprocess_effects.h>
 
 class SkCanvas;
 

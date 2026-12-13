@@ -1,8 +1,8 @@
 #pragma once
 
-#include "mgfx_waveform.h"
-#include "mgfx_dialogs.h"
-#include "mgfx_player.h"
+#include <mgfx/mgfx_waveform.h>
+#include <mgfx/mgfx_dialogs.h>
+#include <mgfx/mgfx_player.h>
 #include <string>
 #include <memory>
 

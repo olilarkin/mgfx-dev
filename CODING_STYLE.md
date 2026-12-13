@@ -156,23 +156,23 @@ Use `#pragma once` (not traditional include guards):
 ```cpp
 #pragma once
 
-#include "mgfx_types.h"
+#include <mgfx/mgfx_types.h>
 // ...
 ```
 
 ### Include Order
 
 1. Corresponding header (for `.cpp` files)
-2. Project headers (`"mgfx_*.h"`)
+2. Public project headers (`<mgfx/mgfx_*.h>`) and local private headers (`"header.h"`)
 3. Skia headers (`"include/core/..."`, `"modules/..."`)
 4. Third-party headers (`<SDL3/...>`, `<webgpu/...>`, `<imgui...>`)
 5. Standard library headers (`<memory>`, `<string>`, `<vector>`)
 
 ```cpp
-#include "mgfx_context.h"      // 1. Corresponding header
+#include <mgfx/mgfx_context.h>      // 1. Corresponding header
 
-#include "mgfx_graphite.h"     // 2. Project headers
-#include "mgfx_window.h"
+#include <mgfx/mgfx_graphite.h>     // 2. Project headers
+#include <mgfx/mgfx_window.h>
 
 #include "include/core/SkCanvas.h"  // 3. Skia headers
 

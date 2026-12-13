@@ -1,6 +1,6 @@
 #include "popup_window_demo.h"
-#include "mgfx_events.h"
-#include "mgfx_fonts.h"
+#include <mgfx/mgfx_events.h>
+#include <mgfx/mgfx_fonts.h>
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColor.h"

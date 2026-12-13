@@ -1,7 +1,7 @@
-#include "mgfx_context.h"
-#include "mgfx_framecapture.h"
+#include <mgfx/mgfx_context.h>
+#include <mgfx/mgfx_framecapture.h>
 #ifdef MGFX_HAS_JS
-#include "mgfx_js.h"
+#include <mgfx/mgfx_js.h>
 #endif
 
 #include <SDL3/SDL.h>

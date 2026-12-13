@@ -29,8 +29,8 @@
 #pragma warning(pop)
 #endif
 
-#include "mgfx_resources.h"
-#include "mgfx_dialogs.h"
+#include <mgfx/mgfx_resources.h>
+#include <mgfx/mgfx_dialogs.h>
 // stb_image.h is already included by gltf_model.h
 
 // Skia includes for WebP texture loading

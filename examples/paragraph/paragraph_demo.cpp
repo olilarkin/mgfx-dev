@@ -1,13 +1,13 @@
 #include "paragraph_demo.h"
-#include "mgfx_theme.h"
+#include <mgfx/mgfx_theme.h>
 
 #ifdef MGFX_HAS_GRAPHITE
-#include "mgfx_canvas.h"
+#include <mgfx/mgfx_canvas.h>
 #endif
 
 #ifdef MGFX_HAS_SKPARAGRAPH
-#include "mgfx_paragraph.h"
-#include "mgfx_fonts.h"
+#include <mgfx/mgfx_paragraph.h>
+#include <mgfx/mgfx_fonts.h>
 #endif
 
 #include "include/core/SkCanvas.h"

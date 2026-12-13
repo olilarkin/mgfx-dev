@@ -1,6 +1,6 @@
 #pragma once
 
-#include "mgfx_events.h"
+#include <mgfx/mgfx_events.h>
 #include <SDL3/SDL_keycode.h>
 #include <glm/glm.hpp>
 #include <algorithm>

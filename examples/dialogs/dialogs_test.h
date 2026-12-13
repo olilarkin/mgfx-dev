@@ -1,8 +1,8 @@
 #pragma once
 
-#include "mgfx.h"
-#include "mgfx_dialogs.h"
-#include "mgfx_popup_menu.h"
+#include <mgfx/mgfx.h>
+#include <mgfx/mgfx_dialogs.h>
+#include <mgfx/mgfx_popup_menu.h>
 #include <string>
 #include <vector>
 

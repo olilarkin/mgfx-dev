@@ -1,6 +1,6 @@
 #include "JavaScriptScene.h"
-#include "mgfx_canvas.h"
-#include "mgfx_window.h"
+#include <mgfx/mgfx_canvas.h>
+#include <mgfx/mgfx_window.h>
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPictureRecorder.h"
 

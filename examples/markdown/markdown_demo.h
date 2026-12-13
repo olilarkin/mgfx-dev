@@ -1,10 +1,10 @@
 #pragma once
 
-#include "mgfx.h"
-#include "mgfx_resources.h"
+#include <mgfx/mgfx.h>
+#include <mgfx/mgfx_resources.h>
 
 #ifdef MGFX_HAS_SKPARAGRAPH
-#include "mgfx_markdown.h"
+#include <mgfx/mgfx_markdown.h>
 #endif
 
 #include <string>

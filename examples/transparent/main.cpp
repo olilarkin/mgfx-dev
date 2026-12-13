@@ -1,4 +1,4 @@
-#include "mgfx.h"
+#include <mgfx/mgfx.h>
 #include "example_app.h"
 
 #ifdef MGFX_HAS_GRAPHITE
@@ -8,7 +8,7 @@
 #include <cmath>
 
 #ifdef MGFX_HAS_SKPARAGRAPH
-#include "mgfx_paragraph.h"
+#include <mgfx/mgfx_paragraph.h>
 #endif
 
 int main(int argc, char* argv[]) {

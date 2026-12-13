@@ -1,7 +1,7 @@
 #include "waveform_demo.h"
-#include "mgfx_context.h"
-#include "mgfx_window.h"
-#include "mgfx_events.h"
+#include <mgfx/mgfx_context.h>
+#include <mgfx/mgfx_window.h>
+#include <mgfx/mgfx_events.h>
 #include <SDL3/SDL.h>
 
 #ifdef MGFX_HAS_GRAPHITE
@@ -10,7 +10,7 @@
 #include "include/core/SkFont.h"
 #include "include/core/SkFontMgr.h"
 #include "include/core/SkFontStyle.h"
-#include "mgfx_fonts.h"
+#include <mgfx/mgfx_fonts.h>
 #endif
 
 // CHOC audio file reader

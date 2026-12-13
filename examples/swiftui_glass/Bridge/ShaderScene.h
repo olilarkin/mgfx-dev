@@ -1,5 +1,5 @@
 #pragma once
-#include "mgfx_shader.h"
+#include <mgfx/mgfx_shader.h>
 
 class SkCanvas;
 

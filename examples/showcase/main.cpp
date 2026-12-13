@@ -8,7 +8,7 @@
 
 #include "showcase_demo.h"
 #include "example_app.h"
-#include "mgfx_resources.h"
+#include <mgfx/mgfx_resources.h>
 
 int main(int argc, char* argv[]) {
     mgfx::ArgParser args("showcase_demo", "MGFX visual showcase for video recording");

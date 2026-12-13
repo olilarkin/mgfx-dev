@@ -1,7 +1,7 @@
 #include "example_app.h"
-#include "mgfx_theme.h"
-#include "mgfx_widget_context.h"
-#include "mgfx_trace.h"
+#include <mgfx/mgfx_theme.h>
+#include <mgfx/mgfx_widget_context.h>
+#include <mgfx/mgfx_trace.h>
 
 #include <cstring>
 #include <cstdio>

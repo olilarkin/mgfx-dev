@@ -1,7 +1,7 @@
 #include "backdrop_demo.h"
 
 #ifdef MGFX_HAS_SKPARAGRAPH
-#include "mgfx_paragraph.h"
+#include <mgfx/mgfx_paragraph.h>
 #endif
 
 // Skia headers

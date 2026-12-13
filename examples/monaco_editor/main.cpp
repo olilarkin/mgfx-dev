@@ -8,7 +8,7 @@
  * - Hot reload on save (Cmd+S)
  */
 
-#include "mgfx.h"
+#include <mgfx/mgfx.h>
 #include "../common/example_app.h"
 #include <iostream>
 #include <fstream>
@@ -17,13 +17,13 @@
 #include <chrono>
 
 #ifdef MGFX_HAS_WEBVIEW
-#include "mgfx_subview.h"
-#include "mgfx_webview_subview.h"
+#include <mgfx/mgfx_subview.h>
+#include <mgfx/mgfx_webview_subview.h>
 #endif
 
 #ifdef MGFX_HAS_JS
-#include "mgfx_js.h"
-#include "mgfx_canvas.h"
+#include <mgfx/mgfx_js.h>
+#include <mgfx/mgfx_canvas.h>
 #endif
 
 #ifdef MGFX_HAS_GRAPHITE
@@ -31,7 +31,7 @@
 #include "include/core/SkPaint.h"
 #include "include/core/SkFont.h"
 #include "include/core/SkShader.h"
-#include "mgfx_shader.h"
+#include <mgfx/mgfx_shader.h>
 #endif
 
 #if defined(MGFX_HAS_WEBVIEW) && defined(MGFX_HAS_JS) && defined(MGFX_HAS_GRAPHITE)

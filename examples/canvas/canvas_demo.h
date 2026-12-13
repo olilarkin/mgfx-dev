@@ -1,6 +1,6 @@
 #pragma once
 
-#include "mgfx.h"
+#include <mgfx/mgfx.h>
 
 class SkCanvas;
 

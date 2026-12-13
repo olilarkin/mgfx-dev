@@ -1,5 +1,5 @@
 #import "MGFXCodeEditor.h"
-#include "mgfx_webview.h"
+#include <mgfx/mgfx_webview.h>
 
 // Pass strings as JSON values, never by interpolating code into quoted JS.
 static std::string jsonString(NSString* value) {

@@ -46,7 +46,7 @@ Widget
 Rotary or linear knob control for continuous parameters.
 
 ```cpp
-#include "mgfx_controls_vector.h"
+#include <mgfx/mgfx_controls_vector.h>
 
 auto* knob = root->createChild<mgfx::VectorKnob>(bounds, paramIndex);
 knob->setDirection(mgfx::KnobBase::Direction::Vertical);  // Vertical, Horizontal, or Rotary

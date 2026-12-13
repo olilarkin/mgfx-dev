@@ -2,8 +2,8 @@
 
 #include "../example.h"
 #include "../orbit_controls.h"
-#include "mgfx_dialogs.h"
-#include "mgfx_resources.h"
+#include <mgfx/mgfx_dialogs.h>
+#include <mgfx/mgfx_resources.h>
 #include "include/core/SkData.h"
 
 #ifdef _MSC_VER

@@ -22,11 +22,11 @@
  */
 
 #include "example_app.h"
-#include "mgfx_node_editor.h"
-#include "mgfx_canvas.h"
-#include "mgfx_widget_context.h"
-#include "mgfx_popup_menu.h"
-#include "mgfx_dialogs.h"
+#include <mgfx/mgfx_node_editor.h>
+#include <mgfx/mgfx_canvas.h>
+#include <mgfx/mgfx_widget_context.h>
+#include <mgfx/mgfx_popup_menu.h>
+#include <mgfx/mgfx_dialogs.h>
 
 #include "include/core/SkCanvas.h"
 

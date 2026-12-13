@@ -1,10 +1,10 @@
 #include "multiwindow_demo.h"
-#include "mgfx_log.h"
+#include <mgfx/mgfx_log.h>
 #ifdef MGFX_HAS_IMGUI
 #include <imgui.h>
 #endif
 #ifdef MGFX_HAS_WEBVIEW
-#include "mgfx_webview.h"
+#include <mgfx/mgfx_webview.h>
 #include <SDL3/SDL.h>
 #endif
 #include <cstring>

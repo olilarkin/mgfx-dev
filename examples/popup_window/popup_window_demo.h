@@ -1,7 +1,7 @@
 #pragma once
 
-#include "mgfx_context.h"
-#include "mgfx_window.h"
+#include <mgfx/mgfx_context.h>
+#include <mgfx/mgfx_window.h>
 #include <memory>
 #include <chrono>
 

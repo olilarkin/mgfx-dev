@@ -1,5 +1,5 @@
 #include "paragraph_demo.h"
-#include "mgfx_resources.h"
+#include <mgfx/mgfx_resources.h>
 #include "example_app.h"
 
 int main(int argc, char* argv[]) {

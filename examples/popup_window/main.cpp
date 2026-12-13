@@ -1,6 +1,6 @@
 #include "popup_window_demo.h"
 #include "example_app.h"
-#include "mgfx_context.h"
+#include <mgfx/mgfx_context.h>
 
 int main(int argc, char* argv[]) {
     mgfx::ArgParser args("popup_window_demo", "Popup window demonstration");

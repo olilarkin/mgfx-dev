@@ -1,9 +1,9 @@
 #pragma once
 
-#include "mgfx_context.h"
-#include "mgfx_bloom.h"
-#include "mgfx_postprocess.h"
-#include "mgfx_postprocess_effects.h"
+#include <mgfx/mgfx_context.h>
+#include <mgfx/mgfx_bloom.h>
+#include <mgfx/mgfx_postprocess.h>
+#include <mgfx/mgfx_postprocess_effects.h>
 #include <webgpu/webgpu.h>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -35,7 +35,7 @@
 #include "include/core/SkTypeface.h"
 #include "include/utils/SkParsePath.h"
 #include "include/utils/SkTextUtils.h"
-#include "mgfx_fonts.h"
+#include <mgfx/mgfx_fonts.h>
 #endif
 
 #ifndef M_PI

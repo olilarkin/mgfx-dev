@@ -6,7 +6,7 @@
 #include "nanovg.h"
 #include "nanovg_wgpu.h"
 #include "demo.h"
-#include "mgfx_log.h"
+#include <mgfx/mgfx_log.h>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "mgfx.h"
+#include <mgfx/mgfx.h>
 #include "chladni_settings.h"
 #include "audio_generator.h"
 #include "modal_plate.h"

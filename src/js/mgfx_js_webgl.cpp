@@ -1,4 +1,5 @@
-// WebGL subset backed by the ANGLE libraries distributed with Skia.
+// WebGL subset backed by ANGLE: Skia's prebuilt DLLs on Windows, built from source
+// on macOS (cmake/WebGL.cmake).
 #include "mgfx_canvas.h"
 #include "include/core/SkPixmap.h"
 #include "include/core/SkImage.h"
@@ -11,6 +12,7 @@
 #include <algorithm>
 #include <climits>
 #include <memory>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -240,6 +242,17 @@ Value dispatch(jsengine::Context& c, DrawingBuffer& buffer, Canvas2D* target, Ar
     RESOURCE(Renderbuffer)
     RESOURCE(VertexArray)
 #undef RESOURCE
+    if (!a.empty() && op == "RequestExtension") {
+        // ANGLE keeps extensions off in a WebGL context until they are asked for.
+        const auto name = "GL_" + a[0].toString();
+        auto listed = [&](GLenum key) {
+            const auto* list = reinterpret_cast<const char*>(glGetString(key));
+            return list && (" " + std::string(list) + " ").find(" " + name + " ") != std::string::npos;
+        };
+        if (!listed(GL_EXTENSIONS) && listed(GL_REQUESTABLE_EXTENSIONS_ANGLE))
+            glRequestExtensionANGLE(name.c_str());
+        return c.boolean(listed(GL_EXTENSIONS));
+    }
     if (op == "GetParameter") {
         GLint values[4]{};
         GLsizei length = 0;

@@ -28,6 +28,14 @@ R"JS(
             throw RangeError('Invalid data range');
         return !offset && end === view.buffer.byteLength ? view.buffer : view.buffer.slice(offset, end);
     }
+    // Extensions that only add formats or enums. A version limits one to that WebGL version.
+    const extensions = {
+        EXT_color_buffer_float: {version:2},
+        EXT_color_buffer_half_float: {RGBA16F_EXT:0x881A, RGB16F_EXT:0x881B,
+            FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE_EXT:0x8211, UNSIGNED_NORMALIZED_EXT:0x8C17},
+        OES_texture_float_linear: {},
+        EXT_texture_filter_anisotropic: {TEXTURE_MAX_ANISOTROPY_EXT:0x84FE, MAX_TEXTURE_MAX_ANISOTROPY_EXT:0x84FF}
+    };
     class GLContext {
         get drawingBufferWidth() { this._resize(); return this.canvas.width; }
         get drawingBufferHeight() { this._resize(); return this.canvas.height; }
@@ -42,8 +50,13 @@ R"JS(
         _present(w,h) { this._resize(); native('present', w,h); }
         getContextAttributes() { return {...this._attrs}; }
         isContextLost() { return false; }
-        getSupportedExtensions() { return []; }
-        getExtension() { return null; }
+        getSupportedExtensions() { return Object.keys(extensions).filter(name => this.getExtension(name)); }
+        getExtension(name) {
+            if (!Object.hasOwn(extensions,name)) return null;
+            const {version, ...constants} = extensions[name];
+            if (version && version !== this._version) return null;
+            return this._extensions[name] ??= native('RequestExtension',name) ? constants : null;
+        }
         getShaderPrecisionFormat(type, format) {
             return native('GetShaderPrecisionFormat',type,format);
         }
@@ -197,6 +210,7 @@ R"JS(
         gl._version = version;
         gl.canvas = element;
         gl._flip = gl._premultiply = false;
+        gl._extensions = {};
         gl._attrs = {alpha:true, depth:true, stencil:true, antialias:false,
                      premultipliedAlpha:true, preserveDrawingBuffer:true};
         try { gl._resize(); } catch (e) { console.warn(e.message); return null; }

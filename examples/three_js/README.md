@@ -11,16 +11,25 @@ Drag to orbit and scroll to zoom. The example uses the same ES module imports an
 
 ## Experimental WebGL
 
-Windows shared builds with JavaScript and the Skia GPU archive enable `MGFX_ENABLE_WEBGL` by default when the ANGLE headers, import libraries and DLLs are available. Distribute `libEGL.dll` and `libGLESv2.dll` alongside `mgfx.dll`. Configure with `-DMGFX_ENABLE_WEBGL=OFF` to omit the dependency. Static builds and other platforms keep the WebGPU path.
+WebGL runs on [ANGLE](https://github.com/google/angle) and is off by default. Enable it on macOS or Windows with `-DMGFX_ENABLE_WEBGL=ON`, or with `WEBGL=1` for the make targets:
 
-With WebGL enabled, `import * as THREE from 'three'` loads the standard r180 module. Use `new THREE.WebGLRenderer()` and call `render()` synchronously. Import WebGPU-specific classes and TSL from `three/webgpu` and `three/tsl` explicitly. Run the [animated example](webgl.js) or the [shader and resize test](webgl_smoke.js) after installing Three.js above.
-
-```powershell
-./build/release/js_canvas_demo.exe examples/three_js/webgl.js
-./build/release/js_canvas_demo.exe examples/three_js/webgl_smoke.js --headless --frames 4
+```bash
+make release WEBGL=1
 ```
 
-Scripts can also request `canvas.getContext('webgl2')`, `'webgl'` or `'experimental-webgl'`. The implementation covers common GLSL shaders, vertex and index buffers, uniforms, instancing, RGBA8 textures, framebuffer operations and pixel readback. It supports one GL canvas per JS runtime, with a fixed RGBA, depth and stencil configuration and no multisampling. Context options, extensions and advanced WebGL 2 features such as transform feedback and uniform blocks are unsupported. The API and validation are partial. Use trusted scripts.
+- **macOS**: ANGLE's Metal backend is built from source, at the revision that the pinned Skia uses. The first configure downloads about 60 MB of sources with git, and the first build takes about a minute longer. ANGLE is linked into `libmgfx` with hidden symbols, so there is nothing more to distribute. Static builds work too.
+- **Windows**: uses the ANGLE DLLs in the Skia GPU archive. Distribute `libEGL.dll` and `libGLESv2.dll` alongside `mgfx.dll`. Static builds are not supported.
+
+Other platforms, and builds without the option, keep the WebGPU path.
+
+With WebGL enabled, `import * as THREE from 'three'` loads the standard r180 module. Use `new THREE.WebGLRenderer()` and call `render()` synchronously. Import WebGPU-specific classes and TSL from `three/webgpu` and `three/tsl` explicitly. Run the [animated example](webgl.js), the [ray-marched black hole](webgl_blackhole.js), the [unreal bloom example](webgl_unreal_bloom.js) from the three.js site (it downloads its model) or the [shader and resize test](webgl_smoke.js) after installing Three.js above.
+
+```bash
+./build/release/js_canvas_demo examples/three_js/webgl.js
+./build/release/js_canvas_demo examples/three_js/webgl_smoke.js --headless --frames 4
+```
+
+Scripts can also request `canvas.getContext('webgl2')`, `'webgl'` or `'experimental-webgl'`. The implementation covers common GLSL shaders, vertex and index buffers, uniforms, instancing, RGBA8 textures, framebuffer operations and pixel readback. It supports one GL canvas per JS runtime, with a fixed RGBA, depth and stencil configuration and no multisampling. The available extensions are `EXT_color_buffer_float`, `EXT_color_buffer_half_float`, `OES_texture_float_linear` and `EXT_texture_filter_anisotropic`, which is enough for `EffectComposer` and its HDR passes. Context options, other extensions and advanced WebGL 2 features such as transform feedback and uniform blocks are unsupported. The API and validation are partial. Use trusted scripts.
 
 ANGLE renders into an offscreen buffer. Presentation reads pixels back to the CPU each frame and draws them through the MGFX canvas. Lower the renderer pixel ratio for large scenes. The buffer limit is 16,777,216 pixels.
 

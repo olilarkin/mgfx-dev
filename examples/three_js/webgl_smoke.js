@@ -30,4 +30,19 @@ function check(size, expected) {
 check(64, '255,0,0');
 material.uniforms.tint.value.set(0, 1, 0);
 check(96, '0,255,0');
+
+// Half-float render targets keep light above 1. Post-processing passes need them.
+const hdr = new THREE.WebGLRenderTarget(8, 8, { type: THREE.HalfFloatType });
+renderer.setRenderTarget(hdr);
+material.uniforms.tint.value.set(4, 0, 0);
+renderer.render(scene, camera);
+const half = new Uint16Array(4);
+renderer.readRenderTargetPixels(hdr, 4, 4, 1, 1, half);
+if (THREE.DataUtils.fromHalfFloat(half[0]) !== 4 || gl.getError() !== gl.NO_ERROR)
+    throw Error('Half-float readback ' + half);
+renderer.setRenderTarget(null);
+
+// Wider than 4096 pixels, as on large high-DPI displays
+renderer.setSize(6000, 16);
+if (gl.drawingBufferWidth !== 6000 || gl.getError() !== gl.NO_ERROR) throw Error('Large drawing buffer');
 console.log('Three.js WebGL smoke test passed');

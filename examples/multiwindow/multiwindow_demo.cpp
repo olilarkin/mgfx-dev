@@ -466,6 +466,7 @@ void MultiWindowDemo::openCubeWindow() {
     config.height = 400;
 
     cubeWindow_ = ctx_.createWindow(config);
+    if (!cubeWindow_) return;
 
     // Set up cube rendering
     createCubePipeline();
@@ -481,9 +482,7 @@ void MultiWindowDemo::openCubeWindow() {
 }
 
 void MultiWindowDemo::closeCubeWindow() {
-    if (!cubeWindow_) return;
-
-    // Clean up cube resources
+    // Clean up cube resources even if the native window was closed first.
     if (cubeBindGroup_) { wgpuBindGroupRelease(cubeBindGroup_); cubeBindGroup_ = nullptr; }
     if (cubeBindGroupLayout_) { wgpuBindGroupLayoutRelease(cubeBindGroupLayout_); cubeBindGroupLayout_ = nullptr; }
     if (cubeUniformBuffer_) { wgpuBufferRelease(cubeUniformBuffer_); cubeUniformBuffer_ = nullptr; }
@@ -528,6 +527,7 @@ void MultiWindowDemo::openWebViewWindow() {
     config.height = 400;
 
     webViewWindow_ = ctx_.createWindow(config);
+    if (!webViewWindow_) return;
 
     // Create WebView (no custom scheme needed for inline HTML)
     mgfx::WebViewConfig wvConfig{

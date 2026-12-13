@@ -24,11 +24,11 @@ public:
 
 private:
     mgfx::Context& ctx_;
-    mgfx::Window* mainWindow_ = nullptr;
-    mgfx::Window* cubeWindow_ = nullptr;
+    mgfx::WindowRef mainWindow_ = nullptr;
+    mgfx::WindowRef cubeWindow_ = nullptr;
 
 #ifdef MGFX_HAS_WEBVIEW
-    mgfx::Window* webViewWindow_ = nullptr;
+    mgfx::WindowRef webViewWindow_ = nullptr;
     std::unique_ptr<mgfx::WebView> webView_;
     void openWebViewWindow();
     void closeWebViewWindow();

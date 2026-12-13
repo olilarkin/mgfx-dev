@@ -157,12 +157,12 @@ PostProcessPipeline::~PostProcessPipeline() {
 }
 
 bool PostProcessPipeline::initialize() {
-    if (!createTextures()) return false;
+    if (!createTextures(false)) return false;
     if (!createBlitPipeline()) return false;
     return true;
 }
 
-bool PostProcessPipeline::createTextures() {
+bool PostProcessPipeline::createTextures(bool needIntermediates) {
     WGPUTextureDescriptor texDesc = {};
     texDesc.size = {static_cast<uint32_t>(width_), static_cast<uint32_t>(height_), 1};
     texDesc.format = format_;
@@ -180,10 +180,14 @@ bool PostProcessPipeline::createTextures() {
     viewDesc.mipLevelCount = 1;
     viewDesc.arrayLayerCount = 1;
 
-    // Scene texture (Skia renders here)
-    sceneTexture_ = wgpuDeviceCreateTexture(device_, &texDesc);
-    if (!sceneTexture_) return false;
-    sceneTextureView_ = wgpuTextureCreateView(sceneTexture_, &viewDesc);
+    // A canvas that only needs the final blit has no intermediate passes.
+    if (!sceneTexture_) {
+        sceneTexture_ = wgpuDeviceCreateTexture(device_, &texDesc);
+        if (!sceneTexture_) return false;
+        sceneTextureView_ = wgpuTextureCreateView(sceneTexture_, &viewDesc);
+        if (!sceneTextureView_) return false;
+    }
+    if (!needIntermediates) return true;
 
     // Ping texture
     pingTexture_ = wgpuDeviceCreateTexture(device_, &texDesc);
@@ -192,7 +196,13 @@ bool PostProcessPipeline::createTextures() {
 
     // Pong texture
     pongTexture_ = wgpuDeviceCreateTexture(device_, &texDesc);
-    if (!pongTexture_) return false;
+    if (!pongTexture_) {
+        if (pingView_) wgpuTextureViewRelease(pingView_);
+        wgpuTextureRelease(pingTexture_);
+        pingTexture_ = nullptr;
+        pingView_ = nullptr;
+        return false;
+    }
     pongView_ = wgpuTextureCreateView(pongTexture_, &viewDesc);
 
     return true;
@@ -262,6 +272,7 @@ void PostProcessPipeline::addEffect(std::unique_ptr<PostProcessEffect> effect) {
     ctx.height = effectHeight_ > 0 ? effectHeight_ : height_;
     ctx.format = format_;
 
+    if (!pingTexture_ && !createTextures(true)) return;
     if (effect->initialize(ctx)) {
         effects_.push_back(std::move(effect));
     }
@@ -419,7 +430,7 @@ bool PostProcessPipeline::resize(int width, int height) {
     height_ = height;
 
     releaseTextures();
-    if (!createTextures()) return false;
+    if (!createTextures(!effects_.empty())) return false;
 
     // Re-initialize all effects
     PostProcessContext ctx;

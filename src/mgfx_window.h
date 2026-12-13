@@ -33,9 +33,9 @@ public:
     Window(const Window&) = delete;
     Window& operator=(const Window&) = delete;
 
-    // Movable
-    Window(Window&&) noexcept;
-    Window& operator=(Window&&) noexcept;
+    // The context registers this exact address for the lifetime of the window.
+    Window(Window&&) = delete;
+    Window& operator=(Window&&) = delete;
 
     // Window identification
     WindowID id() const;
@@ -82,6 +82,7 @@ public:
     // convertSizeToBacking:) so the surface reconfigures to the correct resolution.
     void setSizePixels(int logicalWidth, int logicalHeight, int pixelWidth, int pixelHeight);
     void setAspectRatio(int numerator, int denominator);  // 0,0 to disable constraint
+    // Request deferred destruction. Repeated requests are harmless while alive.
     void close();
     bool shouldClose() const;
 
@@ -216,10 +217,33 @@ public:
 
 private:
     friend class Context;
+    friend class WindowRef;
+    void setRunCaptureCallback(PostRenderCallback callback);
+    Window* popupParent() const;
+    void markClosing();
+    void rebindContext(Context& ctx);
+    std::shared_ptr<void> lifetime_ = std::make_shared<int>(0);
     Window(Context& ctx, const Config& config);
 
     struct Impl;
     std::unique_ptr<Impl> impl_;
+};
+
+// A non-owning reference for clients that outlive a window. Use on the window
+// thread or within a context callback. This does not pin a window across threads.
+class WindowRef {
+public:
+    WindowRef(Window* window = nullptr) : window_(window) {
+        if (window) lifetime_ = window->lifetime_;
+    }
+
+    Window* get() const { return lifetime_.expired() ? nullptr : window_; }
+    Window* operator->() const { return get(); }
+    operator Window*() const { return get(); }
+
+private:
+    Window* window_;
+    std::weak_ptr<void> lifetime_;
 };
 
 // Platform-specific cursor hiding (more reliable than SDL in embedded mode)
@@ -227,6 +251,7 @@ private:
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
 #if !TARGET_OS_IPHONE
+void platformPrepareFullscreenTransitions(SDL_Window* window);
 void platformHideCursor();
 void platformShowCursor();
 #endif

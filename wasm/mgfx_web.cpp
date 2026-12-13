@@ -51,7 +51,7 @@ const char* const kProjectDir = "/project";
 
 struct WebState {
     std::unique_ptr<mgfx::Context> ctx;
-    mgfx::Window* window = nullptr;
+    mgfx::WindowRef window;
 
     // Per-script state, rebuilt on every load so a reload starts clean
     std::unique_ptr<mgfx::JsContext> jsCtx;
@@ -267,7 +267,7 @@ void checkWindowSize() {
 }
 
 bool loadEntryModule(const std::string& path) {
-    if (!g_state.ctx) {
+    if (!g_state.ctx || !g_state.window) {
         reportError("Not initialized");
         return false;
     }
@@ -307,6 +307,12 @@ bool loadEntryModule(const std::string& path) {
 void mainLoop() {
     if (g_state.running && g_state.ctx) {
         g_state.ctx->runFrame();
+        if (!g_state.window) {
+            g_state.running = false;
+            emscripten_cancel_main_loop();
+            unloadScript();
+            return;
+        }
         checkWindowSize();
     }
 }
@@ -387,7 +393,7 @@ void mgfx_stop() {
 }
 
 void mgfx_run() {
-    if (!g_state.ctx || g_state.running) return;
+    if (!g_state.ctx || !g_state.window || g_state.running) return;
     g_state.running = true;
     // fps 0: requestAnimationFrame. No simulated infinite loop: return to the page.
     emscripten_set_main_loop(mainLoop, 0, false);

@@ -258,7 +258,7 @@ struct AnimationFrameCallback {
 // Implementation
 struct JsContext::Impl {
     Context* context = nullptr;  // For multi-window support
-    Window* window = nullptr;
+    WindowRef window;
     Canvas2D* currentCanvas = nullptr;
     Canvas2D* overlayCanvas = nullptr;  // For overlay rendering (after post-processing)
     // Declared before the engine so that finalizers can still release surfaces.
@@ -409,6 +409,14 @@ struct JsContext::Impl {
     {
         basePath_ = std::filesystem::current_path();
         initContext();
+    }
+
+    ~Impl() {
+        // Secondary render/event callbacks capture this script instance. Retire
+        // their windows before reload or destruction can leave stale callbacks.
+        for (auto& entry : jsWindows) {
+            if (auto* child = entry.second.get()) child->close();
+        }
     }
 
     // Per-instance engine type (avoids reading the process-global default)
@@ -1359,7 +1367,7 @@ struct JsContext::Impl {
     }
 
     // Multi-window storage
-    std::map<uint32_t, Window*> jsWindows;  // Window ID -> Window*
+    std::map<uint32_t, WindowRef> jsWindows;
     std::map<uint32_t, std::string> windowRenderCallbacks;  // Window ID -> JS callback name
     std::map<uint32_t, std::string> windowClickCallbacks;   // Window ID -> JS click callback
     std::map<uint32_t, std::string> windowMouseMoveCallbacks; // Window ID -> JS mousemove callback
@@ -1492,6 +1500,11 @@ struct JsContext::Impl {
             win->setEventCallback([this, id, win](const Event& event) {
                 std::lock_guard<std::recursive_mutex> lock(jsMutex);
 
+                if (event.type == Event::Type::WindowCloseRequested) {
+                    cleanupWindowCallbacks(id);
+                    jsWindows.erase(id);
+                    return;
+                }
                 if (event.type == Event::Type::MouseButtonDown && event.button.button == 1) {
                     auto cbIt = windowClickCallbacks.find(id);
                     if (cbIt != windowClickCallbacks.end() && !cbIt->second.empty()) {
@@ -1628,25 +1641,7 @@ struct JsContext::Impl {
             auto it = jsWindows.find(id);
             if (it == jsWindows.end()) return c.boolean(false);
 
-            auto* win = it->second;
-            if (!win) {
-                cleanupWindowCallbacks(id);
-                jsWindows.erase(it);
-                return c.boolean(false);
-            }
-
-            // IMPORTANT: Check if window is still in context's list BEFORE dereferencing
-            // (the pointer may be dangling if window was destroyed via native close button)
-            auto& ctxWindows = context->windows();
-            bool found = std::find(ctxWindows.begin(), ctxWindows.end(), win) != ctxWindows.end();
-            if (!found) {
-                cleanupWindowCallbacks(id);
-                jsWindows.erase(it);
-                return c.boolean(false);
-            }
-
-            // Now safe to check shouldClose since we know the pointer is valid
-            if (win->shouldClose()) {
+            if (!it->second || it->second->shouldClose()) {
                 cleanupWindowCallbacks(id);
                 jsWindows.erase(it);
                 return c.boolean(false);
@@ -3935,6 +3930,7 @@ struct JsContext::Impl {
             }
 
             // Get device and queue from window
+            if (!window) return c.boolean(false);
             WGPUDevice device = window->device();
             WGPUQueue queue = window->queue();
             if (!device || !queue) {
@@ -5086,6 +5082,7 @@ struct JsContext::Impl {
                     return c.boolean(false);
                 }
 
+                if (!window) return c.boolean(false);
                 auto* recorder = window->graphiteRecorder();
                 if (!recorder) {
                     return c.boolean(false);
@@ -5470,7 +5467,7 @@ struct JsContext::Impl {
             // Create WebView
             auto webView = std::make_unique<WebView>(config);
             auto* wv = webView.get();
-            auto* win = winIt->second;
+            auto* win = winIt->second.get();
 
             // Set up message callback
             wv->setMessageCallback([this, windowId](const std::string& json) {
@@ -5776,6 +5773,7 @@ struct JsContext::Impl {
             auto focused = getArg<bool>(args, 1, false);
             if (input) {
                 input->setFocused(focused);
+                if (!window) return c.undefined();
                 // Enable/disable SDL text input for proper character handling
                 if (focused) {
                     SDL_StartTextInput(window->sdlWindow());
@@ -9484,6 +9482,7 @@ void JsContext::reload()
     auto basePath = impl_->basePath_;
     auto errCallback = impl_->errorCallback;
     auto win = impl_->window;
+    auto* context = impl_->context;
 #ifdef MGFX_HAS_FILE_WATCHER
     bool watcherWasEnabled = impl_->fileWatcher != nullptr;
 #endif
@@ -9497,7 +9496,7 @@ void JsContext::reload()
     }
 
     // Recreate context
-    impl_ = std::make_unique<Impl>(win);
+    impl_ = std::make_unique<Impl>(context, win);
     impl_->basePath_ = basePath;
     impl_->errorCallback = errCallback;
 
@@ -9523,14 +9522,26 @@ void JsContext::enableFileWatcher(bool enable)
             return;
         }
 
-        auto watchDir = impl_->basePath_;
-        auto watchFile = std::filesystem::path(impl_->entryModulePath_).filename().string();
+        // The script's own folder (it can be outside basePath_ if given as an absolute path)
+        const std::filesystem::path entryPath = impl_->entryModulePath_;
+        const auto watchDir = entryPath.parent_path();
 
+        // Editors save in different ways: writing the file in place, writing a
+        // new one, or renaming a temporary file over it (on Linux the watcher
+        // reports no event naming the script for that). So on any change in
+        // the folder, reload if the script's modification time has changed.
+        auto modifiedTime = [entryPath] {
+            std::error_code ec;
+            auto time = std::filesystem::last_write_time(entryPath, ec);
+            return ec ? std::filesystem::file_time_type{} : time;
+        };
         impl_->fileWatcher = std::make_unique<choc::file::Watcher>(
             watchDir,
-            [this, watchFile](const choc::file::Watcher::Event& event) {
-                if (event.file.filename() == watchFile &&
-                    event.eventType == choc::file::Watcher::EventType::modified) {
+            [this, modifiedTime, lastTime = modifiedTime()](const choc::file::Watcher::Event&) mutable {
+                // Called on the watcher's thread only
+                const auto time = modifiedTime();
+                if (time != lastTime && time != std::filesystem::file_time_type{}) {
+                    lastTime = time;
                     impl_->needsReload = true;
                 }
             }

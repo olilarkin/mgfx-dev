@@ -148,15 +148,6 @@ WaveformDemo::WaveformDemo(mgfx::Context& ctx, mgfx::Window* window)
         }
     });
 
-    // Sample callback - update position from audio thread
-    player_->setSampleCallback([this](const float*, size_t, int) {
-        if (editor_.sampleRate() > 0) {
-            uint64_t sample = static_cast<uint64_t>(
-                player_->position() * editor_.sampleRate());
-            currentPlayheadSample_.store(sample, std::memory_order_relaxed);
-        }
-    });
-
     statusMessage_ = "Pass audio file path as argument, or drag and drop";
 }
 
@@ -169,29 +160,20 @@ void WaveformDemo::loadFile(const std::string& path) {
         // Cache file next to source file
         std::string cachePath = path + ".mgfx_wave";
 
+        isPlaying_ = false;
         currentFilePath_ = path;
 
         char buf[256];
         snprintf(buf, sizeof(buf), "Loading: %s", path.c_str());
         statusMessage_ = buf;
 
-        editor_.load(std::move(decoder), cachePath, [this, path](float progress) {
+        editor_.load(std::move(decoder), cachePath, [this](float progress) {
             char buf[256];
             snprintf(buf, sizeof(buf), "Building cache: %.0f%%", progress * 100.0f);
             statusMessage_ = buf;
-
-            // When loading completes, set a sample decoder for sample-level rendering
-            if (progress >= 1.0f) {
-                try {
-                    editor_.setSampleDecoder(std::make_unique<ChocDecoder>(path));
-                } catch (...) {
-                    // Ignore - sample-level rendering just won't work
-                }
-            }
         });
 
-        // Also set sample decoder immediately if cache was already valid
-        // (in that case, progress callback might not reach 1.0)
+        // Sample-level access needs its own decoder for both cache hits and misses.
         try {
             editor_.setSampleDecoder(std::make_unique<ChocDecoder>(path));
         } catch (...) {
@@ -331,24 +313,19 @@ void WaveformDemo::handleEvent(const mgfx::Event& event) {
 }
 
 void WaveformDemo::togglePlayback() {
-    if (!player_->isLoaded()) return;
+    if (!player_->isLoaded() || !editor_.isLoaded()) return;
 
     if (isPlaying_) {
         player_->stop();
         isPlaying_ = false;
     } else {
-        uint64_t startSample = 0;
         if (auto sel = editor_.selection(); sel) {
             float startSec = static_cast<float>(sel->first) / editor_.sampleRate();
-            startSample = sel->first;
             player_->seek(startSec);
         } else if (auto ph = editor_.playhead()) {
             float posSec = static_cast<float>(*ph) / editor_.sampleRate();
-            startSample = *ph;
             player_->seek(posSec);
         }
-        // Reset the playhead sample to avoid immediate stop detection
-        currentPlayheadSample_.store(startSample, std::memory_order_relaxed);
         player_->play();
         isPlaying_ = true;
     }
@@ -360,8 +337,9 @@ void WaveformDemo::updatePlaybackState() {
     bool wasPlaying = isPlaying_;
     isPlaying_ = player_->isPlaying();
 
-    // Get current playhead position
-    uint64_t sample = currentPlayheadSample_.load(std::memory_order_relaxed);
+    // The player publishes its position atomically. Keep all editor access
+    // on the render thread, including during file changes.
+    uint64_t sample = static_cast<uint64_t>(player_->position() * editor_.sampleRate());
 
     // Handle selection boundary - only play within selection if one exists
     if (isPlaying_) {

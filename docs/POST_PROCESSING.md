@@ -280,7 +280,7 @@ Use the helper methods from `PostProcessEffect`:
 | File | Purpose |
 |------|---------|
 | `src/mgfx_postprocess.h` | Pipeline and effect base class |
-| `src/mgfx_postprocess.cpp` | Pipeline implementation |
+| `src/graphics/mgfx_postprocess.cpp` | Pipeline implementation |
 | `src/mgfx_postprocess_effects.h` | Built-in effect declarations |
-| `src/mgfx_postprocess_effects.cpp` | Effect implementations with WGSL shaders |
+| `src/graphics/mgfx_postprocess_effects.cpp` | Effect implementations with WGSL shaders |
 | `examples/postprocess/` | Demo application with ImGui controls |

@@ -127,20 +127,12 @@ EXCLUDE                = ../modules \
                          ../research \
                          ../scripts \
                          ../cmake \
-                         ../src/mgfx_dialogs_mac.mm \
-                         ../src/mgfx_dialogs_win.cpp \
-                         ../src/mgfx_dialogs_linux.cpp \
-                         ../src/mgfx_dialogs_ios.mm \
-                         ../src/mgfx_dialogs_web.cpp \
-                         ../src/mgfx_accessibility_mac.mm \
-                         ../src/mgfx_accessibility_win.cpp \
-                         ../src/mgfx_accessibility_linux.cpp \
-                         ../src/mgfx_accessibility_js.cpp \
-                         ../src/mgfx_resources_mac.mm \
-                         ../src/mgfx_popup_menu_mac.mm \
-                         ../src/mgfx_popup_menu_win.cpp \
-                         ../src/mgfx_popup_menu_linux.cpp \
-                         ../src/mgfx_popup_menu_web.cpp \
+                         ../src/dialogs/mgfx_dialogs_mac.mm \
+                         ../src/dialogs/mgfx_dialogs_win.cpp \
+                         ../src/dialogs/mgfx_dialogs_linux.cpp \
+                         ../src/dialogs/mgfx_dialogs_ios.mm \
+                         ../src/dialogs/mgfx_dialogs_web.cpp \
+                         ../src/resources/mgfx_resources_mac.mm \
                          ../examples
 
 EXCLUDE_SYMLINKS       = NO

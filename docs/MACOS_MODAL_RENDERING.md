@@ -34,8 +34,8 @@ During normal operation, both the main loop and the timer render frames. Vsync p
 ## Implementation Details
 
 **Files:**
-- `src/mgfx_modal_timer.h` - Platform-agnostic interface
-- `src/mgfx_modal_timer_mac.mm` - macOS NSTimer implementation
+- `src/core/mgfx_modal_timer.h` - Platform-agnostic interface
+- `src/core/mgfx_modal_timer_mac.mm` - macOS NSTimer implementation
 
 **Key code pattern:**
 

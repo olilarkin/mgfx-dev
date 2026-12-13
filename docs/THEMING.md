@@ -353,6 +353,6 @@ Info:           #1976D2 (blue)
 ## See Also
 
 - `src/mgfx_theme.h` - Theme definitions
-- `src/mgfx_js.cpp` - JavaScript Theme object (search for "const Theme")
+- `src/js/mgfx_js_runtime.cpp` - JavaScript Theme object (search for "const Theme")
 - `examples/common/example_app.h` - ArgParser with `--theme` support
 - `src/mgfx_controls_vector.h` - VectorStyle for widgets

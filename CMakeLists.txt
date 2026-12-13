@@ -811,6 +811,8 @@ if(SKIA_USE_GRAPHITE)
         src/mgfx_resources.h
         src/mgfx_bloom.h
         src/mgfx_framecapture.h
+        src/mgfx_waveform.h
+        src/mgfx_waveform_data.h
     )
     if(MGFX_ENABLE_SVG)
         list(APPEND MGFX_PUBLIC_HEADERS src/mgfx_svg.h)
@@ -834,7 +836,7 @@ if(MGFX_ENABLE_SFX)
     list(APPEND MGFX_PUBLIC_HEADERS src/mgfx_sfx.h)
 endif()
 if(MGFX_ENABLE_PLAYER)
-    list(APPEND MGFX_PUBLIC_HEADERS src/mgfx_player.h)
+    list(APPEND MGFX_PUBLIC_HEADERS src/mgfx_player.h src/mgfx_audio_decode.h)
 endif()
 if(MGFX_ENABLE_WEBVIEW)
     list(APPEND MGFX_PUBLIC_HEADERS
@@ -854,6 +856,7 @@ list(APPEND MGFX_PUBLIC_HEADERS
     src/mgfx_anim.h
     src/mgfx_rect.h
     src/mgfx_sender.h
+    src/mgfx_window_function.h
     src/mgfx_audio.h
 )
 

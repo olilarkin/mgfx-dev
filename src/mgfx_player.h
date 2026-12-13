@@ -130,7 +130,8 @@ public:
     // Visualization Callback
     // -------------------------------------------------------------------------
 
-    /// Set callback to receive audio samples during playback
+    /// Set or clear the visualization callback from a control thread.
+    /// Waits for any current invocation. Never call from the callback itself.
     /// @param cb Callback function (called from audio thread)
     /// @note The callback must be lock-free for real-time safety
     void setSampleCallback(SampleCallback cb);

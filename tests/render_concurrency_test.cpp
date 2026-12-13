@@ -137,9 +137,16 @@ void testAudioReload() {
         std::atomic<bool> entered{false}, release{false}, exited{false};
         mgfx::AudioPlayer player;
         mgfx::AudioData audio;
-        audio.channels = 1;
+        audio.channels = 6;
         audio.sampleRate = 44100;
         audio.samples.resize(44100);
+        check(!player.loadFromAudioData(audio) && !player.isLoaded(), "reject surround audio");
+        audio.channels = 2;
+        audio.samples.pop_back();
+        check(!player.loadFromAudioData(audio), "reject partial stereo frame");
+        audio.samples.push_back(0);
+        check(player.loadFromAudioData(audio), "accept stereo");
+        audio.channels = 1;
         check(player.loadFromAudioData(audio), "load silent audio");
         player.setSampleCallback([&](const float*, size_t, int) {
             entered = true;
@@ -160,6 +167,16 @@ void testAudioReload() {
         bool synchronized = exited.load();
         resume.join();
         check(synchronized && !player.isPlaying(), "reload waits for in-flight audio");
+        const auto owner = std::this_thread::get_id();
+        bool retired = false;
+        auto token = std::shared_ptr<int>(new int, [&](int* p) {
+            retired = std::this_thread::get_id() == owner;
+            delete p;
+        });
+        player.setSampleCallback([token](const float*, size_t, int) {});
+        token.reset();
+        player.setSampleCallback({});
+        check(retired, "control thread retires visualization callback");
     }
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
 }

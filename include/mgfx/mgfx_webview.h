@@ -31,7 +31,7 @@ struct WebViewConfig {
     bool opaque = true;                    ///< false = transparent background
     bool enableDevTools = false;           ///< Enable inspector/developer tools
     std::string customUrlScheme = "mgfx";  ///< Custom URL scheme (e.g., "mgfx" -> mgfx://)
-    std::string webRoot;                   ///< Directory for local files (absolute or relative to CWD)
+    std::string webRoot;                   ///< Local content directory (absolute or relative to executable)
     uint32_t backgroundColor = 0xFFFFFF;   ///< Background color shown before content loads (RGB hex)
 };
 
@@ -140,7 +140,7 @@ public:
     /// @param w Width in pixels
     /// @param h Height in pixels
     /// @param scale Display scale factor (e.g., 2.0 for Retina)
-    /// @return true if WebView was created successfully
+    /// @return true if initialization started. On Windows, wait for the ready callback.
     bool open(void* parentView, float x, float y, float w, float h, float scale = 1.0f);
 
     /// Close and destroy the WebView

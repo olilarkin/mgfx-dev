@@ -13,6 +13,7 @@
 
 #include <mgfx/mgfx.h>
 #include "example_app.h"
+#include <filesystem>
 #include <iostream>
 #include <SDL3/SDL.h>
 
@@ -88,11 +89,10 @@ int main(int argc, char* argv[]) {
     // Register C++ handlers that JavaScript can call
     webView.registerHandler("getAppInfo", [](const std::string& args) {
         std::cout << "[C++] getAppInfo called with args: " << args << "\n";
-        return R"({
+        return std::string(R"({
             "name": "MGFX WebView Demo",
             "version": "1.0.0",
-            "platform": "macOS"
-        })";
+            "platform": ")") + SDL_GetPlatform() + R"("})";
     });
 
     webView.registerHandler("saveData", [](const std::string& args) {
@@ -116,6 +116,7 @@ int main(int argc, char* argv[]) {
     webView.setNavigationCallback([&wvConfig](const std::string& url) {
         bool allowed = url.starts_with(wvConfig.customUrlScheme + "://") ||
                       url.starts_with("about:") ||
+                      url.starts_with("data:text/html;charset=utf-8;base64,") ||
                       url.starts_with("https://httpbin.org/");  // Allow for download testing
         if (!allowed) {
             std::cout << "[C++] Blocked navigation to: " << url << "\n";
@@ -142,8 +143,10 @@ int main(int argc, char* argv[]) {
                   << "  MIME type: " << request.mimeType << "\n"
                   << "  Expected size: " << request.expectedSize << " bytes\n";
 
-        // Save to /tmp with the suggested filename
-        std::string destPath = "/tmp/" + request.suggestedFilename;
+        const auto& filename = request.suggestedFilename;
+        auto name = std::filesystem::path(std::u8string(filename.begin(), filename.end())).filename();
+        auto path = (std::filesystem::temp_directory_path() / name).u8string();
+        std::string destPath(path.begin(), path.end());
         std::cout << "[C++] Saving to: " << destPath << "\n";
         return destPath;
     });
@@ -239,10 +242,10 @@ int main(int argc, char* argv[]) {
     // Open webview filling the window
     // Use logical (point) dimensions, not pixel dimensions
     float scale = window->displayScale();
-    webView.open(nativeHandle, 0, 0,
+    if (!webView.open(nativeHandle, 0, 0,
                  static_cast<float>(window->width()),
                  static_cast<float>(window->height()),
-                 scale);
+                 scale)) return 1;
 
     // Handle window resize - update webview bounds
     window->setEventCallback([&](const mgfx::Event& event) {

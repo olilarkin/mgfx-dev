@@ -146,6 +146,7 @@ For JavaScript scripting documentation, see the **mgfx-js** skill.
 - `MGFX_ENABLE_SVG` - Enable SVG support (default: ON)
 - `MGFX_ENABLE_SKPARAGRAPH` - Enable SkParagraph rich text layout (default: ON)
 - `MGFX_ENABLE_JS` - Enable JavaScript support via QuickJS (default: ON)
+- `MGFX_ENABLE_WEBGL` - Enable experimental WebGL for scripts (Three.js `WebGLRenderer`, p5.js `WEBGL`) via ANGLE on macOS, Windows and Linux (default: OFF, or `make release WEBGL=1`). macOS and Linux build ANGLE from source (`cmake/FetchANGLE.cmake`); see `examples/three_js/README.md`
 - `MGFX_ENABLE_CAMERA` - Enable camera capture via SDL3 (default: OFF; `make CAMERA=1` turns it on, the web make targets always do)
 - `MGFX_ENABLE_SFX` - Enable simple sound effects via SDL3 audio (default: ON)
 - `MGFX_ENABLE_TRACING` - Enable Perfetto tracing for performance profiling (default: OFF)

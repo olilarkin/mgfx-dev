@@ -913,13 +913,13 @@ void JsContext::Impl::registerWebViewBindings()
             }
         });
 
-        // Open the WebView in the window (this triggers the ready callback)
+        // Windows completes initialization asynchronously.
         void* nativeHandle = getNativeWindowHandle(win->sdlWindow());
-        if (nativeHandle) {
-            wv->open(nativeHandle, 0, 0,
-                    static_cast<float>(win->width()),
-                    static_cast<float>(win->height()),
-                    win->displayScale());
+        if (!nativeHandle || !wv->open(nativeHandle, 0, 0,
+                                      static_cast<float>(win->width()),
+                                      static_cast<float>(win->height()),
+                                      win->displayScale())) {
+            return c.boolean(false);
         }
 
         jsWebViews[windowId] = std::move(webView);

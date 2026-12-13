@@ -45,6 +45,9 @@
 #endif
 
 #include <jsengine/jsengine.h>
+#ifdef MGFX_HAS_WEBGL
+namespace mgfx { void registerWebGLBindings(jsengine::Context&, Canvas2D**, bool&); }
+#endif
 #ifdef MGFX_HAS_FILE_WATCHER
 #include <choc/platform/choc_FileWatcher.h>
 #endif
@@ -158,6 +161,9 @@ struct JsContext::Impl {
     Context* context = nullptr;  // For multi-window support
     WindowRef window;
     Canvas2D* currentCanvas = nullptr;
+#ifdef MGFX_HAS_WEBGL
+    bool presentWebGL = false;
+#endif
     Canvas2D* overlayCanvas = nullptr;  // For overlay rendering (after post-processing)
     // Declared before the engine so that finalizers can still release surfaces.
     static constexpr int64_t maxCanvasPixels = 64 * 1024 * 1024;

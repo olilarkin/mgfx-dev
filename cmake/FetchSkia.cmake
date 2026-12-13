@@ -28,7 +28,8 @@
 
 include(FetchContent)
 
-# The release the SKIA_HASH_* values below are for. Change them together.
+# The release the SKIA_HASH_* values below are for. Change them together, and
+# MGFX_ANGLE_COMMIT in FetchANGLE.cmake with them.
 set(SKIA_PINNED_VERSION "chrome/m158")
 
 # SKIA_VERSION is a cache entry so that it can be overridden (-DSKIA_VERSION=...),

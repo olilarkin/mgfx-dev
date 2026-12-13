@@ -358,7 +358,6 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char* argv[]) {
             jsCtx->setCurrentCanvas(&canvas2d);
 
             // Get current timestamp in milliseconds
-            auto now = std::chrono::steady_clock::now();
             double timestamp = std::chrono::duration<double, std::milli>(now - startTime).count();
 
             // Process timers and animation frames

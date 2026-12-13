@@ -44,15 +44,22 @@ else
 	CAMERA_ARGS =
 endif
 
+# WebGL for scripts, via ANGLE (use WEBGL=1 to enable)
+ifdef WEBGL
+	WEBGL_ARGS = -DMGFX_ENABLE_WEBGL=ON
+else
+	WEBGL_ARGS =
+endif
+
 # Native builds
 .PHONY: debug release
 
 debug:
-	cmake -B build/debug$(LINK_SUFFIX) $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_NATIVE) $(LINK_ARGS) $(CAMERA_ARGS) -DCMAKE_BUILD_TYPE=Debug
+	cmake -B build/debug$(LINK_SUFFIX) $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_NATIVE) $(LINK_ARGS) $(CAMERA_ARGS) $(WEBGL_ARGS) -DCMAKE_BUILD_TYPE=Debug
 	cmake --build build/debug$(LINK_SUFFIX)
 
 release:
-	cmake -B build/release$(LINK_SUFFIX) $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_NATIVE) $(LINK_ARGS) $(CAMERA_ARGS) -DCMAKE_BUILD_TYPE=Release
+	cmake -B build/release$(LINK_SUFFIX) $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_NATIVE) $(LINK_ARGS) $(CAMERA_ARGS) $(WEBGL_ARGS) -DCMAKE_BUILD_TYPE=Release
 	cmake --build build/release$(LINK_SUFFIX)
 
 # Web builds (Emscripten): Skia Graphite on the browser's WebGPU

@@ -30,6 +30,7 @@ option(MGFX_ENABLE_SVG "Enable SVG support (requires libsvg.a from Skia)" ON)
 option(MGFX_ENABLE_SKPARAGRAPH "Enable SkParagraph rich text layout (requires SKIA_USE_GRAPHITE)" ON)
 option(MGFX_ENABLE_JS "Enable JavaScript support for scripting (uses QuickJS via jsengine)" ON)
 option(MGFX_ENABLE_LABSOUND "Enable native Web Audio bindings for JavaScript via LabSound" OFF)
+option(MGFX_ENABLE_WEBGL "Enable experimental WebGL for JavaScript via ANGLE (Windows and macOS)" OFF)
 option(MGFX_ENABLE_JS_V8 "Enable V8 JavaScript engine backend (high-performance JIT)" OFF)
 option(MGFX_ENABLE_JS_JSC "Enable JavaScriptCore engine backend (Apple platforms only, zero-cost)" OFF)
 option(MGFX_ENABLE_CAMERA "Enable camera capture support via SDL3" OFF)
@@ -112,6 +113,7 @@ else()
         ${CMAKE_COMMAND}
         -E copy_if_different
         $<TARGET_FILE:mgfx>
+        ${MGFX_ANGLE_DLLS}
         $<TARGET_FILE_DIR:${Target}>
     )
   endfunction()
@@ -546,7 +548,22 @@ if(MGFX_ENABLE_WEBVIEW)
       src/webview/mgfx_webview_mac.mm
     )
   elseif(WIN32)
-    # TODO: Windows WebView2 implementation
+    FetchContent_Declare(webview2
+      URL https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.2903.40/microsoft.web.webview2.1.0.2903.40.nupkg
+      URL_HASH SHA256=ef128016dd1e51c59178c827ed5b8aa3322c57afa8675d930f8109505542ad74
+      DOWNLOAD_NAME webview2.zip
+    )
+    FetchContent_MakeAvailable(webview2)
+    list(APPEND MGFX_SOURCES
+      include/mgfx/mgfx_webview.h
+      src/webview/mgfx_webview.cpp
+      include/mgfx/mgfx_subview.h
+      src/webview/mgfx_subview.cpp
+      include/mgfx/mgfx_webview_subview.h
+      src/webview/mgfx_webview_subview.cpp
+      src/webview/mgfx_webview_win.h
+      src/webview/mgfx_webview_win.cpp
+    )
   elseif(UNIX AND NOT ANDROID AND NOT EMSCRIPTEN AND SKIA_USE_GRAPHITE)
     # WebKitGTK, rendered offscreen and drawn by MGFX (see mgfx_webview_linux.h)
     find_package(PkgConfig QUIET)
@@ -707,6 +724,7 @@ if(MGFX_ENABLE_MARKDOWN AND MGFX_ENABLE_SKPARAGRAPH)
 endif()
 if(MGFX_ENABLE_JS)
   target_link_libraries(mgfx PRIVATE jsengine)
+  include(cmake/WebGL.cmake)
   if(MGFX_ENABLE_LABSOUND AND NOT EMSCRIPTEN)
     include(cmake/FetchLabSound.cmake)
     mgfx_add_labsound()
@@ -750,7 +768,18 @@ if(MGFX_ENABLE_RTSAN)
   target_include_directories(mgfx PUBLIC "${CMAKE_BINARY_DIR}/_rtsan/include")
   target_link_libraries(mgfx PUBLIC RTSan::Standalone)
 endif()
-if(MGFX_ENABLE_WEBVIEW AND APPLE AND NOT IOS AND NOT VISIONOS)
+if(MGFX_ENABLE_WEBVIEW AND WIN32)
+  if(CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "ARM64" OR CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|aarch64)$")
+    set(webview2_arch arm64)
+  elseif(CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set(webview2_arch x64)
+  else()
+    set(webview2_arch x86)
+  endif()
+  target_compile_definitions(mgfx PUBLIC MGFX_HAS_WEBVIEW)
+  target_include_directories(mgfx SYSTEM PRIVATE "${webview2_SOURCE_DIR}/build/native/include" ${CHOC_INCLUDE_DIR})
+  target_link_libraries(mgfx PRIVATE "${webview2_SOURCE_DIR}/build/native/${webview2_arch}/WebView2LoaderStatic.lib" ole32 shell32 shlwapi version)
+elseif(MGFX_ENABLE_WEBVIEW AND APPLE AND NOT IOS AND NOT VISIONOS)
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_WEBVIEW)
   target_link_libraries(mgfx PRIVATE "-framework WebKit")
 endif()
@@ -786,6 +815,10 @@ set_target_properties(mgfx PROPERTIES CXX_STANDARD 20)
 # =============================================================================
 # Install rules for XCFramework/package distribution
 # =============================================================================
+if(MGFX_ANGLE_DLLS)
+  install(FILES ${MGFX_ANGLE_DLLS} DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
+
 # Install the mgfx library (no EXPORT - we're building for XCFramework, not CMake packages)
 install(TARGETS mgfx
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
@@ -1730,6 +1763,14 @@ if(MGFX_ENABLE_WEBVIEW)
   target_copy_webgpu_binaries(webview_demo)
   target_copy_sdl3_binaries(webview_demo)
   target_copy_mgfx_binaries(webview_demo)
+
+  if(WIN32)
+    add_executable(webview_test EXCLUDE_FROM_ALL examples/webview/test_win.cpp)
+    set_target_properties(webview_test PROPERTIES CXX_STANDARD 20)
+    target_link_libraries(webview_test PRIVATE mgfx)
+    target_treat_all_warnings_as_errors(webview_test)
+    add_dependencies(webview_test webview_demo) # Uses its deployed HTML.
+  endif()
 
   # Copy web content to build directory
   add_custom_command(TARGET webview_demo POST_BUILD

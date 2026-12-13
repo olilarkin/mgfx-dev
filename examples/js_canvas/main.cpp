@@ -16,19 +16,7 @@
 #include <include/core/SkFontMgr.h>
 #include <include/core/SkPathEffect.h>
 #include <include/effects/SkDashPathEffect.h>
-#ifdef __APPLE__
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wimport-preprocessor-directive-pedantic"
-#include <include/ports/SkFontMgr_mac_ct.h>
-#pragma clang diagnostic pop
-#elif defined(_WIN32)
-#include <include/ports/SkTypeface_win.h>
-#elif defined(__linux__)
-#include <include/ports/SkFontMgr_fontconfig.h>
-#include <include/core/SkFontScanner.h>
-#else
-#include <include/ports/SkFontMgr_empty.h>
-#endif
+#include <mgfx_fonts.h>
 #endif
 
 #include <iostream>
@@ -101,16 +89,7 @@ void drawLauncherUI(SkCanvas* canvas, float width, float height, bool isDragOver
     borderPaint.setPathEffect(SkDashPathEffect::Make(SkSpan(dashIntervals), 0.0f));
     canvas->drawRoundRect(dropZone, 12, 12, borderPaint);
 
-    // Get platform-specific font manager
-#ifdef __APPLE__
-    auto fontMgr = SkFontMgr_New_CoreText(nullptr);
-#elif defined(_WIN32)
-    auto fontMgr = SkFontMgr_New_DirectWrite();
-#elif defined(__linux__)
-    auto fontMgr = SkFontMgr_New_FontConfig(nullptr, nullptr);
-#else
-    auto fontMgr = SkFontMgr_New_Custom_Empty();
-#endif
+    auto fontMgr = mgfx::getFontManager();
     SkFont titleFont(fontMgr->matchFamilyStyle(nullptr, SkFontStyle::Normal()), 24);
     SkFont subtitleFont(fontMgr->matchFamilyStyle(nullptr, SkFontStyle::Normal()), 14);
 

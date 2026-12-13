@@ -1992,7 +1992,6 @@ if(SKIA_USE_GRAPHITE AND MGFX_BUILD_EXAMPLES
 endif()
 
 # CYMATICS Audio-Reactive 131K GPU Compute Particle Visualizer (requires Graphite)
-# (the sources are not in the repository: built only where they exist)
 if(SKIA_USE_GRAPHITE AND MGFX_BUILD_EXAMPLES
    AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/examples/cymatics_gpu/main.cpp")
   add_executable(cymatics_gpu_demo

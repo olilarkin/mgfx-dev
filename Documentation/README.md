@@ -166,7 +166,7 @@ cmake --build build
 | `MGFX_ENABLE_IMGUI` | ON | Enable Dear ImGui integration |
 | `SKIA_USE_GRAPHITE` | ON | Use Skia Graphite GPU backend with Dawn |
 | `MGFX_ENABLE_JS` | ON | Enable JavaScript scripting via QuickJS |
-| `MGFX_ENABLE_CAMERA` | ON | Enable camera capture via SDL3 |
+| `MGFX_ENABLE_CAMERA` | OFF | Enable SDL3 camera capture with `make CAMERA=1`. Web Make targets enable it automatically. |
 
 ## Distributing a Windows App
 

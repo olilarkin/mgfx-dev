@@ -881,6 +881,11 @@ if(MGFX_BUILD_TESTS AND SKIA_USE_GRAPHITE AND NOT EMSCRIPTEN AND NOT IOS)
   if(MGFX_ENABLE_PLAYER)
     target_compile_definitions(render_concurrency_test PRIVATE MGFX_TEST_PLAYER)
   endif()
+  add_executable(widget_rendering_test tests/widget_rendering_test.cpp)
+  target_link_libraries(widget_rendering_test PRIVATE mgfx)
+  target_compile_features(widget_rendering_test PRIVATE cxx_std_20)
+  target_treat_all_warnings_as_errors(widget_rendering_test)
+  add_test(NAME widget_rendering COMMAND widget_rendering_test)
 endif()
 
 # Native SwiftUI app; independently selectable from the SDL example executables.

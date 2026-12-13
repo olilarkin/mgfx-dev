@@ -264,6 +264,7 @@ void WidgetContext::resetCursor() {
 void WidgetContext::markDirty(const Rect& area) {
     if (!area.isEmpty()) {
         mDirtyRects.push_back(area);
+        optimizeDirtyRects();
     }
 }
 
@@ -294,16 +295,23 @@ void WidgetContext::optimizeDirtyRects() {
 // ─────────────────────────────────────────────────────────────────────────────
 
 void WidgetContext::draw(Canvas2D& canvas) {
-    // For now, just draw everything
-    // TODO: Implement proper dirty rect rendering
+    if (!mRoot || mDirtyRects.empty()) return;
+    // Clip once so overlapping damage never draws translucent children twice.
+    Path2D damage;
+    for (const auto& r : mDirtyRects)
+        damage.rect(r.x(), r.y(), r.width(), r.height());
+    canvas.save();
+    canvas.clip(damage);
+    for (const auto& r : mDirtyRects)
+        canvas.clearRect(r.x(), r.y(), r.width(), r.height());
     drawAll(canvas);
+    canvas.restore();
 }
 
 void WidgetContext::drawAll(Canvas2D& canvas) {
-    if (mRoot) {
-        mRoot->draw(canvas);
-    }
+    // Animations and draw callbacks can invalidate the next frame.
     clearDirty();
+    if (mRoot) mRoot->draw(canvas);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -688,8 +688,8 @@ if(MGFX_ENABLE_JS)
   endif()
   target_include_directories(mgfx PRIVATE ${CHOC_INCLUDE_DIR})  # For JSON parsing
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_JS)
-  # FileWatcher requires FSEvents which is macOS-only (not available on iOS/visionOS)
-  if(APPLE AND NOT IOS AND NOT VISIONOS)
+  # FileWatcher (choc::file::Watcher): FSEvents on macOS, inotify on Linux
+  if((APPLE AND NOT IOS AND NOT VISIONOS) OR (UNIX AND NOT APPLE AND NOT ANDROID AND NOT EMSCRIPTEN))
     target_compile_definitions(mgfx PRIVATE MGFX_HAS_FILE_WATCHER)
   endif()
 endif()

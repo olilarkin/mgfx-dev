@@ -9520,14 +9520,26 @@ void JsContext::enableFileWatcher(bool enable)
             return;
         }
 
-        auto watchDir = impl_->basePath_;
-        auto watchFile = std::filesystem::path(impl_->entryModulePath_).filename().string();
+        // The script's own folder (it can be outside basePath_ if given as an absolute path)
+        const std::filesystem::path entryPath = impl_->entryModulePath_;
+        const auto watchDir = entryPath.parent_path();
 
+        // Editors save in different ways: writing the file in place, writing a
+        // new one, or renaming a temporary file over it (on Linux the watcher
+        // reports no event naming the script for that). So on any change in
+        // the folder, reload if the script's modification time has changed.
+        auto modifiedTime = [entryPath] {
+            std::error_code ec;
+            auto time = std::filesystem::last_write_time(entryPath, ec);
+            return ec ? std::filesystem::file_time_type{} : time;
+        };
         impl_->fileWatcher = std::make_unique<choc::file::Watcher>(
             watchDir,
-            [this, watchFile](const choc::file::Watcher::Event& event) {
-                if (event.file.filename() == watchFile &&
-                    event.eventType == choc::file::Watcher::EventType::modified) {
+            [this, modifiedTime, lastTime = modifiedTime()](const choc::file::Watcher::Event&) mutable {
+                // Called on the watcher's thread only
+                const auto time = modifiedTime();
+                if (time != lastTime && time != std::filesystem::file_time_type{}) {
+                    lastTime = time;
                     impl_->needsReload = true;
                 }
             }

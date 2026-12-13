@@ -111,6 +111,8 @@ struct Decoder final : mgfx::WaveformDecoder {
         if (released) released->set_value();
     }
     uint32_t sampleRate() const override { return 48000; }
+    uint64_t revision = 1;
+    uint64_t cacheRevision() const override { return revision; }
     uint64_t totalSamples() const override { return samples; }
     uint32_t channelCount() const override { return 1; }
     uint64_t decode(uint64_t, uint64_t count, float* buffer, uint32_t) override {
@@ -120,7 +122,7 @@ struct Decoder final : mgfx::WaveformDecoder {
             started = nullptr;
             std::this_thread::sleep_for(20ms);
         }
-        std::fill_n(buffer, count, 0.25f);
+        std::fill_n(buffer, count, revision == 1 ? 0.25f : 0.5f);
         return count;
     }
     uint64_t samples;
@@ -231,6 +233,16 @@ void testWaveforms(mgfx::Context& ctx, const std::filesystem::path& dir) {
     check(moved.isLoaded(), "synchronous cache hit");
     ctx.runFrame();
     check(moved.totalSamples() == 65536, "queued result cannot replace cache hit");
+
+    std::promise<void> rebuilt;
+    decoder = std::make_unique<Decoder>();
+    decoder->revision = 2;
+    decoder->released = &rebuilt;
+    moved.load(std::move(decoder), path);
+    check(moved.isBuilding(), "changed samples with identical dimensions invalidate cache");
+    wait(rebuilt, "rebuild changed source");
+    ctx.runFrame();
+    check(moved.isLoaded(), "publish changed source");
 
     std::promise<void> started, released;
     decoder = std::make_unique<Decoder>();

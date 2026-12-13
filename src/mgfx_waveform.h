@@ -32,6 +32,10 @@ public:
     virtual uint64_t totalSamples() const = 0;
     virtual uint32_t channelCount() const = 0;
 
+    // Stable revision for this cache path. Change it when samples or colors change.
+    // Zero disables reuse when the decoder cannot identify its content cheaply.
+    virtual uint64_t cacheRevision() const { return 0; }
+
     // Decode samples into buffer
     // Returns number of samples actually decoded
     virtual uint64_t decode(uint64_t startSample, uint64_t count,
@@ -100,7 +104,7 @@ public:
     // to change the editor while rendering.
     // Load audio from a decoder
     // cachePath: where to store/load the LOD cache (.mgfx_wave file)
-    // If cache exists and is valid (matches source), loads instantly
+    // A matching nonzero cacheRevision() allows synchronous reuse
     // Otherwise, builds cache in background
     // Progress is delivered by context updates, at most once per percentage
     // point. 1.0 means the asynchronous result is ready to use. A cache hit

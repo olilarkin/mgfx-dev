@@ -20,6 +20,7 @@
 #include "choc/audio/choc_AudioFileFormat_MP3.h"
 
 #include <cstdio>
+#include <filesystem>
 #include <algorithm>
 
 static constexpr float kStatusHeight = 24.0f;
@@ -34,6 +35,9 @@ public:
         formatList_.addFormat<choc::audio::OggAudioFileFormat<false>>();
         formatList_.addFormat<choc::audio::MP3AudioFileFormat>();
 
+        std::error_code ec;
+        const auto modified = std::filesystem::last_write_time(path, ec);
+        if (!ec) revision_ = static_cast<uint64_t>(modified.time_since_epoch().count());
         reader_ = formatList_.createReader(path);
         if (!reader_) {
             throw std::runtime_error("Failed to open audio file: " + path);
@@ -45,6 +49,7 @@ public:
         channelCount_ = props.numChannels;
     }
 
+    uint64_t cacheRevision() const override { return revision_; }
     uint32_t sampleRate() const override { return sampleRate_; }
     uint64_t totalSamples() const override { return totalSamples_; }
     uint32_t channelCount() const override { return channelCount_; }
@@ -74,6 +79,7 @@ public:
 private:
     choc::audio::AudioFileFormatList formatList_;
     std::unique_ptr<choc::audio::AudioFileReader> reader_;
+    uint64_t revision_ = 0;
     uint32_t sampleRate_ = 0;
     uint64_t totalSamples_ = 0;
     uint32_t channelCount_ = 0;

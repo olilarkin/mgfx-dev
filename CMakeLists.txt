@@ -337,6 +337,7 @@ if(SKIA_USE_GRAPHITE)
     src/mgfx_graphite.cpp
     src/mgfx_canvas.h
     src/mgfx_canvas.cpp
+    src/mgfx_path.cpp
     src/mgfx_resources.h
     src/mgfx_resources.cpp
     src/mgfx_resources_bundle.h

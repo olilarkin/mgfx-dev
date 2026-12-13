@@ -864,7 +864,7 @@ install(FILES ${MGFX_PUBLIC_HEADERS}
 option(MGFX_BUILD_TESTS "Build native MGFX tests" OFF)
 if(MGFX_BUILD_TESTS AND SKIA_USE_GRAPHITE AND NOT EMSCRIPTEN AND NOT IOS)
   enable_testing()
-  foreach(test_name IN ITEMS window_lifecycle render_concurrency)
+  foreach(test_name IN ITEMS window_lifecycle render_concurrency waveform_rendering)
     add_executable(${test_name}_test tests/${test_name}_test.cpp)
     target_link_libraries(${test_name}_test PRIVATE mgfx)
     target_compile_features(${test_name}_test PRIVATE cxx_std_20)

@@ -22,6 +22,8 @@
 #include <cstdio>
 #include <algorithm>
 
+static constexpr float kStatusHeight = 24.0f;
+
 // WaveformDecoder implementation using CHOC
 class ChocDecoder : public mgfx::WaveformDecoder {
 public:
@@ -161,7 +163,8 @@ void WaveformDemo::loadFile(const std::string& path) {
         std::string cachePath = path + ".mgfx_wave";
 
         isPlaying_ = false;
-        currentFilePath_ = path;
+        const auto separator = path.find_last_of("/\\");
+        currentFilePath_ = separator == std::string::npos ? path : path.substr(separator + 1);
 
         char buf[256];
         snprintf(buf, sizeof(buf), "Loading: %s", path.c_str());
@@ -206,18 +209,15 @@ void WaveformDemo::render(SkCanvas* canvas) {
     float w = static_cast<float>(window_->width());
     float h = static_cast<float>(window_->height());
 
-    // Render waveform (full height)
-    editor_.render(canvas, 0, 0, w, h);
+    editor_.render(canvas, 0, 0, w, h - kStatusHeight);
 
-    // Draw semi-transparent status overlay at bottom
-    float overlayHeight = 24.0f;
     SkPaint overlayBg;
-    overlayBg.setColor(SkColorSetARGB(180, 0, 0, 0));
-    canvas->drawRect(SkRect::MakeXYWH(0, h - overlayHeight, w, overlayHeight), overlayBg);
+    overlayBg.setColor(SkColorSetRGB(26, 26, 26));
+    canvas->drawRect(SkRect::MakeXYWH(0, h - kStatusHeight, w, kStatusHeight), overlayBg);
 
     // Status text with proper font (use mgfx::getFontManager for D.R.Y.)
     auto fontMgr = mgfx::getFontManager();
-    SkFont font(fontMgr->matchFamilyStyle(nullptr, SkFontStyle::Normal()), 13);
+    SkFont font(fontMgr->legacyMakeTypeface(nullptr, SkFontStyle::Normal()), 13);
 
     SkPaint textPaint;
     textPaint.setColor(SK_ColorWHITE);
@@ -225,14 +225,14 @@ void WaveformDemo::render(SkCanvas* canvas) {
 
     float textY = h - 7.0f;
 
-    // Left: file info
+    float infoWidth = 0;
     if (editor_.isLoaded()) {
         char buf[256];
-        snprintf(buf, sizeof(buf), "%s | %u Hz | %u ch | %.1f sec",
-                 currentFilePath_.c_str(),
-                 editor_.sampleRate(),
-                 editor_.channelCount(),
-                 editor_.durationSeconds());
+        const double seconds = editor_.durationSeconds();
+        snprintf(buf, sizeof(buf), "%s | %u Hz | %u ch | %.1f %s",
+                 currentFilePath_.c_str(), editor_.sampleRate(), editor_.channelCount(),
+                 seconds < 1.0 ? seconds * 1000.0 : seconds, seconds < 1.0 ? "ms" : "sec");
+        infoWidth = font.measureText(buf, strlen(buf), SkTextEncoding::kUTF8);
         canvas->drawString(buf, 8, textY, font, textPaint);
     } else if (editor_.isBuilding() || !statusMessage_.empty()) {
         canvas->drawString(statusMessage_.c_str(), 8, textY, font, textPaint);
@@ -254,7 +254,10 @@ void WaveformDemo::render(SkCanvas* canvas) {
                  editor_.durationSeconds() / (endSec - startSec));
 
         float textWidth = font.measureText(buf, strlen(buf), SkTextEncoding::kUTF8);
-        canvas->drawString(buf, w - textWidth - 8, textY, font, textPaint);
+        const float left = w - textWidth - 8;
+        if (left >= infoWidth + 24) {
+            canvas->drawString(buf, left, textY, font, textPaint);
+        }
     }
 
     // Draw help text if no file loaded
@@ -263,7 +266,7 @@ void WaveformDemo::render(SkCanvas* canvas) {
         helpPaint.setColor(SkColorSetARGB(128, 255, 255, 255));
         helpPaint.setAntiAlias(true);
 
-        SkFont helpFont;
+        SkFont helpFont = font;
         helpFont.setSize(16);
 
         const char* helpText = "Space: Play/Pause | L: Loop | Scroll: Zoom | Drag: Select | Click: Set playhead";
@@ -300,7 +303,7 @@ void WaveformDemo::handleEvent(const mgfx::Event& event) {
 
     // Let editor handle other events
     // Note: SDL3 reports mouse coordinates in logical coordinates, matching window_->width()/height()
-    if (editor_.handleEvent(event, 0, 0, w, h)) {
+    if (editor_.handleEvent(event, 0, 0, w, h - kStatusHeight)) {
         return;
     }
 

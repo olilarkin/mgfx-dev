@@ -610,7 +610,8 @@ bool WebView::Impl::open(void* parentView, float x, float y, float w, float h, f
     gtk_widget_show_all(offscreen_);
 
     layerId_ = window_->addLayer([this](SkCanvas* canvas) { draw(canvas); },
-                                 [this](const Event& event) { return handleEvent(event); });
+                                 [this](const Event& event) { return handleEvent(event); },
+                                 [this] { onWindowDestroyed(); });
 
     if (readyCallback_) readyCallback_();
     return true;
@@ -651,6 +652,15 @@ void WebView::Impl::close() {
     image_.reset();
     pixels_.clear();
     window_ = nullptr;
+}
+
+void WebView::Impl::onWindowDestroyed() {
+    // The WebView stays usable (loading, scripts) but is no longer drawn
+    window_ = nullptr;
+    layerId_ = 0;
+    focused_ = false;
+    pointerInside_ = false;
+    buttonsHeld_ = 0;
 }
 
 void WebView::Impl::hide(bool hidden) {

@@ -174,6 +174,7 @@ struct Window::Impl {
         int id;
         SkiaRenderCallback draw;
         LayerEventCallback onEvent;
+        std::function<void()> onDetach;
     };
     std::vector<Layer> layers;
     int nextLayerId = 1;
@@ -1028,7 +1029,19 @@ Window* Window::fromSdlWindow(SDL_Window* sdlWindow) {
         SDL_GetPointerProperty(SDL_GetWindowProperties(sdlWindow), kSdlWindowProperty, nullptr));
 }
 
-Window::~Window() = default;
+Window::~Window() {
+#ifdef MGFX_HAS_GRAPHITE
+    // Layers can outlive the window (e.g. a WebView kept after its window
+    // closed): tell them before it goes
+    if (impl_) {
+        auto layers = std::move(impl_->layers);
+        impl_->layers.clear();
+        for (auto& layer : layers) {
+            if (layer.onDetach) layer.onDetach();
+        }
+    }
+#endif
+}
 
 Window::Window(Window&&) noexcept = default;
 Window& Window::operator=(Window&&) noexcept = default;
@@ -1486,7 +1499,7 @@ void Window::setPostProcessTime(float time) {
     impl_->postProcessTime = time;
 }
 
-int Window::addLayer(SkiaRenderCallback draw, LayerEventCallback onEvent) {
+int Window::addLayer(SkiaRenderCallback draw, LayerEventCallback onEvent, std::function<void()> onDetach) {
     // Layers draw with Skia even in a window that doesn't otherwise
     if (draw && !impl_->graphiteRecorder) {
         if (GraphiteContext* graphiteCtx = impl_->context.graphiteContext()) {
@@ -1494,7 +1507,7 @@ int Window::addLayer(SkiaRenderCallback draw, LayerEventCallback onEvent) {
         }
     }
     const int id = impl_->nextLayerId++;
-    impl_->layers.push_back({id, std::move(draw), std::move(onEvent)});
+    impl_->layers.push_back({id, std::move(draw), std::move(onEvent), std::move(onDetach)});
     return id;
 }
 

@@ -73,6 +73,7 @@ struct WebView::Impl {
     std::string onDownloadRequest(const WebViewDownloadRequest& request);
     void onDownloadProgress(const WebViewDownloadProgress& progress);
     void onDamage();
+    void onWindowDestroyed();
     void onPointerTargetChanged(bool link, bool editable);
     const std::string& webRoot() const { return webRoot_; }
 

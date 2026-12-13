@@ -192,8 +192,10 @@ public:
     // every layer draws onto a canvas in pixels. Layers also see the window's
     // events before its event callback: returning true consumes the event.
     using LayerEventCallback = std::function<bool(const Event& event)>;
-    /// Add a layer; returns its id for removeLayer()
-    int addLayer(SkiaRenderCallback draw, LayerEventCallback onEvent = nullptr);
+    /// Add a layer; returns its id for removeLayer(). onDetach is called if the
+    /// window is destroyed first: after it, the layer must not use the window.
+    int addLayer(SkiaRenderCallback draw, LayerEventCallback onEvent = nullptr,
+                 std::function<void()> onDetach = nullptr);
     void removeLayer(int id);
     /// Offer an event to the layers, topmost first. Returns true if one consumed it.
     bool dispatchEventToLayers(const Event& event);

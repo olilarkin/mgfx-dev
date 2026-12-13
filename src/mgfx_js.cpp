@@ -209,6 +209,9 @@ void* getNativeWindowHandle(SDL_Window* sdlWindow)
         SDL_PROP_WINDOW_WIN32_HWND_POINTER,
         nullptr
     );
+#elif defined(__linux__)
+    // On Linux, dialogs belong to the SDL window
+    return sdlWindow;
 #else
     return nullptr;
 #endif

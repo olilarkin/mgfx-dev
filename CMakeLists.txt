@@ -552,7 +552,7 @@ if(APPLE)
 elseif(WIN32)
   list(APPEND MGFX_SOURCES src/mgfx_dialogs_win.cpp src/mgfx_utf8_win.h)
 elseif(UNIX)
-  list(APPEND MGFX_SOURCES src/mgfx_dialogs_linux.cpp)
+  list(APPEND MGFX_SOURCES src/mgfx_dialogs_linux.cpp src/mgfx_dialogs_linux.h src/mgfx_dialogs_linux_ui.cpp)
 endif()
 
 # Build type: shared by default for faster iteration, static for distribution

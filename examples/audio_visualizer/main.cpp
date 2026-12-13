@@ -85,6 +85,8 @@ int main(int argc, char* argv[]) {
             SDL_PROP_WINDOW_WIN32_HWND_POINTER,
             nullptr
         );
+#elif defined(__linux__)
+        nativeWindow = sdlWindow;  // dialogs belong to the SDL window on Linux
 #endif
     }
     mgfx::dialogs::DialogContext dialogs(nativeWindow);

@@ -1,0 +1,31 @@
+name: Native regression tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Configure and build native tests
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake -S . -B build/ci -G Ninja -DCMAKE_BUILD_TYPE=Release ^
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ ^
+            -DMGFX_STATIC=ON -DMGFX_BUILD_TESTS=ON -DMGFX_BUILD_EXAMPLES=OFF ^
+            -DMGFX_ENABLE_JS=OFF -DMGFX_ENABLE_IMGUI=OFF || exit /b 1
+          cmake --build build/ci --parallel 4
+      - name: Run CTest
+        run: ctest --test-dir build/ci --output-on-failure --no-tests=error --timeout 90

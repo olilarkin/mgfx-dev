@@ -2,7 +2,7 @@
 
 ## Skia Graphite: full-screen MSAA pass triggered by any path
 
-`GraphiteContext::Create()` in `src/mgfx_graphite.cpp` uses default
+`GraphiteContext::Create()` in `src/graphics/mgfx_graphite.cpp` uses default
 `skgpu::graphite::ContextOptions`, i.e. `fInternalMultisampleCount = k4` and
 `fMinimumPathSizeForMSAA = 0`. As a result, a single general path anywhere in a
 frame (polygon fill, multi-segment stroke, `arc()`, or text large enough to be

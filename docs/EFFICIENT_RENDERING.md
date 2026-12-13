@@ -380,9 +380,9 @@ Test with Activity Monitor / Instruments:
 ## Files to Modify
 
 1. `src/mgfx_window.h/cpp` - Add `invalidate()`, `isDirty()` API
-2. `src/mgfx_context.cpp` - Modify render loop for conditional rendering
+2. `src/core/mgfx_context.cpp` - Modify render loop for conditional rendering
 3. `src/js/mgfx_js_window.cpp` - Expose `invalidate()` to JavaScript
-4. `src/mgfx_widget_context.cpp` - Connect dirty rect tracking to window invalidation
+4. `src/widgets/mgfx_widget_context.cpp` - Connect dirty rect tracking to window invalidation
 
 ---
 

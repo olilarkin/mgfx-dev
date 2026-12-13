@@ -274,11 +274,11 @@ endif()
 
 # MGFX library
 set(MGFX_SOURCES
-  src/mgfx_context.cpp
-  src/mgfx_gamepad.cpp
+  src/core/mgfx_context.cpp
+  src/core/mgfx_gamepad.cpp
   src/mgfx_gamepad.h
-  src/mgfx_window.cpp
-  src/mgfx_popup_menu.cpp
+  src/core/mgfx_window.cpp
+  src/dialogs/mgfx_popup_menu.cpp
   src/mgfx.h
   src/mgfx_types.h
   src/mgfx_events.h
@@ -290,82 +290,82 @@ set(MGFX_SOURCES
   # Widget system
   src/mgfx_rect.h
   src/mgfx_widget.h
-  src/mgfx_widget.cpp
+  src/widgets/mgfx_widget.cpp
   src/mgfx_widget_context.h
-  src/mgfx_widget_context.cpp
+  src/widgets/mgfx_widget_context.cpp
   src/mgfx_param.h
   src/mgfx_controls.h
-  src/mgfx_controls.cpp
+  src/widgets/mgfx_controls.cpp
   src/mgfx_controls_vector.h
-  src/mgfx_controls_vector.cpp
+  src/widgets/mgfx_controls_vector.cpp
   src/mgfx_controls_bitmap.h
-  src/mgfx_controls_bitmap.cpp
+  src/widgets/mgfx_controls_bitmap.cpp
   src/mgfx_controls_meters.h
-  src/mgfx_controls_meters.cpp
+  src/widgets/mgfx_controls_meters.cpp
   src/mgfx_controls_text.h
-  src/mgfx_controls_text.cpp
+  src/widgets/mgfx_controls_text.cpp
   src/mgfx_controls_specialty.h
-  src/mgfx_controls_specialty.cpp
+  src/widgets/mgfx_controls_specialty.cpp
   src/mgfx_controls_svg.h
-  src/mgfx_controls_svg.cpp
+  src/widgets/mgfx_controls_svg.cpp
   src/mgfx_anim.h
   src/mgfx_sender.h
   src/mgfx_window_function.h
   src/mgfx_spectral_history.h
   # Node editor
   src/mgfx_node_graph.h
-  src/mgfx_node_graph.cpp
+  src/nodes/mgfx_node_graph.cpp
   src/mgfx_node_canvas.h
-  src/mgfx_node_canvas.cpp
+  src/nodes/mgfx_node_canvas.cpp
   src/mgfx_node_registry.h
-  src/mgfx_node_registry.cpp
+  src/nodes/mgfx_node_registry.cpp
   src/mgfx_node_editor.h
 )
 
 # Unified Skia backend abstraction (always included when using GPU rendering)
 list(APPEND MGFX_SOURCES
   src/mgfx_skia.h
-  src/mgfx_skia.cpp
+  src/graphics/mgfx_skia.cpp
 )
 
 # Graphite backend (Graphite/Dawn)
 if(SKIA_USE_GRAPHITE)
   list(APPEND MGFX_SOURCES
-    src/mgfx_skia_graphite.h
-    src/mgfx_skia_graphite.cpp
+    src/graphics/mgfx_skia_graphite.h
+    src/graphics/mgfx_skia_graphite.cpp
     src/mgfx_graphite.h
-    src/mgfx_graphite.cpp
+    src/graphics/mgfx_graphite.cpp
     src/mgfx_canvas.h
-    src/mgfx_canvas.cpp
-    src/mgfx_path.cpp
+    src/canvas/mgfx_canvas.cpp
+    src/canvas/mgfx_path.cpp
     src/mgfx_resources.h
-    src/mgfx_resources.cpp
-    src/mgfx_resources_bundle.h
+    src/resources/mgfx_resources.cpp
+    src/resources/mgfx_resources_bundle.h
     src/mgfx_framecapture.h
-    src/mgfx_framecapture.cpp
+    src/media/mgfx_framecapture.cpp
   )
 endif()
 
 # macOS/iOS bundle resource support (for GPU builds)
 if(SKIA_USE_GRAPHITE AND APPLE)
-  list(APPEND MGFX_SOURCES src/mgfx_resources_mac.mm)
+  list(APPEND MGFX_SOURCES src/resources/mgfx_resources_mac.mm)
 endif()
 
 # macOS-only platform cursor support (iOS/visionOS have no cursor)
 if(APPLE AND NOT IOS AND NOT VISIONOS)
-  list(APPEND MGFX_SOURCES src/mgfx_window_mac.mm)
+  list(APPEND MGFX_SOURCES src/core/mgfx_window_mac.mm)
 endif()
 
 # macOS modal timer for rendering during menu tracking
 if(APPLE)
-  list(APPEND MGFX_SOURCES src/mgfx_modal_timer_mac.mm)
+  list(APPEND MGFX_SOURCES src/core/mgfx_modal_timer_mac.mm)
 endif()
 
 # SVG support (optional, requires libsvg.a from Skia GPU build)
 if(MGFX_ENABLE_SVG AND SKIA_USE_GRAPHITE)
   list(APPEND MGFX_SOURCES
     src/mgfx_svg.h
-    src/mgfx_svg.cpp
+    src/canvas/mgfx_svg.cpp
   )
 endif()
 
@@ -373,7 +373,7 @@ endif()
 if(MGFX_ENABLE_SKPARAGRAPH AND SKIA_USE_GRAPHITE)
   list(APPEND MGFX_SOURCES
     src/mgfx_paragraph.h
-    src/mgfx_paragraph.cpp
+    src/text/mgfx_paragraph.cpp
   )
 endif()
 
@@ -381,23 +381,23 @@ endif()
 if(MGFX_ENABLE_MARKDOWN AND MGFX_ENABLE_SKPARAGRAPH AND SKIA_USE_GRAPHITE)
   list(APPEND MGFX_SOURCES
     src/mgfx_markdown.h
-    src/mgfx_markdown.cpp
+    src/text/mgfx_markdown.cpp
   )
 endif()
 
 # Bloom post-processing effect (pure WebGPU, no Skia dependency)
 list(APPEND MGFX_SOURCES
   src/mgfx_bloom.h
-  src/mgfx_bloom.cpp
+  src/graphics/mgfx_bloom.cpp
 )
 
 # Post-processing pipeline and effects (requires WebGPU)
 if(SKIA_USE_GRAPHITE)
   list(APPEND MGFX_SOURCES
     src/mgfx_postprocess.h
-    src/mgfx_postprocess.cpp
+    src/graphics/mgfx_postprocess.cpp
     src/mgfx_postprocess_effects.h
-    src/mgfx_postprocess_effects.cpp
+    src/graphics/mgfx_postprocess_effects.cpp
   )
 endif()
 
@@ -405,13 +405,13 @@ endif()
 if(SKIA_USE_GRAPHITE)
   list(APPEND MGFX_SOURCES
     src/mgfx_shader.h
-    src/mgfx_shader.cpp
+    src/graphics/mgfx_shader.cpp
   )
 
   # Font enumeration support
   list(APPEND MGFX_SOURCES
     src/mgfx_fonts.h
-    src/mgfx_fonts.cpp
+    src/text/mgfx_fonts.cpp
   )
 
   # Text editor support (based on Skia's skplaintexteditor)
@@ -426,7 +426,7 @@ if(SKIA_USE_GRAPHITE)
     src/texteditor/word_boundaries.h
     src/texteditor/word_boundaries.cpp
     src/mgfx_textinput.h
-    src/mgfx_textinput.cpp
+    src/text/mgfx_textinput.cpp
   )
   # Enable ICU for word boundary detection (uses Skia's bundled ICU). The web
   # Skia uses libgrapheme instead, selected by the defines in its metadata.
@@ -438,7 +438,7 @@ if(SKIA_USE_GRAPHITE)
   # Offscreen 3D to Skia integration
   list(APPEND MGFX_SOURCES
     src/mgfx_offscreen3d.h
-    src/mgfx_offscreen3d.cpp
+    src/graphics/mgfx_offscreen3d.cpp
   )
 
   # IOSurface bridge — Apple-only, lets a third-party renderer
@@ -446,22 +446,22 @@ if(SKIA_USE_GRAPHITE)
   if(APPLE)
     list(APPEND MGFX_SOURCES
       src/mgfx_iosurface_texture.h
-      src/mgfx_iosurface_texture.mm
+      src/graphics/mgfx_iosurface_texture.mm
     )
-    set_source_files_properties(src/mgfx_iosurface_texture.mm PROPERTIES
+    set_source_files_properties(src/graphics/mgfx_iosurface_texture.mm PROPERTIES
         COMPILE_FLAGS "-fobjc-arc")
   endif()
 
   # Waveform editor
   list(APPEND MGFX_SOURCES
     src/mgfx_waveform.h
-    src/mgfx_waveform.cpp
+    src/waveform/mgfx_waveform.cpp
     src/mgfx_waveform_data.h
-    src/mgfx_waveform_cache.h
-    src/mgfx_waveform_cache.cpp
-    src/mgfx_waveform_render.h
-    src/mgfx_waveform_render.cpp
-    src/mgfx_waveform_shaders.h
+    src/waveform/mgfx_waveform_cache.h
+    src/waveform/mgfx_waveform_cache.cpp
+    src/waveform/mgfx_waveform_render.h
+    src/waveform/mgfx_waveform_render.cpp
+    src/waveform/mgfx_waveform_shaders.h
   )
 endif()
 
@@ -488,7 +488,7 @@ endif()
 if(MGFX_ENABLE_CAMERA)
   list(APPEND MGFX_SOURCES
     src/mgfx_camera.h
-    src/mgfx_camera.cpp
+    src/media/mgfx_camera.cpp
   )
 endif()
 
@@ -496,7 +496,7 @@ endif()
 if(MGFX_ENABLE_SFX OR MGFX_ENABLE_PLAYER OR MGFX_ENABLE_JS)
   list(APPEND MGFX_SOURCES
     src/mgfx_audio.h
-    src/mgfx_audio.cpp
+    src/audio/mgfx_audio.cpp
   )
 endif()
 
@@ -504,7 +504,7 @@ endif()
 if(MGFX_ENABLE_SFX OR MGFX_ENABLE_PLAYER OR (MGFX_ENABLE_JS AND MGFX_ENABLE_LABSOUND AND NOT EMSCRIPTEN))
   list(APPEND MGFX_SOURCES
     src/mgfx_audio_decode.h
-    src/mgfx_audio_decode.cpp
+    src/audio/mgfx_audio_decode.cpp
   )
 endif()
 
@@ -512,7 +512,7 @@ endif()
 if(MGFX_ENABLE_SFX)
   list(APPEND MGFX_SOURCES
     src/mgfx_sfx.h
-    src/mgfx_sfx.cpp
+    src/audio/mgfx_sfx.cpp
   )
 endif()
 
@@ -520,7 +520,7 @@ endif()
 if(MGFX_ENABLE_PLAYER)
   list(APPEND MGFX_SOURCES
     src/mgfx_player.h
-    src/mgfx_player.cpp
+    src/audio/mgfx_player.cpp
   )
 endif()
 
@@ -528,7 +528,7 @@ endif()
 if(MGFX_ENABLE_TRACING)
   list(APPEND MGFX_SOURCES
     src/mgfx_trace.h
-    src/mgfx_trace.cpp
+    src/core/mgfx_trace.cpp
   )
 endif()
 
@@ -537,13 +537,13 @@ if(MGFX_ENABLE_WEBVIEW)
   if(APPLE AND NOT IOS AND NOT VISIONOS)
     list(APPEND MGFX_SOURCES
       src/mgfx_webview.h
-      src/mgfx_webview.cpp
+      src/webview/mgfx_webview.cpp
       src/mgfx_subview.h
-      src/mgfx_subview.cpp
+      src/webview/mgfx_subview.cpp
       src/mgfx_webview_subview.h
-      src/mgfx_webview_subview.cpp
-      src/mgfx_webview_mac.h
-      src/mgfx_webview_mac.mm
+      src/webview/mgfx_webview_subview.cpp
+      src/webview/mgfx_webview_mac.h
+      src/webview/mgfx_webview_mac.mm
     )
   elseif(WIN32)
     # TODO: Windows WebView2 implementation
@@ -557,13 +557,13 @@ if(MGFX_ENABLE_WEBVIEW)
       set(MGFX_WEBVIEW_LINUX ON)
       list(APPEND MGFX_SOURCES
         src/mgfx_webview.h
-        src/mgfx_webview.cpp
+        src/webview/mgfx_webview.cpp
         src/mgfx_subview.h
-        src/mgfx_subview.cpp
+        src/webview/mgfx_subview.cpp
         src/mgfx_webview_subview.h
-        src/mgfx_webview_subview.cpp
-        src/mgfx_webview_linux.h
-        src/mgfx_webview_linux.cpp
+        src/webview/mgfx_webview_subview.cpp
+        src/webview/mgfx_webview_linux.h
+        src/webview/mgfx_webview_linux.cpp
       )
     else()
       message(STATUS "WebView: webkit2gtk-4.1 not found, building without WebView support")
@@ -574,14 +574,14 @@ endif()
 # Platform-specific dialog implementations
 if(APPLE)
   if(IOS OR VISIONOS)
-    list(APPEND MGFX_SOURCES src/mgfx_dialogs_ios.mm)
+    list(APPEND MGFX_SOURCES src/dialogs/mgfx_dialogs_ios.mm)
   else()
-    list(APPEND MGFX_SOURCES src/mgfx_dialogs_mac.mm)
+    list(APPEND MGFX_SOURCES src/dialogs/mgfx_dialogs_mac.mm)
   endif()
 elseif(WIN32)
-  list(APPEND MGFX_SOURCES src/mgfx_dialogs_win.cpp src/mgfx_utf8_win.h)
+  list(APPEND MGFX_SOURCES src/dialogs/mgfx_dialogs_win.cpp src/dialogs/mgfx_utf8_win.h)
 elseif(UNIX)
-  list(APPEND MGFX_SOURCES src/mgfx_dialogs_linux.cpp src/mgfx_dialogs_linux.h src/mgfx_dialogs_linux_ui.cpp)
+  list(APPEND MGFX_SOURCES src/dialogs/mgfx_dialogs_linux.cpp src/dialogs/mgfx_dialogs_linux.h src/dialogs/mgfx_dialogs_linux_ui.cpp)
 endif()
 
 # Build type: shared by default for faster iteration, static for distribution
@@ -666,7 +666,7 @@ if(EMSCRIPTEN)
   mgfx_embed_web_fonts(/mgfx/fonts/fallback ${MGFX_WEB_FALLBACK_FONTS})
   mgfx_embed_web_fonts(/mgfx/fonts/emoji ${MGFX_WEB_EMOJI_FONTS})
   # The web font manager is a subclass of SkFontMgr, and Skia has no RTTI
-  set_source_files_properties(src/mgfx_fonts.cpp PROPERTIES COMPILE_OPTIONS -fno-rtti)
+  set_source_files_properties(src/text/mgfx_fonts.cpp PROPERTIES COMPILE_OPTIONS -fno-rtti)
 endif()
 
 # Apple frameworks needed by mgfx_iosurface_texture.mm (CVPixelBuffer, IOSurface)
@@ -877,7 +877,7 @@ if(MGFX_BUILD_TESTS AND SKIA_USE_GRAPHITE AND NOT EMSCRIPTEN AND NOT IOS)
     set_tests_properties(${test_name} PROPERTIES TIMEOUT 60)
   endforeach()
   # Exercise the private cache implementation without exporting it from the DLL.
-  add_executable(waveform_cache_test tests/waveform_cache_test.cpp src/mgfx_waveform_cache.cpp)
+  add_executable(waveform_cache_test tests/waveform_cache_test.cpp src/waveform/mgfx_waveform_cache.cpp)
   target_link_libraries(waveform_cache_test PRIVATE mgfx)
   target_compile_features(waveform_cache_test PRIVATE cxx_std_20)
   target_treat_all_warnings_as_errors(waveform_cache_test)

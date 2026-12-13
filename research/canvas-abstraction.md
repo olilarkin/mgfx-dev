@@ -143,7 +143,7 @@ Pure C++ layer wrapping Skia, independent of JavaScript.
 ### Files
 
 - `src/mgfx_canvas.h` - Public API
-- `src/mgfx_canvas.cpp` - Implementation
+- `src/canvas/mgfx_canvas.cpp` - Implementation
 
 ### Core Classes
 
@@ -451,7 +451,7 @@ ctx.fillRect(0, 0, 100, 100);
 
 **New files (mgfx):**
 - `src/mgfx_canvas.h` - C++ canvas API
-- `src/mgfx_canvas.cpp` - C++ implementation
+- `src/canvas/mgfx_canvas.cpp` - C++ implementation
 - `src/mgfx_canvas_js.h` - JS binding layer
 - `src/mgfx_canvas_js.cpp` - JS binding implementation
 - `src/mgfx_audio_bridge.h` - Audio data sharing

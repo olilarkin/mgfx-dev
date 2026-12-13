@@ -829,6 +829,17 @@ install(FILES ${MGFX_PUBLIC_HEADERS}
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/mgfx
 )
 
+option(MGFX_BUILD_TESTS "Build native MGFX lifecycle tests" OFF)
+if(MGFX_BUILD_TESTS AND SKIA_USE_GRAPHITE AND NOT EMSCRIPTEN AND NOT IOS)
+  enable_testing()
+  add_executable(window_lifecycle_test tests/window_lifecycle_test.cpp)
+  target_link_libraries(window_lifecycle_test PRIVATE mgfx)
+  target_compile_features(window_lifecycle_test PRIVATE cxx_std_20)
+  target_treat_all_warnings_as_errors(window_lifecycle_test)
+  add_test(NAME window_lifecycle COMMAND window_lifecycle_test)
+  set_tests_properties(window_lifecycle PROPERTIES TIMEOUT 60)
+endif()
+
 # Native SwiftUI app; independently selectable from the SDL example executables.
 if(APPLE AND MGFX_BUILD_SWIFTUI_DEMO)
   add_subdirectory(examples/swiftui_glass)

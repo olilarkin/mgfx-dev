@@ -28,6 +28,7 @@
 
 #include "mgfx_widget.h"
 #include "mgfx_param.h"
+#include "mgfx_window.h"
 
 #include <functional>
 #include <memory>
@@ -38,7 +39,6 @@
 namespace mgfx {
 
 // Forward declarations
-class Window;
 class Canvas2D;
 
 /// Manages the widget tree, focus, capture, and event dispatch for a window.
@@ -252,7 +252,7 @@ private:
     void updateMouseOver(float x, float y);
 
     // State
-    Window* mWindow = nullptr;
+    WindowRef mWindow;
     std::unique_ptr<Container> mRoot;
 
     Widget* mFocusedWidget = nullptr;

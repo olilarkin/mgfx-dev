@@ -427,7 +427,7 @@ void releaseSurfaceTextureView(WebGPURegistry& registry)
 }
 
 void registerWebGPUBindings(jsengine::Context& jsContext,
-                            Window* window,
+                            Window* primaryWindow,
                             WebGPURegistry& registry,
                             ResourceManager** resources)
 {
@@ -435,6 +435,8 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
     // Register WebGPU classes with private data support
     // ==========================================================================
 
+    // The binding functions can outlive the primary window.
+    const WindowRef window(primaryWindow);
     gpuShaderModuleClassId = jsContext.registerClass("GPUShaderModule", [](void* data) {
         auto* info = static_cast<GPUShaderModuleInfo*>(data);
         if (info && info->module) {

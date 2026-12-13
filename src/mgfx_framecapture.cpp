@@ -9,8 +9,6 @@
 #include "mgfx_context.h"
 #include "mgfx_log.h"
 
-#include <SDL3/SDL.h>
-
 #ifdef MGFX_HAS_GRAPHITE
 #include "include/core/SkBitmap.h"
 #include "include/core/SkColorSpace.h"
@@ -131,8 +129,7 @@ enum class CaptureState {
 };
 
 struct FrameCapture::Impl {
-    Window* window = nullptr;
-    Context* context = nullptr;
+    WindowRef window;
     CaptureState state = CaptureState::Idle;
 
     // Staging buffer
@@ -154,10 +151,6 @@ struct FrameCapture::Impl {
     bool skipImGui = true;
 
     Impl(Window* win) : window(win) {
-        setupPostRenderCallback();
-    }
-
-    Impl(Context& ctx, Window* win) : window(win), context(&ctx) {
         setupPostRenderCallback();
     }
 
@@ -190,17 +183,6 @@ struct FrameCapture::Impl {
 
     WGPUQueue queue() const {
         return window ? window->queue() : nullptr;
-    }
-
-    WGPUInstance instance() const {
-        // Access instance through context if available
-        if (context) {
-            return context->instance();
-        }
-        // Otherwise we need to get it from window's context
-        // Window doesn't directly expose instance, so use a workaround
-        // For now, return nullptr and rely on poll-based waiting
-        return nullptr;
     }
 
     void ensureStagingBuffer(int width, int height) {
@@ -295,24 +277,10 @@ struct FrameCapture::Impl {
         WGPUFuture future = wgpuBufferMapAsync(stagingBuffer, WGPUMapMode_Read, 0, bufferSize, callbackInfo);
 
         // Wait for the mapping to complete
-        WGPUInstance inst = instance();
-        if (inst) {
-            WGPUFutureWaitInfo waitInfo = {};
-            waitInfo.future = future;
-            waitInfo.completed = false;
-
-            WGPUWaitStatus waitStatus = wgpuInstanceWaitAny(inst, 1, &waitInfo, 5000000000ULL);  // 5 second timeout
-            mappingSuccess = (waitStatus == WGPUWaitStatus_Success && waitInfo.completed && mappingSuccess);
-        } else {
-            // Fallback: poll device until mapping completes
-            // This works when we don't have direct instance access
-            for (int i = 0; i < 1000; ++i) {  // Max 1000 iterations
-                wgpuDeviceTick(device());
-                if (mappingSuccess) break;
-                // Small sleep to avoid busy-waiting
-                SDL_Delay(1);
-            }
-        }
+        WGPUFutureWaitInfo waitInfo = {};
+        waitInfo.future = future;
+        auto status = wgpuInstanceWaitAny(window->instance(), 1, &waitInfo, 5000000000ULL);
+        mappingSuccess = status == WGPUWaitStatus_Success && waitInfo.completed && mappingSuccess;
 
         if (mappingSuccess) {
             mappedData = wgpuBufferGetConstMappedRange(stagingBuffer, 0, bufferSize);
@@ -404,6 +372,10 @@ struct FrameCapture::Impl {
     }
 
     void startCapture() {
+        if (!window || window->shouldClose()) {
+            finishCapture(false);
+            return;
+        }
         state = CaptureState::Pending;
 
         #if defined(MGFX_HAS_IMGUI) && defined(MGFX_HAS_GRAPHITE)
@@ -419,8 +391,7 @@ struct FrameCapture::Impl {
 FrameCapture::FrameCapture(Window* window)
     : impl_(std::make_unique<Impl>(window)) {}
 
-FrameCapture::FrameCapture(Context& ctx, Window* window)
-    : impl_(std::make_unique<Impl>(ctx, window)) {}
+FrameCapture::FrameCapture(Context&, Window* window) : FrameCapture(window) {}
 
 FrameCapture::~FrameCapture() = default;
 
@@ -448,7 +419,7 @@ void FrameCapture::requestCapture(const ScreenshotRegion& region) {
 }
 
 bool FrameCapture::isPending() const {
-    return impl_->state == CaptureState::Pending;
+    return impl_->window && !impl_->window->shouldClose() && impl_->state == CaptureState::Pending;
 }
 
 bool FrameCapture::isReady() const {

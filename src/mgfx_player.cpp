@@ -112,19 +112,30 @@ struct AudioPlayer::Impl {
 
     bool valid() const { return deviceId != 0 && stream != nullptr; }
 
-    bool loadAudio(const std::string& path) {
+    bool resetForLoad() {
         if (!valid()) return false;
-
-        // Stop any current playback
+        // SDL holds the stream lock while filling audio. Wait for any reader
+        // that already saw playing=true before replacing its sample storage.
+        if (!SDL_LockAudioStream(stream)) {
+            error = SDL_GetError();
+            return false;
+        }
         playing.store(false);
+        SDL_UnlockAudioStream(stream);
+
+        // Future callbacks exit before touching samples until play() publishes
+        // the new buffer. Keep file I/O and resampling outside the stream lock.
         paused.store(false);
         playPosition.store(0);
-
-        // Clear existing samples
         samples.clear();
         sourceChannels = 0;
         sourceSampleRate = 0;
         sourceDuration = 0.0f;
+        return true;
+    }
+
+    bool loadAudio(const std::string& path) {
+        if (!resetForLoad()) return false;
 
         // Get file extension
         std::filesystem::path filePath(path);
@@ -151,23 +162,14 @@ struct AudioPlayer::Impl {
             return false;
         }
 
-        return loadFromAudioData(decoded, path);
+        return installAudio(decoded, path);
     }
 
     bool loadFromAudioData(const AudioData& audio, const std::string& pathForLog = "<AudioData>") {
-        if (!valid()) return false;
+        return resetForLoad() && installAudio(audio, pathForLog);
+    }
 
-        // Stop any current playback
-        playing.store(false);
-        paused.store(false);
-        playPosition.store(0);
-
-        // Clear existing samples
-        samples.clear();
-        sourceChannels = 0;
-        sourceSampleRate = 0;
-        sourceDuration = 0.0f;
-
+    bool installAudio(const AudioData& audio, const std::string& pathForLog) {
         if (!audio.isValid()) {
             error = "Invalid audio data";
             return false;

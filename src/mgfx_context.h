@@ -29,17 +29,19 @@ public:
     Context(const Context&) = delete;
     Context& operator=(const Context&) = delete;
 
-    // Movable
+    // Move only while stopped and outside callbacks.
     Context(Context&&) noexcept;
     Context& operator=(Context&&) noexcept;
 
-    // Window management
+    // Window management. Create on the platform UI thread. Pointers are borrowed
+    // until the next destruction pass after close(). Keep a WindowRef or ID
+    // across frames. The windows() view is invalidated by registry changes.
     Window* createWindow(const Config& config);
     void destroyWindow(Window* window);
-    // Synchronously destroy windows queued by destroyWindow(). Call from the
-    // main thread with the render thread stopped: otherwise the render loop
-    // processes the queue on its own thread, and platform window teardown
-    // (UIKit removeFromSuperview) is main-thread-only on iOS.
+    // Thread-safe request by ID. Unknown and already closing IDs are ignored.
+    void requestWindowClose(WindowID id);
+    // Drain queued closes on the UI thread after stop(). Defers if called
+    // inside callbacks. Threaded hosts pump teardown via pollEvents().
     void flushPendingWindowDestruction();
     Window* windowById(WindowID id);
     const std::vector<Window*>& windows() const;
@@ -57,13 +59,14 @@ public:
 
     // Plugin mode: vsync-driven render thread
     void start();           // Spawns render thread, returns immediately
-    void stop();            // Stops render thread, blocks until finished
+    void stop();            // Joins on the host. A render callback only requests stop.
     bool isRunning() const;
 
     // Event polling (call from main thread in plugin mode)
     void pollEvents();      // Poll and dispatch SDL events
 
-    // Thread-safe update queue (call from any thread, executed on render thread)
+    // Wakes an idle render thread, even with no windows. Callbacks run before
+    // rendering, outside the queue lock. Nested posts run in the next batch.
     void postUpdate(std::function<void()> fn);
 
     // On-demand rendering (power efficiency)

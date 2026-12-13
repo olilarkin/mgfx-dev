@@ -89,7 +89,9 @@ void PopupWindowDemo::onMainRender(SkCanvas* canvas) {
 void PopupWindowDemo::onMainEvent(const mgfx::Event& event) {
     using Type = mgfx::Event::Type;
 
-    if (event.type == Type::MouseButtonDown) {
+    if (event.type == Type::WindowCloseRequested) {
+        closePopup();
+    } else if (event.type == Type::MouseButtonDown) {
         // SDL button: 1=Left, 2=Middle, 3=Right
         if (event.button.button == 3) {  // Right click
             // Popup position is relative to the main window
@@ -129,6 +131,7 @@ void PopupWindowDemo::openPopup(int x, int y) {
     config.y = y - kShadowPadding;
 
     popupWindow_ = ctx_.createWindow(config);
+    if (!popupWindow_) return;
 
     popupWindow_->setSkiaRenderCallback([this](SkCanvas* canvas) {
         onPopupRender(canvas);

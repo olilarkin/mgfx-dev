@@ -26,8 +26,8 @@ private:
     void onPopupEvent(const mgfx::Event& event);
 
     mgfx::Context& ctx_;
-    mgfx::Window* mainWindow_ = nullptr;
-    mgfx::Window* popupWindow_ = nullptr;
+    mgfx::WindowRef mainWindow_ = nullptr;
+    mgfx::WindowRef popupWindow_ = nullptr;
 
     // Popup state
     int popupX_ = 0;

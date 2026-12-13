@@ -42,6 +42,9 @@ int main(int argc, char* argv[]) {
             nullptr
         );
         test.setNativeWindow(hwnd);
+#elif defined(__linux__)
+        // On Linux, dialogs belong to the SDL window
+        test.setNativeWindow(sdlWindow);
 #else
         test.setNativeWindow(nullptr);
 #endif

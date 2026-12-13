@@ -122,7 +122,7 @@ private:
     PostProcessPipeline(WGPUDevice device, WGPUQueue queue, int width, int height, WGPUTextureFormat format);
 
     bool initialize();
-    bool createTextures();
+    bool createTextures(bool needIntermediates);
     void releaseTextures();
     bool createBlitPipeline();
     void releaseBlitPipeline();

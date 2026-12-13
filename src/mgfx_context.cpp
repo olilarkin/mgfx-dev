@@ -491,7 +491,7 @@ struct Context::Impl {
         // Queued event dispatch won't resume until the user lets go.
         if (event->type == SDL_EVENT_WINDOW_EXPOSED && event->window.data1 == 1 &&
             SDL_IsMainThread() && impl->canRenderInPump && !impl->shouldStop &&
-            impl->windowMap.contains(event->window.windowID)) {
+            impl->findWindow(event->window.windowID)) {
             PumpRenderScope guard(impl->canRenderInPump, false);
             impl->renderAllWindows();
         }
@@ -513,8 +513,8 @@ struct Context::Impl {
                 return true;
             }
             WindowID windowId = event->window.windowID;
-            if (auto it = impl->windowMap.find(windowId); it != impl->windowMap.end()) {
-                Window* window = it->second;
+            WindowScope scope(*impl);
+            if (auto* window = impl->findWindow(windowId); window && !window->shouldClose()) {
 
                 // Handle resize for the target window. SDL sends RESIZED and then
                 // PIXEL_SIZE_CHANGED for the same step; only the first one actually
@@ -567,7 +567,7 @@ struct Context::Impl {
                 // e.g. setSize() called from an event handler — the main loop renders
                 // the new size right after), and in threaded mode where the render
                 // thread owns all drawing.
-                if (reconfigured && !impl->renderThread.joinable() &&
+                if (reconfigured && !impl->threaded &&
                     !impl->mainThreadBusy.exchange(true)) {
                     impl->renderAllWindows();
                     impl->lastRenderEnd = std::chrono::steady_clock::now();
@@ -593,7 +593,7 @@ struct Context::Impl {
             pwtWindow->setPresentsWithTransaction(false);
             pwtWindow = nullptr;
         }
-        const bool allowed = !isEmbedded && !renderThread.joinable();
+        const bool allowed = !isEmbedded && !threaded;
         if (allowed && window->inLiveResize()) {
             window->setPresentsWithTransaction(true);
             pwtWindow = window;
@@ -619,22 +619,86 @@ struct Context::Impl {
     std::vector<std::unique_ptr<Window>> windows;
     std::vector<Window*> windowPtrs;
     std::unordered_map<WindowID, Window*> windowMap;
-    std::vector<Window*> pendingDestroyWindows;  // Deferred destruction
+    size_t pendingDestroyCount = 0;
+    // The dirty predicate reads the registry too. Use one lock for both,
+    // never held while dispatching callbacks or destroying native windows.
+    mutable std::mutex dirtyMutex;
+    size_t activeScopes = 0;
+    bool draining = false;
+    const std::thread::id ownerThread = std::this_thread::get_id();
+
+    // While any scope exists, the registry is append-only. Capture the count
+    // once, then fetch by index so callback-driven reallocations are harmless.
+    struct WindowScope {
+        Impl& impl;
+        size_t count;
+
+        explicit WindowScope(Impl& owner) : impl(owner) {
+            std::lock_guard lock(impl.dirtyMutex);
+            ++impl.activeScopes;
+            count = impl.windowPtrs.size();
+        }
+        ~WindowScope() {
+            std::lock_guard lock(impl.dirtyMutex);
+            --impl.activeScopes;
+        }
+        WindowScope(const WindowScope&) = delete;
+        WindowScope& operator=(const WindowScope&) = delete;
+
+        template <typename Fn>
+        void forEachOpen(Fn&& fn) const {
+            for (size_t i = 0; i < count; ++i) {
+                Window* window;
+                {
+                    std::lock_guard lock(impl.dirtyMutex);
+                    window = impl.windowPtrs[i];
+                }
+                if (!window->shouldClose()) fn(window);
+            }
+        }
+    };
+
+    Window* findWindow(WindowID id) const {
+        std::lock_guard lock(dirtyMutex);
+        auto it = windowMap.find(id);
+        return it == windowMap.end() ? nullptr : it->second;
+    }
+
+    bool requestClose(WindowID id) {
+        std::lock_guard lock(dirtyMutex);
+        auto it = windowMap.find(id);
+        if (it == windowMap.end() || it->second->shouldClose()) return false;
+        it->second->markClosing();
+        ++pendingDestroyCount;
+        // The registry is in creation order. Parents precede all descendants,
+        // so a single forward pass also marks nested popup menus.
+        for (auto* child : windowPtrs) {
+            auto* parent = child->popupParent();
+            if (parent && parent->shouldClose() && !child->shouldClose()) {
+                child->markClosing();
+                ++pendingDestroyCount;
+            }
+        }
+        return true;
+    }
 
     // Callbacks
     GlobalEventCallback globalEventCallback;
 
     // Thread state
+    // Serialize host start/join operations. The worker never takes this lock:
+    // a callback may request a stop while the host is already joining it.
+    std::mutex lifecycleMutex;
     std::thread renderThread;
+    std::thread::id workerId;  // Protected by dirtyMutex
+    std::atomic<bool> threaded{false};
     std::atomic<bool> running{false};
     std::atomic<bool> shouldStop{false};
 
     // On-demand rendering: condition variable for sleeping when all windows clean
-    std::mutex dirtyMutex;
     std::condition_variable dirtyCV;
 
-    // Update queue
-    std::mutex updateMutex;
+    // Queue membership is part of the dirtyCV predicate, protected by dirtyMutex.
     std::queue<std::function<void()>> updateQueue;
 
     // SDL initialized flag
@@ -650,7 +714,7 @@ struct Context::Impl {
     std::optional<theme::Colors> themeOverride;
 
     // Embedded mode flag - when true, skip SDL event polling (host app handles events)
-    bool isEmbedded = false;
+    std::atomic<bool> isEmbedded{false};
 
 #ifdef __APPLE__
     // Modal timer for rendering during macOS modal loops (menu tracking, window dragging)
@@ -684,7 +748,7 @@ struct Context::Impl {
     };
 #endif
 
-    explicit Impl(const ContextOptions& options = {}) {
+    explicit Impl(const ContextOptions& options = {}) : isEmbedded(options.pluginMode) {
 #if defined(MGFX_HAS_GRAPHITE) && !defined(__EMSCRIPTEN__)
         // Bring up the GPU device on a worker while SDL initializes on this
         // thread: neither depends on the other, and SDL's video init dominates
@@ -941,11 +1005,12 @@ struct Context::Impl {
 #endif
 
     void cleanup() {
-        // Destroy all windows first, newest first: SDL destroys a window's popup
-        // children along with it, so children must go before their parents.
-        while (!windows.empty()) windows.pop_back();
+        if (sdlInitialized) SDL_RemoveEventWatch(&Impl::eventWatcherCallback, this);
+        draining = true;
         windowPtrs.clear();
         windowMap.clear();
+        // SDL destroys popup children with their parent. Retire children first.
+        while (!windows.empty()) windows.pop_back();
 
 #ifdef MGFX_HAS_GRAPHITE
         // Release Graphite context before WebGPU resources
@@ -968,16 +1033,24 @@ struct Context::Impl {
             gamepadsAcquired = false;
         }
         if (sdlInitialized) {
-            SDL_RemoveEventWatch(&Impl::eventWatcherCallback, this);
             SDL_QuitSubSystem(sdlSubsystems);
             sdlInitialized = false;
         }
     }
 
     Window* createWindowInternal(Context& ctx, const Config& config) {
+        WindowScope scope(*this);
+        if (config.popup && config.parent) {
+            std::lock_guard lock(dirtyMutex);
+            if (std::find(windowPtrs.begin(), windowPtrs.end(), config.parent) == windowPtrs.end()
+                || config.parent->shouldClose()) return nullptr;
+        }
         auto window = std::unique_ptr<Window>(new Window(ctx, config));
         Window* ptr = window.get();
+        if (!ptr->id()) return nullptr;
 
+        std::lock_guard lock(dirtyMutex);
+        if (auto* parent = ptr->popupParent(); parent && parent->shouldClose()) return nullptr;
         windowMap[ptr->id()] = ptr;
         windowPtrs.push_back(ptr);
         windows.push_back(std::move(window));
@@ -987,6 +1060,7 @@ struct Context::Impl {
             isEmbedded = true;
         }
 
+        dirtyCV.notify_one();
         return ptr;
     }
 
@@ -995,49 +1069,50 @@ struct Context::Impl {
         std::queue<std::function<void()>> pending;
         {
             MGFX_TRACE_SCOPE("mgfx.updates", "acquireLock");
-            std::lock_guard<std::mutex> lock(updateMutex);
+            std::lock_guard lock(dirtyMutex);
             std::swap(pending, updateQueue);
         }
         while (!pending.empty()) {
             MGFX_TRACE_SCOPE("mgfx.updates", "executeUpdate");
+            WindowScope scope(*this);
             pending.front()();
             pending.pop();
         }
     }
 
-    void processPendingDestructions() {
-        if (pendingDestroyWindows.empty()) return;
+    void processPendingDestructions(bool standalone = false) {
+        if (std::this_thread::get_id() != ownerThread) return;
+#ifdef __APPLE__
+        ScopedBusy busy(mainThreadBusy);
+#endif
 
-        for (Window* window : pendingDestroyWindows) {
-            WindowID id = window->id();
-
-            // Don't leave a dangling presentsWithTransaction tracking pointer
-            if (pwtWindow == window) {
-                pwtWindow = nullptr;
+        std::vector<std::unique_ptr<Window>> retired;
+        {
+            std::lock_guard lock(dirtyMutex);
+            if (draining || activeScopes || !pendingDestroyCount) return;
+            retired.reserve(pendingDestroyCount);
+            draining = true;
+            for (auto& window : windows) {
+                if (!window->shouldClose()) continue;
+                if (pwtWindow == window.get()) pwtWindow = nullptr;
+                windowMap.erase(window->id());
+                retired.push_back(std::move(window));
             }
-
-            // Remove from windowMap
-            windowMap.erase(id);
-
-            // Remove from windowPtrs
-            auto ptrIt = std::find(windowPtrs.begin(), windowPtrs.end(), window);
-            if (ptrIt != windowPtrs.end()) {
-                windowPtrs.erase(ptrIt);
-            }
-
-            // Find and remove from windows (unique_ptr), which destroys the window
-            auto it = std::find_if(windows.begin(), windows.end(),
-                [window](const std::unique_ptr<Window>& w) { return w.get() == window; });
-            if (it != windows.end()) {
-                windows.erase(it);
-            }
+            std::erase(windows, nullptr);
+            std::erase_if(windowPtrs, [](Window* w) { return w->shouldClose(); });
+            pendingDestroyCount = 0;
         }
-        pendingDestroyWindows.clear();
+
+        // Children must go first. Native teardown can enqueue another batch.
+        while (!retired.empty()) retired.pop_back();
+        std::lock_guard lock(dirtyMutex);
+        draining = false;
+        if (standalone && windows.empty()) shouldStop = true;
     }
 
     bool pollEvent(SDL_Event* event, [[maybe_unused]] bool allowLiveRender) {
 #ifdef _WIN32
-        if (allowLiveRender && !isEmbedded && !renderThread.joinable() && SDL_IsMainThread()) {
+        if (allowLiveRender && !isEmbedded && !threaded && SDL_IsMainThread()) {
             PumpRenderScope scope(canRenderInPump, true);
             return SDL_PollEvent(event);
         }
@@ -1054,6 +1129,7 @@ struct Context::Impl {
             // interrupt them (the pump itself, inside SDL_PollEvent, stays unguarded)
             ScopedBusy busy(mainThreadBusy);
 #endif
+            WindowScope scope(*this);
             Event event = {};
             event.timestamp = sdlEvent.common.timestamp;
             bool shouldDispatch = true;
@@ -1208,23 +1284,7 @@ struct Context::Impl {
                 case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
                     event.type = Event::Type::WindowCloseRequested;
                     eventWindowId = sdlEvent.window.windowID;
-                    // Destroy the window (deferred to end of frame)
-                    if (auto it = windowMap.find(eventWindowId); it != windowMap.end()) {
-                        pendingDestroyWindows.push_back(it->second);
-                        it->second->close();
-                    }
-                    // If this will be the last window, stop the run loop
-                    {
-                        size_t openCount = 0;
-                        for (auto* w : windowPtrs) {
-                            if (!w->shouldClose()) {
-                                openCount++;
-                            }
-                        }
-                        if (openCount == 0) {
-                            shouldStop = true;
-                        }
-                    }
+                    if (!requestClose(eventWindowId)) continue;
                     break;
 
                 case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
@@ -1677,10 +1737,9 @@ struct Context::Impl {
 
             // Find target window
             if (eventWindowId != 0) {
-                auto it = windowMap.find(eventWindowId);
-                if (it != windowMap.end()) {
-                    targetWindow = it->second;
-                }
+                targetWindow = findWindow(eventWindowId);
+                if (!targetWindow || (targetWindow->shouldClose() &&
+                    event.type != Event::Type::WindowCloseRequested)) continue;
             }
 
             // SDL reports window-relative positions and sizes in SDL units, which
@@ -1736,9 +1795,9 @@ struct Context::Impl {
             // ImGui keeps its own list of gamepads (for gamepad navigation) and
             // refreshes it on these, which belong to no window
             if (sdlEvent.type == SDL_EVENT_GAMEPAD_ADDED || sdlEvent.type == SDL_EVENT_GAMEPAD_REMOVED) {
-                for (auto* w : windowPtrs) {
+                scope.forEachOpen([&](Window* w) {
                     if (w->imguiEnabled()) w->processSDLEvent(sdlEvent);
-                }
+                });
             }
             // Send to ImGui for the target window
             if (targetWindow && targetWindow->imguiEnabled()) {
@@ -1769,11 +1828,9 @@ struct Context::Impl {
             // For global events (no window ID), dispatch to all windows
             // This handles events like SystemThemeChanged that affect all windows
             if (shouldDispatch && eventWindowId == 0) {
-                for (auto* w : windowPtrs) {
-                    if (w->hasEventCallback()) {
-                        w->dispatchEvent(event);
-                    }
-                }
+                scope.forEachOpen([&](Window* w) {
+                    if (w->hasEventCallback()) w->dispatchEvent(event);
+                });
                 // Also dispatch to global callback
                 if (globalEventCallback) {
                     globalEventCallback(event);
@@ -1795,46 +1852,45 @@ struct Context::Impl {
         // context's theme during render callbacks
         theme::ScopedOverride themeScope(
             themeOverride ? &*themeOverride : nullptr);
-        for (auto& window : windows) {
-            if (!window->shouldClose()) {
-                window->renderFrame();
-            }
-        }
+        WindowScope scope(*this);
+        scope.forEachOpen([](Window* window) { window->renderFrame(); });
     }
 
     void threadMain() {
-        running = true;
+        {
+            std::lock_guard lock(dirtyMutex);
+            workerId = std::this_thread::get_id();
+        }
         while (!shouldStop) {
             MGFX_TRACE_SCOPE("mgfx.frame", "threadFrame");
-            // Wait until a window needs redrawing or we should stop
+            // Work can arrive while every window is clean or even with no windows.
             {
                 std::unique_lock<std::mutex> lock(dirtyMutex);
                 dirtyCV.wait(lock, [this] {
-                    return shouldStop || anyWindowDirty();
+                    return shouldStop || !updateQueue.empty() || anyWindowDirty();
                 });
+                if (shouldStop) break;
+                // Consume only requests preceding this frame. Invalidation from
+                // an update, render callback or another thread survives for the next.
+                for (auto* window : windowPtrs) window->clearDirty();
             }
 
-            if (shouldStop) break;
-
             processUpdates();
+            if (shouldStop) break;
             // In embedded mode, skip event polling here - host calls pollEvents() from main thread
             if (!isEmbedded) {
                 processEvents();
             }
-            renderAllWindows();
-            processPendingDestructions();
-
-            // Clear dirty flags after rendering
-            for (auto* w : windowPtrs) {
-                w->clearDirty();
-            }
+            if (!shouldStop) renderAllWindows();
         }
+        std::lock_guard lock(dirtyMutex);
+        workerId = {};
         running = false;
     }
 
     bool anyWindowDirty() const {
         for (auto* w : windowPtrs) {
-            if (w->isDirty()) {
+            if (!w->shouldClose() && w->isDirty()) {
                 return true;
             }
         }
@@ -1886,6 +1942,7 @@ EM_ASYNC_JS(void, mgfxWaitForAnimationFrame, (), {
 #endif
 
 Context::~Context() {
+    if (!impl_) return;
 #ifdef __EMSCRIPTEN__
     if (g_emscriptenLoop.impl == impl_.get()) {
         // run() left its loop with the browser (see there) and the stack it
@@ -1929,10 +1986,28 @@ std::unique_ptr<Context> Context::Create(const Config& config) {
     return ctx;
 }
 
-Context::Context(Context&&) noexcept = default;
-Context& Context::operator=(Context&&) noexcept = default;
+Context::Context(Context&& other) noexcept : impl_(std::move(other.impl_)) {
+    if (impl_) {
+        for (auto* window : impl_->windowPtrs) window->rebindContext(*this);
+    }
+}
+
+Context& Context::operator=(Context&& other) noexcept {
+    if (this != &other) {
+        if (impl_) stop();
+        impl_ = std::move(other.impl_);
+        if (impl_) {
+            for (auto* window : impl_->windowPtrs) window->rebindContext(*this);
+        }
+    }
+    return *this;
+}
 
 Window* Context::createWindow(const Config& config) {
+    if (std::this_thread::get_id() != impl_->ownerThread) {
+        log::error("MGFX: Create windows on the context owner thread");
+        return nullptr;
+    }
     if (!isValid()) {
         log::error("MGFX: Cannot create window - GPU not initialized");
         return nullptr;
@@ -1942,15 +2017,17 @@ Window* Context::createWindow(const Config& config) {
 
 void Context::destroyWindow(Window* window) {
     if (!window) return;
+    Impl::WindowScope scope(*impl_);
+    {
+        std::lock_guard lock(impl_->dirtyMutex);
+        const auto& list = impl_->windowPtrs;
+        if (std::find(list.begin(), list.end(), window) == list.end()) return;
+    }
+    requestWindowClose(window->id());
+}
 
-    // Skip if already marked for destruction (avoids double-destroy)
-    if (window->shouldClose()) return;
-
-    // Mark window as should close (stops rendering)
-    window->close();
-
-    // Defer actual destruction to avoid issues with mid-frame destruction
-    impl_->pendingDestroyWindows.push_back(window);
+void Context::requestWindowClose(WindowID id) {
+    impl_->requestClose(id);
 }
 
 void Context::flushPendingWindowDestruction() {
@@ -1958,8 +2035,7 @@ void Context::flushPendingWindowDestruction() {
 }
 
 Window* Context::windowById(WindowID id) {
-    auto it = impl_->windowMap.find(id);
-    return (it != impl_->windowMap.end()) ? it->second : nullptr;
+    return impl_->findWindow(id);
 }
 
 const std::vector<Window*>& Context::windows() const {
@@ -1967,6 +2043,7 @@ const std::vector<Window*>& Context::windows() const {
 }
 
 size_t Context::windowCount() const {
+    std::lock_guard lock(impl_->dirtyMutex);
     return impl_->windows.size();
 }
 
@@ -1979,7 +2056,6 @@ void Context::run(const RunOptions& options) {
     impl_->shouldStop = false;
 
     int frameCount = 0;
-    Window* win = impl_->windowPtrs.empty() ? nullptr : impl_->windowPtrs[0];
 
 #ifdef MGFX_HAS_GRAPHITE
     // Screenshot state
@@ -2005,8 +2081,10 @@ void Context::run(const RunOptions& options) {
     }
 
     // Set up post-render callback for screenshot/video if needed
-    if ((screenshotPending || videoRecording) && win) {
-        win->setPostRenderCallback([&](WGPUTexture texture, int width, int height) {
+    const WindowID captureId = (screenshotPending || videoRecording) && !impl_->windowPtrs.empty()
+        ? impl_->windowPtrs.front()->id() : 0;
+    if (auto* win = captureId ? windowById(captureId) : nullptr) {
+        win->setRunCaptureCallback([&, win](WGPUTexture texture, int width, int height) {
             // Handle video recording - capture every frame
             if (videoRecording && videoRecorder) {
                 // Start recording on first frame (now we have dimensions)
@@ -2175,7 +2253,7 @@ void Context::run(const RunOptions& options) {
         impl->processUpdates();
         impl->processEvents();
         impl->renderAllWindows();
-        impl->processPendingDestructions();
+        impl->processPendingDestructions(true);
         g_emscriptenLoop.frameCount++;
 
         bool shouldExit = impl->shouldStop;
@@ -2257,6 +2335,8 @@ void Context::run(const RunOptions& options) {
             impl_->pwtWindow = nullptr;
         }
 
+#ifdef MGFX_HAS_GRAPHITE
+        auto* win = captureId ? windowById(captureId) : nullptr;
         // Skip present (vsync) for offline video recording - render as fast as possible
         if (win && videoRecording && videoRecorder && videoRecorder->isRecording()) {
             win->setSkipPresent(true);
@@ -2277,6 +2357,7 @@ void Context::run(const RunOptions& options) {
             win->setSkipImGuiForScreenshot(skipImGui);
         }
 #endif
+#endif
 
         {
 #ifdef __APPLE__
@@ -2288,11 +2369,13 @@ void Context::run(const RunOptions& options) {
         impl_->lastRenderEnd = std::chrono::steady_clock::now();
 #endif
 
-#ifdef MGFX_HAS_IMGUI
-        // Note: Skip flag is managed per-frame in the block above
+        impl_->processPendingDestructions(true);
+#ifdef MGFX_HAS_GRAPHITE
+        if (videoRecording && videoRecorder && !windowById(captureId)) {
+            videoRecorder->stop();
+            videoRecording = false;
+        }
 #endif
-
-        impl_->processPendingDestructions();
         // Second frame: the first one is on screen by now (it was drawn before
         // the first event pump, which is what shows the window)
         if (frameCount == 1) {
@@ -2320,17 +2403,12 @@ void Context::run(const RunOptions& options) {
     }
     videoRecorder.reset();
 
-    // Cleanup screenshot/video resources - verify window is still valid
-    if (win) {
-        bool winStillValid = std::find(impl_->windowPtrs.begin(), impl_->windowPtrs.end(), win)
-                            != impl_->windowPtrs.end();
-        if (winStillValid) {
-            win->setPostRenderCallback(nullptr);
-            win->setSkipPresent(false);
+    if (auto* win = captureId ? windowById(captureId) : nullptr) {
+        win->setRunCaptureCallback(nullptr);
+        win->setSkipPresent(false);
 #ifdef MGFX_HAS_IMGUI
-            win->setSkipImGuiForScreenshot(false);
+        win->setSkipImGuiForScreenshot(false);
 #endif
-        }
     }
     if (stagingBuffer) {
         wgpuBufferRelease(stagingBuffer);
@@ -2339,7 +2417,11 @@ void Context::run(const RunOptions& options) {
 }
 
 void Context::quit() {
-    impl_->shouldStop = true;
+    {
+        std::lock_guard lock(impl_->dirtyMutex);
+        impl_->shouldStop = true;
+    }
+    impl_->dirtyCV.notify_one();
 }
 
 void Context::runFrame() {
@@ -2370,6 +2452,7 @@ void Context::pollEvents() {
     // Call from main thread in plugin mode to poll SDL events
     impl_->initDeferredSubsystems();
     impl_->processEvents();
+    impl_->processPendingDestructions();
 }
 
 void Context::start() {
@@ -2379,6 +2462,10 @@ void Context::start() {
     return;
 #else
     if (impl_->running) return;
+    std::lock_guard lifecycle(impl_->lifecycleMutex);
+    if (impl_->running) return;
+    // A previous worker may have exited via quit() or a render callback.
+    if (impl_->renderThread.joinable()) impl_->renderThread.join();
     impl_->initDeferredSubsystems();
     // presentsWithTransaction requires main-thread presentation; make sure it's
     // off before the render thread starts presenting (see eventWatcherCallback)
@@ -2387,7 +2474,15 @@ void Context::start() {
         impl_->pwtWindow = nullptr;
     }
     impl_->shouldStop = false;
-    impl_->renderThread = std::thread(&Impl::threadMain, impl_.get());
+    impl_->threaded = true;
+    impl_->running = true;
+    try {
+        impl_->renderThread = std::thread(&Impl::threadMain, impl_.get());
+    } catch (...) {
+        impl_->running = false;
+        impl_->threaded = false;
+        throw;
+    }
 #endif
 }
 
@@ -2395,12 +2490,17 @@ void Context::stop() {
 #ifdef __EMSCRIPTEN__
     return;
 #else
-    if (!impl_->running && !impl_->renderThread.joinable()) return;
-    impl_->shouldStop = true;
-    impl_->dirtyCV.notify_one();  // Wake thread if waiting
-    if (impl_->renderThread.joinable()) {
-        impl_->renderThread.join();
+    {
+        std::lock_guard lock(impl_->dirtyMutex);
+        if (impl_->workerId == std::this_thread::get_id()) {
+            impl_->shouldStop = true;
+            return;
+        }
     }
+    std::lock_guard lifecycle(impl_->lifecycleMutex);
+    quit();
+    if (impl_->renderThread.joinable()) impl_->renderThread.join();
+    impl_->threaded = false;
 #endif
 }
 
@@ -2409,27 +2509,28 @@ bool Context::isRunning() const {
 }
 
 void Context::postUpdate(std::function<void()> fn) {
-    std::lock_guard<std::mutex> lock(impl_->updateMutex);
-    impl_->updateQueue.push(std::move(fn));
+    if (!fn) return;
+    {
+        std::lock_guard lock(impl_->dirtyMutex);
+        impl_->updateQueue.push(std::move(fn));
+    }
+    impl_->dirtyCV.notify_one();
 }
 
 void Context::notifyDirty() {
+    // Synchronize with the predicate check before the render thread sleeps.
+    std::lock_guard lock(impl_->dirtyMutex);
     impl_->dirtyCV.notify_one();
 }
 
 void Context::invalidateAll() {
-    for (auto* window : impl_->windowPtrs) {
-        window->invalidate();
-    }
+    Impl::WindowScope scope(*impl_);
+    scope.forEachOpen([](Window* window) { window->invalidate(); });
 }
 
 bool Context::anyWindowDirty() const {
-    for (auto* window : impl_->windowPtrs) {
-        if (window->isDirty()) {
-            return true;
-        }
-    }
-    return false;
+    std::lock_guard lock(impl_->dirtyMutex);
+    return impl_->anyWindowDirty();
 }
 
 void Context::setGamepadBackgroundInput(bool enabled) {

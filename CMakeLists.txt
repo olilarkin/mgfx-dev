@@ -573,7 +573,7 @@ if(APPLE)
 elseif(WIN32)
   list(APPEND MGFX_SOURCES src/mgfx_dialogs_win.cpp src/mgfx_utf8_win.h)
 elseif(UNIX)
-  list(APPEND MGFX_SOURCES src/mgfx_dialogs_linux.cpp)
+  list(APPEND MGFX_SOURCES src/mgfx_dialogs_linux.cpp src/mgfx_dialogs_linux.h src/mgfx_dialogs_linux_ui.cpp)
 endif()
 
 # Build type: shared by default for faster iteration, static for distribution
@@ -709,8 +709,8 @@ if(MGFX_ENABLE_JS)
   endif()
   target_include_directories(mgfx PRIVATE ${CHOC_INCLUDE_DIR})  # For JSON parsing
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_JS)
-  # FileWatcher requires FSEvents which is macOS-only (not available on iOS/visionOS)
-  if(APPLE AND NOT IOS AND NOT VISIONOS)
+  # FileWatcher (choc::file::Watcher): FSEvents on macOS, inotify on Linux
+  if((APPLE AND NOT IOS AND NOT VISIONOS) OR (UNIX AND NOT APPLE AND NOT ANDROID AND NOT EMSCRIPTEN))
     target_compile_definitions(mgfx PRIVATE MGFX_HAS_FILE_WATCHER)
   endif()
 endif()
@@ -853,6 +853,22 @@ list(APPEND MGFX_PUBLIC_HEADERS
 install(FILES ${MGFX_PUBLIC_HEADERS}
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/mgfx
 )
+
+option(MGFX_BUILD_TESTS "Build native MGFX tests" OFF)
+if(MGFX_BUILD_TESTS AND SKIA_USE_GRAPHITE AND NOT EMSCRIPTEN AND NOT IOS)
+  enable_testing()
+  foreach(test_name IN ITEMS window_lifecycle render_concurrency)
+    add_executable(${test_name}_test tests/${test_name}_test.cpp)
+    target_link_libraries(${test_name}_test PRIVATE mgfx)
+    target_compile_features(${test_name}_test PRIVATE cxx_std_20)
+    target_treat_all_warnings_as_errors(${test_name}_test)
+    add_test(NAME ${test_name} COMMAND ${test_name}_test)
+    set_tests_properties(${test_name} PROPERTIES TIMEOUT 60)
+  endforeach()
+  if(MGFX_ENABLE_PLAYER)
+    target_compile_definitions(render_concurrency_test PRIVATE MGFX_TEST_PLAYER)
+  endif()
+endif()
 
 # Native SwiftUI app; independently selectable from the SDL example executables.
 if(APPLE AND MGFX_BUILD_SWIFTUI_DEMO)

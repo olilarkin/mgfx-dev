@@ -7,6 +7,7 @@
 #include "include/core/SkPathBuilder.h"
 #include "include/core/SkPathUtils.h"
 #include "include/core/SkRRect.h"
+#include "include/core/SkString.h"
 #include "include/pathops/SkPathOps.h"
 #include "include/utils/SkParsePath.h"
 

@@ -1,6 +1,9 @@
 #include "mgfx_dialogs.h"
 
+#include <SDL3/SDL.h>
+
 #include <cstring>
+#include <string>
 
 namespace mgfx::dialogs {
 
@@ -30,11 +33,13 @@ bool setClipboardFilePath(const std::filesystem::path& path) {
 //------------------------------------------------------------------------------
 
 bool openURL(std::string_view url) {
-    // Try xdg-open as a simple fallback
-    std::string command = "xdg-open '";
-    command += url;
-    command += "' &";
-    return system(command.c_str()) == 0;
+    // SDL asks the desktop portal, or runs xdg-open with the URL as an
+    // argument. Never through a shell: a quote in the URL would end the
+    // quoting and run the rest as commands.
+    if (url.empty()) return false;
+    const std::string urlString(url);
+    if (urlString.find('\0') != std::string::npos) return false;
+    return SDL_OpenURL(urlString.c_str());
 }
 
 //------------------------------------------------------------------------------

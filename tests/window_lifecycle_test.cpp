@@ -132,7 +132,10 @@ int main() {
     ctx->runFrame();
     check(capture.isReady() && capture.getBufferData(), "capture on a live window");
     capture.clearReady();
+    const auto& initialWindows = ctx->windows();
     auto* second = ctx->createWindow(hidden());
+    check(initialWindows.size() == 1 && initialWindows.front() == first,
+          "enumeration remains stable across window creation");
     check(second != nullptr, "create second window");
     int skipped = 0;
     int rendered = 0;

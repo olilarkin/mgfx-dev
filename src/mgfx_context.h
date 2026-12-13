@@ -35,7 +35,7 @@ public:
 
     // Window management. Create on the platform UI thread. Pointers are borrowed
     // until the next destruction pass after close(). Keep a WindowRef or ID
-    // across frames. The windows() view is invalidated by registry changes.
+    // across frames. A windows() snapshot owns its list, not the windows.
     Window* createWindow(const Config& config);
     void destroyWindow(Window* window);
     // Thread-safe request by ID. Unknown and already closing IDs are ignored.
@@ -44,7 +44,9 @@ public:
     // inside callbacks. Threaded hosts pump teardown via pollEvents().
     void flushPendingWindowDestruction();
     Window* windowById(WindowID id);
-    const std::vector<Window*>& windows() const;
+    // Copy the registry under lock. Iterate a single snapshot on the UI
+    // thread. Destruction still invalidates pointers in existing snapshots.
+    std::vector<Window*> windows() const;
     size_t windowCount() const;
 
     // Global event callback (Quit, device changes, etc.)

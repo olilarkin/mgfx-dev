@@ -111,6 +111,8 @@ struct Decoder final : mgfx::WaveformDecoder {
         if (released) released->set_value();
     }
     uint32_t sampleRate() const override { return 48000; }
+    uint64_t revision = 1;
+    uint64_t cacheRevision() const override { return revision; }
     uint64_t totalSamples() const override { return samples; }
     uint32_t channelCount() const override { return 1; }
     uint64_t decode(uint64_t, uint64_t count, float* buffer, uint32_t) override {
@@ -120,7 +122,7 @@ struct Decoder final : mgfx::WaveformDecoder {
             started = nullptr;
             std::this_thread::sleep_for(20ms);
         }
-        std::fill_n(buffer, count, 0.25f);
+        std::fill_n(buffer, count, revision == 1 ? 0.25f : 0.5f);
         return count;
     }
     uint64_t samples;
@@ -137,9 +139,16 @@ void testAudioReload() {
         std::atomic<bool> entered{false}, release{false}, exited{false};
         mgfx::AudioPlayer player;
         mgfx::AudioData audio;
-        audio.channels = 1;
+        audio.channels = 6;
         audio.sampleRate = 44100;
         audio.samples.resize(44100);
+        check(!player.loadFromAudioData(audio) && !player.isLoaded(), "reject surround audio");
+        audio.channels = 2;
+        audio.samples.pop_back();
+        check(!player.loadFromAudioData(audio), "reject partial stereo frame");
+        audio.samples.push_back(0);
+        check(player.loadFromAudioData(audio), "accept stereo");
+        audio.channels = 1;
         check(player.loadFromAudioData(audio), "load silent audio");
         player.setSampleCallback([&](const float*, size_t, int) {
             entered = true;
@@ -160,6 +169,32 @@ void testAudioReload() {
         bool synchronized = exited.load();
         resume.join();
         check(synchronized && !player.isPlaying(), "reload waits for in-flight audio");
+        const auto owner = std::this_thread::get_id();
+        bool retired = false;
+        auto token = std::shared_ptr<int>(new int, [&](int* p) {
+            retired = std::this_thread::get_id() == owner;
+            delete p;
+        });
+        entered = false;
+        release = false;
+        player.setSampleCallback([&, token](const float*, size_t, int) {
+            entered = true;
+            while (!release.load()) std::this_thread::yield();
+        });
+        token.reset();
+        player.play();
+        limit = std::chrono::steady_clock::now() + 5s;
+        while (!entered && std::chrono::steady_clock::now() < limit)
+            std::this_thread::sleep_for(1ms);
+        check(entered, "visualization callback started");
+        std::thread finish([&] {
+            std::this_thread::sleep_for(20ms);
+            release = true;
+        });
+        player.setSampleCallback({});
+        finish.join();
+        player.stop();
+        check(retired, "control thread retires visualization callback");
     }
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
 }
@@ -198,6 +233,16 @@ void testWaveforms(mgfx::Context& ctx, const std::filesystem::path& dir) {
     check(moved.isLoaded(), "synchronous cache hit");
     ctx.runFrame();
     check(moved.totalSamples() == 65536, "queued result cannot replace cache hit");
+
+    std::promise<void> rebuilt;
+    decoder = std::make_unique<Decoder>();
+    decoder->revision = 2;
+    decoder->released = &rebuilt;
+    moved.load(std::move(decoder), path);
+    check(moved.isBuilding(), "changed samples with identical dimensions invalidate cache");
+    wait(rebuilt, "rebuild changed source");
+    ctx.runFrame();
+    check(moved.isLoaded(), "publish changed source");
 
     std::promise<void> started, released;
     decoder = std::make_unique<Decoder>();

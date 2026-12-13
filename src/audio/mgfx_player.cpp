@@ -6,6 +6,7 @@
 #include <SDL3/SDL_log.h>
 #include <algorithm>
 #include <atomic>
+#include <climits>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -37,9 +38,9 @@ struct AudioPlayer::Impl {
     std::atomic<bool> looping{false};
     std::atomic<float> volume{1.0f};
 
-    // Callback - lock-free via atomic shared_ptr swap
-    // Audio thread reads via atomic_load, UI thread writes via atomic_store
-    std::shared_ptr<SampleCallback> activeCallback;
+    // SDL already holds the stream lock during fillAudioBuffer.
+    SampleCallback activeCallback;
+    bool invokingCallback = false;
 
     // Pre-allocated audio buffers (sized once at init, reused every callback)
     static constexpr size_t kMaxFramesPerCallback = 4096;
@@ -175,6 +176,11 @@ struct AudioPlayer::Impl {
             return false;
         }
 
+        if (audio.channels > 2 || audio.samples.size() % audio.channels != 0) {
+            error = "Expected complete mono or stereo frames";
+            return false;
+        }
+
         // Store source info
         sourceChannels = audio.channels;
         sourceSampleRate = audio.sampleRate;
@@ -196,16 +202,20 @@ struct AudioPlayer::Impl {
                 return false;
             }
 
-            SDL_PutAudioStreamData(resampleStream, audio.samples.data(),
-                                   static_cast<int>(audio.samples.size() * sizeof(float)));
-            SDL_FlushAudioStream(resampleStream);
-
-            int available = SDL_GetAudioStreamAvailable(resampleStream);
-            if (available > 0) {
-                samples.resize(static_cast<size_t>(available) / sizeof(float));
-                SDL_GetAudioStreamData(resampleStream, samples.data(), available);
-            }
+            const bool ok = audio.samples.size() <= INT_MAX / sizeof(float) &&
+                SDL_PutAudioStreamData(resampleStream, audio.samples.data(),
+                                       static_cast<int>(audio.samples.size() * sizeof(float))) &&
+                SDL_FlushAudioStream(resampleStream);
+            const int available = ok ? SDL_GetAudioStreamAvailable(resampleStream) : 0;
+            if (available > 0) samples.resize(static_cast<size_t>(available) / sizeof(float));
+            const bool complete = available > 0 && available % (audio.channels * sizeof(float)) == 0 &&
+                SDL_GetAudioStreamData(resampleStream, samples.data(), available) == available;
             SDL_DestroyAudioStream(resampleStream);
+            if (!complete) {
+                samples.clear();
+                error = "Failed to resample complete audio frames";
+                return false;
+            }
         } else {
             samples = audio.samples;
         }
@@ -271,9 +281,7 @@ struct AudioPlayer::Impl {
 
         playPosition.store(pos);
 
-        // Send to callback if set (for visualization) - lock-free read
-        auto cb = std::atomic_load(&activeCallback);
-        if (cb && *cb && framesWritten > 0) {
+        if (activeCallback && framesWritten > 0) {
             // Reformat into pre-allocated callback buffer (interleaved, source channels)
             for (int i = 0; i < framesWritten; ++i) {
                 size_t outIdx = static_cast<size_t>(i) * deviceSpec.channels;
@@ -284,7 +292,9 @@ struct AudioPlayer::Impl {
                         ? outputBuffer[outIdx + 1] : outputBuffer[outIdx];
                 }
             }
-            (*cb)(callbackBuffer.data(), static_cast<size_t>(framesWritten), sourceChannels);
+            invokingCallback = true;
+            activeCallback(callbackBuffer.data(), static_cast<size_t>(framesWritten), sourceChannels);
+            invokingCallback = false;
         }
 
         // Put data into stream for playback (SDL3 takes an internal lock here - suppress RTSan)
@@ -399,9 +409,11 @@ int AudioPlayer::sampleRate() const {
 }
 
 void AudioPlayer::setSampleCallback(SampleCallback cb) {
-    if (!impl_) return;
-    auto newCb = std::make_shared<SampleCallback>(std::move(cb));
-    std::atomic_store(&impl_->activeCallback, newCb);
+    if (!impl_ || !impl_->valid() || !SDL_LockAudioStream(impl_->stream)) return;
+    // SDL's recursive lock also admits reentry from the callback itself.
+    if (!impl_->invokingCallback) impl_->activeCallback.swap(cb);
+    SDL_UnlockAudioStream(impl_->stream);
+    // The old callable is destroyed here on the caller's thread, outside the lock.
 }
 
 std::string AudioPlayer::lastError() const {

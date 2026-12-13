@@ -353,7 +353,7 @@ void JsContext::Impl::registerMultiWindowBindings()
     // Get window count
     registerFunc(ctx, "_mgfx_getWindowCount", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
         if (!context) return c.number(0);
-        return c.number(static_cast<int32_t>(context->windows().size()));
+        return c.number(static_cast<int32_t>(context->windowCount()));
     });
 
     // Check if a window is still valid (not closed)

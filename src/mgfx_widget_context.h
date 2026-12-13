@@ -163,7 +163,8 @@ public:
     // Rendering
     // ─────────────────────────────────────────────────────────────────────────
 
-    /// Draw only dirty regions
+    /// Clear and repaint damaged regions on a persistent transparent widget layer.
+    /// Use drawAll on fresh frames or when compositing over another drawing.
     void draw(Canvas2D& canvas);
 
     /// Force redraw of everything

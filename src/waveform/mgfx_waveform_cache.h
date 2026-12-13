@@ -13,7 +13,7 @@ namespace mgfx {
 class WaveformDecoder;
 
 // Cache file format version
-constexpr uint32_t WAVEFORM_CACHE_VERSION = 1;
+constexpr uint32_t WAVEFORM_CACHE_VERSION = 2;
 
 // Cache file header (64 bytes)
 struct WaveformCacheHeader {
@@ -23,8 +23,8 @@ struct WaveformCacheHeader {
     uint64_t totalSamples;
     uint32_t channelCount;
     uint32_t lodLevelCount;
-    uint64_t sourceFileHash;    // xxHash64 of source (for validation)
-    uint64_t sourceModTime;     // Source file modification time
+    uint64_t sourceRevision;    // Decoder identity for this cache path
+    uint64_t rawOffset;         // Zero for peak-only caches
     uint32_t flags;             // Bit 0: hasColors
     uint32_t reserved[3];       // Future use
 
@@ -51,13 +51,6 @@ struct LODDirectoryEntry {
     uint64_t offset;           // Offset in file
     uint32_t mipCount;         // Number of mips
     uint32_t compressedSize;   // Size in bytes (0 = uncompressed)
-};
-
-// Chunk directory entry (for raw samples)
-struct ChunkDirectoryEntry {
-    uint64_t offset;
-    uint32_t sampleCount;
-    uint32_t compressedSize;   // 0 = uncompressed
 };
 
 // Result of cache operations
@@ -130,7 +123,7 @@ private:
 
     // Write cache file
     CacheResult writeToFile(const std::string& path, const WaveformData& data,
-                            const WaveformDecoder& decoder);
+                            WaveformDecoder& decoder);
 
     void beginBuild();
     CacheResult runBuild(WaveformDecoder& decoder, const std::string& path,
@@ -141,12 +134,5 @@ private:
     std::atomic<float> buildProgress_{0.0f};
     std::atomic<bool> isBuilding_{false};
 };
-
-// Simple xxHash64 for cache validation
-// Based on xxHash algorithm by Yann Collet
-uint64_t xxHash64(const void* data, size_t length, uint64_t seed = 0);
-
-// Compute hash of decoder's audio content (fast, samples only first/last chunks)
-uint64_t computeDecoderHash(WaveformDecoder& decoder);
 
 } // namespace mgfx

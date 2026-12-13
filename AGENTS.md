@@ -64,6 +64,7 @@ All presets use Ninja generator and ccache for fast rebuilds.
 ./build/release/wgpu_demo          # WebGPU example browser
 ./build/release/camera_demo        # Camera capture to WebGPU texture
 ./build/release/chladni_demo       # Chladni plate: GPU modal synthesis + sand simulation
+./build/release/aether_demo        # Aether: 2M-particle choreography in ten scenes with a synthesized score
 ./build/release/postprocess_demo   # Post-processing effects demo
 ./build/release/gamepad_demo       # Game controllers: input, rumble, light bar, touchpad, motion (--virtual: no hardware needed)
 ```

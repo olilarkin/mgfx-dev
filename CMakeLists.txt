@@ -1796,6 +1796,31 @@ if(SKIA_USE_GRAPHITE AND MGFX_ENABLE_SFX AND MGFX_ENABLE_IMGUI)
   configure_emscripten_target(chladni_demo)
 endif()
 
+# Aether: 2M-particle choreography with a synthesized score (port of the Swift/Metal app)
+if(MGFX_ENABLE_PLAYER AND SKIA_USE_GRAPHITE)
+  add_executable(aether_demo
+      examples/aether/main.cpp
+      examples/aether/aether_demo.cpp
+      examples/aether/aether_demo.h
+      examples/aether/aether_renderer.cpp
+      examples/aether/aether_renderer.h
+      examples/aether/aether_score.cpp
+      examples/aether/aether_score.h
+      examples/aether/aether_timeline.h
+  )
+  target_link_libraries(aether_demo PRIVATE mgfx example_common)
+  set_target_properties(aether_demo PROPERTIES CXX_STANDARD 20)
+  target_treat_all_warnings_as_errors(aether_demo)
+  target_copy_webgpu_binaries(aether_demo)
+  target_copy_sdl3_binaries(aether_demo)
+  target_copy_mgfx_binaries(aether_demo)
+  mgfx_embed_resources(TARGET aether_demo
+      BASE_DIR examples/aether/resources
+      RESOURCES
+          aether.wgsl
+  )
+endif()
+
 # NanoVG WebGPU demo example
 add_executable(nanovg_demo
     examples/nanovg/main.cpp

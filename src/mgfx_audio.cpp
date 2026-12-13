@@ -341,7 +341,7 @@ void AudioDataBridge::unbindFromJS()
     impl_->boundName.clear();
 }
 
-// Forward declaration - implemented in mgfx_js.cpp
+// Forward declaration - implemented in js/mgfx_js_audio.cpp
 void registerAudioBridgeBindings(JsContext& js, AudioDataBridge& bridge, const char* name);
 
 void AudioDataBridge::bindToJS(JsContext& js, const char* name)

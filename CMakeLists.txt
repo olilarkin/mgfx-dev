@@ -468,11 +468,18 @@ endif()
 if(MGFX_ENABLE_JS)
   list(APPEND MGFX_SOURCES
     src/mgfx_js.h
-    src/mgfx_js.cpp
-    src/mgfx_js_fetch.cpp
-    src/mgfx_js_fetch.h
-    src/mgfx_js_webgpu.h
-    src/mgfx_js_webgpu.cpp
+    src/js/mgfx_js_internal.h
+    src/js/mgfx_js_runtime.cpp
+    src/js/mgfx_js_canvas.cpp
+    src/js/mgfx_js_window.cpp
+    src/js/mgfx_js_events.cpp
+    src/js/mgfx_js_audio.cpp
+    src/js/mgfx_js_resources.cpp
+    src/js/mgfx_js_gamepad.cpp
+    src/js/mgfx_js_fetch.cpp
+    src/js/mgfx_js_fetch.h
+    src/js/mgfx_js_webgpu.h
+    src/js/mgfx_js_webgpu.cpp
   )
 endif()
 
@@ -694,7 +701,7 @@ if(MGFX_ENABLE_JS)
   if(MGFX_ENABLE_LABSOUND AND NOT EMSCRIPTEN)
     include(cmake/FetchLabSound.cmake)
     mgfx_add_labsound()
-    target_sources(mgfx PRIVATE src/mgfx_js_audio.cpp)
+    target_sources(mgfx PRIVATE src/js/mgfx_js_webaudio.cpp)
     target_link_libraries(mgfx PRIVATE LabSound)
     target_compile_definitions(mgfx PRIVATE MGFX_HAS_LABSOUND)
   endif()

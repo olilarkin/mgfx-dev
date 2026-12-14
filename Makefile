@@ -76,7 +76,7 @@ WEB_EMSDK_STAMP = $(WEB_EMSDK)/.mgfx-emscripten-$(WEB_EMSCRIPTEN_VERSION)
 WEB_ENV = cd $(WEB_EMSDK) && . ./emsdk_env.sh >/dev/null 2>&1 && cd $(CURDIR)
 WEB_PORT = 8000
 # The camera works in a browser (SDL's getUserMedia backend), so the web builds have it
-WEB_CMAKE_ARGS = -DMGFX_ENABLE_CAMERA=ON
+WEB_CMAKE_ARGS = -DMGFX_ENABLE_CAMERA=ON -DJSENGINE_BUILD_TESTS=OFF -DBUILD_TESTING=OFF
 
 .PHONY: web-emsdk web-debug web-release web-lib-release web-runtime web-serve web-serve-examples
 

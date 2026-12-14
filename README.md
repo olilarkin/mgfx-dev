@@ -2,6 +2,16 @@
 
 A multi-window WebGPU graphics framework using SDL3 for window management, designed for plugins and standalone apps.
 
+[Run the web examples](https://olilarkin.github.io/mgfx/) in a browser with WebGPU and JSPI.
+The [Web examples workflow](.github/workflows/web-examples.yml) publishes the public site
+from `main` using GitHub Pages with GitHub Actions as its source. It needs the
+`JSENGINE_DEPLOY_KEY` secret, a read-only deploy key for the private jsengine submodule.
+
+Run `make web-serve-examples` to preview locally. To stage the same files as CI, run
+`make web-release` followed by
+`cmake --install build/web-release --component web-examples --prefix "$PWD/build/site"`.
+Each example registered with `configure_emscripten_target` is included automatically.
+
 ## Feature Overview
 
 ### Core Framework

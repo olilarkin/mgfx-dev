@@ -2162,8 +2162,19 @@ if(EMSCRIPTEN AND MGFX_BUILD_EXAMPLES)
   list(SORT MGFX_WEB_EXAMPLES)
   set(MGFX_WEB_INDEX_LINKS "")
   foreach(MGFX_WEB_EXAMPLE ${MGFX_WEB_EXAMPLES})
+    install(FILES
+      "${CMAKE_BINARY_DIR}/${MGFX_WEB_EXAMPLE}.html"
+      "${CMAKE_BINARY_DIR}/${MGFX_WEB_EXAMPLE}.js"
+      "${CMAKE_BINARY_DIR}/${MGFX_WEB_EXAMPLE}.wasm"
+      DESTINATION . COMPONENT web-examples EXCLUDE_FROM_ALL)
     string(APPEND MGFX_WEB_INDEX_LINKS
            "    <li><a href=\"${MGFX_WEB_EXAMPLE}.html\">${MGFX_WEB_EXAMPLE}</a></li>\n")
   endforeach()
   configure_file(cmake/examples_index.html.in ${CMAKE_BINARY_DIR}/index.html @ONLY)
+  install(FILES "${CMAKE_BINARY_DIR}/index.html"
+          DESTINATION . COMPONENT web-examples EXCLUDE_FROM_ALL)
+  if(TARGET mgfx_web)
+    install(DIRECTORY "${MGFX_WEB_OUTPUT_DIR}"
+            DESTINATION . COMPONENT web-examples EXCLUDE_FROM_ALL)
+  endif()
 endif()

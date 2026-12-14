@@ -1,0 +1,90 @@
+name: Web examples
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-examples-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 1G
+      CMAKE_BUILD_PARALLEL_LEVEL: 3
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      # The repository token cannot read the private jsengine submodule.
+      - name: Read pinned jsengine revision
+        id: engine
+        run: echo "revision=$(git rev-parse HEAD:modules/jsengine)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v6
+        with:
+          repository: olilarkin/jsengine
+          ref: ${{ steps.engine.outputs.revision }}
+          path: modules/jsengine
+          ssh-key: ${{ secrets.JSENGINE_DEPLOY_KEY }}
+          persist-credentials: false
+      - name: Fetch public submodules over HTTPS
+        run: |
+          git -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1 -- modules ':(exclude)modules/jsengine'
+          git -C modules/jsengine -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ccache ninja-build
+          ccache --zero-stats
+
+      # Keep the SDK (including Emscripten ports) and FetchContent downloads
+      # across source changes. Configure the build tree from scratch each run.
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ../mgfx-cache/web/emsdk
+            ../mgfx-cache/web/*-src
+            ../mgfx-cache/web/*-subbuild
+          key: web-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', 'cmake/FetchSkia.cmake', 'cmake/FetchCmark.cmake') }}
+
+      - uses: actions/cache@v5
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: web-objects-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile') }}-${{ github.sha }}
+          restore-keys: |
+            web-objects-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile') }}-
+
+      - name: Build and stage WASM examples
+        run: |
+          make web-release
+          ccache --show-stats
+          cmake --install build/web-release --component web-examples --prefix "$RUNNER_TEMP/site"
+          test -s "$RUNNER_TEMP/site/web/project/manifest.json"
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/site
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment

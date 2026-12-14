@@ -2049,6 +2049,8 @@ if(EMSCRIPTEN AND MGFX_ENABLE_JS)
 
   # Output as .js (the .wasm is generated alongside)
   set(MGFX_WEB_OUTPUT_DIR "${CMAKE_BINARY_DIR}/web")
+  configure_file(wasm/favicon.svg ${MGFX_WEB_OUTPUT_DIR}/favicon.svg COPYONLY)
+  configure_file(wasm/index.html ${MGFX_WEB_OUTPUT_DIR}/index.html COPYONLY)
   set_target_properties(mgfx_web PROPERTIES
     SUFFIX ".js"
     OUTPUT_NAME "mgfx"
@@ -2056,14 +2058,12 @@ if(EMSCRIPTEN AND MGFX_ENABLE_JS)
   )
 
   add_custom_command(TARGET mgfx_web POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-      ${CMAKE_CURRENT_SOURCE_DIR}/wasm/index.html ${MGFX_WEB_OUTPUT_DIR}/index.html
     COMMAND ${CMAKE_COMMAND}
       -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
       -DOUTPUT_DIR=${MGFX_WEB_OUTPUT_DIR}
       -DHAS_CAMERA=${MGFX_ENABLE_CAMERA}
       -P ${CMAKE_CURRENT_SOURCE_DIR}/wasm/stage_project.cmake
-    COMMENT "Staging the browser runtime's host page and demo project"
+    COMMENT "Staging the browser runtime's demo project"
   )
 endif()
 
@@ -2171,7 +2171,8 @@ if(EMSCRIPTEN AND MGFX_BUILD_EXAMPLES)
            "    <li><a href=\"${MGFX_WEB_EXAMPLE}.html\">${MGFX_WEB_EXAMPLE}</a></li>\n")
   endforeach()
   configure_file(cmake/examples_index.html.in ${CMAKE_BINARY_DIR}/index.html @ONLY)
-  install(FILES "${CMAKE_BINARY_DIR}/index.html"
+  configure_file(wasm/favicon.svg ${CMAKE_BINARY_DIR}/favicon.svg COPYONLY)
+  install(FILES "${CMAKE_BINARY_DIR}/index.html" "${CMAKE_BINARY_DIR}/favicon.svg"
           DESTINATION . COMPONENT web-examples EXCLUDE_FROM_ALL)
   if(TARGET mgfx_web)
     install(DIRECTORY "${MGFX_WEB_OUTPUT_DIR}"

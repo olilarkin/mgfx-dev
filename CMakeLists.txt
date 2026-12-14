@@ -74,6 +74,10 @@ endif()
 
 # Dependencies
 add_subdirectory(modules/SDL)
+if(EMSCRIPTEN AND CMAKE_C_COMPILER_LAUNCHER MATCHES "ccache" AND TARGET SDL3-static)
+  # ccache bypasses compilations using SDL's precompiled header by default.
+  set_property(TARGET SDL3-static PROPERTY DISABLE_PRECOMPILE_HEADERS ON)
+endif()
 
 if (MGFX_STATIC)
   function(target_copy_sdl3_binaries Target)

@@ -20,6 +20,7 @@ jobs:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 1G
       CMAKE_BUILD_PARALLEL_LEVEL: 3
+      WASM_OPT_CACHE: ${{ github.workspace }}/.wasm-opt
     steps:
       - uses: actions/checkout@v6
         with:
@@ -46,15 +47,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ccache ninja-build
           ccache --zero-stats
+          echo "WEB_CACHE=$(realpath -m ../mgfx-cache/web)" >> "$GITHUB_ENV"
 
       # Keep the SDK (including Emscripten ports) and FetchContent downloads
       # across source changes. Configure the build tree from scratch each run.
       - uses: actions/cache@v5
         with:
           path: |
-            ../mgfx-cache/web/emsdk
-            ../mgfx-cache/web/*-src
-            ../mgfx-cache/web/*-subbuild
+            ${{ env.WEB_CACHE }}/emsdk
+            ${{ env.WEB_CACHE }}/*-src
+            ${{ env.WEB_CACHE }}/*-subbuild
           key: web-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', 'cmake/FetchSkia.cmake', 'cmake/FetchCmark.cmake') }}
 
       - uses: actions/cache@v5
@@ -64,14 +66,28 @@ jobs:
           restore-keys: |
             web-objects-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile') }}-
 
+      - uses: actions/cache@v5
+        with:
+          path: ${{ env.WASM_OPT_CACHE }}
+          key: web-opt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/wasm-opt-cache.py') }}-${{ github.sha }}
+          restore-keys: |
+            web-opt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/wasm-opt-cache.py') }}-
+
       - name: Build and stage WASM examples
         run: |
+          make web-emsdk
+          # ccache covers compilation. Reuse Binaryen's optimized output
+          # even when an HTML shell change forces every example to relink.
+          export EM_BINARYEN_ROOT="$RUNNER_TEMP/binaryen"
+          mkdir -p "$EM_BINARYEN_ROOT/bin"
+          ln -s "$WEB_CACHE"/emsdk/upstream/bin/* "$EM_BINARYEN_ROOT/bin/"
+          ln -sf "$PWD/.github/wasm-opt-cache.py" "$EM_BINARYEN_ROOT/bin/wasm-opt"
           make web-release
-          ccache --show-stats
+          ccache --show-stats --verbose
           cmake --install build/web-release --component web-examples --prefix "$RUNNER_TEMP/site"
           test -s "$RUNNER_TEMP/site/web/project/manifest.json"
 
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: ${{ runner.temp }}/site
 
@@ -86,5 +102,5 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/deploy-pages@v4
+      - uses: actions/deploy-pages@v5
         id: deployment

@@ -15,6 +15,7 @@
 #include "mgfx_window.h"
 #include "mgfx_context.h"
 #include "mgfx_gamepad.h"
+#include "mgfx_beat_clock.h"
 
 #ifdef MGFX_HAS_GRAPHITE
 #include "mgfx_graphite.h"

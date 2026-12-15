@@ -36,6 +36,7 @@ option(MGFX_ENABLE_JS_JSC "Enable JavaScriptCore engine backend (Apple platforms
 option(MGFX_ENABLE_VIDEO "Enable desktop video playback via libmpv" OFF)
 option(MGFX_ENABLE_CAMERA "Enable camera capture support via SDL3" OFF)
 option(MGFX_ENABLE_MIDI "Enable native MIDI device I/O via libremidi" OFF)
+option(MGFX_ENABLE_LINK "Enable Ableton Link synchronization for the beat clock" OFF)
 option(MGFX_ENABLE_SFX "Enable simple sound effects via SDL3 audio" ON)
 option(MGFX_ENABLE_PLAYER "Enable audio player with transport controls via SDL3 audio" ON)
 option(MGFX_ENABLE_MARKDOWN "Enable Markdown rendering support (requires SkParagraph)" ON)
@@ -282,6 +283,8 @@ endif()
 
 # MGFX library
 set(MGFX_SOURCES
+  src/audio/mgfx_beat_clock.cpp
+  include/mgfx/mgfx_beat_clock.h
   src/core/mgfx_context.cpp
   src/core/mgfx_gamepad.cpp
   include/mgfx/mgfx_gamepad.h
@@ -485,6 +488,7 @@ if(MGFX_ENABLE_JS)
     src/js/mgfx_js_audio.cpp
     src/js/mgfx_js_resources.cpp
     src/js/mgfx_js_gamepad.cpp
+    src/js/mgfx_js_clock.cpp
     src/js/mgfx_js_fetch.cpp
     src/js/mgfx_js_fetch.h
     src/js/mgfx_js_webgpu.h
@@ -641,6 +645,11 @@ target_include_directories(mgfx
     ${CMAKE_CURRENT_SOURCE_DIR}/src/texteditor
 )
 target_compile_features(mgfx PUBLIC cxx_std_20)
+
+if(MGFX_ENABLE_LINK)
+  include(cmake/AbletonLink.cmake)
+  mgfx_enable_link()
+endif()
 
 if(MGFX_ENABLE_MIDI)
   include(cmake/Midi.cmake)
@@ -862,6 +871,7 @@ set(MGFX_PUBLIC_HEADERS
     include/mgfx/mgfx_context.h
     include/mgfx/mgfx_gamepad.h
     include/mgfx/mgfx_midi.h
+    include/mgfx/mgfx_beat_clock.h
     include/mgfx/mgfx_sender_queue.h
     include/mgfx/mgfx_window.h
     include/mgfx/mgfx_dialogs.h
@@ -971,7 +981,7 @@ if(MGFX_BUILD_TESTS AND SKIA_USE_GRAPHITE AND NOT EMSCRIPTEN AND NOT IOS)
   target_link_libraries(mgfx_header_checks PRIVATE mgfx)
   set_target_properties(mgfx_header_checks PROPERTIES UNITY_BUILD OFF)
 
-  set(mgfx_tests window_lifecycle render_concurrency waveform_rendering midi)
+  set(mgfx_tests window_lifecycle render_concurrency waveform_rendering midi beat_clock)
   if(MGFX_ENABLE_VIDEO)
     list(APPEND mgfx_tests video)
   endif()
@@ -985,6 +995,7 @@ if(MGFX_BUILD_TESTS AND SKIA_USE_GRAPHITE AND NOT EMSCRIPTEN AND NOT IOS)
   endforeach()
   if(WIN32)
     target_copy_sdl3_binaries(midi_test)
+    target_copy_sdl3_binaries(beat_clock_test)
   endif()
   # Exercise the private cache implementation without exporting it from the DLL.
   add_executable(waveform_cache_test tests/waveform_cache_test.cpp src/waveform/mgfx_waveform_cache.cpp)
@@ -1666,6 +1677,12 @@ if(MGFX_ENABLE_JS)
   set_target_properties(js_canvas_demo PROPERTIES CXX_STANDARD 20)
   target_treat_all_warnings_as_errors(js_canvas_demo)
   target_copy_webgpu_binaries(js_canvas_demo)
+  if(MGFX_BUILD_TESTS AND NOT EMSCRIPTEN AND NOT IOS)
+    add_test(NAME js_beat_clock COMMAND js_canvas_demo --headless --frames 3
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/beat_clock.js")
+    set_tests_properties(js_beat_clock PROPERTIES TIMEOUT 60
+      PASS_REGULAR_EXPRESSION "Beat clock passed")
+  endif()
   if(MGFX_BUILD_TESTS AND MGFX_ENABLE_MIDI AND NOT IOS)
     add_test(NAME web_midi COMMAND js_canvas_demo --headless --frames 60
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/web_midi.js")

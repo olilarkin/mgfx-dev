@@ -59,6 +59,7 @@ class Window;
 class Canvas2D;
 class ResourceManager;
 class JsContext;
+class BeatClock;
 class WidgetContext;
 
 // Forward declaration for friend function (must match MGFX_API declaration in mgfx_widget.h)
@@ -151,6 +152,12 @@ public:
 
     // Set base path for module resolution (defaults to current directory)
     void setBasePath(const std::filesystem::path& path);
+
+    /// Get the script's mgfx.clock on the UI thread, before starting audio.
+    /// Retain it outside the callback. JsContext::reload preserves the clock.
+    std::shared_ptr<BeatClock> beatClock();
+    /// Share a host-owned clock. Call before loading the script.
+    void setBeatClock(std::shared_ptr<BeatClock> clock);
     const std::filesystem::path& basePath() const;
 
     // Access window and context

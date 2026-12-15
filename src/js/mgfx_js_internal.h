@@ -137,6 +137,10 @@ extern const char inputScript[];
 extern const char windowsScript[];
 extern const char effectsScript[];
 extern const char gamepadScript[];
+#ifdef MGFX_HAS_MIDI
+extern const char midiScript[];
+void registerMidiBindings(jsengine::Context& ctx);
+#endif
 
 } // namespace js_detail
 

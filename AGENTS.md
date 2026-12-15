@@ -337,6 +337,7 @@ Specialized documentation is available via skills. Use these when working on spe
 | Skill | Use For |
 |-------|---------|
 | **mgfx-examples** | Scaffold new example apps, file templates, CMake registration |
+| [**mgfx-compress**](.claude/skills/mgfx-compress/SKILL.md) | Compress standalone Windows executables with UPX, package MGFX releases, compare Brotli, ZIP and 7z |
 | **mgfx-js** | JavaScript canvas scripting, multi-window JS API, camera from JS |
 | **mgfx-screenshot** | Screenshots, region capture, widget screenshots, visual feedback |
 | **mgfx-video** | Offline video recording, ffmpeg integration, Retina scaling, codec options |

@@ -1,9 +1,11 @@
 #include <mgfx/mgfx_video.h>
+#include "video_test_movie.h"
 #include "include/core/SkImage.h"
 #include "include/core/SkPixmap.h"
 
 #include <chrono>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <thread>
@@ -11,8 +13,10 @@
 using namespace std::chrono_literals;
 
 int main() {
-    // A one-second YUV4MPEG2 movie, black then white, without an external encoder.
-    const auto path = "mgfx-video-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".y4m";
+    // A one-second movie, black then white, without an external encoder.
+    const auto path = (std::filesystem::temp_directory_path() /
+                       ("mgfx-video-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+                        kTestMovieExtension)).string();
     struct Cleanup {
         const std::string& file;
         ~Cleanup() { std::remove(file.c_str()); }
@@ -24,7 +28,8 @@ int main() {
             video.update();
             if (condition()) return true;
             if (!video.error().empty()) break;
-            std::this_thread::sleep_for(5ms);
+            runMainLoopBriefly();
+            std::this_thread::sleep_for(1ms);
         } while (std::chrono::steady_clock::now() < deadline);
         return false;
     };
@@ -36,14 +41,7 @@ int main() {
     CHECK(video.open(path));
     CHECK(waitFor([&] { return !video.error().empty(); }));
     video.close();
-    {
-        std::ofstream movie(path, std::ios::binary);
-        movie << "YUV4MPEG2 W34 H24 F10:1 Ip A1:1 C420jpeg\n";
-        for (int i = 0; i < 10; ++i)
-            movie << "FRAME\n" << std::string(34 * 24, i < 5 ? 16 : char(235))
-                  << std::string(34 * 12, char(128));
-        CHECK(movie.good());
-    }
+    CHECK(writeTestMovie(path, 34, 24));
     CHECK(video.open(path, false));
     video.setVolume(0);
     CHECK(waitFor([&] { return video.frame() && video.duration() > 0.9; }));
@@ -68,4 +66,15 @@ int main() {
     video.close();
     CHECK(!video.frame() && !video.update() && video.error().empty());
     CHECK(first->peekPixels(&pixels) && SkColorGetR(pixels.getColor(0, 0)) < 20);
+
+    // Portrait phone video: landscape frames that the player must turn upright.
+#ifdef MGFX_TEST_VIDEO_ROTATION
+    CHECK(writeTestMovie(path, 34, 24, true));
+    CHECK(video.open(path, false));
+    CHECK(waitFor([&] { return video.frame() != nullptr; }));
+    CHECK(video.frame()->width() == 24 && video.frame()->height() == 34);
+    CHECK(video.frame()->peekPixels(&pixels));
+    CHECK(SkColorGetR(pixels.getColor(12, 4)) < 20 && SkColorGetR(pixels.getColor(12, 29)) > 230);
+    video.close();
+#endif
 }

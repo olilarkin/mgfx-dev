@@ -167,7 +167,7 @@ cmake --build build
 | `SKIA_USE_GRAPHITE` | ON | Use Skia Graphite GPU backend with Dawn |
 | `MGFX_ENABLE_JS` | ON | Enable JavaScript scripting via QuickJS |
 | `MGFX_ENABLE_WEBGL` | OFF | Enable experimental WebGL for scripts via ANGLE (macOS, Windows and Linux) |
-| `MGFX_ENABLE_VIDEO` | OFF | [Desktop movie playback](video.md) with libmpv and Skia Graphite (`make release VIDEO=1`). |
+| `MGFX_ENABLE_VIDEO` | OFF | [Movie playback](video.md) on macOS, iOS, Windows and Linux: AVFoundation on Apple, libmpv elsewhere (`make release VIDEO=1`). |
 | `MGFX_ENABLE_CAMERA` | OFF | Enable SDL3 camera capture with `make CAMERA=1`. Web Make targets enable it automatically. |
 | `MGFX_ENABLE_WEBVIEW` | ON | Embed WKWebView on macOS, WebView2 on Windows or WebKitGTK on Linux |
 

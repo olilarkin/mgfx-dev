@@ -1,21 +1,20 @@
-# Desktop video playback
+# Video playback
 
-Enable `MGFX_ENABLE_VIDEO` to play local movies with synchronized audio on desktop
-Graphite builds. The option defaults to off. It defines `MGFX_HAS_VIDEO` for
-consumers and installs `mgfx/mgfx_video.h`. Camera capture, the audio player,
-JavaScript and recording are independent options.
+Enable `MGFX_ENABLE_VIDEO` to play local movies with synchronized audio on
+macOS, iOS, Windows and Linux Graphite builds. The option defaults to off. It
+defines `MGFX_HAS_VIDEO` for consumers and installs `mgfx/mgfx_video.h`. Camera
+capture, the audio player, JavaScript and recording are independent options.
+
+`MGFX_VIDEO_BACKEND` chooses the implementation behind `mgfx::VideoPlayer`:
+
+| Backend | Default on | Needs |
+|---------|-----------|-------|
+| `avfoundation` | macOS, iOS | Nothing: system frameworks |
+| `mpv` | Windows, Linux | libmpv (also selectable on macOS) |
 
 ## Build and run
 
-Install the libmpv development package with software rendering support
-(`mpv/client.h`, `mpv/render.h` and the link library). Use a system installation
-or set the environment variable `MPV_ROOT` to the SDK directory. CMake also
-accepts explicit `MPV_INCLUDE_DIR` and `MPV_LIBRARY` paths.
-
-```sh
-brew install mpv            # macOS (Homebrew)
-sudo apt install libmpv-dev # Debian and Ubuntu
-```
+On macOS no extra packages are needed:
 
 ```sh
 make release VIDEO=1
@@ -29,6 +28,18 @@ Space toggles playback, J and L seek five seconds, and 0 rewinds. Use
 `--mute` for silent playback. With `MGFX_BUILD_TESTS=ON`, build `video_test`
 and run `ctest -R "^video$" --output-on-failure` in the build directory.
 
+### libmpv (Windows, Linux, optional on macOS)
+
+Install the libmpv development package with software rendering support
+(`mpv/client.h`, `mpv/render.h` and the link library). Use a system installation
+or set the environment variable `MPV_ROOT` to the SDK directory. CMake also
+accepts explicit `MPV_INCLUDE_DIR` and `MPV_LIBRARY` paths.
+
+```sh
+sudo apt install libmpv-dev # Debian and Ubuntu
+brew install mpv            # macOS, with -DMGFX_VIDEO_BACKEND=mpv
+```
+
 On Windows, use an import library compatible with the linker. The
 [mpv-dev x86_64 archives](https://github.com/shinchiro/mpv-winbuild-cmake/releases)
 supply a GNU import library usable with lld-link. Put the matching
@@ -36,6 +47,23 @@ supply a GNU import library usable with lld-link. Put the matching
 still requires the runtime when linking against shared libmpv. Check the
 [license of the specific mpv build and its dependencies](https://github.com/mpv-player/mpv/blob/master/Copyright)
 before distributing it. MGFX does not download or bundle them.
+
+### iOS
+
+`make ios-release VIDEO=1` (or `ios-simulator-release`) builds `libmgfx.a` with
+the AVFoundation backend; link the app with `AVFoundation` and `CoreMedia`.
+Movies recorded in portrait on a phone come out upright. iOS mutes playback
+with the Ring/Silent switch unless the app sets an `AVAudioSession` category
+such as `AVAudioSessionCategoryPlayback`; MGFX leaves the session to the app.
+
+To run the test in the simulator, configure with the simulator toolchain,
+`-DMGFX_ENABLE_VIDEO=ON -DMGFX_BUILD_TESTS=ON`, build `video_test`, boot a
+simulator and run the bundle's executable:
+
+```sh
+xcrun simctl boot "iPhone 17"
+xcrun simctl spawn booted build/<dir>/video_test.app/video_test
+```
 
 ## Drawing frames
 
@@ -61,6 +89,9 @@ window->setSkiaRenderCallback([&](SkCanvas* skia) {
 ```
 
 Use one thread for the player, including transport controls and destruction.
+The AVFoundation backend relies on the main thread's run loop, which
+`Context::run()`, a UIKit app and a plugin host all run; a command-line tool
+that blocks the main thread must run it itself (`CFRunLoopRunInMode`).
 Opening starts an asynchronous load. Check `error()` after `update()` for
 decode errors. Call `update()` each frame even when paused. The player
 retains the last frame between updates and at EOF. Use `sk_ref_sp(player.frame())`
@@ -76,16 +107,24 @@ frames. SDL's [movie example](https://github.com/libsdl-org/SDL/blob/main/test/t
 uses FFmpeg for demuxing and decoding. [Skottie](https://skia.org/docs/user/modules/skottie/)
 plays Lottie animations. MGFX's pinned Skia package has no movie player API.
 
-The private implementation uses FFmpeg through libmpv, which owns the playback
-clock, decoding, audio output, seeking and looping. This keeps one implementation
-across desktop platforms. Direct FFmpeg would require an audio queue and clock,
-frame scheduling and seek flushing. Apple's
-[AVPlayerItemVideoOutput](https://developer.apple.com/documentation/avfoundation/avplayeritemvideooutput)
-and Windows [Media Foundation Source Reader](https://learn.microsoft.com/en-us/windows/win32/medfound/source-reader)
-are alternatives for platform-specific implementations.
+On Apple platforms the player uses `AVPlayer` with
+[AVPlayerItemVideoOutput](https://developer.apple.com/documentation/avfoundation/avplayeritemvideooutput):
+hardware decoding, nothing to bundle or license, and it works on iOS, where
+libmpv has no official build and its GPL default does not suit the App Store.
+Frames arrive as BGRA `CVPixelBuffer`s that the `SkImage` shares without a CPU
+copy; the buffers are IOSurface-backed, so a later version could hand them to
+the GPU directly.
 
-The [software render API](https://github.com/mpv-player/mpv/blob/master/include/mpv/render.h)
-writes into Skia-owned CPU memory. Conversion and GPU upload can be expensive
-for high resolutions. Audio goes directly to libmpv's output device and bypasses
-the MGFX audio graph. Supported codecs depend on the installed build. Use
-trusted local media. This API has no streaming, virtual resource or web backend.
+Elsewhere the private implementation uses FFmpeg through libmpv, which owns the
+playback clock, decoding, audio output, seeking and looping. Direct FFmpeg would
+require an audio queue and clock, frame scheduling and seek flushing. Windows
+[Media Foundation Source Reader](https://learn.microsoft.com/en-us/windows/win32/medfound/source-reader)
+is an alternative for a platform-specific implementation there. The
+[software render API](https://github.com/mpv-player/mpv/blob/master/include/mpv/render.h)
+writes into Skia-owned CPU memory; conversion and GPU upload can be expensive
+for high resolutions.
+
+With either backend, audio goes directly to the system output and bypasses the
+MGFX audio graph. Supported codecs depend on the platform or the installed
+libmpv build. Use trusted local media. This API has no streaming, virtual
+resource or web backend.

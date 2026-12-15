@@ -51,7 +51,7 @@ else
 	WEBGL_ARGS =
 endif
 
-# Desktop movie playback (use VIDEO=1 to enable; requires libmpv)
+# Movie playback (use VIDEO=1 to enable; AVFoundation on macOS and iOS, libmpv elsewhere)
 ifdef VIDEO
 	VIDEO_ARGS = -DMGFX_ENABLE_VIDEO=ON
 else
@@ -129,11 +129,11 @@ swiftui:
 .PHONY: ios-release ios-simulator-release
 
 ios-release:
-	cmake -B build/ios-release $(NINJA_ARGS) $(FETCHCONTENT_CACHE_IOS) -DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/cmake/toolchains/ios.cmake -DCMAKE_BUILD_TYPE=Release
+	cmake -B build/ios-release $(NINJA_ARGS) $(FETCHCONTENT_CACHE_IOS) -DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/cmake/toolchains/ios.cmake -DCMAKE_BUILD_TYPE=Release $(VIDEO_ARGS)
 	cmake --build build/ios-release
 
 ios-simulator-release:
-	cmake -B build/ios-simulator-release $(NINJA_ARGS) $(FETCHCONTENT_CACHE_IOS) -DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/cmake/toolchains/ios-simulator.cmake -DCMAKE_BUILD_TYPE=Release
+	cmake -B build/ios-simulator-release $(NINJA_ARGS) $(FETCHCONTENT_CACHE_IOS) -DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/cmake/toolchains/ios-simulator.cmake -DCMAKE_BUILD_TYPE=Release $(VIDEO_ARGS)
 	cmake --build build/ios-simulator-release
 
 # Clean targets

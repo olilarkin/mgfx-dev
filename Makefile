@@ -51,8 +51,12 @@ else
 	WEBGL_ARGS =
 endif
 
-# Desktop movie playback (VIDEO=1 requires libmpv)
-VIDEO_ARGS = -DMGFX_ENABLE_VIDEO=$(if $(filter 1,$(VIDEO)),ON,OFF)
+# Desktop movie playback (use VIDEO=1 to enable; requires libmpv)
+ifdef VIDEO
+	VIDEO_ARGS = -DMGFX_ENABLE_VIDEO=ON
+else
+	VIDEO_ARGS =
+endif
 
 # Native builds
 .PHONY: debug release

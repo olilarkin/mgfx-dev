@@ -13,10 +13,17 @@ or set the environment variable `MPV_ROOT` to the SDK directory. CMake also
 accepts explicit `MPV_INCLUDE_DIR` and `MPV_LIBRARY` paths.
 
 ```sh
+brew install mpv            # macOS (Homebrew)
+sudo apt install libmpv-dev # Debian and Ubuntu
+```
+
+```sh
 make release VIDEO=1
 ./build/release/video_demo --loop movie.mp4
 ```
 
+The build folder keeps the option on for later `make release` runs, like `CAMERA=1`
+and `WEBGL=1`. Configure with `-DMGFX_ENABLE_VIDEO=OFF` to turn it off again.
 With CMake, configure with `-DMGFX_ENABLE_VIDEO=ON` and build `video_demo`.
 Space toggles playback, J and L seek five seconds, and 0 rewinds. Use
 `--mute` for silent playback. With `MGFX_BUILD_TESTS=ON`, build `video_test`

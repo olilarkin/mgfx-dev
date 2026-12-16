@@ -403,7 +403,8 @@ jobs:
           keep: ${{ steps.objects.outputs.cache-primary-key }}
 
       # The archive unpacks to one folder named after it, holding what the
-      # install puts in bin (launcher, runtime, p5 adapters, libraries).
+      # install puts in bin: mgfx alone on macOS and Linux; on Windows also
+      # mgfx_runtime.exe, its DLLs and the p5 adapters (cli/README.md).
       - name: Stage the CLI
         shell: bash
         run: mv dist/install/bin "dist/$PACKAGE"

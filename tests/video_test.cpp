@@ -56,6 +56,10 @@ int main() {
     CHECK(video.isPaused());
     video.play();
     CHECK(waitFor([&] { return video.ended(); }));
+    CHECK(video.seek(0));
+    CHECK(!video.ended() && video.isPaused());
+    video.play();
+    CHECK(waitFor([&] { return video.ended(); }));
     video.setLooping(true);
     video.play();
     CHECK(waitFor([&] { return video.position() < 0.4 && !video.ended(); }));

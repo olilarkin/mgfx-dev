@@ -1951,6 +1951,28 @@ if(MGFX_ENABLE_WEBVIEW AND MGFX_ENABLE_JS AND SKIA_USE_GRAPHITE)
   )
 endif()
 
+# Native audiovisual demos driven by the audio playback clock
+if(MGFX_ENABLE_PLAYER AND SKIA_USE_GRAPHITE AND NOT EMSCRIPTEN)
+  foreach(piece IN ITEMS infinite rotor signal vortex)
+    set(demo ${piece}_demo)
+    add_executable(${demo}
+        examples/${piece}/main.cpp
+        examples/${piece}/${demo}.cpp
+        examples/${piece}/${demo}.h
+    )
+    target_link_libraries(${demo} PRIVATE mgfx example_common)
+    set_target_properties(${demo} PROPERTIES CXX_STANDARD 20)
+    target_treat_all_warnings_as_errors(${demo})
+    target_copy_webgpu_binaries(${demo})
+    target_copy_sdl3_binaries(${demo})
+    target_copy_mgfx_binaries(${demo})
+  endforeach()
+  target_sources(rotor_demo PRIVATE examples/rotor/score.cpp examples/rotor/gestures.inc)
+  target_link_libraries(rotor_demo PRIVATE glm::glm)
+  target_sources(signal_demo PRIVATE examples/signal/score.cpp)
+  target_sources(vortex_demo PRIVATE examples/vortex/score.cpp)
+endif()
+
 # Audio Visualizer demo (requires AudioPlayer, Graphite, and ImGui)
 if(MGFX_ENABLE_PLAYER AND SKIA_USE_GRAPHITE AND MGFX_ENABLE_IMGUI)
   add_executable(audio_visualizer

@@ -271,6 +271,30 @@ Requests with `{sysex: true}` reject. When MIDI is off,
 ./build/multiwindow_demo   # Multi-window support demo
 ```
 
+### Audiovisual demos
+
+Some pieces use rapid flashes and high-contrast patterns. Start at a moderate volume.
+
+With a native release build configured for Graphite and AudioPlayer, build all four pieces together.
+
+```sh
+cmake --build build/release --target infinite_demo rotor_demo signal_demo vortex_demo
+```
+
+Run a binary from `build/release`. Space pauses playback, F toggles fullscreen and Esc exits.
+
+| Demo | What to look for |
+| --- | --- |
+| [infinite_demo](examples/infinite/) | A ball climbs a Penrose triangle as a Shepard tone rises. |
+| [rotor_demo](examples/rotor/) | Synthesized percussion drives a machine of moving metal panels. |
+| [signal_demo](examples/signal/) | Press 1–4 to switch between four studies in sound and motion. |
+| [vortex_demo](examples/vortex/) | A stereo score twists two spirals in a 32-second loop. |
+
+Two JavaScript demos use the [MGFX CLI](cli/README.md) with LabSound enabled.
+
+- Run [AV Sync](examples/js_canvas/scripts/av_sync.js) with `./build/cli/mgfx run examples/js_canvas/scripts/av_sync.js` to see how a looping audio buffer drives the visuals.
+- [Prism](examples/prism/) combines Three.js and a synthesized score. It also requires WebGL. Follow the Windows export instructions to build the executable or render the film.
+
 ## Usage
 
 ### CMake integration

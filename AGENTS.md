@@ -66,6 +66,12 @@ All presets use Ninja generator and ccache for fast rebuilds.
 ./build/release/chladni_demo       # Chladni plate: GPU modal synthesis + sand simulation
 ./build/release/postprocess_demo   # Post-processing effects demo
 ./build/release/gamepad_demo       # Game controllers: input, rumble, light bar, touchpad, motion (--virtual: no hardware needed)
+./build/release/infinite_demo      # Penrose triangle and Shepard tones
+./build/release/rotor_demo         # Percussion-driven mechanical sculpture
+./build/release/signal_demo        # Four audiovisual studies (keys 1–4)
+./build/release/vortex_demo        # Stereo-driven optical spirals
+./build/cli/mgfx run examples/js_canvas/scripts/av_sync.js  # LabSound audio clock
+./examples/prism/export.ps1 -SkipFilm  # Package Prism on Windows (see examples/prism/README.md)
 ```
 
 ## Architecture

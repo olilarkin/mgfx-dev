@@ -78,11 +78,28 @@ runs advance one tick per frame at normal speed. To capture Twist mid-collapse, 
 
 `mgfx::box3d::bodyModelMatrix()` supplies the transforms for a single instanced
 WebGPU draw into an `mgfx::Offscreen3DTexture` with 4× MSAA and depth testing.
-The same draw includes the projected shadows and sparks. Box3D hit events
-provide spark positions and control the volume of synthesized impacts when
-SFX is enabled. Nearby hits are grouped to keep a collapse from triggering
-a sound every frame. Pass `--mute` to start silently. Skia composites the
-texture and draws the controls.
+The same draw includes the projected shadows and sparks. Skia composites
+the texture and draws the controls.
+
+### Modal impact audio
+
+With `MGFX_ENABLE_SFX=ON`, the demo synthesizes stereo audio at 48 kHz.
+Press **3** to hear individual dominoes, then **2** to hear the longer
+planks collide. Drag to orbit and listen for the stereo image to follow
+the camera. Pass `--mute` to start silently.
+
+The simulation selects up to two contacts per tick by approach speed and
+reduced mass. Each contact excites both objects. The wood model uses four
+free-beam bending modes in each transverse direction and three longitudinal
+modes. The dimensions set the pitches, and the local strike point and normal
+determine how strongly each mode rings. A harder hit produces a shorter
+force pulse with more high-frequency energy. The stage has its own four
+damped modes. The material constants approximate small wooden pieces.
+
+`examples/box3d/modal_synth.h` contains the resonators and stereo reflections.
+The SDL callback mixes up to 48 overlapping impacts without querying Box3D.
+With `MGFX_BUILD_TESTS=ON`, build and run `box3d_modal_test` to check the
+model and mixer without an audio device.
 
 ### Controls
 

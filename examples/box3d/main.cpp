@@ -14,8 +14,11 @@
 #include <string>
 
 #ifdef MGFX_HAS_SFX
-#include "mgfx_audio_decode.h"
-#include "mgfx_sfx.h"
+#include "modal_synth.h"
+
+#include <SDL3/SDL_audio.h>
+#include <SDL3/SDL_error.h>
+#include <SDL3/SDL_log.h>
 #endif
 
 #include "include/core/SkCanvas.h"
@@ -41,32 +44,63 @@ static inline WGPUStringView toStringView(const char* s) {
 }
 
 #ifdef MGFX_HAS_SFX
-// ---------------------------------------------------------------------------
-// A tap excites a few short, inharmonic wood resonances. Fade both ends so
-// even the sharpest transient starts and ends at zero.
-static mgfx::AudioData makeImpactSound(float frequency, uint32_t seed) {
-    mgfx::AudioData data;
-    data.channels = 1;
-    data.sampleRate = 44100;
-    data.duration = 0.1f;
-    data.samples.resize(data.sampleRate / 10);
-    float noise = 0;
-    for (size_t i = 0; i < data.samples.size(); ++i) {
-        const float t = float(i) / data.sampleRate;
-        const float phase = 6.2831853f * frequency * t;
-        seed = seed * 1664525u + 1013904223u;
-        noise += 0.26f * (float(seed >> 8) / 8388608.f - 1.f - noise);
-        const float body = 0.42f * sinf(phase) * expf(-62 * t) +
-                           0.26f * sinf(2.71f * phase) * expf(-103 * t) +
-                           0.13f * sinf(5.18f * phase) * expf(-170 * t);
-        const float tap = 0.62f * noise * expf(-158 * t);
-        const float envelope =
-            glm::smoothstep(0.f, 0.0016f, t) * (1.f - glm::smoothstep(0.08f, 0.099f, t));
-        data.samples[i] = envelope * (body + tap);
+class ModalOutput {
+public:
+    ModalOutput() {
+        SDL_AudioSpec spec{SDL_AUDIO_F32, 2, sculpture::Strike::rate};
+        stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, pull, this);
+        if (!stream_ || !SDL_ResumeAudioStreamDevice(stream_)) {
+            SDL_Log("Box3D audio unavailable: %s", SDL_GetError());
+            if (stream_)
+                SDL_DestroyAudioStream(stream_);
+            stream_ = nullptr;
+        }
     }
-    return data;
-}
-#endif  // MGFX_HAS_SFX
+
+    ~ModalOutput() {
+        if (stream_)
+            SDL_DestroyAudioStream(stream_);
+    }
+
+    ModalOutput(const ModalOutput&) = delete;
+    ModalOutput& operator=(const ModalOutput&) = delete;
+
+    bool available() const { return stream_ != nullptr; }
+
+    void reset() {
+        if (stream_ && SDL_LockAudioStream(stream_)) {
+            synth_ = {};
+            SDL_UnlockAudioStream(stream_);
+        }
+    }
+
+    void trigger(const sculpture::Strike& strike) {
+        // SDL holds this same lock during pull. Only copy prepared coefficients
+        // under it, never query the world or compute mode shapes here.
+        if (stream_ && SDL_LockAudioStream(stream_)) {
+            synth_.trigger(strike);
+            SDL_UnlockAudioStream(stream_);
+        }
+    }
+
+private:
+    sculpture::ModalSynth synth_;
+    SDL_AudioStream* stream_ = nullptr;
+
+    static void SDLCALL pull(void* data, SDL_AudioStream* stream, int bytes, int) {
+        auto& self = *static_cast<ModalOutput*>(data);
+        constexpr int stride = 2 * sizeof(float);
+        float stereo[512];
+        for (int frames = (bytes + stride - 1) / stride; frames > 0;) {
+            int n = std::min(frames, 256);
+            self.synth_.render(stereo, n);
+            if (!SDL_PutAudioStreamData(stream, stereo, n * stride))
+                return;
+            frames -= n;
+        }
+    }
+};
+#endif
 
 // ---------------------------------------------------------------------------
 // Orbit camera (spherical coordinates, drag to rotate, scroll to zoom)
@@ -133,6 +167,7 @@ public:
         glm::vec3 halfExtents;
         glm::vec4 color;
         bool isStatic;
+        float inverseMass;
     };
 
     explicit PhysicsScene(int index) { reset(index); }
@@ -146,7 +181,6 @@ public:
     void reset(int index) {
         destroy();
         sparks.clear();
-        peakSpeed = 0;
         scene = index;
         tick = 0;
         pulseTick = -1000;
@@ -232,10 +266,8 @@ public:
         float life;
     };
     std::vector<Spark> sparks;
-    float peakSpeed = 0;
 
-    void step(float dt) {
-        peakSpeed = 0;
+    b3ContactEvents step(float dt) {
         for (auto& s : sparks) {
             s.life -= dt;
             s.velocity.y -= 10.f * dt;
@@ -243,7 +275,7 @@ public:
         }
         std::erase_if(sparks, [](const Spark& s) { return s.life <= 0 || s.position.y < 0; });
         if (!b3World_IsValid(world_))
-            return;
+            return {};
         ++tick;
         if (scene == 2 && tick == 60)
             b3Body_SetAngularVelocity(bodies_[1].id, {0, 0, -4});
@@ -257,7 +289,6 @@ public:
         const b3ContactEvents events = b3World_GetContactEvents(world_);
         for (int i = 0; i < events.hitCount; ++i) {
             const auto& hit = events.hitEvents[i];
-            peakSpeed = std::max(peakSpeed, hit.approachSpeed);
             if (hit.approachSpeed < 3.5f)
                 continue;
             for (int j = 0; j < 5 && sparks.size() < sparkLimit; ++j) {
@@ -267,7 +298,67 @@ public:
                                   0.32f});
             }
         }
+        return events;
     }
+
+#ifdef MGFX_HAS_SFX
+    // Hit records belong to Box3D and are consumed before the next step.
+    void sonify(const b3ContactEvents& events, float azimuth, ModalOutput& audio) const {
+        // Keep the strongest two independent contacts in each 1/60 s window.
+        // Energy is proportional to reduced mass times approach speed squared.
+        struct Candidate {
+            const b3ContactHitEvent* hit = nullptr;
+            float amplitude = 0;
+        };
+        Candidate best[2];
+        for (int i = 0; i < events.hitCount; ++i) {
+            const auto& hit = events.hitEvents[i];
+            const auto& a = bodies_[hit.userMaterialIdA];
+            const auto& b = bodies_[hit.userMaterialIdB];
+            float inverseMass = a.inverseMass + b.inverseMass;
+            if (inverseMass <= 0)
+                continue;
+            float amplitude = (hit.approachSpeed - 1.f) / std::sqrt(inverseMass);
+            if (amplitude < 0.21f)
+                continue;
+            if (amplitude > best[0].amplitude) {
+                best[1] = best[0];
+                best[0] = {&hit, amplitude};
+            } else if (amplitude > best[1].amplitude) {
+                best[1] = {&hit, amplitude};
+            }
+        }
+
+        for (const auto& candidate : best) {
+            if (!candidate.hit)
+                break;
+            const auto& hit = *candidate.hit;
+            sculpture::Strike strike;
+            auto addBody = [&](size_t index, size_t other) {
+                const auto& b = bodies_[index];
+                if (b.isStatic) {
+                    strike.floor(float(hit.point.x), float(hit.point.z));
+                    return;
+                }
+                auto local = mgfx::box3d::toGlm(b3Body_GetLocalPoint(b.id, hit.point));
+                auto normal = mgfx::box3d::toGlm(b3Body_GetLocalVector(b.id, hit.normal));
+                strike.wood(b.halfExtents, local, normal, uint32_t(index), bodies_[other].isStatic);
+            };
+            addBody(hit.userMaterialIdA, hit.userMaterialIdB);
+            addBody(hit.userMaterialIdB, hit.userMaterialIdA);
+            float lateral = float(hit.point.x) * cosf(azimuth) - float(hit.point.z) * sinf(azimuth);
+            // Spread simultaneous contacts within one physics tick to avoid
+            // phase-locked bursts when many bricks land together.
+            uint32_t hash = uint32_t(tick) * 747796405u +
+                            uint32_t(hit.userMaterialIdA) * 2891336453u +
+                            uint32_t(hit.userMaterialIdB) * 277803737u;
+            strike.excite(candidate.amplitude, hit.approachSpeed,
+                          std::clamp(lateral / 10.f, -0.9f, 0.9f),
+                          int(hash % (sculpture::Strike::rate / 60)));
+            audio.trigger(strike);
+        }
+    }
+#endif
 
     // Drop a new box in from above the tower.
     void dropBox() {
@@ -305,9 +396,12 @@ private:
         b3BodyId body = b3CreateBody(world_, &bodyDef);
         b3BoxHull hull = b3MakeBoxHull(halfExtents.x, halfExtents.y, halfExtents.z);
         b3ShapeDef shapeDef = b3DefaultShapeDef();
+        // Stable index into bodies_ for the lifetime of this world.
+        shapeDef.baseMaterial.userMaterialId = bodies_.size();
         shapeDef.enableHitEvents = !isStatic;
         b3CreateHullShape(body, &shapeDef, &hull.base);
-        bodies_.push_back({body, halfExtents, color, isStatic});
+        bodies_.push_back(
+            {body, halfExtents, color, isStatic, isStatic ? 0.f : 1.f / b3Body_GetMass(body)});
     }
 
     void destroy() {
@@ -691,8 +785,6 @@ public:
 
         window_->setSkiaRenderCallback([this](SkCanvas* canvas) { onSkiaRender(canvas); });
         window_->setEventCallback([this](const mgfx::Event& event) { onEvent(event); });
-
-        initAudio();
     }
 
 private:
@@ -713,7 +805,8 @@ private:
     BoxRenderer renderer_;
     std::unique_ptr<mgfx::Offscreen3DTexture> offscreen_;
     OrbitCamera camera_;
-    bool fixed_, muted_;
+    bool fixed_;
+    [[maybe_unused]] bool muted_;
     bool paused_ = false, slow_ = false, orbit_ = true, cycle_ = true, hud_ = true;
     using Clock = std::chrono::steady_clock;
     Clock::time_point last_ = Clock::now();
@@ -723,52 +816,8 @@ private:
     std::vector<BoxRenderer::Instance> instances_;
 
 #ifdef MGFX_HAS_SFX
-    mgfx::SfxEngine sfx_;
-    std::vector<std::unique_ptr<mgfx::SoundEffect>> impactSounds_;
-    int nextHitTick_ = 0;
-    uint32_t variation_ = 0x9e3779b9u;
-
-    void initAudio() {
-        if (!sfx_.isValid())
-            return;
-        sfx_.setMasterVolume(0.17f);
-        // Keep a narrow pitch range within each material to avoid a repeating tune.
-        uint32_t seed = 0x6d2b79f5u;
-        for (float f : {188.f, 211.f, 179.f, 199.f, 324.f, 367.f, 313.f, 345.f}) {
-            auto sound = sfx_.loadFromAudioData(makeImpactSound(f, seed));
-            if (!sound || !sound->isValid()) {
-                impactSounds_.clear();
-                return;
-            }
-            impactSounds_.push_back(std::move(sound));
-            seed += 0x6d2b79f5u;
-        }
-    }
-
-    void playImpactSounds() {
-        if (scene_.tick == 1)
-            nextHitTick_ = 0;
-        if (muted_ || impactSounds_.empty() || scene_.tick < nextHitTick_)
-            return;
-
-        // Leave the domino rhythm intact. Dense collapses need more space
-        // between accents and a higher threshold to suppress settling chatter.
-        const bool domino = scene_.scene == 2;
-        const float threshold = domino ? 1.15f : 2.4f;
-        const float speed = scene_.peakSpeed;
-        if (speed < threshold)
-            return;
-        variation_ = variation_ * 1664525u + 1013904223u;
-        const size_t index = (domino ? 4 : 0) + (variation_ >> 30);
-        const float strength = glm::smoothstep(threshold, domino ? 3.8f : 10.f, speed);
-        const float volume = domino ? 0.12f + 0.31f * strength : 0.15f + 0.85f * strength;
-        sfx_.play(impactSounds_[index].get(), volume);
-        nextHitTick_ = scene_.tick + (domino ? 5 : 4 + int((variation_ >> 16) % 4));
-    }
-#else
-    void initAudio() {}
-    void playImpactSounds() {}
-#endif  // MGFX_HAS_SFX
+    ModalOutput audio_;
+#endif
 
     float hudScale(float width, float height) const {
         return std::min({window_->effectiveScale(), width / 800.f, height / 480.f});
@@ -852,7 +901,7 @@ private:
             case 16:  // M
                 muted_ = !muted_;
                 if (muted_)
-                    sfx_.stopAll();
+                    audio_.reset();
                 break;
 #endif
             case 11:
@@ -875,10 +924,13 @@ private:
                     scene_.reset((scene_.scene + 1) % 3);
                     frameScene();
                 }
-                scene_.step(1.0f / 60.0f);
+                [[maybe_unused]] const auto hits = scene_.step(1.0f / 60.0f);
+#ifdef MGFX_HAS_SFX
+                if (!muted_ && audio_.available())
+                    scene_.sonify(hits, camera_.azimuth, audio_);
+#endif
                 if (orbit_)
                     camera_.azimuth += 0.0016f;
-                playImpactSounds();
             }
         }
 
@@ -965,7 +1017,7 @@ private:
         canvas->drawCircle(w - 142, 32, 4, paint);
         label(paused_ ? "PAUSED" : slow_ ? "0.25×" : "LIVE", w - 130, 37, 13, white, true);
 #ifdef MGFX_HAS_SFX
-        if (!impactSounds_.empty())
+        if (audio_.available())
             label(muted_ ? "M  Unmute" : "M  Mute", w - 240, 37, 13, muted, true);
 #endif
         label(cycle_ ? "AUTO" : "HOLD", w - 70, 37, 13, muted, true);

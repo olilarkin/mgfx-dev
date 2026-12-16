@@ -59,27 +59,47 @@ glm::mat4 model = mgfx::box3d::bodyModelMatrix(body, glm::vec3(0.5f));
 
 ## The `box3d_demo` example
 
-`examples/box3d/main.cpp` demonstrates the full pipeline:
+The demo cycles through three kinetic sculptures. Press a number to select a
+scene and stay there, or pass `--scene 1`, `--scene 2` or `--scene 3` to
+choose where the automatic cycle starts.
 
-1. **Simulate** — box3d steps a world containing a static ground slab and a
-   tower of dynamic boxes that topples over (`b3World_Step` at 60 Hz, 4
-   sub-steps).
-2. **Extract** — each body's transform becomes a glm model matrix via
-   `mgfx::box3d::bodyModelMatrix()`.
-3. **Render** — every box is drawn in a *single instanced WebGPU draw call*
-   with Lambert shading into an `mgfx::Offscreen3DTexture` (4× MSAA + depth).
-4. **Composite** — Skia wraps the 3D texture as an `SkImage` and draws the HUD
-   on top.
+| Scene | What to watch |
+|---|---|
+| 1 · Crown | A radial impulse breaks a stepped brick cylinder into a ring of standing tiles. |
+| 2 · Twist | A sideways impulse shears seven towers of interlocking planks. |
+| 3 · Spiral | Only the first tile gets a push. Contact carries the motion through 217 dominoes. |
+
+Box3D advances at 60 Hz with four solver substeps. Headless and frame-limited
+runs advance one tick per frame at normal speed. To capture Twist mid-collapse, run
+
+```bash
+./build/release/box3d_demo --scene 2 --headless --frames 224 --screenshot twist.png
+```
+
+`mgfx::box3d::bodyModelMatrix()` supplies the transforms for a single instanced
+WebGPU draw into an `mgfx::Offscreen3DTexture` with 4× MSAA and depth testing.
+The same draw includes the projected shadows and sparks. Box3D hit events
+provide spark positions and control the volume of synthesized impacts when
+SFX is enabled. Skia composites the texture and draws the controls.
 
 ### Controls
 
 | Input | Action |
 |-------|--------|
-| Drag (left mouse) | Orbit camera |
+| `1`, `2`, `3` | Select a scene and stop automatic cycling |
+| `C` | Toggle automatic scene cycling |
+| Drag (left mouse) | Orbit manually and stop automatic rotation |
+| `O` | Toggle automatic rotation |
 | Scroll | Zoom |
+| Right-click or `B` | Trigger a pulse |
+| `S` | Toggle quarter-speed playback |
 | `Space` | Pause / resume simulation |
 | `R` | Reset the scene |
 | `D` | Drop a new box from above |
+| `H` | Hide or show the overlay |
+
+The shortcuts along the bottom are also clickable. Click **Scene** to advance
+to the next sculpture.
 
 The renderer transforms box face normals by normalizing the scaled upper-left
 3×3 of the model matrix — valid because box faces are axis-aligned before

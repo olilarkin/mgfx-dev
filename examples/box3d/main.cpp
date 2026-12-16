@@ -1,31 +1,17 @@
-// box3d + WebGPU Example
-//
-// Demonstrates the optional box3d integration: a rigid-body physics world
-// (Erin Catto's box3d, https://github.com/erincatto/box3d) is simulated on the
-// CPU while WebGPU renders every body as an instanced, lit box into an
-// offscreen MSAA texture. The result is composited into a Skia canvas so we can
-// overlay 2D text/HUD on top of the 3D scene.
-//
-// Pipeline:
-//   1. box3d steps the simulation (ground + a stack of falling boxes)
-//   2. Each body's transform is converted to a glm model matrix
-//   3. WebGPU draws all boxes in a single instanced draw call with Blinn-Lambert
-//      shading into an Offscreen3DTexture (4x MSAA + depth)
-//   4. Skia wraps the 3D texture as an SkImage and composites the HUD on top
-//
-// Requires the SKIA_USE_GRAPHITE backend (for Offscreen3DTexture + Skia) and
-// MGFX_ENABLE_BOX3D=ON (for the box3d dependency).
+// Three kinetic sculptures built from Box3D rigid bodies.
+// WebGPU draws instanced solids and their projected shadows. Skia draws the controls.
+#include "mgfx_fonts.h"
+#include "mgfx_graphite.h"
 
+#include "example_app.h"
+#include "include/core/SkFont.h"
+#include "include/core/SkFontMgr.h"
 #include "mgfx.h"
 #include "mgfx_box3d.h"
-#include "mgfx_graphite.h"
 #include "mgfx_offscreen3d.h"
-#include "mgfx_paragraph.h"
-#include "example_app.h"
 
-#ifdef MGFX_HAS_IMGUI
-#include <imgui.h>
-#endif
+#include <chrono>
+#include <string>
 
 #ifdef MGFX_HAS_SFX
 #include "mgfx_audio_decode.h"
@@ -40,15 +26,13 @@
 #include "include/core/SkSamplingOptions.h"
 #include "include/effects/SkGradient.h"
 
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-#include <glm/gtc/type_ptr.hpp>
-
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
-#include <functional>
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include <vector>
 
 // Helper for WGPUStringView (Dawn API)
@@ -100,8 +84,8 @@ static mgfx::AudioData makeImpactSound(float baseFreq, uint32_t seed) {
 // ---------------------------------------------------------------------------
 struct OrbitCamera {
     float azimuth = 0.6f;
-    float elevation = 0.35f;
-    float distance = 22.0f;
+    float elevation = 0.48f;
+    float distance = 24.0f;
     glm::vec3 target{0.0f, 3.0f, 0.0f};
 
     bool isDragging = false;
@@ -112,7 +96,7 @@ struct OrbitCamera {
     static constexpr float zoomSensitivity = 1.0f;
     static constexpr float minDistance = 5.0f;
     static constexpr float maxDistance = 80.0f;
-    static constexpr float minElevation = -1.4f;
+    static constexpr float minElevation = 0.12f;
     static constexpr float maxElevation = 1.4f;
 
     glm::vec3 getEyePosition() const {
@@ -133,7 +117,8 @@ struct OrbitCamera {
         }
     }
     void onMouseUp(uint8_t button) {
-        if (button == 1) isDragging = false;
+        if (button == 1)
+            isDragging = false;
     }
     void onMouseMotion(float x, float y) {
         if (isDragging) {
@@ -150,7 +135,7 @@ struct OrbitCamera {
 };
 
 // ---------------------------------------------------------------------------
-// box3d physics world: a static ground box plus a tower of dynamic boxes.
+// Box3D world shared by the three sculptures.
 // ---------------------------------------------------------------------------
 class PhysicsScene {
 public:
@@ -161,108 +146,178 @@ public:
         bool isStatic;
     };
 
-    PhysicsScene() { reset(); }
+    explicit PhysicsScene(int index) { reset(index); }
+    static constexpr size_t capacity = 512;
+    static constexpr size_t sparkLimit = 384;
     ~PhysicsScene() { destroy(); }
 
     PhysicsScene(const PhysicsScene&) = delete;
     PhysicsScene& operator=(const PhysicsScene&) = delete;
 
-    void reset() {
+    void reset(int index) {
         destroy();
-
+        sparks.clear();
+        peakSpeed = 0;
+        scene = index;
+        tick = 0;
+        pulseTick = -1000;
+        firstPulse = -1;
         b3WorldDef worldDef = b3DefaultWorldDef();
-        worldDef.gravity = {0.0f, -10.0f, 0.0f};
+        worldDef.gravity = {0, -10, 0};
         world_ = b3CreateWorld(&worldDef);
+        addBox({0, -1, 0}, {120, 1, 120}, {0, 0, 0, 0}, true);
 
-        // Static ground slab (top surface sits at y = 0).
-        addBox(/*position*/ {0.0f, -1.0f, 0.0f}, /*halfExtents*/ {18.0f, 1.0f, 18.0f},
-               /*color*/ {0.30f, 0.32f, 0.38f, 1.0f}, /*isStatic*/ true);
-
-        // A tower of dynamic boxes, alternating a slight offset so it topples
-        // over as the simulation runs.
-        const float half = 0.5f;
-        const int levels = 14;
-        for (int i = 0; i < levels; ++i) {
-            const float y = half + (2.0f * half) * static_cast<float>(i) + 0.02f;
-            const float wobble = (i % 2 == 0) ? 0.06f : -0.06f;
-            const float t = static_cast<float>(i) / static_cast<float>(levels);
-            glm::vec4 color = palette(t);
-            addBox({wobble * static_cast<float>(i), y, 0.0f},
-                   {half, half, half}, color, false);
+        constexpr float tau = 6.2831853f;
+        if (scene == 0) {
+            // Stagger the seams like brickwork and step in every fourth course.
+            for (int j = 0; j < 16; ++j) {
+                float radius = 3.65f - 0.22f * (j / 4);
+                for (int i = 0; i < 18; ++i) {
+                    if (j == 15 && i % 2)
+                        continue;
+                    float a = tau * (i + 0.5f * (j % 2)) / 18;
+                    addBox({radius * sinf(a), 0.26f + 0.52f * j, radius * cosf(a)},
+                           {0.17f * (radius - 0.53f), 0.26f, 0.53f}, palette(j / 15.f, i), false,
+                           a);
+                }
+            }
+            for (int i = 0; i < 54; ++i) {
+                float a = tau * i / 54;
+                addBox({6.5f * sinf(a), 0.85f, 6.5f * cosf(a)}, {0.13f, 0.85f, 0.43f},
+                       palette(i % 3 ? 0.24f : 0.64f, i), false, a);
+            }
+        } else if (scene == 1) {
+            // Each twisted column is balanced on overlapping pairs of planks.
+            for (int i = 0; i < 7; ++i) {
+                float a = tau * i / 6;
+                float r = i == 6 ? 0.f : 4.65f;
+                int height = i == 6 ? 24 : 12 + i;
+                for (int j = 0; j < height; ++j) {
+                    float yaw = a + j * 1.76f;
+                    for (float side : {-0.77f, 0.77f})
+                        addBox({r * sinf(a) + side * sinf(yaw), 0.22f + j * 0.44f,
+                                r * cosf(a) + side * cosf(yaw)},
+                               {1.26f, 0.22f, 0.42f}, palette(float(j) / height, i), false, yaw);
+                }
+            }
+        } else {
+            // Constant arc spacing keeps the domino cascade moving as it winds inward.
+            for (float a = 0; a < 4 * tau;) {
+                float r = 8.6f - 0.275f * a;
+                addBox({r * sinf(a), 0.83f, r * cosf(a)}, {0.105f, 0.83f, 0.54f},
+                       palette(a / (4 * tau), int(a * 6)), false, a - atanf(0.275f / r));
+                a += 0.60f / r;
+            }
         }
     }
 
-    // Speed (m/s) at which two shapes were approaching when they collided.
-    // Populated each step() from box3d hit events; used to trigger impact sounds.
-    struct Impact {
-        float speed;
+    int scene = 0;
+    int tick = 0;
+    int pulseTick = -1000;
+    int firstPulse = -1;
+
+    void pulse() {
+        if (firstPulse < 0)
+            firstPulse = tick;
+        pulseTick = tick;
+        for (const auto& b : bodies_) {
+            if (b.isStatic)
+                continue;
+            auto p = mgfx::box3d::toGlm(b3Body_GetPosition(b.id));
+            glm::vec3 d = p - glm::vec3(0.8f, 0, -0.5f);
+            float strength = 17.f / (1.f + 0.09f * glm::dot(d, d));
+            d.y = 3.6f;
+            if (scene == 1) {
+                // Shear the towers tangentially, with more lift near the base.
+                strength = 6.f + 2.5f * cosf(p.y * 1.4f);
+                d = {-d.z, 1.8f, d.x};
+            }
+            auto impulse = glm::normalize(d) * (strength * b3Body_GetMass(b.id));
+            b3Body_ApplyLinearImpulseToCenter(b.id, {impulse.x, impulse.y, impulse.z}, true);
+        }
+    }
+
+    // Short, purely visual streaks at actual contact points.
+    struct Spark {
+        glm::vec3 position, velocity;
+        float life;
     };
+    std::vector<Spark> sparks;
+    float peakSpeed = 0;
 
     void step(float dt) {
-        impacts_.clear();
-        if (!b3World_IsValid(world_)) return;
+        peakSpeed = 0;
+        for (auto& s : sparks) {
+            s.life -= dt;
+            s.velocity.y -= 10.f * dt;
+            s.position += s.velocity * dt;
+        }
+        std::erase_if(sparks, [](const Spark& s) { return s.life <= 0 || s.position.y < 0; });
+        if (!b3World_IsValid(world_))
+            return;
+        ++tick;
+        if (scene == 2 && tick == 60)
+            b3Body_SetAngularVelocity(bodies_[1].id, {0, 0, -4});
+        if (scene != 2 && tick == 180 && pulseTick < 0)
+            pulse();
         // Fixed timestep with 4 solver sub-steps as recommended by box3d.
         b3World_Step(world_, dt, 4);
 
         // Collect hit events (collisions above the world's hit-event speed
         // threshold, 1 m/s by default) so the app can sonify them.
         const b3ContactEvents events = b3World_GetContactEvents(world_);
-        impacts_.reserve(static_cast<size_t>(events.hitCount));
         for (int i = 0; i < events.hitCount; ++i) {
-            impacts_.push_back({events.hitEvents[i].approachSpeed});
+            const auto& hit = events.hitEvents[i];
+            peakSpeed = std::max(peakSpeed, hit.approachSpeed);
+            if (hit.approachSpeed < 3.5f)
+                continue;
+            for (int j = 0; j < 5 && sparks.size() < sparkLimit; ++j) {
+                float a = 2.4f * (tick + i + j);
+                sparks.push_back({mgfx::box3d::toGlm(hit.point),
+                                  {2.6f * cosf(a), 1.5f + 0.6f * j, 2.6f * sinf(a)},
+                                  0.32f});
+            }
         }
     }
 
-    const std::vector<Impact>& impacts() const { return impacts_; }
-
     // Drop a new box in from above the tower.
     void dropBox() {
-        if (!b3World_IsValid(world_)) return;
-        const float half = 0.5f;
-        addBox({0.0f, 20.0f, 0.0f}, {half, half, half}, palette(0.5f), false);
+        if (!b3World_IsValid(world_))
+            return;
+        if (bodies_.size() >= capacity)
+            return;
+        float a = float(bodies_.size()) * 2.4f;
+        float r = scene == 0 ? 3.2f : 0.7f;
+        addBox({r * sinf(a), 13.f, r * cosf(a)}, {0.65f, 0.65f, 0.65f}, palette(1, 0), false, a);
     }
 
     const std::vector<Body>& bodies() const { return bodies_; }
-    size_t dynamicCount() const {
-        size_t n = 0;
-        for (const auto& b : bodies_)
-            if (!b.isStatic) ++n;
-        return n;
-    }
 
 private:
     b3WorldId world_ = b3_nullWorldId;
     std::vector<Body> bodies_;
-    std::vector<Impact> impacts_;
 
-    static glm::vec4 palette(float t) {
-        // Simple warm-to-cool gradient.
-        glm::vec3 a{0.95f, 0.55f, 0.25f};
-        glm::vec3 b{0.25f, 0.55f, 0.95f};
-        glm::vec3 c = glm::mix(a, b, t);
-        return glm::vec4(c, 1.0f);
+    static glm::vec4 palette(float t, int i) {
+        const glm::vec3 colors[] = {{0.045f, 0.40f, 0.51f},
+                                    {0.10f, 0.76f, 0.76f},
+                                    {0.91f, 0.94f, 0.83f},
+                                    {1.f, 0.35f, 0.19f},
+                                    {1.f, 0.68f, 0.21f}};
+        int band = std::min(int(t * 5), 4);
+        return {colors[band] * (0.90f + 0.05f * ((i * 7) % 4)), 1.f};
     }
 
-    void addBox(const glm::vec3& position, const glm::vec3& halfExtents,
-                const glm::vec4& color, bool isStatic) {
+    void addBox(const glm::vec3& position, const glm::vec3& halfExtents, const glm::vec4& color,
+                bool isStatic, float yaw = 0) {
         b3BodyDef bodyDef = b3DefaultBodyDef();
         bodyDef.type = isStatic ? b3_staticBody : b3_dynamicBody;
-        bodyDef.position.x = position.x;
-        bodyDef.position.y = position.y;
-        bodyDef.position.z = position.z;
-
+        bodyDef.position = {position.x, position.y, position.z};
+        bodyDef.rotation = b3MakeQuatFromAxisAngle({0, 1, 0}, yaw);
         b3BodyId body = b3CreateBody(world_, &bodyDef);
-
-        b3BoxHull hull =
-            b3MakeBoxHull(halfExtents.x, halfExtents.y, halfExtents.z);
+        b3BoxHull hull = b3MakeBoxHull(halfExtents.x, halfExtents.y, halfExtents.z);
         b3ShapeDef shapeDef = b3DefaultShapeDef();
-        shapeDef.density = 1.0f;
-        // Emit hit events for dynamic boxes so we can play impact sounds. box3d
-        // reports a hit when either shape in a contact enables them, so this
-        // also covers box-vs-static-ground collisions.
         shapeDef.enableHitEvents = !isStatic;
         b3CreateHullShape(body, &shapeDef, &hull.base);
-
         bodies_.push_back({body, halfExtents, color, isStatic});
     }
 
@@ -276,7 +331,7 @@ private:
 };
 
 // ---------------------------------------------------------------------------
-// WebGPU instanced box renderer with simple Lambert shading.
+// Instanced WebGPU renderer for boxes, planar shadows and contact sparks.
 // ---------------------------------------------------------------------------
 class BoxRenderer {
 public:
@@ -291,28 +346,36 @@ public:
     }
 
     ~BoxRenderer() {
-        if (bindGroup_) wgpuBindGroupRelease(bindGroup_);
-        if (bindGroupLayout_) wgpuBindGroupLayoutRelease(bindGroupLayout_);
-        if (uniformBuffer_) wgpuBufferRelease(uniformBuffer_);
-        if (instanceBuffer_) wgpuBufferRelease(instanceBuffer_);
-        if (vertexBuffer_) wgpuBufferRelease(vertexBuffer_);
-        if (pipeline_) wgpuRenderPipelineRelease(pipeline_);
-        if (shaderModule_) wgpuShaderModuleRelease(shaderModule_);
+        if (bindGroup_)
+            wgpuBindGroupRelease(bindGroup_);
+        if (bindGroupLayout_)
+            wgpuBindGroupLayoutRelease(bindGroupLayout_);
+        if (uniformBuffer_)
+            wgpuBufferRelease(uniformBuffer_);
+        if (instanceBuffer_)
+            wgpuBufferRelease(instanceBuffer_);
+        if (vertexBuffer_)
+            wgpuBufferRelease(vertexBuffer_);
+        if (pipeline_)
+            wgpuRenderPipelineRelease(pipeline_);
+        if (shaderModule_)
+            wgpuShaderModuleRelease(shaderModule_);
     }
 
-    void render(WGPURenderPassEncoder encoder, int width, int height,
-                const glm::mat4& view, const std::vector<Instance>& instances) {
-        if (instances.empty()) return;
+    void render(WGPURenderPassEncoder encoder, int width, int height, const glm::mat4& view,
+                float wave, const std::vector<Instance>& instances) {
+        if (instances.empty())
+            return;
 
-        const uint32_t count =
-            static_cast<uint32_t>(std::min(instances.size(), maxInstances_));
+        const uint32_t count = static_cast<uint32_t>(std::min(instances.size(), maxInstances_));
 
         // Update per-frame uniforms (view-projection + light direction).
         float aspect = static_cast<float>(width) / static_cast<float>(height);
         glm::mat4 proj = glm::perspective(glm::radians(45.0f), aspect, 0.1f, 200.0f);
         Uniforms u{};
         u.viewProj = proj * view;
-        u.lightDir = glm::vec4(glm::normalize(glm::vec3(0.4f, 0.9f, 0.3f)), 0.0f);
+        u.eye = glm::inverse(view)[3];
+        u.lightDir = glm::vec4(glm::normalize(glm::vec3(-0.45f, 1.f, 0.58f)), wave);
         wgpuQueueWriteBuffer(ctx_.queue(), uniformBuffer_, 0, &u, sizeof(u));
 
         // Upload instance data.
@@ -321,8 +384,7 @@ public:
 
         wgpuRenderPassEncoderSetPipeline(encoder, pipeline_);
         wgpuRenderPassEncoderSetBindGroup(encoder, 0, bindGroup_, 0, nullptr);
-        wgpuRenderPassEncoderSetVertexBuffer(encoder, 0, vertexBuffer_, 0,
-                                             sizeof(Vertex) * 36);
+        wgpuRenderPassEncoderSetVertexBuffer(encoder, 0, vertexBuffer_, 0, sizeof(Vertex) * 36);
         wgpuRenderPassEncoderSetVertexBuffer(encoder, 1, instanceBuffer_, 0,
                                              count * sizeof(Instance));
         wgpuRenderPassEncoderDraw(encoder, 36, count, 0, 0);
@@ -335,7 +397,7 @@ private:
     };
     struct Uniforms {
         glm::mat4 viewProj;
-        glm::vec4 lightDir;
+        glm::vec4 lightDir, eye;
     };
 
     mgfx::Context& ctx_;
@@ -357,6 +419,7 @@ private:
 struct Uniforms {
     viewProj: mat4x4f,
     lightDir: vec4f,
+    eye: vec4f,
 }
 @group(0) @binding(0) var<uniform> u: Uniforms;
 
@@ -375,6 +438,9 @@ struct VertexOutput {
     @builtin(position) position: vec4f,
     @location(0) normal: vec3f,
     @location(1) color: vec4f,
+    @location(2) world: vec3f,
+    @location(3) local: vec3f,
+    @location(4) extent: vec3f,
 }
 
 @vertex
@@ -382,7 +448,16 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     let model = mat4x4f(in.m0, in.m1, in.m2, in.m3);
     var out: VertexOutput;
     let world = model * vec4f(in.position, 1.0);
-    out.position = u.viewProj * world;
+    out.world = world.xyz;
+    // Negative alpha selects a planar shadow instance, zero selects the floor.
+    if (in.color.a < 0.0) {
+        out.world -= u.lightDir.xyz * (world.y / u.lightDir.y);
+        out.world.y = 0.003;
+    }
+    out.position = u.viewProj * vec4f(out.world, 1);
+    let extent = vec3f(length(in.m0.xyz), length(in.m1.xyz), length(in.m2.xyz));
+    out.local = in.position * extent;
+    out.extent = extent + abs(in.normal)*100.0;
     // Box faces are axis-aligned before rotation, so normalizing the scaled
     // upper-left 3x3 recovers the pure rotation for correct lighting.
     let m3x3 = mat3x3f(in.m0.xyz, in.m1.xyz, in.m2.xyz);
@@ -392,13 +467,41 @@ fn vs_main(in: VertexInput) -> VertexOutput {
 }
 
 @fragment
-fn fs_main(@location(0) normal: vec3f, @location(1) color: vec4f) -> @location(0) vec4f {
-    let L = normalize(u.lightDir.xyz);
-    let n = normalize(normal);
-    let diffuse = max(dot(n, L), 0.0);
-    let ambient = 0.28;
-    let shade = ambient + diffuse * 0.72;
-    return vec4f(color.rgb * shade, color.a);
+fn fs_main(in: VertexOutput) -> @location(0) vec4f {
+    let p = in.world;
+    let distances = in.extent - abs(in.local);
+    let edge = min(distances.x,min(distances.y,distances.z));
+    let edgeWidth = fwidth(edge);
+    {
+        let r = length(p.xz);
+        let aa = max(fwidth(r), 0.001);
+        let dial = abs(r - 9.5);
+        let angle = atan2(p.z,p.x) * 19.09859;
+        let ticks = abs(fract(angle + 0.5) - 0.5);
+        let tickWidth = max(fwidth(angle),0.01);
+        let marks = (1.0 - smoothstep(0.055,0.055+tickWidth,ticks))
+                    * (1.0 - smoothstep(0.11,0.11+aa,abs(r-9.78)));
+        let line = 1.0 - smoothstep(0.012,0.012+aa,dial);
+        let faint = 1.0 - smoothstep(0.002,0.002+aa,abs(fract(r+0.5)-0.5));
+        var floorColor = mix(vec3f(0.16,0.215,0.275),vec3f(0.028,0.046,0.081),
+                             smoothstep(0.0,19.0,r));
+        floorColor += vec3f(0.18,0.27,0.30)*(line+marks+0.14*faint*(1.0-smoothstep(11.0,18.0,r)));
+        let wave = abs(length(p.xz-vec2f(0.8,-0.5)) - u.lightDir.w);
+        floorColor += vec3f(1,0.52,0.14)*exp(-wave*4.0)*(1.0-smoothstep(5.0,15.0,r));
+        if (in.color.a <= 0.0) { return vec4f(floorColor * select(1.0,0.38,in.color.a < 0.0),1); }
+    }
+    if (in.color.a > 1.0) { return vec4f(in.color.rgb,1); }
+    let n = normalize(in.normal);
+    let v = normalize(u.eye.xyz-p);
+    let l = u.lightDir.xyz;
+    let key = max(dot(n,l),0.0);
+    let rim = pow(1.0-clamp(dot(n,v),0.0,1.0),3.0);
+    let shine = pow(max(dot(normalize(v+l),n),0.0),32.0);
+    let bevel = 1.0-smoothstep(0.0,0.037+edgeWidth*0.45,edge);
+    var c = in.color.rgb * (vec3f(0.47,0.54,0.64)+key*vec3f(0.72,0.62,0.51)+n.y*0.10);
+    c += vec3f(0.86,0.93,1.0)*(0.16*rim+0.28*shine+bevel*(0.26+0.32*key));
+    c *= 0.65+0.35*smoothstep(0.0,0.32,p.y);
+    return vec4f(c,1);
 }
 )";
 
@@ -529,23 +632,47 @@ fn fs_main(@location(0) normal: vec3f, @location(1) color: vec4f) -> @location(0
         const float n = 1.0f;
         static const Vertex vertices[] = {
             // Front (+z)
-            {{-1, -1, 1}, {0, 0, n}}, {{1, -1, 1}, {0, 0, n}}, {{1, 1, 1}, {0, 0, n}},
-            {{-1, -1, 1}, {0, 0, n}}, {{1, 1, 1}, {0, 0, n}}, {{-1, 1, 1}, {0, 0, n}},
+            {{-1, -1, 1}, {0, 0, n}},
+            {{1, -1, 1}, {0, 0, n}},
+            {{1, 1, 1}, {0, 0, n}},
+            {{-1, -1, 1}, {0, 0, n}},
+            {{1, 1, 1}, {0, 0, n}},
+            {{-1, 1, 1}, {0, 0, n}},
             // Back (-z)
-            {{1, -1, -1}, {0, 0, -n}}, {{-1, -1, -1}, {0, 0, -n}}, {{-1, 1, -1}, {0, 0, -n}},
-            {{1, -1, -1}, {0, 0, -n}}, {{-1, 1, -1}, {0, 0, -n}}, {{1, 1, -1}, {0, 0, -n}},
+            {{1, -1, -1}, {0, 0, -n}},
+            {{-1, -1, -1}, {0, 0, -n}},
+            {{-1, 1, -1}, {0, 0, -n}},
+            {{1, -1, -1}, {0, 0, -n}},
+            {{-1, 1, -1}, {0, 0, -n}},
+            {{1, 1, -1}, {0, 0, -n}},
             // Top (+y)
-            {{-1, 1, 1}, {0, n, 0}}, {{1, 1, 1}, {0, n, 0}}, {{1, 1, -1}, {0, n, 0}},
-            {{-1, 1, 1}, {0, n, 0}}, {{1, 1, -1}, {0, n, 0}}, {{-1, 1, -1}, {0, n, 0}},
+            {{-1, 1, 1}, {0, n, 0}},
+            {{1, 1, 1}, {0, n, 0}},
+            {{1, 1, -1}, {0, n, 0}},
+            {{-1, 1, 1}, {0, n, 0}},
+            {{1, 1, -1}, {0, n, 0}},
+            {{-1, 1, -1}, {0, n, 0}},
             // Bottom (-y)
-            {{-1, -1, -1}, {0, -n, 0}}, {{1, -1, -1}, {0, -n, 0}}, {{1, -1, 1}, {0, -n, 0}},
-            {{-1, -1, -1}, {0, -n, 0}}, {{1, -1, 1}, {0, -n, 0}}, {{-1, -1, 1}, {0, -n, 0}},
+            {{-1, -1, -1}, {0, -n, 0}},
+            {{1, -1, -1}, {0, -n, 0}},
+            {{1, -1, 1}, {0, -n, 0}},
+            {{-1, -1, -1}, {0, -n, 0}},
+            {{1, -1, 1}, {0, -n, 0}},
+            {{-1, -1, 1}, {0, -n, 0}},
             // Right (+x)
-            {{1, -1, 1}, {n, 0, 0}}, {{1, -1, -1}, {n, 0, 0}}, {{1, 1, -1}, {n, 0, 0}},
-            {{1, -1, 1}, {n, 0, 0}}, {{1, 1, -1}, {n, 0, 0}}, {{1, 1, 1}, {n, 0, 0}},
+            {{1, -1, 1}, {n, 0, 0}},
+            {{1, -1, -1}, {n, 0, 0}},
+            {{1, 1, -1}, {n, 0, 0}},
+            {{1, -1, 1}, {n, 0, 0}},
+            {{1, 1, -1}, {n, 0, 0}},
+            {{1, 1, 1}, {n, 0, 0}},
             // Left (-x)
-            {{-1, -1, -1}, {-n, 0, 0}}, {{-1, -1, 1}, {-n, 0, 0}}, {{-1, 1, 1}, {-n, 0, 0}},
-            {{-1, -1, -1}, {-n, 0, 0}}, {{-1, 1, 1}, {-n, 0, 0}}, {{-1, 1, -1}, {-n, 0, 0}},
+            {{-1, -1, -1}, {-n, 0, 0}},
+            {{-1, -1, 1}, {-n, 0, 0}},
+            {{-1, 1, 1}, {-n, 0, 0}},
+            {{-1, -1, -1}, {-n, 0, 0}},
+            {{-1, 1, 1}, {-n, 0, 0}},
+            {{-1, 1, -1}, {-n, 0, 0}},
         };
 
         WGPUBufferDescriptor vbDesc = {};
@@ -562,15 +689,15 @@ fn fs_main(@location(0) normal: vec3f, @location(1) color: vec4f) -> @location(0
 // ---------------------------------------------------------------------------
 class Box3DDemo {
 public:
-    static constexpr size_t kMaxInstances = 512;
-
-    explicit Box3DDemo(mgfx::Context& ctx)
-        : window_(ctx.windows()[0])
-        , renderer_(ctx, /*sampleCount*/ 4, kMaxInstances) {
-
-        offscreen_ = mgfx::Offscreen3DTexture::Create(
-            ctx.device(), ctx.queue(), 256, 256, WGPUTextureFormat_BGRA8Unorm,
-            /*withDepth*/ true, /*sampleCount*/ 4);
+    Box3DDemo(mgfx::Context& ctx, int index, bool fixed)
+        : window_(ctx.windows()[0]),
+          scene_(index),
+          renderer_(ctx, 4, 2 * PhysicsScene::capacity + PhysicsScene::sparkLimit),
+          fixed_(fixed) {
+        frameScene();
+        offscreen_ = mgfx::Offscreen3DTexture::Create(ctx.device(), ctx.queue(), 256, 256,
+                                                      WGPUTextureFormat_BGRA8Unorm,
+                                                      /*withDepth*/ true, /*sampleCount*/ 4);
 
         window_->setSkiaRenderCallback([this](SkCanvas* canvas) { onSkiaRender(canvas); });
         window_->setEventCallback([this](const mgfx::Event& event) { onEvent(event); });
@@ -578,17 +705,31 @@ public:
         initAudio();
     }
 
-    PhysicsScene& scene() { return scene_; }
-    bool paused() const { return paused_; }
-    void setPaused(bool p) { paused_ = p; }
-
 private:
+    void frameScene() {
+        camera_ = {};
+        if (scene_.scene == 2) {
+            camera_.elevation = 1.12f;
+            camera_.target.y = 0.6f;
+            camera_.distance = 27.5f;
+        } else if (scene_.scene == 1) {
+            camera_.target.y = 4;
+            camera_.distance = 27;
+        }
+    }
+
     mgfx::Window* window_;
     PhysicsScene scene_;
     BoxRenderer renderer_;
     std::unique_ptr<mgfx::Offscreen3DTexture> offscreen_;
     OrbitCamera camera_;
-    bool paused_ = false;
+    bool fixed_;
+    bool paused_ = false, slow_ = false, orbit_ = true, cycle_ = true, hud_ = true;
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point last_ = Clock::now();
+    double steps_ = 0;
+    SkFont regular_{mgfx::getFontManager()->legacyMakeTypeface(nullptr, SkFontStyle::Normal()), 14};
+    SkFont bold_{mgfx::getFontManager()->legacyMakeTypeface(nullptr, SkFontStyle::Bold()), 14};
     std::vector<BoxRenderer::Instance> instances_;
 
 #ifdef MGFX_HAS_SFX
@@ -597,8 +738,9 @@ private:
     size_t nextSound_ = 0;
 
     void initAudio() {
-        if (!sfx_.isValid()) return;
-        sfx_.setMasterVolume(0.6f);
+        if (!sfx_.isValid())
+            return;
+        sfx_.setMasterVolume(0.28f);
         // A handful of pitch variants keeps repeated collisions from sounding
         // machine-gun identical.
         const float freqs[] = {180.0f, 150.0f, 220.0f, 130.0f};
@@ -606,42 +748,54 @@ private:
         for (float f : freqs) {
             auto sound = sfx_.loadFromAudioData(makeImpactSound(f, seed));
             seed += 0x6d2b79f5u;
-            if (sound && sound->isValid()) impactSounds_.push_back(std::move(sound));
+            if (sound && sound->isValid())
+                impactSounds_.push_back(std::move(sound));
         }
     }
 
     void playImpactSounds() {
-        if (impactSounds_.empty()) return;
+        if (impactSounds_.empty())
+            return;
 
-        // A toppling stack can report many hits in one step; play only the few
-        // loudest so we don't machine-gun the mixer.
-        constexpr float kMinSpeed = 1.5f;   // ignore gentle settling contacts
-        constexpr float kFullSpeed = 7.0f;  // speed mapped to full volume
-        constexpr int kMaxPerFrame = 3;
-
-        std::vector<float> speeds;
-        for (const auto& impact : scene_.impacts()) {
-            if (impact.speed >= kMinSpeed) speeds.push_back(impact.speed);
-        }
-        std::sort(speeds.begin(), speeds.end(), std::greater<float>());
-
-        const int count = std::min(static_cast<int>(speeds.size()), kMaxPerFrame);
-        for (int i = 0; i < count; ++i) {
-            const float norm = (speeds[static_cast<size_t>(i)] - kMinSpeed) /
-                               (kFullSpeed - kMinSpeed);
-            const float volume = std::clamp(0.2f + norm, 0.2f, 1.0f);
-            sfx_.play(impactSounds_[nextSound_].get(), volume);
-            nextSound_ = (nextSound_ + 1) % impactSounds_.size();
-        }
+        float speed = scene_.peakSpeed;
+        if (speed < 1.15f)
+            return;
+        sfx_.play(impactSounds_[nextSound_].get(), std::min(speed / 8.f, 1.f));
+        nextSound_ = (nextSound_ + 1) % impactSounds_.size();
     }
 #else
     void initAudio() {}
     void playImpactSounds() {}
 #endif  // MGFX_HAS_SFX
 
+    float hudScale(float width, float height) const {
+        return std::min({window_->effectiveScale(), width / 800.f, height / 480.f});
+    }
+
+    bool clickControl(float x, float y) {
+        if (!hud_ || !window_->width() || !window_->height())
+            return false;
+        const float w = float(window_->pixelWidth()), h = float(window_->pixelHeight());
+        const float scale = hudScale(w, h);
+        if (scale <= 0 || y * h / window_->height() < h - 54 * scale)
+            return false;
+        float local = (x * w / window_->width() - w / 2) / scale + 396;
+        if (local < 0 || local >= 792)
+            return false;
+        const uint32_t shortcuts[] = {30u + (scene_.scene + 1u) % 3u, 5, 22, 44, 21, 7, 18, 6, 11};
+        onKeyDown(shortcuts[int(local / 88)]);
+        return true;
+    }
+
     void onEvent(const mgfx::Event& event) {
         switch (event.type) {
             case mgfx::Event::Type::MouseButtonDown:
+                if (event.button.button == 1 && clickControl(event.button.x, event.button.y))
+                    break;
+                if (event.button.button == 3)
+                    scene_.pulse();
+                if (event.button.button == 1)
+                    orbit_ = false;
                 camera_.onMouseDown(event.button.x, event.button.y, event.button.button);
                 break;
             case mgfx::Event::Type::MouseButtonUp:
@@ -654,7 +808,8 @@ private:
                 camera_.onScroll(event.wheel.y);
                 break;
             case mgfx::Event::Type::KeyDown:
-                onKeyDown(event.key.scancode);
+                if (!event.key.repeat)
+                    onKeyDown(event.key.scancode);
                 break;
             default:
                 break;
@@ -662,32 +817,68 @@ private:
     }
 
     void onKeyDown(uint32_t scancode) {
-        // SDL scancodes: Space=44, R=21, D=7
         switch (scancode) {
-            case 44: paused_ = !paused_; break;       // Space: pause/resume
-            case 21: scene_.reset(); break;           // R: reset scene
-            case 7: scene_.dropBox(); break;          // D: drop a new box
-            default: break;
+            case 30:
+            case 31:
+            case 32:  // 1–3
+                scene_.reset(int(scancode) - 30);
+                frameScene();
+                cycle_ = false;
+                break;
+            case 44:
+                paused_ = !paused_;
+                break;
+            case 21:
+                scene_.reset(scene_.scene);
+                break;  // R
+            case 7:
+                scene_.dropBox();
+                break;  // D
+            case 5:
+                scene_.pulse();
+                break;  // B
+            case 22:
+                slow_ = !slow_;
+                break;  // S
+            case 18:
+                orbit_ = !orbit_;
+                break;  // O
+            case 6:
+                cycle_ = !cycle_;
+                break;  // C
+            case 11:
+                hud_ = !hud_;
+                break;  // H
+            default:
+                break;
         }
     }
 
     void onSkiaRender(SkCanvas* canvas) {
+        const auto now = Clock::now();
+        double elapsed = std::chrono::duration<double>(now - last_).count();
+        last_ = now;
         if (!paused_) {
-            scene_.step(1.0f / 60.0f);
-            playImpactSounds();
+            steps_ += (fixed_ ? 1.0 : std::min(elapsed, 0.1) * 60) * (slow_ ? 0.25 : 1);
+            while (steps_ >= 1) {
+                steps_ -= 1;
+                if (cycle_ && scene_.tick >= (scene_.scene == 2 ? 2160 : 600)) {
+                    scene_.reset((scene_.scene + 1) % 3);
+                    frameScene();
+                }
+                scene_.step(1.0f / 60.0f);
+                if (orbit_)
+                    camera_.azimuth += 0.0016f;
+                playImpactSounds();
+            }
         }
 
         int canvasWidth = canvas->imageInfo().width();
         int canvasHeight = canvas->imageInfo().height();
+        if (canvasWidth <= 0 || canvasHeight <= 0)
+            return;
 
-        // Gradient background.
-        SkPaint bgPaint;
-        SkPoint pts[] = {{0, 0}, {0, static_cast<float>(canvasHeight)}};
-        const SkColor4f colors[2] = {SkColor4f::FromColor(0xFF1B2233),
-                                     SkColor4f::FromColor(0xFF05070C)};
-        bgPaint.setShader(
-            SkShaders::LinearGradient(pts, SkGradient({colors, SkTileMode::kClamp}, {})));
-        canvas->drawPaint(bgPaint);
+        canvas->clear(0xFF070C15);
 
         // Resize offscreen texture to match the canvas.
         if (offscreen_->width() != canvasWidth || offscreen_->height() != canvasHeight) {
@@ -697,95 +888,115 @@ private:
         // Build instance list from the current body transforms.
         instances_.clear();
         for (const auto& body : scene_.bodies()) {
-            instances_.push_back({mgfx::box3d::bodyModelMatrix(body.id, body.halfExtents),
-                                  body.color});
+            instances_.push_back(
+                {mgfx::box3d::bodyModelMatrix(body.id, body.halfExtents), body.color});
         }
 
-        // Render all boxes to the offscreen MSAA texture.
-        glm::mat4 view = camera_.getViewMatrix();
+        const size_t count = instances_.size();
+        instances_.reserve(2 * count + PhysicsScene::sparkLimit);
+        for (size_t i = 1; i < count; ++i)
+            instances_.push_back({instances_[i].model, {0, 0, 0, -1}});
+        for (const auto& spark : scene_.sparks) {
+            auto rotation = glm::quat(glm::vec3(0, 1, 0), glm::normalize(spark.velocity));
+            auto m = glm::translate(glm::mat4(1), spark.position) * glm::mat4_cast(rotation);
+            instances_.push_back({glm::scale(m, glm::vec3(0.08f, 0.38f, 0.08f) * spark.life),
+                                  {1, 0.36f + spark.life * 1.8f, 0.24f, 2}});
+        }
+
+        // Pull back and look down as the sculpture spreads across the floor.
+        // Offset a copy so dragging and zooming always retain the user's pose.
+        OrbitCamera shot = camera_;
+        if (scene_.firstPulse >= 0) {
+            float t = glm::smoothstep(0.f, 145.f, float(scene_.tick - scene_.firstPulse));
+            shot.distance += 6.f * t;
+            shot.target.y *= 1.f - 0.7f * t;
+            shot.elevation = std::min(OrbitCamera::maxElevation, shot.elevation + 0.29f * t);
+        }
+        shot.distance *= std::max(1.f, 1.18f * canvasHeight / canvasWidth);
+        glm::mat4 view = shot.getViewMatrix();
         offscreen_->render(
             [this, view](WGPURenderPassEncoder encoder, int w, int h) {
-                renderer_.render(encoder, w, h, view, instances_);
+                renderer_.render(encoder, w, h, view, (scene_.tick - scene_.pulseTick) * 0.32f,
+                                 instances_);
             },
             0.0f, 0.0f, 0.0f, 0.0f);
 
         // Composite the 3D texture into the Skia canvas.
         auto* recorder = window_->graphiteRecorder();
-        if (!recorder) return;
+        if (!recorder)
+            return;
         sk_sp<SkImage> sceneImage = offscreen_->makeImage(recorder);
         if (sceneImage) {
-            canvas->drawImage(sceneImage, 0.0f, 0.0f,
-                              SkSamplingOptions(SkFilterMode::kLinear));
+            canvas->drawImage(sceneImage, 0.0f, 0.0f, SkSamplingOptions(SkFilterMode::kLinear));
         }
 
-        // HUD overlay. The Skia canvas is sized in pixels, so scale text for HiDPI displays.
-        const float scale = window_->effectiveScale();
-        {
-            mgfx::TextStyleSpan style;
-            style.fontSize = 18 * scale;
-            style.color = 0xFFFFFFFF;
-            mgfx::ParagraphBuilder builder;
-            builder.pushStyle(style);
-            builder.addText("box3d + WebGPU");
-            auto para = builder.build();
-            para->layout(10000.0f);
-            para->paint(canvas, 20 * scale, 12 * scale);
+        if (!hud_)
+            return;
+        const float scale = hudScale(float(canvasWidth), float(canvasHeight));
+        if (scale <= 0)
+            return;
+        float w = canvasWidth / scale, h = canvasHeight / scale;
+        canvas->save();
+        canvas->scale(scale, scale);
+        SkPaint paint;
+        paint.setAntiAlias(true);
+        auto label = [&](const std::string& str, float x, float y, float size, SkColor color,
+                         bool bold = false) {
+            SkFont& font = bold ? bold_ : regular_;
+            font.setSize(size);
+            paint.setColor(color);
+            canvas->drawString(str.c_str(), x, y, font, paint);
+        };
+        constexpr SkColor amber = 0xffffb552, white = 0xfff4f6fd, muted = 0xffa5bccd;
+        const char* names[] = {"Crown", "Twist", "Spiral"};
+        label("BOX3D    /    0" + std::to_string(scene_.scene + 1), 30, 37, 13, amber, true);
+        label(names[scene_.scene], 28, 79, 38, white, true);
+        label(std::to_string(scene_.bodies().size() - 1) + " rigid bodies", 30, 105, 15, muted);
+        paint.setColor(paused_ ? amber : 0xff45e3c2);
+        canvas->drawCircle(w - 142, 32, 4, paint);
+        label(paused_ ? "PAUSED" : slow_ ? "0.25×" : "LIVE", w - 130, 37, 13, white, true);
+        label(cycle_ ? "AUTO" : "HOLD", w - 70, 37, 13, muted, true);
+
+        const char* keys[] = {"1–3", "B", "S", "Space", "R", "D", "O", "C", "H"};
+        const char* actions[] = {"Scene", "Pulse", "Slow",  paused_ ? "Play" : "Pause",
+                                 "Reset", "Drop",  "Orbit", "Cycle",
+                                 "Hide"};
+        SkPoint fade[] = {{0, h - 94}, {0, h}};
+        const SkColor4f colors[] = {SkColor4f::FromColor(0x00070C15),
+                                    SkColor4f::FromColor(0xFF070C15)};
+        SkPaint shade;
+        shade.setShader(
+            SkShaders::LinearGradient(fade, SkGradient({colors, SkTileMode::kClamp}, {})));
+        canvas->drawRect(SkRect::MakeXYWH(0, h - 94, w, 94), shade);
+        for (int i = 0; i < 9; ++i) {
+            float x = w / 2 - 396 + i * 88 + (i == 3 ? 1 : i == 0 ? 7 : 16);
+            label(keys[i], x, h - 23, 13, amber, true);
+            x += i == 0 ? 28 : i == 3 ? 42 : 16;
+            label(actions[i], x, h - 23, 13, white);
         }
-        {
-            mgfx::TextStyleSpan style;
-            style.fontSize = 14 * scale;
-            style.color = 0xFFB4B4C8;
-            mgfx::ParagraphBuilder builder;
-            builder.pushStyle(style);
-            builder.addText(paused_ ? "Space: resume | R: reset | D: drop | Drag/Scroll: camera"
-                                    : "Space: pause | R: reset | D: drop | Drag/Scroll: camera");
-            auto para = builder.build();
-            para->layout(10000.0f);
-            para->paint(canvas, 20.0f * scale, static_cast<float>(canvasHeight) - 34.0f * scale);
-        }
+        canvas->restore();
     }
 };
 
 int main(int argc, char* argv[]) {
-    mgfx::ArgParser args("box3d_demo", "box3d rigid-body physics rendered with WebGPU");
-    if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
-
+    mgfx::ArgParser args("box3d_demo", "Box3D kinetic sculptures");
+    int scene = 1;
+    args.addInt("scene", 'i', "1 Crown, 2 Twist, 3 Spiral", &scene);
+    if (!args.parse(argc, argv))
+        return args.help() ? 0 : 1;
+    if (scene < 1 || scene > 3)
+        return 1;
     mgfx::Config config;
-    config.title = "box3d + WebGPU Demo";
-    config.width = 900;
-    config.height = 700;
+    config.title = "Box3D  /  Kinetic sculptures";
+    config.width = 1200;
+    config.height = 800;
     config.resizable = true;
-#ifdef MGFX_HAS_IMGUI
-    config.enableImGui = true;
-#endif
+    config.enableImGui = false;
     args.applyToConfig(config);
-
     auto ctx = mgfx::Context::Create(config);
-    if (!ctx) return 1;
-
-    Box3DDemo demo(*ctx);
-
-#ifdef MGFX_HAS_IMGUI
-    ctx->windows()[0]->setImGuiCallback([&demo]() {
-        ImGui::Begin("box3d Demo");
-        ImGui::Text("FPS: %.1f", ImGui::GetIO().Framerate);
-        ImGui::Text("Dynamic bodies: %zu", demo.scene().dynamicCount());
-        ImGui::Separator();
-        bool paused = demo.paused();
-        if (ImGui::Checkbox("Paused", &paused)) demo.setPaused(paused);
-        if (ImGui::Button("Reset")) demo.scene().reset();
-        ImGui::SameLine();
-        if (ImGui::Button("Drop box")) demo.scene().dropBox();
-        ImGui::Separator();
-        ImGui::TextWrapped(
-            "box3d simulates rigid bodies on the CPU; each body's transform is "
-            "uploaded as a per-instance model matrix and drawn in a single "
-            "instanced WebGPU draw call into an offscreen MSAA texture, then "
-            "composited by Skia.");
-        ImGui::End();
-    });
-#endif
-
+    if (!ctx)
+        return 1;
+    Box3DDemo demo(*ctx, scene - 1, args.headless() || args.frames() > 0);
     ctx->run(args.toRunOptions());
     return 0;
 }

@@ -216,7 +216,7 @@ bool VideoPlayer::update() {
             if (p.looping && !p.paused) {
                 p.seekTo(0);
             } else {
-                [p.player pause];
+                pause();
                 p.ended = true;
             }
         }

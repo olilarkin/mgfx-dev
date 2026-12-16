@@ -80,7 +80,9 @@ runs advance one tick per frame at normal speed. To capture Twist mid-collapse, 
 WebGPU draw into an `mgfx::Offscreen3DTexture` with 4× MSAA and depth testing.
 The same draw includes the projected shadows and sparks. Box3D hit events
 provide spark positions and control the volume of synthesized impacts when
-SFX is enabled. Skia composites the texture and draws the controls.
+SFX is enabled. Nearby hits are grouped to keep a collapse from triggering
+a sound every frame. Pass `--mute` to start silently. Skia composites the
+texture and draws the controls.
 
 ### Controls
 
@@ -97,6 +99,7 @@ SFX is enabled. Skia composites the texture and draws the controls.
 | `R` | Reset the scene |
 | `D` | Drop a new box from above |
 | `H` | Hide or show the overlay |
+| `M` | Mute or unmute impact sounds when SFX is enabled |
 
 The shortcuts along the bottom are also clickable. Click **Scene** to advance
 to the next sculpture.

@@ -42,39 +42,28 @@ static inline WGPUStringView toStringView(const char* s) {
 
 #ifdef MGFX_HAS_SFX
 // ---------------------------------------------------------------------------
-// Procedurally synthesise a short percussive "clack" so the demo needs no
-// external audio asset. Combines a fast-decaying pitched body (the "thock")
-// with a low-passed noise transient (the "click"). `baseFreq` sets the pitch
-// and `seed` varies the noise so multiple variants sound distinct.
-// ---------------------------------------------------------------------------
-static mgfx::AudioData makeImpactSound(float baseFreq, uint32_t seed) {
-    constexpr float kPi = 3.14159265358979323846f;
+// A tap excites a few short, inharmonic wood resonances. Fade both ends so
+// even the sharpest transient starts and ends at zero.
+static mgfx::AudioData makeImpactSound(float frequency, uint32_t seed) {
     mgfx::AudioData data;
     data.channels = 1;
     data.sampleRate = 44100;
-    const float durSec = 0.16f;
-    const int n = static_cast<int>(durSec * static_cast<float>(data.sampleRate));
-    data.samples.resize(static_cast<size_t>(n));
-
-    uint32_t rng = seed | 1u;
-    auto noise = [&rng]() {
-        rng = rng * 1664525u + 1013904223u;
-        return static_cast<float>(static_cast<int32_t>(rng)) / 2147483648.0f;
-    };
-
-    float lpNoise = 0.0f;
-    for (int i = 0; i < n; ++i) {
-        const float t = static_cast<float>(i) / static_cast<float>(data.sampleRate);
-        const float env = std::exp(-t * 32.0f);
-        // Pitch drops quickly for a percussive "thock" character.
-        const float pitch = baseFreq * (1.0f + 0.6f * std::exp(-t * 55.0f));
-        const float body = std::sin(2.0f * kPi * pitch * t) * 0.6f;
-        // One-pole low-passed noise, decaying faster than the body (the click).
-        lpNoise = lpNoise * 0.6f + noise() * 0.4f;
-        const float click = lpNoise * std::exp(-t * 90.0f) * 0.5f;
-        data.samples[static_cast<size_t>(i)] = (body + click) * env;
+    data.duration = 0.1f;
+    data.samples.resize(data.sampleRate / 10);
+    float noise = 0;
+    for (size_t i = 0; i < data.samples.size(); ++i) {
+        const float t = float(i) / data.sampleRate;
+        const float phase = 6.2831853f * frequency * t;
+        seed = seed * 1664525u + 1013904223u;
+        noise += 0.26f * (float(seed >> 8) / 8388608.f - 1.f - noise);
+        const float body = 0.42f * sinf(phase) * expf(-62 * t) +
+                           0.26f * sinf(2.71f * phase) * expf(-103 * t) +
+                           0.13f * sinf(5.18f * phase) * expf(-170 * t);
+        const float tap = 0.62f * noise * expf(-158 * t);
+        const float envelope =
+            glm::smoothstep(0.f, 0.0016f, t) * (1.f - glm::smoothstep(0.08f, 0.099f, t));
+        data.samples[i] = envelope * (body + tap);
     }
-    data.duration = durSec;
     return data;
 }
 #endif  // MGFX_HAS_SFX
@@ -689,11 +678,12 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
 // ---------------------------------------------------------------------------
 class Box3DDemo {
 public:
-    Box3DDemo(mgfx::Context& ctx, int index, bool fixed)
+    Box3DDemo(mgfx::Context& ctx, int index, bool fixed, bool mute)
         : window_(ctx.windows()[0]),
           scene_(index),
           renderer_(ctx, 4, 2 * PhysicsScene::capacity + PhysicsScene::sparkLimit),
-          fixed_(fixed) {
+          fixed_(fixed),
+          muted_(mute) {
         frameScene();
         offscreen_ = mgfx::Offscreen3DTexture::Create(ctx.device(), ctx.queue(), 256, 256,
                                                       WGPUTextureFormat_BGRA8Unorm,
@@ -723,7 +713,7 @@ private:
     BoxRenderer renderer_;
     std::unique_ptr<mgfx::Offscreen3DTexture> offscreen_;
     OrbitCamera camera_;
-    bool fixed_;
+    bool fixed_, muted_;
     bool paused_ = false, slow_ = false, orbit_ = true, cycle_ = true, hud_ = true;
     using Clock = std::chrono::steady_clock;
     Clock::time_point last_ = Clock::now();
@@ -735,33 +725,45 @@ private:
 #ifdef MGFX_HAS_SFX
     mgfx::SfxEngine sfx_;
     std::vector<std::unique_ptr<mgfx::SoundEffect>> impactSounds_;
-    size_t nextSound_ = 0;
+    int nextHitTick_ = 0;
+    uint32_t variation_ = 0x9e3779b9u;
 
     void initAudio() {
         if (!sfx_.isValid())
             return;
-        sfx_.setMasterVolume(0.28f);
-        // A handful of pitch variants keeps repeated collisions from sounding
-        // machine-gun identical.
-        const float freqs[] = {180.0f, 150.0f, 220.0f, 130.0f};
-        uint32_t seed = 0x9e3779b9u;
-        for (float f : freqs) {
+        sfx_.setMasterVolume(0.17f);
+        // Keep a narrow pitch range within each material to avoid a repeating tune.
+        uint32_t seed = 0x6d2b79f5u;
+        for (float f : {188.f, 211.f, 179.f, 199.f, 324.f, 367.f, 313.f, 345.f}) {
             auto sound = sfx_.loadFromAudioData(makeImpactSound(f, seed));
+            if (!sound || !sound->isValid()) {
+                impactSounds_.clear();
+                return;
+            }
+            impactSounds_.push_back(std::move(sound));
             seed += 0x6d2b79f5u;
-            if (sound && sound->isValid())
-                impactSounds_.push_back(std::move(sound));
         }
     }
 
     void playImpactSounds() {
-        if (impactSounds_.empty())
+        if (scene_.tick == 1)
+            nextHitTick_ = 0;
+        if (muted_ || impactSounds_.empty() || scene_.tick < nextHitTick_)
             return;
 
-        float speed = scene_.peakSpeed;
-        if (speed < 1.15f)
+        // Leave the domino rhythm intact. Dense collapses need more space
+        // between accents and a higher threshold to suppress settling chatter.
+        const bool domino = scene_.scene == 2;
+        const float threshold = domino ? 1.15f : 2.4f;
+        const float speed = scene_.peakSpeed;
+        if (speed < threshold)
             return;
-        sfx_.play(impactSounds_[nextSound_].get(), std::min(speed / 8.f, 1.f));
-        nextSound_ = (nextSound_ + 1) % impactSounds_.size();
+        variation_ = variation_ * 1664525u + 1013904223u;
+        const size_t index = (domino ? 4 : 0) + (variation_ >> 30);
+        const float strength = glm::smoothstep(threshold, domino ? 3.8f : 10.f, speed);
+        const float volume = domino ? 0.12f + 0.31f * strength : 0.15f + 0.85f * strength;
+        sfx_.play(impactSounds_[index].get(), volume);
+        nextHitTick_ = scene_.tick + (domino ? 5 : 4 + int((variation_ >> 16) % 4));
     }
 #else
     void initAudio() {}
@@ -846,6 +848,13 @@ private:
             case 6:
                 cycle_ = !cycle_;
                 break;  // C
+#ifdef MGFX_HAS_SFX
+            case 16:  // M
+                muted_ = !muted_;
+                if (muted_)
+                    sfx_.stopAll();
+                break;
+#endif
             case 11:
                 hud_ = !hud_;
                 break;  // H
@@ -955,6 +964,10 @@ private:
         paint.setColor(paused_ ? amber : 0xff45e3c2);
         canvas->drawCircle(w - 142, 32, 4, paint);
         label(paused_ ? "PAUSED" : slow_ ? "0.25×" : "LIVE", w - 130, 37, 13, white, true);
+#ifdef MGFX_HAS_SFX
+        if (!impactSounds_.empty())
+            label(muted_ ? "M  Unmute" : "M  Mute", w - 240, 37, 13, muted, true);
+#endif
         label(cycle_ ? "AUTO" : "HOLD", w - 70, 37, 13, muted, true);
 
         const char* keys[] = {"1–3", "B", "S", "Space", "R", "D", "O", "C", "H"};
@@ -981,6 +994,8 @@ private:
 int main(int argc, char* argv[]) {
     mgfx::ArgParser args("box3d_demo", "Box3D kinetic sculptures");
     int scene = 1;
+    bool mute = false;
+    args.addFlag("mute", 'm', "Start with impact sounds muted", &mute);
     args.addInt("scene", 'i', "1 Crown, 2 Twist, 3 Spiral", &scene);
     if (!args.parse(argc, argv))
         return args.help() ? 0 : 1;
@@ -996,7 +1011,7 @@ int main(int argc, char* argv[]) {
     auto ctx = mgfx::Context::Create(config);
     if (!ctx)
         return 1;
-    Box3DDemo demo(*ctx, scene - 1, args.headless() || args.frames() > 0);
+    Box3DDemo demo(*ctx, scene - 1, args.headless() || args.frames() > 0, mute);
     ctx->run(args.toRunOptions());
     return 0;
 }

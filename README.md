@@ -153,7 +153,7 @@ brew install ninja ccache
 | `MGFX_STATIC` | OFF | Static linking: self-contained apps and plugins. On Windows this gives a single `.exe`; see [Distributing a Windows App](Documentation/README.md#distributing-a-windows-app) |
 | `MGFX_ENABLE_IMGUI` | ON | Enable Dear ImGui integration |
 | `SKIA_USE_GRAPHITE` | ON | Use Skia Graphite GPU backend with Dawn |
-| `MGFX_ENABLE_VIDEO` | OFF | [Desktop movie playback](Documentation/video.md) with libmpv and Skia Graphite (`make release VIDEO=1`). |
+| `MGFX_ENABLE_VIDEO` | OFF | [Movie playback](Documentation/video.md) on macOS, iOS, Windows and Linux: AVFoundation on Apple, libmpv elsewhere (`make release VIDEO=1`). |
 | `MGFX_ENABLE_CAMERA` | OFF | Enable SDL3 camera capture. Web Make targets enable this automatically. |
 | `MGFX_ENABLE_MIDI` | OFF | Native C++ MIDI device input and output via libremidi (`make release MIDI=1`). |
 

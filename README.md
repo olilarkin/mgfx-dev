@@ -12,6 +12,17 @@ Run `make web-serve-examples` to preview locally. To stage the same files as CI,
 `cmake --install build/web-release --component web-examples --prefix "$PWD/build/site"`.
 Each example registered with `configure_emscripten_target` is included automatically.
 
+## JavaScript CLI
+
+The [MGFX CLI](cli/README.md) runs JavaScript programs and packages them as native
+executables or portable project bundles. It is an opt-in desktop build.
+
+```sh
+make cli
+build/cli/mgfx run examples/js_canvas/scripts/breakout.js --watch
+build/cli/mgfx compile examples/js_canvas/scripts/breakout.js -o dist/breakout
+```
+
 ## Feature Overview
 
 ### Core Framework

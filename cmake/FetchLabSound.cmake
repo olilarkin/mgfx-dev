@@ -29,4 +29,8 @@ function(mgfx_add_labsound)
     set(LIBNYQUIST_SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}/libnyquist-${ny}")
     set(MINIAUDIO_SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}/miniaudio-${ma}")
     add_subdirectory("${CMAKE_CURRENT_BINARY_DIR}/LabSound-${lab}" lab EXCLUDE_FROM_ALL)
+    if(WIN32 AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
+        # The bundled WavPack calls _BitScanReverse without its declaration.
+        target_compile_options(libnyquist PRIVATE "$<$<COMPILE_LANGUAGE:C>:-include;intrin.h>")
+    endif()
 endfunction()

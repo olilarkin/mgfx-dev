@@ -95,9 +95,13 @@ public:
 
     // ----- Parse and helpers -----
 
+    void clearShortName(char name) {
+        if (auto* arg = findArgByShort(name)) arg->shortName = '\0';
+    }
+
     // Parse command-line arguments
     // Returns true if program should continue, false if it should exit (--help or error)
-    bool parse(int argc, char* argv[]);
+    bool parse(int argc, char* argv[], bool rejectUnknown = false);
 
     // Print formatted help message
     void printHelp(FILE* out = stderr) const;

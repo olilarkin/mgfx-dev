@@ -161,7 +161,7 @@ bool ArgParser::wasProvided(const std::string& longName) const {
     return false;
 }
 
-bool ArgParser::parse(int argc, char* argv[]) {
+bool ArgParser::parse(int argc, char* argv[], bool rejectUnknown) {
     positionalArgs_.clear();
     providedArgs_.clear();
 
@@ -207,7 +207,8 @@ bool ArgParser::parse(int argc, char* argv[]) {
 
             ArgDef* arg = findArg(name);
             if (!arg) {
-                fprintf(stderr, "Warning: Unknown option '--%s'\n", name.c_str());
+                fprintf(stderr, "%s: Unknown option '--%s'\n", rejectUnknown ? "Error" : "Warning", name.c_str());
+                if (rejectUnknown) return false;
                 continue;
             }
 
@@ -242,7 +243,8 @@ bool ArgParser::parse(int argc, char* argv[]) {
             ArgDef* arg = findArgByShort(shortName);
 
             if (!arg) {
-                fprintf(stderr, "Warning: Unknown option '-%c'\n", shortName);
+                fprintf(stderr, "%s: Unknown option '-%c'\n", rejectUnknown ? "Error" : "Warning", shortName);
+                if (rejectUnknown) return false;
                 continue;
             }
 

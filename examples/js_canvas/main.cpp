@@ -119,7 +119,22 @@ int main(int argc, char* argv[]) {
     std::cerr << "Reconfigure with: cmake -B build -DMGFX_ENABLE_JS=ON\n";
     return 1;
 #else
-    mgfx::ArgParser args("js_canvas_demo", "JavaScript canvas scripting");
+#ifdef MGFX_CLI_RUNTIME
+    constexpr bool cli = true;
+#else
+    constexpr bool cli = false;
+#endif
+    mgfx::ArgParser args(cli ? "mgfx run" : "js_canvas_demo", "JavaScript canvas scripting");
+    bool watch = false;
+    bool quiet = false;
+    std::string title;
+    if (cli) {
+        args.clearShortName('q');
+        args.clearShortName('w');
+        args.addFlag("quiet", 'q', "Suppress standard output", &quiet);
+        args.addFlag("watch", 'w', "Reload when the entry script changes", &watch);
+        args.addString("title", '\0', "Window title", &title);
+    }
     bool p5Mode = false;
     bool p5Sound = false;
     args.addFlag("p5-sound", '\0', "Run a p5.js sketch with p5.sound (requires LabSound)", &p5Sound);
@@ -131,11 +146,20 @@ int main(int argc, char* argv[]) {
     std::string engineName;
     args.addString("engine", 'e', "JavaScript engine: quickjs, v8 or jsc (default: the one this build has)", &engineName);
 
-    if (!args.parse(argc, argv)) {
-        if (args.help()) {
+    if (!args.parse(argc, argv, cli)) {
+        if (args.help() && !cli) {
             printJsCanvasUsage(argv[0]);
         }
         return args.help() ? 0 : 1;
+    }
+
+    if (quiet) {
+#ifdef _WIN32
+        FILE* stream = nullptr;
+        freopen_s(&stream, "NUL", "w", stdout);
+#else
+        std::freopen("/dev/null", "w", stdout);
+#endif
     }
 
     enum class ScriptMode { Module, P5, P5Sound };
@@ -157,6 +181,10 @@ int main(int argc, char* argv[]) {
 
     // Get script path from positional args
     std::filesystem::path scriptPath;
+    if (cli && args.positionalArgs().size() != 1) {
+        std::cerr << "Expected one JavaScript entry file\n";
+        return 1;
+    }
     if (!args.positionalArgs().empty()) {
         scriptPath = args.positionalArgs()[0];
     }
@@ -179,7 +207,8 @@ int main(int argc, char* argv[]) {
 
     // Create MGFX context and window
     mgfx::Config config;
-    config.title = "MGFX JS Canvas Demo";
+    if (cli && title.empty()) title = scriptPath.stem().string();
+    config.title = cli ? title.c_str() : "MGFX JS Canvas Demo";
     config.highDPI = !noHighDPI;
     config.width = 800;   // Default width
     config.height = 600;  // Default height
@@ -320,6 +349,7 @@ int main(int argc, char* argv[]) {
     int selectedScriptIndex = -1;
 
     auto refreshScriptList = [&]() {
+        if (cli) return;
         availableScripts.clear();
         selectedScriptIndex = -1;
 
@@ -408,6 +438,10 @@ int main(int argc, char* argv[]) {
         });
     };
     window->setImGuiCallback([&]() {
+        if (cli) {
+            if (jsCtx) jsCtx->callImGuiRender();
+            return;
+        }
         ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_FirstUseEver);
         ImGui::Begin("Scripts", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
 
@@ -522,7 +556,7 @@ int main(int argc, char* argv[]) {
     // Set up event handling
     window->setEventCallback([&](const mgfx::Event& event) {
         // Handle drop events
-        if (event.type == mgfx::Event::Type::DropFile) {
+        if (!cli && event.type == mgfx::Event::Type::DropFile) {
             std::string droppedPath = event.drop.data ? event.drop.data : "";
             if (droppedPath.size() >= 3 &&
                 droppedPath.substr(droppedPath.size() - 3) == ".js") {
@@ -626,10 +660,23 @@ int main(int argc, char* argv[]) {
 #ifdef MGFX_HAS_GRAPHITE
     // Track animation time
     static auto startTime = std::chrono::steady_clock::now();
+    auto nextCheck = startTime;
+    std::filesystem::file_time_type modified;
+    if (watch) modified = std::filesystem::last_write_time(currentScriptPath);
     // Set up Skia Canvas rendering callback
     window->setSkiaRenderCallback([&](SkCanvas* skCanvas) {
+        if (watch && std::chrono::steady_clock::now() >= nextCheck) {
+            nextCheck = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
+            std::error_code ec;
+            auto stamp = std::filesystem::last_write_time(currentScriptPath, ec);
+            if (!ec && stamp != modified) {
+                modified = stamp;
+                ctx->postUpdate([&] { loadScript(currentScriptPath, currentMode); });
+            }
+        }
         // Launcher mode: show drop UI
         if (launcherMode) {
+            if (cli) return;
             float scale = window->effectiveScale();
             skCanvas->save();
             skCanvas->scale(scale, scale);

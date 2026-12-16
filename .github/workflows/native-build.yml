@@ -243,8 +243,8 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-  # The mgfx CLI is configured on its own (MGFX_BUILD_CLI: static MGFX on macOS
-  # and Linux, camera, ANGLE WebGL and LabSound), as `make cli` builds it. It
+  # The mgfx CLI is configured on its own (MGFX_BUILD_CLI: static MGFX,
+  # camera, ANGLE WebGL and LabSound), as `make cli` builds it. It
   # needs JavaScript, so a fork's pull request, which cannot read the private
   # jsengine, skips it.
   cli:
@@ -370,7 +370,7 @@ jobs:
           cmake --build build/cli --target mgfx_cli
           cmake --install build/cli --component cli --prefix dist/install
 
-      # Shared MGFX on Windows: the CLI ships ANGLE's DLLs beside the runtime.
+      # Windows links MGFX and SDL statically and delay-loads embedded ANGLE.
       - name: Configure and build (Windows)
         if: runner.os == 'Windows'
         shell: cmd
@@ -380,7 +380,7 @@ jobs:
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ ^
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache ^
             -DFETCHCONTENT_BASE_DIR="%DEPS_CACHE%" ^
-            -DMGFX_BUILD_CLI=ON -DMGFX_BUILD_EXAMPLES=OFF ^
+              -DMGFX_BUILD_CLI=ON -DMGFX_STATIC=ON -DMGFX_BUILD_EXAMPLES=OFF ^
             -DBUILD_TESTING=OFF -DJSENGINE_BUILD_TESTS=OFF || exit /b 1
           cmake --build build/cli --target mgfx_cli || exit /b 1
           cmake --install build/cli --component cli --prefix dist/install
@@ -402,9 +402,7 @@ jobs:
           prefix: ${{ env.OBJECTS_PREFIX }}
           keep: ${{ steps.objects.outputs.cache-primary-key }}
 
-      # The archive unpacks to one folder named after it, holding what the
-      # install puts in bin: mgfx alone on macOS and Linux; on Windows also
-      # mgfx_runtime.exe, its DLLs and the p5 adapters (cli/README.md).
+      # The archive unpacks to one folder containing only the CLI.
       - name: Stage the CLI
         shell: bash
         run: mv dist/install/bin "dist/$PACKAGE"
@@ -418,6 +416,7 @@ jobs:
           mv build/cli build/cli-moved
           exe=.exe; [ "$RUNNER_OS" = Windows ] || exe=
           cli="$PWD/dist/$PACKAGE/mgfx$exe"
+          test "$(ls -A "dist/$PACKAGE")" = "mgfx$exe"
           "$cli" --version
           "$cli" run --help > /dev/null
           work=$(mktemp -d)

@@ -220,10 +220,13 @@ static by default (`/MT`), so users don't need the Visual C++ Redistributable.
 (`KERNEL32`, `USER32`, `GDI32`, `ole32`, `SHELL32`, `SETUPAPI` and so on).
 Dawn loads Direct3D 12 at run time from the system as well.
 
-Files to ship next to the exe:
+The [MGFX CLI](../cli/README.md) embeds ICU data and delay-loads the two
+embedded ANGLE DLLs on first WebGL use. For other Windows apps, ship these
+files next to the exe as needed:
 
 | File | When | Why |
 |------|------|-----|
+| `libEGL.dll` and `libGLESv2.dll` | Scripts with `MGFX_ENABLE_WEBGL=ON` | The Windows ANGLE backend is distributed as DLLs even with static MGFX. |
 | `icudtl.dat` (~10 MB) | The app uses `Paragraph`, Markdown, or Canvas `fillText` (C++ or scripts), all of which go through SkParagraph | Skia's ICU text support reads it from the exe's folder. Without it, SkParagraph stops with `fatal error: "check(fUnicode)"`. The build copies it into the build folder. |
 | `v8.dll` | Only with `MGFX_ENABLE_JS_V8=ON` and a shared V8 (`lib/v8.dll`) | The v8-builder prebuilt (`v8_monolith.lib`) is static, with the startup snapshot built in and no ICU, so it needs no extra files. QuickJS, the default, is static too. |
 | Assets the app loads from disk | Scripts, images, fonts not embedded | Embed them as `res://` resources (`mgfx_embed_resources`) to keep them out of the folder. |

@@ -5,29 +5,29 @@ Build the desktop CLI separately with `make cli`. The output is `build/cli/mgfx`
 names the framework library. Normal builds leave `MGFX_BUILD_CLI` off.
 
 ```sh
-cmake -S . -B build/cli -G Ninja -DCMAKE_BUILD_TYPE=Release -DMGFX_BUILD_CLI=ON -DMGFX_BUILD_EXAMPLES=OFF -DJSENGINE_BUILD_TESTS=OFF
+cmake -S . -B build/cli -G Ninja -DCMAKE_BUILD_TYPE=Release -DMGFX_BUILD_CLI=ON -DMGFX_STATIC=ON -DMGFX_BUILD_EXAMPLES=OFF -DJSENGINE_BUILD_TESTS=OFF
 cmake --build build/cli --target mgfx_cli
 cmake --install build/cli --component cli --prefix build/cli-install
 ```
 
-On macOS and Linux the CLI is one executable, `mgfx`, with MGFX, the
-JavaScript host and the p5 adapters linked in: copy it anywhere on PATH. To
-run a script it starts a second copy of itself, which lets it remove the
-files a bundle or standalone executable extracts once the script exits.
+Copy just `mgfx` (Windows `mgfx.exe`) anywhere on PATH. The CLI links in
+MGFX, SDL3, the JavaScript host and the p5 adapters. It starts a second
+copy of itself to run a script.
 
-On Windows the launcher, `mgfx.exe`, starts the JavaScript host,
-`mgfx_runtime.exe`, beside it. The launcher loads none of MGFX's DLLs, so a
-standalone executable can extract them before the host needs them. Keep the
-installed `bin` folder together and put it on PATH: it holds both programs,
-the p5 adapters, `icudtl.dat` and the DLLs.
+On Windows, Skia reads ICU text data directly from an embedded resource.
+With WebGL enabled, the launcher reserves a private temporary directory
+for each run. The first WebGL call extracts and loads `libEGL.dll` and
+`libGLESv2.dll` there. Other scripts extract no runtime files. The launcher
+removes the directory after the host exits. Compiled apps work the same way.
+
 Use a fresh build directory to get the CLI defaults. These enable camera,
 ANGLE WebGL and LabSound Web Audio alongside MGFX's Graphite, WebGPU, Canvas,
 widgets, ImGui, gamepad, SVG, audio and text support. The first build fetches
 additional dependencies. Use the repository's pinned jsengine submodule with
 its QuickJS submodule initialized.
 
-Windows uses the shared runtime for ANGLE. Linux and macOS CLI builds default
-to static MGFX. CMake preserves existing cache settings, so explicitly set
+The CLI requires `MGFX_STATIC=ON` on all platforms. CMake preserves
+existing cache settings, so explicitly set
 `MGFX_ENABLE_CAMERA`, `MGFX_ENABLE_WEBGL` and `MGFX_ENABLE_LABSOUND` to `ON`
 when reusing a build configured without them.
 
@@ -82,6 +82,8 @@ mgfx run dist/game.bundle --headless --frames 2 --screenshot check.png
   Only run trusted programs. Compiling packages source without encrypting it.
 
 Run the end-to-end test from the repository root with
-`cmake -DCLI=build/cli/mgfx -P tests/cli.cmake` (append `.exe` on Windows).
+`cmake -DCLI=build/cli/mgfx -P tests/cli.cmake`. On Windows use
+`cmake -DCLI=build/cli/mgfx.exe -DWEBGL=ON -P tests/cli.cmake` to include
+WebGL pixel readback from a script and a compiled app.
 It needs a graphics adapter and compares headless captures from source,
 a bundle and an independently launched executable.

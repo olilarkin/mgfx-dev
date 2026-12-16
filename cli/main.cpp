@@ -4,10 +4,8 @@
 #endif
 
 #include "bundle.h"
-#ifndef MGFX_CLI_SINGLE
-#include "runtime_files.h"
-#endif
 #include <iostream>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -22,17 +20,14 @@
 #endif
 #endif
 
-#ifdef MGFX_CLI_SINGLE
-// macOS and Linux link MGFX statically, so the runtime is part of this
-// executable: the launcher starts a second copy of itself with this flag first.
 int mgfxRuntimeMain(int argc, char* argv[]);
+#if defined(_WIN32) && defined(MGFX_HAS_WEBGL)
+void setAngleDirectory(const fs::path& directory);
 #endif
 
 namespace {
 using Args = std::vector<std::string>;
-#ifdef MGFX_CLI_SINGLE
 constexpr const char* runtimeFlag = "--mgfx-runtime";
-#endif
 
 fs::path executablePath() {
 #ifdef _WIN32
@@ -107,8 +102,11 @@ struct SignalScope {
 int run(const fs::path& runtime, Args args) {
     if (!fs::is_regular_file(runtime)) throw std::runtime_error("Missing runtime: " + runtime.string());
     args.insert(args.begin(), runtime.string());
-#ifdef MGFX_CLI_SINGLE
     args.insert(args.begin() + 1, runtimeFlag);
+#if defined(_WIN32) && defined(MGFX_HAS_WEBGL)
+    // The parent removes the DLLs after Windows releases the child's mappings.
+    bundle::TempDirectory angle(fs::temp_directory_path());
+    args.insert(args.begin() + 2, angle.path.string());
 #endif
 #ifdef _WIN32
     std::vector<std::wstring> values;
@@ -192,27 +190,8 @@ void compile(const fs::path& self, const Args& args) {
                     project.add(item.path());
         } else project.add(path);
     }
-#ifndef MGFX_CLI_SINGLE
-    if (!dataOnly) {
-        for (auto name : runtimeFiles) {
-            auto path = self.parent_path() / name;
-            if (!fs::is_regular_file(path)) throw std::runtime_error("Missing runtime file: " + path.string());
-            project.files.emplace(std::string("runtime/") + name, path);
-        }
-    }
-#endif
     bundle::write(output, dataOnly ? fs::path{} : self, entry, project.files);
     if (!quiet) std::cout << "Wrote " << output << " (" << fs::file_size(output) << " bytes)\n";
-}
-
-// The runtime: the executable itself in a single-file build, else the file
-// beside it (or, in a standalone executable, extracted into dir).
-fs::path runtimePath([[maybe_unused]] const fs::path& self, [[maybe_unused]] const fs::path& dir) {
-#ifdef MGFX_CLI_SINGLE
-    return self;
-#else
-    return dir / runtimeFiles[0];
-#endif
 }
 
 int launch(int argc, char** argv) try {
@@ -221,12 +200,8 @@ int launch(int argc, char** argv) try {
     if (bundle::hasFooter(self)) {
         bundle::TempDirectory temp(fs::temp_directory_path());
         auto entry = bundle::extract(self, temp.path, true);
-        auto runtime = runtimePath(self, temp.path / "runtime");
-#ifndef MGFX_CLI_SINGLE
-        bundle::executable(runtime);
-#endif
         args.insert(args.begin(), entry.string());
-        return run(runtime, args);
+        return run(self, std::move(args));
     }
     if (args.empty() || args[0] == "--help" || args[0] == "-h") {
         help();
@@ -241,13 +216,12 @@ int launch(int argc, char** argv) try {
         else compile(self, args);
     } else if (command == "run") {
         if (args.empty()) throw std::runtime_error("Expected a JavaScript file or bundle");
-        auto runtime = runtimePath(self, self.parent_path());
         if (fs::path(args.front()).extension() == ".bundle" || bundle::hasFooter(args.front())) {
             bundle::TempDirectory temp(fs::temp_directory_path());
             args.front() = bundle::extract(args.front(), temp.path, false).string();
-            return run(runtime, args);
+            return run(self, std::move(args));
         }
-        return run(runtime, args);
+        return run(self, std::move(args));
     } else throw std::runtime_error("Unknown command: " + command);
     return 0;
 } catch (const std::exception& e) {
@@ -257,12 +231,17 @@ int launch(int argc, char** argv) try {
 } // namespace
 
 int main(int argc, char** argv) {
-#ifdef MGFX_CLI_SINGLE
     // Before anything else: a standalone executable has a payload too.
     if (argc > 1 && std::string_view(argv[1]) == runtimeFlag) {
+#if defined(_WIN32) && defined(MGFX_HAS_WEBGL)
+        if (argc < 3) return 1;
+        setAngleDirectory(argv[2]);
+        argv[2] = argv[0];
+        return mgfxRuntimeMain(argc - 2, argv + 2);
+#else
         argv[1] = argv[0];
         return mgfxRuntimeMain(argc - 1, argv + 1);
-    }
 #endif
+    }
     return launch(argc, argv);
 }

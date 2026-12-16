@@ -155,6 +155,100 @@ brew install ninja ccache
 | `SKIA_USE_GRAPHITE` | ON | Use Skia Graphite GPU backend with Dawn |
 | `MGFX_ENABLE_VIDEO` | OFF | [Movie playback](Documentation/video.md) on macOS, iOS, Windows and Linux: AVFoundation on Apple, libmpv elsewhere (`make release VIDEO=1`). |
 | `MGFX_ENABLE_CAMERA` | OFF | Enable SDL3 camera capture. Web Make targets enable this automatically. |
+| `MGFX_ENABLE_MIDI` | OFF | Native C++ MIDI device input and output via libremidi (`make release MIDI=1`). |
+
+### MIDI for standalone apps and plugins
+
+For a plugin UI hosted by mplug, leave `MGFX_ENABLE_MIDI` off. Include
+`<mgfx/mgfx_midi.h>` and keep an `mgfx::MidiQueue` in the processor or another
+object that outlives the UI. The host remains responsible for MIDI devices.
+This path needs no libremidi dependency in MGFX.
+
+```cpp
+// One producer, for example the host's audio callback.
+auto event = mgfx::MidiMessage::fromBytes(bytes, timestampNs);
+if (event.size()) queue.push(event);  // false on overflow
+
+// One consumer, for example the UI update callback.
+queue.process([](const mgfx::MidiMessage& msg) {
+    if (msg.isNoteOn()) flashKey(msg.data1, msg.data2);
+});
+```
+
+For native device access, configure with `-DMGFX_ENABLE_MIDI=ON` and link
+`mgfx`. CMake reuses a parent project's `libremidi::libremidi` or `libremidi`
+target if defined before MGFX. Otherwise it fetches a pinned revision via GitHub
+SSH. To use a local checkout, set `FETCHCONTENT_SOURCE_DIR_LIBREMIDI` to its
+absolute path. Windows builds using the fetched library use WinMM by default.
+
+```cpp
+#include <mgfx/mgfx_midi.h>
+
+#ifdef MGFX_HAS_MIDI
+mgfx::Midi midi;  // Keep alive for the lifetime of the app.
+// During setup, choose a port by inputName(i) or outputName(i).
+if (midi.inputCount()) midi.openInput(0);
+if (midi.outputCount() && midi.openOutput(0))
+    midi.send({0xb0, 7, 100});  // Channel 1, CC 7
+
+// During each UI update
+mgfx::MidiMessage msg;
+while (midi.poll(msg)) {
+    if (msg.isNoteOn()) flashKey(msg.data1, msg.data2);
+    if (msg.isNoteOff()) releaseKey(msg.data1);
+}
+#endif
+```
+
+Each session supports one input and one output. Call `refresh()` after device
+changes and reselect ports by name. Input includes monotonic nanosecond
+timestamps, MIDI clock and transport. Output is immediate. The queue holds
+1,023 short MIDI 1.0 messages. If `dropped()` increases, reset any held-note
+display in case a note-off was lost. Active sensing is filtered on input.
+SysEx and MIDI 2.0 UMP are unsupported.
+
+### Web MIDI in JavaScript
+
+Build with `make release MIDI=1`, then run the [Tidal visual instrument](examples/js_canvas/scripts/midi.js).
+
+```sh
+./build/release/js_canvas_demo examples/js_canvas/scripts/midi.js
+```
+
+Play a chord to replace the preview. Velocity sets ribbon brightness, CC 1
+changes the waves and pitch bend moves them vertically. The computer keys
+`A S D F G H J K` play C4 through C5. Space brings back the preview.
+Press `R` to retry an unavailable MIDI input.
+The keyboard also works in builds without MIDI.
+
+```js
+if (navigator.requestMIDIAccess) {
+    navigator.requestMIDIAccess().then(access => {
+        for (const input of access.inputs.values()) {
+            input.onmidimessage = ({data, timeStamp}) => {
+                const [status, note, velocity] = data;
+                if ((status & 0xf0) === 0x90 && velocity)
+                    console.log(timeStamp, note, velocity);
+            };
+        }
+    }).catch(console.error);
+}
+```
+
+Native builds with JavaScript and MIDI enabled expose a subset of the
+[Web MIDI API](https://www.w3.org/TR/webmidi/). Trusted local scripts can
+access devices without a browser permission prompt. Requesting access lists
+ports. Attaching a message listener or calling `output.send(bytes)` opens the
+corresponding port. Ports also support explicit `open()` and `close()`.
+The runtime checks for device changes once per second and emits
+`statechange`. Identical port names are distinguished by enumeration order.
+
+Messages arrive as `Uint8Array` data on the JavaScript thread. Future
+`output.send(bytes, performance.now() + delayMs)` calls run on the next
+script update after their deadline. Use `output.clear()` to cancel queued
+messages. Timing depends on the frame rate. Reloading closes the ports.
+Requests with `{sysex: true}` reject. When MIDI is off,
+`navigator.requestMIDIAccess` is absent.
 
 ## Examples
 

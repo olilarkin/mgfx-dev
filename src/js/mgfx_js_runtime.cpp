@@ -322,6 +322,9 @@ void JsContext::Impl::registerBindings()
 
     // Game controller bindings
     registerGamepadBindings();
+#ifdef MGFX_HAS_MIDI
+    js_detail::registerMidiBindings(*jsContext);
+#endif
 
 #ifdef MGFX_HAS_SVG
     // SVG bindings
@@ -654,6 +657,9 @@ void JsContext::Impl::injectPreamble()
         source += js_detail::windowsScript;
         source += js_detail::effectsScript;
         source += js_detail::gamepadScript;
+#ifdef MGFX_HAS_MIDI
+        source += js_detail::midiScript;
+#endif
         return source;
     }();
 

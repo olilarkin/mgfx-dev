@@ -41,6 +41,7 @@ else()
 endif()
 set_property(CACHE MGFX_VIDEO_BACKEND PROPERTY STRINGS avfoundation mpv)
 option(MGFX_ENABLE_CAMERA "Enable camera capture support via SDL3" OFF)
+option(MGFX_ENABLE_MIDI "Enable native MIDI device I/O via libremidi" OFF)
 option(MGFX_ENABLE_SFX "Enable simple sound effects via SDL3 audio" ON)
 option(MGFX_ENABLE_PLAYER "Enable audio player with transport controls via SDL3 audio" ON)
 option(MGFX_ENABLE_MARKDOWN "Enable Markdown rendering support (requires SkParagraph)" ON)
@@ -647,6 +648,11 @@ target_include_directories(mgfx
 )
 target_compile_features(mgfx PUBLIC cxx_std_20)
 
+if(MGFX_ENABLE_MIDI)
+  include(cmake/Midi.cmake)
+  mgfx_enable_midi()
+endif()
+
 # Base libraries
 if (MGFX_STATIC)
   target_link_libraries(mgfx PUBLIC SDL3::SDL3-static skia::skia)
@@ -875,6 +881,8 @@ set(MGFX_PUBLIC_HEADERS
     include/mgfx/mgfx_events.h
     include/mgfx/mgfx_context.h
     include/mgfx/mgfx_gamepad.h
+    include/mgfx/mgfx_midi.h
+    include/mgfx/mgfx_sender_queue.h
     include/mgfx/mgfx_window.h
     include/mgfx/mgfx_dialogs.h
     include/mgfx/mgfx_dialogs_types.h
@@ -983,7 +991,10 @@ if(MGFX_BUILD_TESTS AND SKIA_USE_GRAPHITE AND NOT EMSCRIPTEN AND NOT IOS)
   target_link_libraries(mgfx_header_checks PRIVATE mgfx)
   set_target_properties(mgfx_header_checks PROPERTIES UNITY_BUILD OFF)
 
-  set(mgfx_tests window_lifecycle render_concurrency waveform_rendering)
+  set(mgfx_tests window_lifecycle render_concurrency waveform_rendering midi)
+  if(MGFX_ENABLE_VIDEO)
+    list(APPEND mgfx_tests video)
+  endif()
   foreach(test_name IN LISTS mgfx_tests)
     add_executable(${test_name}_test tests/${test_name}_test.cpp)
     target_link_libraries(${test_name}_test PRIVATE mgfx)
@@ -992,6 +1003,9 @@ if(MGFX_BUILD_TESTS AND SKIA_USE_GRAPHITE AND NOT EMSCRIPTEN AND NOT IOS)
     add_test(NAME ${test_name} COMMAND ${test_name}_test)
     set_tests_properties(${test_name} PROPERTIES TIMEOUT 60)
   endforeach()
+  if(WIN32)
+    target_copy_sdl3_binaries(midi_test)
+  endif()
   # Exercise the private cache implementation without exporting it from the DLL.
   add_executable(waveform_cache_test tests/waveform_cache_test.cpp src/waveform/mgfx_waveform_cache.cpp)
   target_include_directories(waveform_cache_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -1692,6 +1706,12 @@ if(MGFX_ENABLE_JS)
   set_target_properties(js_canvas_demo PROPERTIES CXX_STANDARD 20)
   target_treat_all_warnings_as_errors(js_canvas_demo)
   target_copy_webgpu_binaries(js_canvas_demo)
+  if(MGFX_BUILD_TESTS AND MGFX_ENABLE_MIDI AND NOT IOS)
+    add_test(NAME web_midi COMMAND js_canvas_demo --headless --frames 60
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/web_midi.js")
+    set_tests_properties(web_midi PROPERTIES TIMEOUT 60
+      PASS_REGULAR_EXPRESSION "Web MIDI passed")
+  endif()
 
   # Keep the selectable sketches separate from the p5 runtime and adapters.
   set(P5_SKETCH_DIR "${CMAKE_SOURCE_DIR}/examples/p5_js/sketches")
@@ -1701,6 +1721,7 @@ if(MGFX_ENABLE_JS)
   endif()
   set_property(TARGET js_canvas_demo APPEND PROPERTY LINK_DEPENDS
     ${P5_SKETCHES}
+    "${CMAKE_CURRENT_SOURCE_DIR}/examples/js_canvas/scripts/midi.js"
     "${CMAKE_SOURCE_DIR}/examples/js_canvas/scripts/p5/host.js"
     "${CMAKE_SOURCE_DIR}/examples/js_canvas/scripts/p5/sound.js")
   # Camera and microphone permissions need a macOS app bundle.

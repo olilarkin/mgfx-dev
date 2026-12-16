@@ -123,7 +123,7 @@ inline fs::path extract(const fs::path& file, const fs::path& dest, bool embedde
     auto entry = dest / "project" / checkedPath(get(in));
     while (static_cast<uint64_t>(in.tellg()) < end) {
         auto name = get(in);
-        if (!name.starts_with("project/") && !(embedded && name.starts_with("runtime/")))
+        if (!name.starts_with("project/"))
             throw std::runtime_error("Unexpected bundle file");
         auto path = dest / checkedPath(name);
         auto bytes = number(in);

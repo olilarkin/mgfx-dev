@@ -51,6 +51,8 @@ jobs:
       CMAKE_BUILD_PARALLEL_LEVEL: 4
       DEPS_PREFIX: native-deps-${{ matrix.platform }}-${{ matrix.arch }}-
       OBJECTS_PREFIX: native-objects-${{ matrix.platform }}-${{ matrix.arch }}-
+      PACKAGE: mgfx-examples-${{ matrix.platform }}-${{ matrix.arch }}
+      ARCHIVE_EXT: ${{ matrix.platform == 'win' && 'zip' || 'tar.gz' }}
       SAVE_CACHES: ${{ github.ref == 'refs/heads/main' }}
       # Pull requests from forks get no secrets, so no private jsengine:
       # they build everything that does not need JavaScript.
@@ -205,13 +207,15 @@ jobs:
           prefix: ${{ env.DEPS_PREFIX }}
           keep: ${{ steps.deps.outputs.cache-primary-key }}
 
-      # A tarball keeps the executable bits that artifact uploads drop.
+      # Use Windows bsdtar for ZIP support. Git Bash's GNU tar cannot write ZIP.
+      # On Unix, a tarball preserves executable bits through artifact uploads.
       - name: Package binaries
         shell: bash
         run: |
           mkdir -p dist
-          # A relative path: GNU tar on Windows reads "D:" as a remote host.
-          tar -C build/ci -czf "dist/mgfx-examples-${{ matrix.platform }}-${{ matrix.arch }}.tar.gz" \
+          archiver=tar
+          if [ "$RUNNER_OS" = Windows ]; then archiver="$(cygpath -u "$SYSTEMROOT")/System32/tar.exe"; fi
+          "$archiver" -acf "dist/$PACKAGE.$ARCHIVE_EXT" -C build/ci \
             --exclude=CMakeFiles --exclude=_deps --exclude=Testing --exclude=header-checks \
             --exclude='*.o' --exclude='*.obj' --exclude='*.a' --exclude='*.lib' --exclude='*.pdb' \
             --exclude='*.ninja' --exclude='.ninja_*' --exclude='*.cmake' \
@@ -225,7 +229,7 @@ jobs:
         run: |
           mv build/ci build/ci-moved
           mkdir relocated
-          tar -xzf "dist/mgfx-examples-${{ matrix.platform }}-${{ matrix.arch }}.tar.gz" -C relocated
+          (cd relocated && cmake -E tar xf "../dist/$PACKAGE.$ARCHIVE_EXT")
           for name in triangle_demo $([ "$MGFX_JS" = ON ] && echo js_canvas_demo); do
             exe=relocated/$name
             [ "$RUNNER_OS" = Windows ] && exe=$exe.exe
@@ -237,14 +241,14 @@ jobs:
 
       - uses: actions/upload-artifact@v5
         with:
-          name: mgfx-examples-${{ matrix.platform }}-${{ matrix.arch }}
-          path: dist/mgfx-examples-${{ matrix.platform }}-${{ matrix.arch }}.tar.gz
-          compression-level: 0  # already gzipped
+          name: ${{ env.PACKAGE }}
+          path: dist/${{ env.PACKAGE }}.${{ env.ARCHIVE_EXT }}
+          compression-level: 0  # already compressed
           retention-days: 14
           if-no-files-found: error
 
-  # The mgfx CLI is configured on its own (MGFX_BUILD_CLI: static MGFX on macOS
-  # and Linux, camera, ANGLE WebGL and LabSound), as `make cli` builds it. It
+  # The mgfx CLI is configured on its own (MGFX_BUILD_CLI: static MGFX,
+  # camera, ANGLE WebGL and LabSound), as `make cli` builds it. It
   # needs JavaScript, so a fork's pull request, which cannot read the private
   # jsengine, skips it.
   cli:
@@ -283,6 +287,7 @@ jobs:
       OBJECTS_PREFIX: native-cli-objects-${{ matrix.platform }}-${{ matrix.arch }}-
       SAVE_CACHES: ${{ github.ref == 'refs/heads/main' }}
       PACKAGE: mgfx-cli-${{ matrix.platform }}-${{ matrix.arch }}
+      ARCHIVE_EXT: ${{ matrix.platform == 'win' && 'zip' || 'tar.gz' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -370,7 +375,7 @@ jobs:
           cmake --build build/cli --target mgfx_cli
           cmake --install build/cli --component cli --prefix dist/install
 
-      # Shared MGFX on Windows: the CLI ships ANGLE's DLLs beside the runtime.
+      # Windows links MGFX and SDL statically and delay-loads embedded ANGLE.
       - name: Configure and build (Windows)
         if: runner.os == 'Windows'
         shell: cmd
@@ -380,7 +385,7 @@ jobs:
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ ^
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache ^
             -DFETCHCONTENT_BASE_DIR="%DEPS_CACHE%" ^
-            -DMGFX_BUILD_CLI=ON -DMGFX_BUILD_EXAMPLES=OFF ^
+              -DMGFX_BUILD_CLI=ON -DMGFX_STATIC=ON -DMGFX_BUILD_EXAMPLES=OFF ^
             -DBUILD_TESTING=OFF -DJSENGINE_BUILD_TESTS=OFF || exit /b 1
           cmake --build build/cli --target mgfx_cli || exit /b 1
           cmake --install build/cli --component cli --prefix dist/install
@@ -402,9 +407,7 @@ jobs:
           prefix: ${{ env.OBJECTS_PREFIX }}
           keep: ${{ steps.objects.outputs.cache-primary-key }}
 
-      # The archive unpacks to one folder named after it, holding what the
-      # install puts in bin: mgfx alone on macOS and Linux; on Windows also
-      # mgfx_runtime.exe, its DLLs and the p5 adapters (cli/README.md).
+      # The archive unpacks to one folder containing only the CLI.
       - name: Stage the CLI
         shell: bash
         run: mv dist/install/bin "dist/$PACKAGE"
@@ -418,6 +421,7 @@ jobs:
           mv build/cli build/cli-moved
           exe=.exe; [ "$RUNNER_OS" = Windows ] || exe=
           cli="$PWD/dist/$PACKAGE/mgfx$exe"
+          test "$(ls -A "dist/$PACKAGE")" = "mgfx$exe"
           "$cli" --version
           "$cli" run --help > /dev/null
           work=$(mktemp -d)
@@ -433,14 +437,16 @@ jobs:
       - name: Package the CLI
         shell: bash
         run: |
-          tar -C dist -czf "dist/$PACKAGE.tar.gz" "$PACKAGE"
+          archiver=tar
+          if [ "$RUNNER_OS" = Windows ]; then archiver="$(cygpath -u "$SYSTEMROOT")/System32/tar.exe"; fi
+          "$archiver" -acf "dist/$PACKAGE.$ARCHIVE_EXT" -C dist "$PACKAGE"
           ls -lh dist
 
       - uses: actions/upload-artifact@v5
         with:
           name: ${{ env.PACKAGE }}
-          path: dist/${{ env.PACKAGE }}.tar.gz
-          compression-level: 0  # already gzipped
+          path: dist/${{ env.PACKAGE }}.${{ env.ARCHIVE_EXT }}
+          compression-level: 0  # already compressed
           retention-days: 14
           if-no-files-found: error
 
@@ -462,4 +468,4 @@ jobs:
         run: |
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
             || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes
-          gh release upload "$TAG" dist/*.tar.gz --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$TAG" dist/*.tar.gz dist/*.zip --repo "$GITHUB_REPOSITORY" --clobber

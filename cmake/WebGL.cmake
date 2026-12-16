@@ -7,9 +7,6 @@ if(NOT MGFX_ENABLE_WEBGL)
 endif()
 
 if(WIN32)
-  if(MGFX_STATIC)
-    message(FATAL_ERROR "MGFX_ENABLE_WEBGL needs a shared build on Windows: ANGLE is only available as DLLs")
-  endif()
   set(_angle "${SKIA_INCLUDE_DIR}/angle")
   foreach(file "${_angle}/GLES3/gl3.h"
       "${SKIA_LIB_DIR}/libEGL.dll" "${SKIA_LIB_DIR}/libEGL.dll.lib"
@@ -22,8 +19,10 @@ if(WIN32)
   foreach(lib libEGL libGLESv2)
     list(APPEND MGFX_ANGLE_DLLS "${SKIA_LIB_DIR}/${lib}.dll")
     target_link_libraries(mgfx PRIVATE "${SKIA_LIB_DIR}/${lib}.dll.lib")
-    add_custom_command(TARGET mgfx POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
-      "${SKIA_LIB_DIR}/${lib}.dll" "$<TARGET_FILE_DIR:mgfx>" VERBATIM)
+    if(NOT MGFX_STATIC OR MGFX_BUILD_EXAMPLES)
+      add_custom_command(TARGET mgfx POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${SKIA_LIB_DIR}/${lib}.dll" "$<TARGET_FILE_DIR:mgfx>" VERBATIM)
+    endif()
   endforeach()
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin" OR (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID))
   include(cmake/FetchANGLE.cmake)

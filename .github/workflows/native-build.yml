@@ -368,7 +368,7 @@ jobs:
             -DMGFX_BUILD_CLI=ON -DMGFX_BUILD_EXAMPLES=OFF \
             -DBUILD_TESTING=OFF -DJSENGINE_BUILD_TESTS=OFF "${extra[@]}"
           cmake --build build/cli --target mgfx_cli
-          cmake --install build/cli --component cli --prefix "dist/$PACKAGE"
+          cmake --install build/cli --component cli --prefix dist/install
 
       # Shared MGFX on Windows: the CLI ships ANGLE's DLLs beside the runtime.
       - name: Configure and build (Windows)
@@ -383,7 +383,7 @@ jobs:
             -DMGFX_BUILD_CLI=ON -DMGFX_BUILD_EXAMPLES=OFF ^
             -DBUILD_TESTING=OFF -DJSENGINE_BUILD_TESTS=OFF || exit /b 1
           cmake --build build/cli --target mgfx_cli || exit /b 1
-          cmake --install build/cli --component cli --prefix "dist/%PACKAGE%"
+          cmake --install build/cli --component cli --prefix dist/install
 
       - name: Trim ccache to this build
         if: always() && (env.SAVE_CACHES == 'true' || steps.objects.outputs.cache-matched-key == '')
@@ -402,6 +402,12 @@ jobs:
           prefix: ${{ env.OBJECTS_PREFIX }}
           keep: ${{ steps.objects.outputs.cache-primary-key }}
 
+      # The archive unpacks to one folder named after it, holding what the
+      # install puts in bin (launcher, runtime, p5 adapters, libraries).
+      - name: Stage the CLI
+        shell: bash
+        run: mv dist/install/bin "dist/$PACKAGE"
+
       # From the installed copy with the build tree moved away, so a file the
       # install leaves out fails here. Packaging needs no GPU; rendering
       # (tests/cli.cmake) does, so that runs on macOS only.
@@ -410,7 +416,7 @@ jobs:
         run: |
           mv build/cli build/cli-moved
           exe=.exe; [ "$RUNNER_OS" = Windows ] || exe=
-          cli="$PWD/dist/$PACKAGE/bin/mgfx$exe"
+          cli="$PWD/dist/$PACKAGE/mgfx$exe"
           "$cli" --version
           "$cli" run --help > /dev/null
           work=$(mktemp -d)
@@ -426,7 +432,7 @@ jobs:
       - name: Package the CLI
         shell: bash
         run: |
-          tar -C "dist/$PACKAGE" -czf "dist/$PACKAGE.tar.gz" bin
+          tar -C dist -czf "dist/$PACKAGE.tar.gz" "$PACKAGE"
           ls -lh dist
 
       - uses: actions/upload-artifact@v5

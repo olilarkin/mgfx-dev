@@ -1,0 +1,191 @@
+name: Native build
+
+# Builds the library, every example and js_canvas_demo (the script runner) on
+# macOS, Windows and Linux. Each platform's binaries are uploaded as a workflow
+# artifact; pushing a v* tag also attaches them to a GitHub release.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build:
+    name: build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos
+            os: macos-15
+            platform: mac
+          - name: windows
+            os: windows-2022
+            platform: win
+          - name: linux
+            os: ubuntu-24.04
+            platform: linux
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 2G
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_COMPILERCHECK: content
+      CMAKE_BUILD_PARALLEL_LEVEL: 4
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      # The repository token cannot read the private jsengine submodule.
+      - name: Read pinned jsengine revision
+        id: engine
+        shell: bash
+        run: echo "revision=$(git rev-parse HEAD:modules/jsengine)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v6
+        with:
+          repository: olilarkin/jsengine
+          ref: ${{ steps.engine.outputs.revision }}
+          path: modules/jsengine
+          ssh-key: ${{ secrets.JSENGINE_DEPLOY_KEY }}
+          persist-credentials: false
+      - name: Fetch public submodules over HTTPS
+        shell: bash
+        run: |
+          git -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1 -- modules ':(exclude)modules/jsengine'
+          git -C modules/jsengine -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1
+
+      - name: Install build tools (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ninja ccache
+
+      - name: Install build tools (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ninja ccache -y --no-progress
+
+      - name: Install build tools and libraries (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build pkg-config clang ccache python3 \
+            libasound2-dev libpulse-dev libaudio-dev libfribidi-dev libjack-dev \
+            libsndio-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev \
+            libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev \
+            libdrm-dev libgbm-dev libgl1-mesa-dev libgles2-mesa-dev libegl1-mesa-dev \
+            libdbus-1-dev libibus-1.0-dev libudev-dev libthai-dev \
+            libfontconfig1-dev libfreetype-dev libglu1-mesa-dev \
+            libx11-xcb-dev libxcb1-dev libxcb-xkb-dev \
+            libpipewire-0.3-dev libwayland-dev libdecor-0-dev liburing-dev \
+            libwebkit2gtk-4.1-dev
+
+      - name: Resolve dependency cache path
+        shell: bash
+        run: |
+          dir="$(cd .. && pwd)/mgfx-cache/${{ matrix.platform }}"
+          [ "$RUNNER_OS" = Windows ] && dir=$(cygpath -m "$dir")
+          echo "DEPS_CACHE=$dir" >> "$GITHUB_ENV"
+          ccache --zero-stats
+
+      # Prebuilt Skia and the other FetchContent downloads. The build tree is
+      # configured from scratch each run; ccache keeps it fast.
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ${{ env.DEPS_CACHE }}/*-src
+            ${{ env.DEPS_CACHE }}/*-subbuild
+          key: native-deps-${{ matrix.platform }}-${{ runner.arch }}-${{ hashFiles('cmake/*.cmake') }}
+
+      - uses: actions/cache@v5
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: native-objects-${{ matrix.platform }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: |
+            native-objects-${{ matrix.platform }}-${{ runner.arch }}-
+
+      - name: Configure and build (macOS, Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          extra=()
+          if [ "$RUNNER_OS" = Linux ]; then
+            extra+=(-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++)
+          fi
+          cmake -S . -B build/ci -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DFETCHCONTENT_BASE_DIR="$DEPS_CACHE" \
+            -DBUILD_TESTING=OFF -DJSENGINE_BUILD_TESTS=OFF \
+            -DMGFX_FETCH_SPONZA=OFF "${extra[@]}"
+          cmake --build build/ci
+          ccache --show-stats
+
+      # Static, as build.bat builds it: one .exe per example, plus icudtl.dat.
+      - name: Configure and build (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake -S . -B build/ci -G Ninja -DCMAKE_BUILD_TYPE=Release ^
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ ^
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache ^
+            -DFETCHCONTENT_BASE_DIR="%DEPS_CACHE%" ^
+            -DMGFX_STATIC=ON -DBUILD_TESTING=OFF -DJSENGINE_BUILD_TESTS=OFF ^
+            -DMGFX_FETCH_SPONZA=OFF || exit /b 1
+          cmake --build build/ci || exit /b 1
+          ccache --show-stats
+
+      - name: Check the script runner starts
+        shell: bash
+        run: |
+          exe=build/ci/js_canvas_demo
+          [ "$RUNNER_OS" = Windows ] && exe=$exe.exe
+          test -x "$exe"
+          "$exe" --help
+
+      # A tarball keeps the executable bits that artifact uploads drop.
+      - name: Package binaries
+        shell: bash
+        run: |
+          tar -C build/ci -czf "$RUNNER_TEMP/mgfx-examples-${{ matrix.platform }}-${{ runner.arch }}.tar.gz" \
+            --exclude=CMakeFiles --exclude=_deps --exclude=Testing --exclude=header-checks \
+            --exclude='*.o' --exclude='*.obj' --exclude='*.a' --exclude='*.lib' --exclude='*.pdb' \
+            --exclude='*.ninja' --exclude='.ninja_*' --exclude='*.cmake' \
+            --exclude=CMakeCache.txt --exclude=compile_commands.json .
+          ls -lh "$RUNNER_TEMP"/*.tar.gz
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: mgfx-examples-${{ matrix.platform }}-${{ runner.arch }}
+          path: ${{ runner.temp }}/mgfx-examples-${{ matrix.platform }}-${{ runner.arch }}.tar.gz
+          retention-days: 14
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes
+          gh release upload "$TAG" dist/*.tar.gz --repo "$GITHUB_REPOSITORY" --clobber

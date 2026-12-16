@@ -75,6 +75,16 @@ endif()
 
 set(FETCHCONTENT_QUIET OFF)
 
+# Executables find libmgfx and SDL next to themselves (target_copy_*_binaries),
+# so a build tree still runs after it is moved or archived, as the CI release
+# archives are.
+if(APPLE)
+  list(APPEND CMAKE_BUILD_RPATH "@executable_path")
+elseif(UNIX AND NOT EMSCRIPTEN)
+  set(CMAKE_BUILD_RPATH_USE_ORIGIN ON)
+  list(APPEND CMAKE_BUILD_RPATH "$ORIGIN")
+endif()
+
 # Static libraries (imgui, jsengine, ...) are linked into libmgfx.so or a plugin,
 # so they must be position-independent. macOS and Windows do this anyway; Linux does not.
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
@@ -92,9 +102,13 @@ endif()
 
 # Dependencies
 add_subdirectory(modules/SDL)
-if(EMSCRIPTEN AND CMAKE_C_COMPILER_LAUNCHER MATCHES "ccache" AND TARGET SDL3-static)
+if(CMAKE_C_COMPILER_LAUNCHER MATCHES "ccache")
   # ccache bypasses compilations using SDL's precompiled header by default.
-  set_property(TARGET SDL3-static PROPERTY DISABLE_PRECOMPILE_HEADERS ON)
+  foreach(sdl_target SDL3-static SDL3-shared)
+    if(TARGET ${sdl_target})
+      set_property(TARGET ${sdl_target} PROPERTY DISABLE_PRECOMPILE_HEADERS ON)
+    endif()
+  endforeach()
 endif()
 
 if (MGFX_STATIC)
@@ -102,6 +116,13 @@ if (MGFX_STATIC)
     # No need to copy - statically linked
   endfunction()
 else()
+  # On ELF platforms the loader looks for the soname (libSDL3.so.0), not the
+  # versioned file it points to.
+  if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
+    set(MGFX_SDL3_RUNTIME_FILE "$<TARGET_SONAME_FILE:SDL3::SDL3>")
+  else()
+    set(MGFX_SDL3_RUNTIME_FILE "$<TARGET_FILE:SDL3::SDL3>")
+  endif()
   function(target_copy_sdl3_binaries Target)
     add_custom_command(
       TARGET ${Target}
@@ -109,7 +130,7 @@ else()
       COMMAND
         ${CMAKE_COMMAND}
         -E copy_if_different
-        $<TARGET_FILE:SDL3::SDL3>
+        ${MGFX_SDL3_RUNTIME_FILE}
         $<TARGET_FILE_DIR:${Target}>
     )
   endfunction()

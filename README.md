@@ -12,6 +12,17 @@ Run `make web-serve-examples` to preview locally. To stage the same files as CI,
 `cmake --install build/web-release --component web-examples --prefix "$PWD/build/site"`.
 Each example registered with `configure_emscripten_target` is included automatically.
 
+## JavaScript CLI
+
+The [MGFX CLI](cli/README.md) runs JavaScript programs and packages them as native
+executables or portable project bundles. It is an opt-in desktop build.
+
+```sh
+make cli
+build/cli/mgfx run examples/js_canvas/scripts/breakout.js --watch
+build/cli/mgfx compile examples/js_canvas/scripts/breakout.js -o dist/breakout
+```
+
 ## Feature Overview
 
 ### Core Framework
@@ -153,7 +164,7 @@ brew install ninja ccache
 | `MGFX_STATIC` | OFF | Static linking: self-contained apps and plugins. On Windows this gives a single `.exe`; see [Distributing a Windows App](Documentation/README.md#distributing-a-windows-app) |
 | `MGFX_ENABLE_IMGUI` | ON | Enable Dear ImGui integration |
 | `SKIA_USE_GRAPHITE` | ON | Use Skia Graphite GPU backend with Dawn |
-| `MGFX_ENABLE_VIDEO` | OFF | [Desktop movie playback](Documentation/video.md) with libmpv and Skia Graphite (`make release VIDEO=1`). |
+| `MGFX_ENABLE_VIDEO` | OFF | [Movie playback](Documentation/video.md) on macOS, iOS, Windows and Linux: AVFoundation on Apple, libmpv elsewhere (`make release VIDEO=1`). |
 | `MGFX_ENABLE_CAMERA` | OFF | Enable SDL3 camera capture. Web Make targets enable this automatically. |
 | `MGFX_ENABLE_MIDI` | OFF | Native C++ MIDI device input and output via libremidi (`make release MIDI=1`). |
 | `MGFX_ENABLE_LINK` | OFF | Ableton Link tempo, phase and optional start/stop sync (`make release ABLETON_LINK=1`). |
@@ -330,6 +341,30 @@ Requests with `{sysex: true}` reject. When MIDI is off,
 ./build/dialogs_test       # Native dialog testing
 ./build/multiwindow_demo   # Multi-window support demo
 ```
+
+### Audiovisual demos
+
+Some pieces use rapid flashes and high-contrast patterns. Start at a moderate volume.
+
+With a native release build configured for Graphite and AudioPlayer, build all four pieces together.
+
+```sh
+cmake --build build/release --target infinite_demo rotor_demo signal_demo vortex_demo
+```
+
+Run a binary from `build/release`. Space pauses playback, F toggles fullscreen and Esc exits.
+
+| Demo | What to look for |
+| --- | --- |
+| [infinite_demo](examples/infinite/) | A ball climbs a Penrose triangle as a Shepard tone rises. |
+| [rotor_demo](examples/rotor/) | Synthesized percussion drives a machine of moving metal panels. |
+| [signal_demo](examples/signal/) | Press 1–4 to switch between four studies in sound and motion. |
+| [vortex_demo](examples/vortex/) | A stereo score twists two spirals in a 32-second loop. |
+
+Two JavaScript demos use the [MGFX CLI](cli/README.md) with LabSound enabled.
+
+- Run [AV Sync](examples/js_canvas/scripts/av_sync.js) with `./build/cli/mgfx run examples/js_canvas/scripts/av_sync.js` to see how a looping audio buffer drives the visuals.
+- [Prism](examples/prism/) combines Three.js and a synthesized score. It also requires WebGL. Follow the Windows export instructions to build the executable or render the film.
 
 ## Usage
 

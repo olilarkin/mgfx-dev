@@ -1,0 +1,26 @@
+name: Prune superseded caches
+description: >
+  Delete the caches on the current ref whose key starts with a prefix, except
+  the one just saved, so old entries do not crowd out the rest of the
+  repository's 10 GB cache budget. Needs `actions: write`.
+inputs:
+  prefix:
+    description: Key prefix shared by the entries to prune.
+    required: true
+  keep:
+    description: Key of the entry to keep.
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PREFIX: ${{ inputs.prefix }}
+        KEEP: ${{ inputs.keep }}
+      run: |
+        gh cache list --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "$PREFIX" \
+          --limit 100 --json id,key --jq '.[] | select(.key != env.KEEP) | .id' |
+        while read -r id; do
+          gh cache delete "$id" --repo "$GITHUB_REPOSITORY" || true
+        done

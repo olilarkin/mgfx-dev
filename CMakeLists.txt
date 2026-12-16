@@ -23,6 +23,14 @@ list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
 include(MgfxResources)
 
 # Options
+option(MGFX_BUILD_CLI "Build the native mgfx JavaScript CLI and packager" OFF)
+if(MGFX_BUILD_CLI)
+  # Defaults for a fresh CLI build. Allow smaller builds via explicit overrides.
+  foreach(feature CAMERA WEBGL LABSOUND)
+    set(MGFX_ENABLE_${feature} ON CACHE BOOL "Enable ${feature} in the CLI runtime")
+  endforeach()
+  set(MGFX_STATIC ON CACHE BOOL "Link the CLI runtime statically")
+endif()
 option(MGFX_STATIC "Build with static linking (for plugin distribution)" OFF)
 option(MGFX_ENABLE_IMGUI "Enable Dear ImGui integration" ON)
 option(SKIA_USE_GRAPHITE "Use Skia Graphite GPU backend with Dawn" ON)
@@ -33,7 +41,13 @@ option(MGFX_ENABLE_LABSOUND "Enable native Web Audio bindings for JavaScript via
 option(MGFX_ENABLE_WEBGL "Enable experimental WebGL for JavaScript via ANGLE (Windows and macOS)" OFF)
 option(MGFX_ENABLE_JS_V8 "Enable V8 JavaScript engine backend (high-performance JIT)" OFF)
 option(MGFX_ENABLE_JS_JSC "Enable JavaScriptCore engine backend (Apple platforms only, zero-cost)" OFF)
-option(MGFX_ENABLE_VIDEO "Enable desktop video playback via libmpv" OFF)
+option(MGFX_ENABLE_VIDEO "Enable video playback (AVFoundation on Apple, libmpv elsewhere)" OFF)
+if(APPLE)
+  set(MGFX_VIDEO_BACKEND "avfoundation" CACHE STRING "Video playback backend: avfoundation or mpv")
+else()
+  set(MGFX_VIDEO_BACKEND "mpv" CACHE STRING "Video playback backend: avfoundation or mpv")
+endif()
+set_property(CACHE MGFX_VIDEO_BACKEND PROPERTY STRINGS avfoundation mpv)
 option(MGFX_ENABLE_CAMERA "Enable camera capture support via SDL3" OFF)
 option(MGFX_ENABLE_MIDI "Enable native MIDI device I/O via libremidi" OFF)
 option(MGFX_ENABLE_LINK "Enable Ableton Link synchronization for the beat clock" OFF)
@@ -60,6 +74,16 @@ endif()
 
 set(FETCHCONTENT_QUIET OFF)
 
+# Executables find libmgfx and SDL next to themselves (target_copy_*_binaries),
+# so a build tree still runs after it is moved or archived, as the CI release
+# archives are.
+if(APPLE)
+  list(APPEND CMAKE_BUILD_RPATH "@executable_path")
+elseif(UNIX AND NOT EMSCRIPTEN)
+  set(CMAKE_BUILD_RPATH_USE_ORIGIN ON)
+  list(APPEND CMAKE_BUILD_RPATH "$ORIGIN")
+endif()
+
 # Static libraries (imgui, jsengine, ...) are linked into libmgfx.so or a plugin,
 # so they must be position-independent. macOS and Windows do this anyway; Linux does not.
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
@@ -77,9 +101,13 @@ endif()
 
 # Dependencies
 add_subdirectory(modules/SDL)
-if(EMSCRIPTEN AND CMAKE_C_COMPILER_LAUNCHER MATCHES "ccache" AND TARGET SDL3-static)
+if(CMAKE_C_COMPILER_LAUNCHER MATCHES "ccache")
   # ccache bypasses compilations using SDL's precompiled header by default.
-  set_property(TARGET SDL3-static PROPERTY DISABLE_PRECOMPILE_HEADERS ON)
+  foreach(sdl_target SDL3-static SDL3-shared)
+    if(TARGET ${sdl_target})
+      set_property(TARGET ${sdl_target} PROPERTY DISABLE_PRECOMPILE_HEADERS ON)
+    endif()
+  endforeach()
 endif()
 
 if (MGFX_STATIC)
@@ -87,6 +115,13 @@ if (MGFX_STATIC)
     # No need to copy - statically linked
   endfunction()
 else()
+  # On ELF platforms the loader looks for the soname (libSDL3.so.0), not the
+  # versioned file it points to.
+  if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
+    set(MGFX_SDL3_RUNTIME_FILE "$<TARGET_SONAME_FILE:SDL3::SDL3>")
+  else()
+    set(MGFX_SDL3_RUNTIME_FILE "$<TARGET_FILE:SDL3::SDL3>")
+  endif()
   function(target_copy_sdl3_binaries Target)
     add_custom_command(
       TARGET ${Target}
@@ -94,7 +129,7 @@ else()
       COMMAND
         ${CMAKE_COMMAND}
         -E copy_if_different
-        $<TARGET_FILE:SDL3::SDL3>
+        ${MGFX_SDL3_RUNTIME_FILE}
         $<TARGET_FILE_DIR:${Target}>
     )
   endfunction()
@@ -656,6 +691,12 @@ if(MGFX_ENABLE_MIDI)
   mgfx_enable_midi()
 endif()
 
+# ANGLE must precede Skia's opengl32 dependency on Windows. Otherwise
+# static consumers resolve common GLES calls such as glReadPixels to desktop GL.
+if(MGFX_ENABLE_JS)
+  include(cmake/WebGL.cmake)
+endif()
+
 # Base libraries
 if (MGFX_STATIC)
   target_link_libraries(mgfx PUBLIC SDL3::SDL3-static skia::skia)
@@ -744,12 +785,15 @@ if(MGFX_ENABLE_MARKDOWN AND MGFX_ENABLE_SKPARAGRAPH)
 endif()
 if(MGFX_ENABLE_JS)
   target_link_libraries(mgfx PRIVATE jsengine)
-  include(cmake/WebGL.cmake)
   if(MGFX_ENABLE_LABSOUND AND NOT EMSCRIPTEN)
     include(cmake/FetchLabSound.cmake)
     mgfx_add_labsound()
     target_sources(mgfx PRIVATE src/js/mgfx_js_webaudio.cpp)
     target_link_libraries(mgfx PRIVATE LabSound)
+    if(APPLE)
+      # LabSound's FFT and vector maths use vDSP; its own target does not link Accelerate.
+      target_link_libraries(mgfx PRIVATE "-framework Accelerate")
+    endif()
     target_compile_definitions(mgfx PRIVATE MGFX_HAS_LABSOUND)
   endif()
   if(WIN32)
@@ -769,15 +813,29 @@ if(MGFX_ENABLE_JS)
   endif()
 endif()
 if(MGFX_ENABLE_VIDEO)
-  if(EMSCRIPTEN OR IOS OR ANDROID OR NOT SKIA_USE_GRAPHITE)
-    message(FATAL_ERROR "MGFX_ENABLE_VIDEO requires desktop Skia Graphite and libmpv")
+  if(EMSCRIPTEN OR ANDROID OR NOT SKIA_USE_GRAPHITE)
+    message(FATAL_ERROR "MGFX_ENABLE_VIDEO requires Skia Graphite on desktop or iOS")
   endif()
-  find_path(MPV_INCLUDE_DIR mpv/render.h HINTS ENV MPV_ROOT PATH_SUFFIXES include REQUIRED)
-  find_library(MPV_LIBRARY NAMES mpv libmpv mpv-2 libmpv-2 libmpv.dll.a
-               HINTS ENV MPV_ROOT PATH_SUFFIXES lib REQUIRED)
-  target_sources(mgfx PRIVATE src/media/mgfx_video.cpp include/mgfx/mgfx_video.h)
-  target_include_directories(mgfx SYSTEM PRIVATE "${MPV_INCLUDE_DIR}")
-  target_link_libraries(mgfx PRIVATE "${MPV_LIBRARY}")
+  if(MGFX_VIDEO_BACKEND STREQUAL "avfoundation")
+    if(NOT APPLE)
+      message(FATAL_ERROR "MGFX_VIDEO_BACKEND=avfoundation is only available on Apple platforms")
+    endif()
+    target_sources(mgfx PRIVATE src/media/mgfx_video_avfoundation.mm include/mgfx/mgfx_video.h)
+    set_source_files_properties(src/media/mgfx_video_avfoundation.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+    target_link_libraries(mgfx PRIVATE "-framework AVFoundation" "-framework CoreMedia")
+  elseif(MGFX_VIDEO_BACKEND STREQUAL "mpv")
+    if(IOS OR VISIONOS)
+      message(FATAL_ERROR "MGFX_VIDEO_BACKEND=mpv is desktop-only; use avfoundation on iOS")
+    endif()
+    find_path(MPV_INCLUDE_DIR mpv/render.h HINTS ENV MPV_ROOT PATH_SUFFIXES include REQUIRED)
+    find_library(MPV_LIBRARY NAMES mpv libmpv mpv-2 libmpv-2 libmpv.dll.a
+                 HINTS ENV MPV_ROOT PATH_SUFFIXES lib REQUIRED)
+    target_sources(mgfx PRIVATE src/media/mgfx_video_mpv.cpp include/mgfx/mgfx_video.h)
+    target_include_directories(mgfx SYSTEM PRIVATE "${MPV_INCLUDE_DIR}")
+    target_link_libraries(mgfx PRIVATE "${MPV_LIBRARY}")
+  else()
+    message(FATAL_ERROR "Unknown MGFX_VIDEO_BACKEND '${MGFX_VIDEO_BACKEND}' (use avfoundation or mpv)")
+  endif()
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_VIDEO)
 endif()
 
@@ -981,11 +1039,7 @@ if(MGFX_BUILD_TESTS AND SKIA_USE_GRAPHITE AND NOT EMSCRIPTEN AND NOT IOS)
   target_link_libraries(mgfx_header_checks PRIVATE mgfx)
   set_target_properties(mgfx_header_checks PROPERTIES UNITY_BUILD OFF)
 
-  set(mgfx_tests window_lifecycle render_concurrency waveform_rendering midi beat_clock)
-  if(MGFX_ENABLE_VIDEO)
-    list(APPEND mgfx_tests video)
-  endif()
-  foreach(test_name IN LISTS mgfx_tests)
+  foreach(test_name IN ITEMS window_lifecycle render_concurrency waveform_rendering midi beat_clock)
     add_executable(${test_name}_test tests/${test_name}_test.cpp)
     target_link_libraries(${test_name}_test PRIVATE mgfx)
     target_compile_features(${test_name}_test PRIVATE cxx_std_20)
@@ -1014,13 +1068,32 @@ if(MGFX_BUILD_TESTS AND SKIA_USE_GRAPHITE AND NOT EMSCRIPTEN AND NOT IOS)
   add_test(NAME widget_rendering COMMAND widget_rendering_test)
 endif()
 
+# Video playback test. On iOS it is built for the simulator and run with
+# `xcrun simctl spawn booted <build>/video_test` (see Documentation/video.md).
+if(MGFX_BUILD_TESTS AND MGFX_ENABLE_VIDEO)
+  if(MGFX_VIDEO_BACKEND STREQUAL "avfoundation")
+    add_executable(video_test tests/video_test.cpp tests/video_test_movie_avfoundation.mm)
+    set_source_files_properties(tests/video_test_movie_avfoundation.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+    target_link_libraries(video_test PRIVATE "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo")
+    target_compile_definitions(video_test PRIVATE MGFX_TEST_VIDEO_ROTATION)
+  else()
+    add_executable(video_test tests/video_test.cpp tests/video_test_movie_y4m.cpp)
+  endif()
+  target_link_libraries(video_test PRIVATE mgfx)
+  target_compile_features(video_test PRIVATE cxx_std_20)
+  target_treat_all_warnings_as_errors(video_test)
+  if(NOT IOS AND NOT VISIONOS)
+    add_test(NAME video COMMAND video_test)
+    set_tests_properties(video PROPERTIES TIMEOUT 60)
+  endif()
+endif()
+
 # Native SwiftUI app; independently selectable from the SDL example executables.
 if(APPLE AND MGFX_BUILD_SWIFTUI_DEMO)
   add_subdirectory(examples/swiftui_glass)
 endif()
 
-# Examples (only built when MGFX_BUILD_EXAMPLES is ON)
-if(MGFX_BUILD_EXAMPLES)
+if(MGFX_BUILD_EXAMPLES OR MGFX_BUILD_CLI)
 
 # Example common library (CLI args, screenshots, utilities)
 add_library(example_common STATIC
@@ -1044,6 +1117,13 @@ if(EMSCRIPTEN)
   target_link_options(example_common PUBLIC -sJSPI -Wno-experimental)
 endif()
 set_target_properties(example_common PROPERTIES CXX_STANDARD 20)
+endif()
+
+if(MGFX_BUILD_CLI)
+  include(cmake/Cli.cmake)
+endif()
+
+if(MGFX_BUILD_EXAMPLES)
 
 # Triangle demo example
 add_executable(triangle_demo
@@ -1889,6 +1969,28 @@ if(MGFX_ENABLE_WEBVIEW AND MGFX_ENABLE_JS AND SKIA_USE_GRAPHITE)
       $<TARGET_FILE_DIR:monaco_editor_demo>/scripts
     COMMENT "Copying default scripts"
   )
+endif()
+
+# Native audiovisual demos driven by the audio playback clock
+if(MGFX_ENABLE_PLAYER AND SKIA_USE_GRAPHITE AND NOT EMSCRIPTEN)
+  foreach(piece IN ITEMS infinite rotor signal vortex)
+    set(demo ${piece}_demo)
+    add_executable(${demo}
+        examples/${piece}/main.cpp
+        examples/${piece}/${demo}.cpp
+        examples/${piece}/${demo}.h
+    )
+    target_link_libraries(${demo} PRIVATE mgfx example_common)
+    set_target_properties(${demo} PROPERTIES CXX_STANDARD 20)
+    target_treat_all_warnings_as_errors(${demo})
+    target_copy_webgpu_binaries(${demo})
+    target_copy_sdl3_binaries(${demo})
+    target_copy_mgfx_binaries(${demo})
+  endforeach()
+  target_sources(rotor_demo PRIVATE examples/rotor/score.cpp examples/rotor/gestures.inc)
+  target_link_libraries(rotor_demo PRIVATE glm::glm)
+  target_sources(signal_demo PRIVATE examples/signal/score.cpp)
+  target_sources(vortex_demo PRIVATE examples/vortex/score.cpp)
 endif()
 
 # Audio Visualizer demo (requires AudioPlayer, Graphite, and ImGui)

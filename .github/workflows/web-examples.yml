@@ -16,6 +16,9 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: write  # pruning superseded caches
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 1G
@@ -47,10 +50,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ccache ninja-build
           ccache --zero-stats
+          echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
           echo "WEB_CACHE=$(realpath -m ../mgfx-cache/web)" >> "$GITHUB_ENV"
 
       # Keep the SDK (including Emscripten ports) and FetchContent downloads
       # across source changes. Configure the build tree from scratch each run.
+      # A stale entry is still worth restoring: the emsdk stamp in the
+      # Makefile installs a new Emscripten over it, and FetchContent fetches
+      # only what changed. Older entries are pruned after each save.
       - uses: actions/cache@v5
         with:
           path: |
@@ -58,20 +65,23 @@ jobs:
             ${{ env.WEB_CACHE }}/*-src
             ${{ env.WEB_CACHE }}/*-subbuild
           key: web-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', 'cmake/FetchSkia.cmake', 'cmake/FetchCmark.cmake') }}
+          restore-keys: web-deps-${{ runner.os }}-${{ runner.arch }}-
 
-      - uses: actions/cache@v5
+      # ccache checks the compiler itself, so an Emscripten update only
+      # makes misses, never wrong objects.
+      - uses: actions/cache/restore@v5
+        id: objects
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: web-objects-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile') }}-${{ github.sha }}
-          restore-keys: |
-            web-objects-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile') }}-
+          key: web-objects-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: web-objects-${{ runner.os }}-${{ runner.arch }}-
 
-      - uses: actions/cache@v5
+      - uses: actions/cache/restore@v5
+        id: opt
         with:
           path: ${{ env.WASM_OPT_CACHE }}
           key: web-opt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/wasm-opt-cache.py') }}-${{ github.sha }}
-          restore-keys: |
-            web-opt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/wasm-opt-cache.py') }}-
+          restore-keys: web-opt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/wasm-opt-cache.py') }}-
 
       - name: Build and stage WASM examples
         run: |
@@ -86,6 +96,37 @@ jobs:
           ccache --show-stats --verbose
           cmake --install build/web-release --component web-examples --prefix "$RUNNER_TEMP/site"
           test -s "$RUNNER_TEMP/site/web/project/manifest.json"
+
+      # Keep only the objects this build used, so the cache does not grow
+      # until CCACHE_MAXSIZE. (The wasm-opt cache holds one entry per output.)
+      - name: Trim ccache to this build
+        if: always()
+        run: ccache --evict-older-than "$(( $(date +%s) - JOB_START + 60 ))s"
+      - uses: actions/cache/save@v5
+        if: always()
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.objects.outputs.cache-primary-key }}
+      - uses: actions/cache/save@v5
+        if: always()
+        with:
+          path: ${{ env.WASM_OPT_CACHE }}
+          key: ${{ steps.opt.outputs.cache-primary-key }}
+      - name: Prune superseded caches
+        if: always() && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEEP: >-
+            web-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', 'cmake/FetchSkia.cmake', 'cmake/FetchCmark.cmake') }}
+            ${{ steps.objects.outputs.cache-primary-key }}
+            ${{ steps.opt.outputs.cache-primary-key }}
+        run: |
+          for prefix in web-deps- web-objects- web-opt-; do
+            gh cache list --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "$prefix" \
+              --limit 100 --json id,key --jq '.[] | "\(.id) \(.key)"'
+          done | while read -r id key; do
+            case " $KEEP " in *" $key "*) ;; *) gh cache delete "$id" --repo "$GITHUB_REPOSITORY" || true ;; esac
+          done
 
       - uses: actions/upload-pages-artifact@v5
         with:

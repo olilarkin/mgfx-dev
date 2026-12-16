@@ -8,7 +8,8 @@ class SkImage;
 
 namespace mgfx {
 
-/// Desktop movie playback (MGFX_ENABLE_VIDEO). Use from one thread.
+/// Movie playback (MGFX_ENABLE_VIDEO): AVFoundation on macOS and iOS, libmpv on
+/// Windows and Linux. Use from one thread.
 /// The backend owns audio output and the playback clock.
 class MGFX_API VideoPlayer {
 public:

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>com.mgfx.runtime</string>
+    <key>CFBundleName</key>
+    <string>MGFX</string>
+    <key>CFBundleVersion</key>
+    <string>1.0</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>JavaScript sketches can use the microphone for audio analysis and recording.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>JavaScript sketches can use the camera to display and process video.</string>
+    <key>NSCameraUseContinuityCameraDeviceType</key>
+    <true/>
+</dict>
+</plist>

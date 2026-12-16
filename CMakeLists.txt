@@ -709,6 +709,11 @@ target_include_directories(mgfx
 )
 target_compile_features(mgfx PUBLIC cxx_std_20)
 
+if(MGFX_ENABLE_BOX3D)
+  # Only consumers of the header-only bridge need these dependencies.
+  target_link_libraries(mgfx INTERFACE box3d::box3d glm::glm)
+endif()
+
 if(MGFX_ENABLE_LINK)
   include(cmake/AbletonLink.cmake)
   mgfx_enable_link()
@@ -1756,7 +1761,7 @@ if(MGFX_ENABLE_BOX3D AND SKIA_USE_GRAPHITE)
   add_executable(box3d_demo
       examples/box3d/main.cpp
   )
-  target_link_libraries(box3d_demo PRIVATE mgfx box3d::box3d glm::glm example_common)
+  target_link_libraries(box3d_demo PRIVATE mgfx example_common)
   set_target_properties(box3d_demo PROPERTIES CXX_STANDARD 20)
   target_treat_all_warnings_as_errors(box3d_demo)
   target_copy_webgpu_binaries(box3d_demo)

@@ -31,10 +31,19 @@ policy.
 
 `include/mgfx/mgfx_box3d.h` is a header-only bridge between box3d's C math types and glm.
 It has no dependency on any MGFX runtime object, so it can be reused from any
-example or plugin.
+example or plugin. When building MGFX from source with `MGFX_ENABLE_BOX3D=ON`,
+linking `mgfx` supplies both `box3d::box3d` and `glm::glm` to your target.
+
+```cmake
+target_link_libraries(my_plugin PRIVATE mgfx)
+```
+
+The same option installs the helper as `include/mgfx/mgfx_box3d.h`. If you
+use an installed library or XCFramework without the source-tree CMake target,
+add the Box3D and GLM include paths and link the Box3D library yourself.
 
 ```cpp
-#include "mgfx_box3d.h"
+#include <mgfx/mgfx_box3d.h>
 
 // Convert box3d types to glm
 glm::vec3 v = mgfx::box3d::toGlm(b3Body_GetPosition(body));

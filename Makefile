@@ -60,7 +60,11 @@ endif
 
 # Native builds
 MIDI_ARGS = -DMGFX_ENABLE_MIDI=$(if $(filter 1,$(MIDI)),ON,OFF)
-.PHONY: debug release
+.PHONY: debug release cli
+
+cli:
+	cmake -B build/cli $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_NATIVE) -DCMAKE_BUILD_TYPE=Release -DMGFX_BUILD_CLI=ON -DMGFX_BUILD_EXAMPLES=OFF -DJSENGINE_BUILD_TESTS=OFF
+	cmake --build build/cli --target mgfx_cli
 
 debug:
 	cmake -B build/debug$(LINK_SUFFIX) $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_NATIVE) $(LINK_ARGS) $(CAMERA_ARGS) $(MIDI_ARGS) $(WEBGL_ARGS) $(VIDEO_ARGS) -DCMAKE_BUILD_TYPE=Debug

@@ -23,6 +23,16 @@ list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
 include(MgfxResources)
 
 # Options
+option(MGFX_BUILD_CLI "Build the native mgfx JavaScript CLI and packager" OFF)
+if(MGFX_BUILD_CLI)
+  # Defaults for a fresh CLI build. Allow smaller builds via explicit overrides.
+  foreach(feature CAMERA WEBGL LABSOUND)
+    set(MGFX_ENABLE_${feature} ON CACHE BOOL "Enable ${feature} in the CLI runtime")
+  endforeach()
+  if(NOT WIN32)
+    set(MGFX_STATIC ON CACHE BOOL "Link the CLI runtime statically")
+  endif()
+endif()
 option(MGFX_STATIC "Build with static linking (for plugin distribution)" OFF)
 option(MGFX_ENABLE_IMGUI "Enable Dear ImGui integration" ON)
 option(SKIA_USE_GRAPHITE "Use Skia Graphite GPU backend with Dawn" ON)
@@ -1044,8 +1054,7 @@ if(APPLE AND MGFX_BUILD_SWIFTUI_DEMO)
   add_subdirectory(examples/swiftui_glass)
 endif()
 
-# Examples (only built when MGFX_BUILD_EXAMPLES is ON)
-if(MGFX_BUILD_EXAMPLES)
+if(MGFX_BUILD_EXAMPLES OR MGFX_BUILD_CLI)
 
 # Example common library (CLI args, screenshots, utilities)
 add_library(example_common STATIC
@@ -1069,6 +1078,13 @@ if(EMSCRIPTEN)
   target_link_options(example_common PUBLIC -sJSPI -Wno-experimental)
 endif()
 set_target_properties(example_common PROPERTIES CXX_STANDARD 20)
+endif()
+
+if(MGFX_BUILD_CLI)
+  include(cmake/Cli.cmake)
+endif()
+
+if(MGFX_BUILD_EXAMPLES)
 
 # Triangle demo example
 add_executable(triangle_demo

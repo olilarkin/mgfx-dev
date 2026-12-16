@@ -218,6 +218,10 @@ void JsContext::dispatchEvent(const Event& event)
                 eventInit = std::format("{{ data: '{}' }}", escapedText);
             }
             break;
+        case Event::Type::WindowFocusLost:
+            eventType = "blur";
+            eventInit = "{}";
+            break;
         case Event::Type::WindowResized:
             eventType = "resize";
             eventInit = std::format("{{ width: {}, height: {} }}",

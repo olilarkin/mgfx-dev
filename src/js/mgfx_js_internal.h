@@ -162,6 +162,9 @@ struct AnimationFrameCallback {
 
 // Shared per-context state. Keep destruction order intact when adding bindings.
 struct JsContext::Impl {
+    std::shared_ptr<BeatClock> clock;
+    BeatClock& getBeatClock();
+    void registerClockBindings();
     Context* context = nullptr;  // For multi-window support
     WindowRef window;
     Canvas2D* currentCanvas = nullptr;

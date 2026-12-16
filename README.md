@@ -167,6 +167,77 @@ brew install ninja ccache
 | `MGFX_ENABLE_VIDEO` | OFF | [Movie playback](Documentation/video.md) on macOS, iOS, Windows and Linux: AVFoundation on Apple, libmpv elsewhere (`make release VIDEO=1`). |
 | `MGFX_ENABLE_CAMERA` | OFF | Enable SDL3 camera capture. Web Make targets enable this automatically. |
 | `MGFX_ENABLE_MIDI` | OFF | Native C++ MIDI device input and output via libremidi (`make release MIDI=1`). |
+| `MGFX_ENABLE_LINK` | OFF | Ableton Link tempo, phase and optional start/stop sync (`make release ABLETON_LINK=1`). |
+
+### Shared beat clock and Ableton Link
+
+`mgfx::BeatClock` and JavaScript's `mgfx.clock` run locally at 120 BPM by
+default. Network synchronization requires a native Link build and an explicit
+runtime opt-in. The [Tidal example](examples/js_canvas/scripts/midi.js) works
+with or without MIDI hardware.
+
+```sh
+make release ABLETON_LINK=1 MIDI=1
+./build/release/js_canvas_demo examples/js_canvas/scripts/midi.js
+```
+
+Press **L** to join or leave a Link session. The four markers show the current
+beat in a four-beat cycle. **−/+** changes tempo for the session. **P** toggles
+transport and **Y** enables or disables sharing start/stop changes. Link's beat
+timeline keeps advancing while stopped. Tidal uses the phase for motion and
+the transport for the brightness pulse.
+
+**Flashing lights** — press **T** to toggle a beat-synced strobe. It starts
+off and switches off when the window loses focus. The first beat of each
+four-beat cycle gets a stronger burst. Above 150 BPM the effect skips beats.
+With start/stop sync enabled, the strobe waits for playback.
+
+```js
+// After the user enables Link in your UI
+if (mgfx.clock.linkAvailable) mgfx.clock.setLinkEnabled(true);
+
+// Capture once per frame. The optional second argument is display latency in ms.
+const s = mgfx.clock.capture(4, 0);
+const angle = 2 * Math.PI * s.phase / s.quantum;
+console.log(s.bpm, s.beat, angle, s.playing, s.linkEnabled, s.peers);
+```
+
+Use `setTempo(bpm)` (20–999), `setPlaying(bool)` and `setStartStopSync(bool)`
+on the control thread. Snapshots report `timeMs` and `transportTimeMs` in the
+clock's monotonic time domain. Use the same quantum on peers and compare
+phase in beats. Absolute beat numbers and clock origins can differ.
+
+For a native audio callback and a scripted visualization, create the clock
+once before starting audio. Keep it alive until after audio stops.
+
+```cpp
+#include <mgfx/mgfx_beat_clock.h>
+
+auto clock = std::make_shared<mgfx::BeatClock>(120);
+jsContext.setBeatClock(clock); // Before loading the script
+
+// Audio callback, once per buffer. Supply the time of the first audible
+// sample in the clock's domain, or estimate it using known output latency.
+auto block = clock->captureAudio(clock->now() + outputLatency, 4);
+double beat = block.beatAtFrame(frameIndex, sampleRate);
+
+// Native render callback, once per frame
+auto visual = clock->capture(clock->now() + displayLatency, 4);
+```
+
+Use microseconds for latency offsets. The host supplies latency estimates.
+The clock does not change audio device timing or automatically retime existing
+audio playback. Use one audio reader and one UI/control thread per clock.
+`JsContext::beatClock()` returns the script's clock if the host prefers to
+adopt it. `JsContext::reload()` preserves it.
+
+CMake reuses an existing `Ableton::Link` target or fetches Link 4.1.1 and its
+Asio submodule via Git. Set `FETCHCONTENT_SOURCE_DIR_ABLETON_LINK` to an
+absolute checkout path with initialized submodules for offline builds.
+Review [Ableton's license](https://github.com/Ableton/link/blob/Link-4.1.1/LICENSE.md)
+before distributing a Link-enabled build. With `MGFX_BUILD_TESTS=ON`, run
+`beat_clock_test --peers` manually to check discovery and phase agreement
+between two participants. The regular tests leave networking disabled.
 
 ### MIDI for standalone apps and plugins
 

@@ -173,6 +173,7 @@ void JsContext::Impl::initContext()
     setupFontEnumerationBindings();
     setupTextInputBindings();
     injectPreamble();
+    registerClockBindings();
 
     // WebGPU bindings (after main preamble so canvas object exists)
     // Pass pointer to resourceManager so it can be accessed when JS runs
@@ -813,7 +814,9 @@ void JsContext::reload()
     }
 
     // Recreate context
+    auto clock = impl_->clock;
     impl_ = std::make_unique<Impl>(context, win);
+    impl_->clock = std::move(clock);
     impl_->basePath_ = basePath;
     impl_->errorCallback = errCallback;
 

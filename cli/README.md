@@ -10,8 +10,16 @@ cmake --build build/cli --target mgfx_cli
 cmake --install build/cli --component cli --prefix build/cli-install
 ```
 
-Keep the installed `bin` folder together and put it on PATH. It contains the
-launcher, the JavaScript host, p5 adapters and any required runtime libraries.
+On macOS and Linux the CLI is one executable, `mgfx`, with MGFX, the
+JavaScript host and the p5 adapters linked in: copy it anywhere on PATH. To
+run a script it starts a second copy of itself, which lets it remove the
+files a bundle or standalone executable extracts once the script exits.
+
+On Windows the launcher, `mgfx.exe`, starts the JavaScript host,
+`mgfx_runtime.exe`, beside it. The launcher loads none of MGFX's DLLs, so a
+standalone executable can extract them before the host needs them. Keep the
+installed `bin` folder together and put it on PATH: it holds both programs,
+the p5 adapters, `icudtl.dat` and the DLLs.
 Use a fresh build directory to get the CLI defaults. These enable camera,
 ANGLE WebGL and LabSound Web Audio alongside MGFX's Graphite, WebGPU, Canvas,
 widgets, ImGui, gamepad, SVG, audio and text support. The first build fetches

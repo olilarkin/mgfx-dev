@@ -4,7 +4,9 @@
 #endif
 
 #include "bundle.h"
+#ifndef MGFX_CLI_SINGLE
 #include "runtime_files.h"
+#endif
 #include <iostream>
 #include <vector>
 
@@ -20,8 +22,17 @@
 #endif
 #endif
 
+#ifdef MGFX_CLI_SINGLE
+// macOS and Linux link MGFX statically, so the runtime is part of this
+// executable: the launcher starts a second copy of itself with this flag first.
+int mgfxRuntimeMain(int argc, char* argv[]);
+#endif
+
 namespace {
 using Args = std::vector<std::string>;
+#ifdef MGFX_CLI_SINGLE
+constexpr const char* runtimeFlag = "--mgfx-runtime";
+#endif
 
 fs::path executablePath() {
 #ifdef _WIN32
@@ -96,6 +107,9 @@ struct SignalScope {
 int run(const fs::path& runtime, Args args) {
     if (!fs::is_regular_file(runtime)) throw std::runtime_error("Missing runtime: " + runtime.string());
     args.insert(args.begin(), runtime.string());
+#ifdef MGFX_CLI_SINGLE
+    args.insert(args.begin() + 1, runtimeFlag);
+#endif
 #ifdef _WIN32
     std::vector<std::wstring> values;
     for (auto& arg : args) values.push_back(quote(fs::path(arg).wstring()));
@@ -178,6 +192,7 @@ void compile(const fs::path& self, const Args& args) {
                     project.add(item.path());
         } else project.add(path);
     }
+#ifndef MGFX_CLI_SINGLE
     if (!dataOnly) {
         for (auto name : runtimeFiles) {
             auto path = self.parent_path() / name;
@@ -185,19 +200,31 @@ void compile(const fs::path& self, const Args& args) {
             project.files.emplace(std::string("runtime/") + name, path);
         }
     }
+#endif
     bundle::write(output, dataOnly ? fs::path{} : self, entry, project.files);
     if (!quiet) std::cout << "Wrote " << output << " (" << fs::file_size(output) << " bytes)\n";
 }
-} // namespace
 
-int main(int argc, char** argv) try {
+// The runtime: the executable itself in a single-file build, else the file
+// beside it (or, in a standalone executable, extracted into dir).
+fs::path runtimePath([[maybe_unused]] const fs::path& self, [[maybe_unused]] const fs::path& dir) {
+#ifdef MGFX_CLI_SINGLE
+    return self;
+#else
+    return dir / runtimeFiles[0];
+#endif
+}
+
+int launch(int argc, char** argv) try {
     auto self = executablePath();
     Args args(argv + 1, argv + argc);
     if (bundle::hasFooter(self)) {
         bundle::TempDirectory temp(fs::temp_directory_path());
         auto entry = bundle::extract(self, temp.path, true);
-        auto runtime = temp.path / "runtime" / runtimeFiles[0];
+        auto runtime = runtimePath(self, temp.path / "runtime");
+#ifndef MGFX_CLI_SINGLE
         bundle::executable(runtime);
+#endif
         args.insert(args.begin(), entry.string());
         return run(runtime, args);
     }
@@ -214,7 +241,7 @@ int main(int argc, char** argv) try {
         else compile(self, args);
     } else if (command == "run") {
         if (args.empty()) throw std::runtime_error("Expected a JavaScript file or bundle");
-        auto runtime = self.parent_path() / runtimeFiles[0];
+        auto runtime = runtimePath(self, self.parent_path());
         if (fs::path(args.front()).extension() == ".bundle" || bundle::hasFooter(args.front())) {
             bundle::TempDirectory temp(fs::temp_directory_path());
             args.front() = bundle::extract(args.front(), temp.path, false).string();
@@ -226,4 +253,16 @@ int main(int argc, char** argv) try {
 } catch (const std::exception& e) {
     std::cerr << "mgfx: " << e.what() << '\n';
     return 1;
+}
+} // namespace
+
+int main(int argc, char** argv) {
+#ifdef MGFX_CLI_SINGLE
+    // Before anything else: a standalone executable has a payload too.
+    if (argc > 1 && std::string_view(argv[1]) == runtimeFlag) {
+        argv[1] = argv[0];
+        return mgfxRuntimeMain(argc - 1, argv + 1);
+    }
+#endif
+    return launch(argc, argv);
 }

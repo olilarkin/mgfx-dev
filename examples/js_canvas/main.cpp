@@ -26,6 +26,9 @@
 #include <functional>
 #include <algorithm>
 #include <SDL3/SDL_keycode.h>
+#ifdef MGFX_CLI_SINGLE
+#include "p5_adapters.h"
+#endif
 
 #ifdef MGFX_HAS_IMGUI
 #include <imgui.h>
@@ -113,7 +116,13 @@ void drawLauncherUI(SkCanvas* canvas, float width, float height, bool isDragOver
 }
 #endif
 
+#ifdef MGFX_CLI_SINGLE
+// The mgfx CLI's launcher (cli/main.cpp) is the program's main and calls this
+// in the process it starts for the runtime.
+int mgfxRuntimeMain(int argc, char* argv[]) {
+#else
 int main(int argc, char* argv[]) {
+#endif
 #ifndef MGFX_HAS_JS
     std::cerr << "This example requires MGFX_ENABLE_JS to be enabled.\n";
     std::cerr << "Reconfigure with: cmake -B build -DMGFX_ENABLE_JS=ON\n";
@@ -279,9 +288,18 @@ int main(int argc, char* argv[]) {
         if (withSound && !jsCtx->executeScript(
                 "if (typeof AudioContext === 'undefined') throw Error('Build with -DMGFX_ENABLE_LABSOUND=ON');",
                 "p5-sound")) return false;
-        return execute(scriptsDir / "p5" / "host.js", "", "") &&
+        // The browser interfaces p5 uses: compiled into a single-file CLI,
+        // beside the executable otherwise.
+        auto adapter = [&](const char* name) {
+#ifdef MGFX_CLI_SINGLE
+            return jsCtx->executeScript(std::string(mgfx_cli::p5Adapter(name)), std::string("p5/") + name);
+#else
+            return execute(scriptsDir / "p5" / name, "", "");
+#endif
+        };
+        return adapter("host.js") &&
                execute(library, "(function(window, self){\n", "\n}).call(globalThis, globalThis, globalThis);") &&
-               (!withSound || execute(scriptsDir / "p5" / "sound.js", "", "")) &&
+               (!withSound || adapter("sound.js")) &&
                (!withSound || execute(addon, "(function(window, self){\n", "\n}).call(globalThis, globalThis, globalThis);")) &&
                execute(path, "__installP5Resize();\n(function(window, self){\n", "\n__startP5(name => eval(name)); }).call(globalThis, globalThis, globalThis);");
     };

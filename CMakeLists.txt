@@ -998,6 +998,9 @@ if(SKIA_USE_GRAPHITE)
 endif()
 
 # Optional module headers
+if(MGFX_ENABLE_BOX3D)
+    list(APPEND MGFX_PUBLIC_HEADERS include/mgfx/mgfx_box3d.h)
+endif()
 if(MGFX_ENABLE_JS)
     list(APPEND MGFX_PUBLIC_HEADERS include/mgfx/mgfx_js.h)
 endif()

@@ -160,7 +160,7 @@ For JavaScript scripting documentation, see the **mgfx-js** skill.
 - `MGFX_ENABLE_SFX` - Enable simple sound effects via SDL3 audio (default: ON)
 - `MGFX_ENABLE_TRACING` - Enable Perfetto tracing for performance profiling (default: OFF)
 - `MGFX_ENABLE_WEBVIEW` - Enable WebView support (WKWebView on macOS; WebKitGTK on Linux when `webkit2gtk-4.1` is installed, rendered offscreen and drawn by MGFX) (default: ON)
-- `MGFX_ENABLE_BOX3D` - Enable box3d rigid-body physics integration and example (default: OFF). Fetches [box3d](https://github.com/erincatto/box3d) via CMake FetchContent and builds `box3d_demo`. Integration helpers live in `src/mgfx_box3d.h`.
+- `MGFX_ENABLE_BOX3D` - Enable box3d rigid-body physics integration and example (default: OFF). Fetches [box3d](https://github.com/erincatto/box3d) via CMake FetchContent and builds `box3d_demo`. Integration helpers live in `include/mgfx/mgfx_box3d.h`.
 
 ## Build Notes
 

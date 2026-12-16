@@ -29,7 +29,7 @@ policy.
 
 ## Integration helper: `mgfx_box3d.h`
 
-`src/mgfx_box3d.h` is a header-only bridge between box3d's C math types and glm.
+`include/mgfx/mgfx_box3d.h` is a header-only bridge between box3d's C math types and glm.
 It has no dependency on any MGFX runtime object, so it can be reused from any
 example or plugin.
 

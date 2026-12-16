@@ -73,6 +73,7 @@ All presets use Ninja generator and ccache for fast rebuilds.
 ./build/release/vortex_demo        # Stereo-driven optical spirals
 ./build/cli/mgfx run examples/js_canvas/scripts/av_sync.js  # LabSound audio clock
 ./examples/prism/export.ps1 -SkipFilm  # Package Prism on Windows (see examples/prism/README.md)
+./build/release/box3d_demo         # box3d rigid-body physics (requires -DMGFX_ENABLE_BOX3D=ON)
 ```
 
 ## Architecture
@@ -111,6 +112,7 @@ When adding features, check for existing MGFX modules first:
 | Audio playback | `mgfx::AudioPlayer` |
 | Sound effects | `mgfx::SfxEngine` |
 | Game controllers | `mgfx::gamepads` (`mgfx_gamepad.h`), `GamepadTracker` |
+| 3D rigid-body physics | box3d integration (`MGFX_ENABLE_BOX3D`, `mgfx_box3d.h`) |
 
 **Run Modes:**
 - `run()` - Blocking event loop for standalone apps (main thread, required on macOS)
@@ -158,6 +160,7 @@ For JavaScript scripting documentation, see the **mgfx-js** skill.
 - `MGFX_ENABLE_SFX` - Enable simple sound effects via SDL3 audio (default: ON)
 - `MGFX_ENABLE_TRACING` - Enable Perfetto tracing for performance profiling (default: OFF)
 - `MGFX_ENABLE_WEBVIEW` - Enable WebView support (WKWebView on macOS; WebKitGTK on Linux when `webkit2gtk-4.1` is installed, rendered offscreen and drawn by MGFX) (default: ON)
+- `MGFX_ENABLE_BOX3D` - Enable box3d rigid-body physics integration and example (default: OFF). Fetches [box3d](https://github.com/erincatto/box3d) via CMake FetchContent and builds `box3d_demo`. Integration helpers live in `include/mgfx/mgfx_box3d.h`.
 
 ## Build Notes
 

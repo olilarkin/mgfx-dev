@@ -12,6 +12,7 @@
 #include <windows.h>
 #include <process.h>
 #else
+#include <csignal>
 #include <sys/wait.h>
 #include <unistd.h>
 #ifdef __APPLE__
@@ -58,6 +59,38 @@ std::wstring quote(const std::wstring& value) {
     result.append(2 * slashes, L'\\');
     return result + L'"';
 }
+#else
+volatile sig_atomic_t child = 0;
+
+void forward(int signal) {
+    if (child > 0) kill(child, signal);
+}
+
+// The terminal sends Ctrl+C and Ctrl+\ to the whole process group, so the
+// runtime gets them directly. The launcher outlives the runtime so it can
+// remove extracted files, and passes on signals sent only to itself.
+struct SignalScope {
+    static constexpr int ignored[] = {SIGINT, SIGQUIT};
+    static constexpr int forwarded[] = {SIGTERM, SIGHUP};
+    struct sigaction saved[4];
+
+    SignalScope() {
+        struct sigaction action {};
+        sigemptyset(&action.sa_mask);
+        action.sa_handler = SIG_IGN;
+        for (int i = 0; i < 2; ++i) sigaction(ignored[i], &action, &saved[i]);
+        action.sa_handler = forward;
+        for (int i = 0; i < 2; ++i) sigaction(forwarded[i], &action, &saved[2 + i]);
+    }
+    void restore() const {
+        for (int i = 0; i < 2; ++i) sigaction(ignored[i], &saved[i], nullptr);
+        for (int i = 0; i < 2; ++i) sigaction(forwarded[i], &saved[2 + i], nullptr);
+    }
+    ~SignalScope() {
+        restore();
+        child = 0;
+    }
+};
 #endif
 
 int run(const fs::path& runtime, Args args) {
@@ -76,12 +109,15 @@ int run(const fs::path& runtime, Args args) {
     std::vector<char*> argv;
     for (auto& arg : args) argv.push_back(arg.data());
     argv.push_back(nullptr);
+    SignalScope signals;
     auto pid = fork();
     if (pid < 0) throw std::runtime_error("Cannot fork");
     if (!pid) {
+        signals.restore();
         execv(runtime.c_str(), argv.data());
         _exit(127);
     }
+    child = pid;
     int status;
     while (waitpid(pid, &status, 0) < 0)
         if (errno != EINTR) throw std::runtime_error("Cannot wait for runtime");

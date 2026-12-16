@@ -64,6 +64,10 @@ mgfx run dist/game.bundle --headless --frames 2 --screenshot check.png
   data outside it. Native system dependencies still apply. The appended
   payload expects an unsigned executable. For signed distribution, including
   macOS app packaging, use a separate `.bundle` with a compatible MGFX runtime.
+  On macOS the payload invalidates the linker's ad-hoc signature for
+  `codesign --verify`. The executable runs on the Mac that built it, but
+  Gatekeeper rejects a downloaded copy until its quarantine attribute is
+  removed (`xattr -d com.apple.quarantine <file>`).
 - A bundle contains JavaScript source and assets in MGFX's own format.
   Only run trusted programs. Compiling packages source without encrypting it.
 

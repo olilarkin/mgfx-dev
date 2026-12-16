@@ -23,6 +23,13 @@ target_link_libraries(mgfx_runtime PRIVATE example_common)
 target_compile_definitions(mgfx_runtime PRIVATE MGFX_CLI_RUNTIME)
 set_target_properties(mgfx_runtime PROPERTIES CXX_STANDARD 20)
 target_treat_all_warnings_as_errors(mgfx_runtime)
+if(APPLE)
+  # Camera and microphone access need usage descriptions. The runtime is a plain
+  # executable, so embed them in the binary, where installed and extracted copies keep them.
+  set(plist "${CMAKE_CURRENT_SOURCE_DIR}/cli/Info.plist")
+  target_link_options(mgfx_runtime PRIVATE "LINKER:-sectcreate,__TEXT,__info_plist,${plist}")
+  set_property(TARGET mgfx_runtime APPEND PROPERTY LINK_DEPENDS "${plist}")
+endif()
 if(WIN32)
   target_link_options(mgfx_runtime PRIVATE "LINKER:/STACK:8388608")
   target_link_options(mgfx_cli PRIVATE "LINKER:/STACK:8388608")

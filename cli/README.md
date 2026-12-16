@@ -36,7 +36,9 @@ mgfx run src/main.js --headless --frames 300 --video preview.mp4
 Scripts use the same APIs as js_canvas_demo, without its launcher or script
 picker. Ctrl+R or Cmd+R reloads manually. `--watch` (`-w`) watches the entry
 file. `--quiet` (`-q`) suppresses stdout. Use the long options `--width` and
-`--quality`. Video recording needs ffmpeg. For p5 sketches, pass `--p5` or
+`--quality`. On macOS the runtime carries an embedded Info.plist
+(`cli/Info.plist`) with the camera and microphone usage descriptions, so
+installed and packaged copies can ask for those permissions. Video recording needs ffmpeg. For p5 sketches, pass `--p5` or
 `--p5-sound` and supply the corresponding p5.js libraries beside the sketch.
 
 ## Package

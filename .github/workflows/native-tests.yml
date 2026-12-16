@@ -13,6 +13,18 @@ jobs:
   windows:
     runs-on: windows-2022
     timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: write  # pruning superseded caches
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 500M
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_COMPILERCHECK: content
+      # Same downloads as the Windows job in native-build.yml, which saves them.
+      DEPS_PREFIX: native-deps-win-X64-
+      OBJECTS_PREFIX: native-tests-objects-win-X64-
+      SAVE_CACHES: ${{ github.ref == 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -20,16 +32,55 @@ jobs:
       - name: Fetch native dependencies only
         run: |
           git -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1 -- modules/SDL modules/choc modules/sdl3webgpu modules/glm modules/signalsmith-linear modules/stb modules/cgltf
+      - name: Install build tools
+        run: choco install ccache -y --no-progress
+      - name: Resolve dependency cache path
+        shell: bash
+        run: |
+          echo "DEPS_CACHE=$(cygpath -m "$(cd .. && pwd)/mgfx-cache/win")" >> "$GITHUB_ENV"
+          echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@v5
+        with:
+          path: |
+            ${{ env.DEPS_CACHE }}/*-src
+            ${{ env.DEPS_CACHE }}/*-subbuild
+          key: ${{ env.DEPS_PREFIX }}${{ hashFiles('cmake/FetchSkia.cmake', 'cmake/FetchCmark.cmake') }}
+          restore-keys: ${{ env.DEPS_PREFIX }}
+      - uses: actions/cache/restore@v5
+        id: objects
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ env.OBJECTS_PREFIX }}${{ github.sha }}
+          restore-keys: ${{ env.OBJECTS_PREFIX }}
       - name: Configure and build native tests
         # cmark registers unbuilt upstream tests under BUILD_TESTING.
         # MGFX registers its own suite independently via MGFX_BUILD_TESTS.
         shell: cmd
         run: |
           call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          ccache --zero-stats
           cmake -S . -B build/ci -G Ninja -DCMAKE_BUILD_TYPE=Release ^
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ ^
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache ^
+            -DFETCHCONTENT_BASE_DIR="%DEPS_CACHE%" ^
             -DMGFX_STATIC=ON -DBUILD_TESTING=OFF -DMGFX_BUILD_TESTS=ON -DMGFX_BUILD_EXAMPLES=OFF ^
             -DMGFX_ENABLE_JS=OFF -DMGFX_ENABLE_IMGUI=OFF || exit /b 1
           cmake --build build/ci --parallel 4
       - name: Run CTest
         run: ctest --test-dir build/ci --output-on-failure --no-tests=error --timeout 90
+      - name: Trim ccache to this build
+        if: always() && (env.SAVE_CACHES == 'true' || steps.objects.outputs.cache-matched-key == '')
+        shell: bash
+        run: |
+          ccache --evict-older-than "$(( $(date +%s) - JOB_START + 60 ))s"
+          ccache --show-stats
+      - uses: actions/cache/save@v5
+        if: always() && (env.SAVE_CACHES == 'true' || steps.objects.outputs.cache-matched-key == '')
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.objects.outputs.cache-primary-key }}
+      - uses: ./.github/actions/prune-caches
+        if: always() && env.SAVE_CACHES == 'true'
+        with:
+          prefix: ${{ env.OBJECTS_PREFIX }}
+          keep: ${{ steps.objects.outputs.cache-primary-key }}

@@ -23,25 +23,34 @@ jobs:
     name: build (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: write  # pruning superseded caches
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: macos
-            os: macos-15
+            os: macos-26
             platform: mac
+            arch: ARM64
           - name: windows
             os: windows-2022
             platform: win
+            arch: X64
           - name: linux
             os: ubuntu-24.04
             platform: linux
+            arch: X64
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CCACHE_MAXSIZE: 2G
+      CCACHE_MAXSIZE: 500M
       CCACHE_BASEDIR: ${{ github.workspace }}
       CCACHE_COMPILERCHECK: content
       CMAKE_BUILD_PARALLEL_LEVEL: 4
+      DEPS_PREFIX: native-deps-${{ matrix.platform }}-${{ matrix.arch }}-
+      OBJECTS_PREFIX: native-objects-${{ matrix.platform }}-${{ matrix.arch }}-
+      SAVE_CACHES: ${{ github.ref == 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -95,23 +104,33 @@ jobs:
           dir="$(cd .. && pwd)/mgfx-cache/${{ matrix.platform }}"
           [ "$RUNNER_OS" = Windows ] && dir=$(cygpath -m "$dir")
           echo "DEPS_CACHE=$dir" >> "$GITHUB_ENV"
-          ccache --zero-stats
+          echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
 
-      # Prebuilt Skia and the other FetchContent downloads. The build tree is
-      # configured from scratch each run; ccache keeps it fast.
-      - uses: actions/cache@v5
+      # Caches are restored everywhere but saved only from main, or when
+      # nothing could be restored (a new platform or a pruned cache): caches
+      # saved on a PR branch are visible only to that branch and would push
+      # main's out of the 10 GB budget.
+      #
+      # Prebuilt Skia and the other FetchContent downloads. A stale entry is
+      # still worth restoring: FetchContent fetches only what changed.
+      - uses: actions/cache/restore@v5
+        id: deps
         with:
           path: |
             ${{ env.DEPS_CACHE }}/*-src
             ${{ env.DEPS_CACHE }}/*-subbuild
-          key: native-deps-${{ matrix.platform }}-${{ runner.arch }}-${{ hashFiles('cmake/*.cmake') }}
+          key: ${{ env.DEPS_PREFIX }}${{ hashFiles('cmake/FetchSkia.cmake', 'cmake/FetchCmark.cmake') }}
+          restore-keys: ${{ env.DEPS_PREFIX }}
 
-      - uses: actions/cache@v5
+      - uses: actions/cache/restore@v5
+        id: objects
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: native-objects-${{ matrix.platform }}-${{ runner.arch }}-${{ github.sha }}
-          restore-keys: |
-            native-objects-${{ matrix.platform }}-${{ runner.arch }}-
+          key: ${{ env.OBJECTS_PREFIX }}${{ github.sha }}
+          restore-keys: ${{ env.OBJECTS_PREFIX }}
+
+      - name: Reset ccache statistics
+        run: ccache --zero-stats
 
       - name: Configure and build (macOS, Linux)
         if: runner.os != 'Windows'
@@ -127,7 +146,6 @@ jobs:
             -DBUILD_TESTING=OFF -DJSENGINE_BUILD_TESTS=OFF \
             -DMGFX_FETCH_SPONZA=OFF "${extra[@]}"
           cmake --build build/ci
-          ccache --show-stats
 
       # Static, as build.bat builds it: one .exe per example, plus icudtl.dat.
       - name: Configure and build (Windows)
@@ -141,8 +159,7 @@ jobs:
             -DFETCHCONTENT_BASE_DIR="%DEPS_CACHE%" ^
             -DMGFX_STATIC=ON -DBUILD_TESTING=OFF -DJSENGINE_BUILD_TESTS=OFF ^
             -DMGFX_FETCH_SPONZA=OFF || exit /b 1
-          cmake --build build/ci || exit /b 1
-          ccache --show-stats
+          cmake --build build/ci
 
       - name: Check the script runner starts
         shell: bash
@@ -152,21 +169,59 @@ jobs:
           test -x "$exe"
           "$exe" --help
 
+      # Saved even when the build fails, so the next attempt starts warm.
+      # Drop the entries this run did not use, so the cache holds one build
+      # and does not grow until CCACHE_MAXSIZE.
+      - name: Trim ccache to this build
+        if: always() && (env.SAVE_CACHES == 'true' || steps.objects.outputs.cache-matched-key == '')
+        shell: bash
+        run: |
+          ccache --evict-older-than "$(( $(date +%s) - JOB_START + 60 ))s"
+          ccache --show-stats
+      - uses: actions/cache/save@v5
+        if: always() && (env.SAVE_CACHES == 'true' || steps.objects.outputs.cache-matched-key == '')
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.objects.outputs.cache-primary-key }}
+      - uses: ./.github/actions/prune-caches
+        if: always() && env.SAVE_CACHES == 'true'
+        with:
+          prefix: ${{ env.OBJECTS_PREFIX }}
+          keep: ${{ steps.objects.outputs.cache-primary-key }}
+
+      - uses: actions/cache/save@v5
+        if: >-
+          always() && steps.deps.outputs.cache-hit != 'true' &&
+          (env.SAVE_CACHES == 'true' || steps.deps.outputs.cache-matched-key == '')
+        with:
+          path: |
+            ${{ env.DEPS_CACHE }}/*-src
+            ${{ env.DEPS_CACHE }}/*-subbuild
+          key: ${{ steps.deps.outputs.cache-primary-key }}
+      - uses: ./.github/actions/prune-caches
+        if: always() && env.SAVE_CACHES == 'true' && steps.deps.outputs.cache-hit != 'true'
+        with:
+          prefix: ${{ env.DEPS_PREFIX }}
+          keep: ${{ steps.deps.outputs.cache-primary-key }}
+
       # A tarball keeps the executable bits that artifact uploads drop.
       - name: Package binaries
         shell: bash
         run: |
-          tar -C build/ci -czf "$RUNNER_TEMP/mgfx-examples-${{ matrix.platform }}-${{ runner.arch }}.tar.gz" \
+          mkdir -p dist
+          # A relative path: GNU tar on Windows reads "D:" as a remote host.
+          tar -C build/ci -czf "dist/mgfx-examples-${{ matrix.platform }}-${{ matrix.arch }}.tar.gz" \
             --exclude=CMakeFiles --exclude=_deps --exclude=Testing --exclude=header-checks \
             --exclude='*.o' --exclude='*.obj' --exclude='*.a' --exclude='*.lib' --exclude='*.pdb' \
             --exclude='*.ninja' --exclude='.ninja_*' --exclude='*.cmake' \
             --exclude=CMakeCache.txt --exclude=compile_commands.json .
-          ls -lh "$RUNNER_TEMP"/*.tar.gz
+          ls -lh dist
 
       - uses: actions/upload-artifact@v5
         with:
-          name: mgfx-examples-${{ matrix.platform }}-${{ runner.arch }}
-          path: ${{ runner.temp }}/mgfx-examples-${{ matrix.platform }}-${{ runner.arch }}.tar.gz
+          name: mgfx-examples-${{ matrix.platform }}-${{ matrix.arch }}
+          path: dist/mgfx-examples-${{ matrix.platform }}-${{ matrix.arch }}.tar.gz
+          compression-level: 0  # already gzipped
           retention-days: 14
           if-no-files-found: error
 

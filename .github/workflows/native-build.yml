@@ -51,6 +51,9 @@ jobs:
       DEPS_PREFIX: native-deps-${{ matrix.platform }}-${{ matrix.arch }}-
       OBJECTS_PREFIX: native-objects-${{ matrix.platform }}-${{ matrix.arch }}-
       SAVE_CACHES: ${{ github.ref == 'refs/heads/main' }}
+      # Pull requests from forks get no secrets, so no private jsengine:
+      # they build everything that does not need JavaScript.
+      MGFX_JS: ${{ secrets.JSENGINE_DEPLOY_KEY != '' && 'ON' || 'OFF' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -62,6 +65,7 @@ jobs:
         shell: bash
         run: echo "revision=$(git rev-parse HEAD:modules/jsengine)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v6
+        if: env.MGFX_JS == 'ON'
         with:
           repository: olilarkin/jsengine
           ref: ${{ steps.engine.outputs.revision }}
@@ -72,7 +76,11 @@ jobs:
         shell: bash
         run: |
           git -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1 -- modules ':(exclude)modules/jsengine'
-          git -C modules/jsengine -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1
+          if [ "$MGFX_JS" = ON ]; then
+            git -C modules/jsengine -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1
+          else
+            echo "::warning::No jsengine deploy key (a fork's pull request?): building without JavaScript"
+          fi
 
       - name: Install build tools (macOS)
         if: runner.os == 'macOS'
@@ -143,7 +151,7 @@ jobs:
           cmake -S . -B build/ci -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DFETCHCONTENT_BASE_DIR="$DEPS_CACHE" \
-            -DBUILD_TESTING=OFF -DJSENGINE_BUILD_TESTS=OFF \
+            -DBUILD_TESTING=OFF -DJSENGINE_BUILD_TESTS=OFF -DMGFX_ENABLE_JS="$MGFX_JS" \
             -DMGFX_FETCH_SPONZA=OFF "${extra[@]}"
           cmake --build build/ci
 
@@ -157,17 +165,9 @@ jobs:
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ ^
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache ^
             -DFETCHCONTENT_BASE_DIR="%DEPS_CACHE%" ^
-            -DMGFX_STATIC=ON -DBUILD_TESTING=OFF -DJSENGINE_BUILD_TESTS=OFF ^
+            -DMGFX_STATIC=ON -DBUILD_TESTING=OFF -DJSENGINE_BUILD_TESTS=OFF -DMGFX_ENABLE_JS=%MGFX_JS% ^
             -DMGFX_FETCH_SPONZA=OFF || exit /b 1
           cmake --build build/ci
-
-      - name: Check the script runner starts
-        shell: bash
-        run: |
-          exe=build/ci/js_canvas_demo
-          [ "$RUNNER_OS" = Windows ] && exe=$exe.exe
-          test -x "$exe"
-          "$exe" --help
 
       # Saved even when the build fails, so the next attempt starts warm.
       # Drop the entries this run did not use, so the cache holds one build
@@ -177,7 +177,7 @@ jobs:
         shell: bash
         run: |
           ccache --evict-older-than "$(( $(date +%s) - JOB_START + 60 ))s"
-          ccache --show-stats
+          ccache --show-stats --verbose
       - uses: actions/cache/save@v5
         if: always() && (env.SAVE_CACHES == 'true' || steps.objects.outputs.cache-matched-key == '')
         with:
@@ -216,6 +216,23 @@ jobs:
             --exclude='*.ninja' --exclude='.ninja_*' --exclude='*.cmake' \
             --exclude=CMakeCache.txt --exclude=compile_commands.json .
           ls -lh dist
+
+      # Run from an extracted copy with the build tree moved away, so a
+      # library found only through a build-tree path fails here.
+      - name: Check the packaged binaries start
+        shell: bash
+        run: |
+          mv build/ci build/ci-moved
+          mkdir relocated
+          tar -xzf "dist/mgfx-examples-${{ matrix.platform }}-${{ matrix.arch }}.tar.gz" -C relocated
+          for name in triangle_demo $([ "$MGFX_JS" = ON ] && echo js_canvas_demo); do
+            exe=relocated/$name
+            [ "$RUNNER_OS" = Windows ] && exe=$exe.exe
+            test -x "$exe"
+            "$exe" --help > /dev/null
+            echo "$name starts"
+          done
+          mv build/ci-moved build/ci
 
       - uses: actions/upload-artifact@v5
         with:

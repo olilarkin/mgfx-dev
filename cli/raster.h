@@ -27,6 +27,7 @@ struct RenderOptions {
 };
 
 RenderOptions parseRender(const std::vector<std::string>& args, bool testing);
+int serve();
 int render(const std::filesystem::path& script, const RenderOptions& options);
 int runRaster(const std::filesystem::path& script, const mgfx::ArgParser& args,
               const mgfx::RunOptions& options, const std::string& events, const Preset& preset);

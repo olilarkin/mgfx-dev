@@ -152,6 +152,56 @@ class Tools(unittest.TestCase):
             self.write("in.json", bad)
             self.cli("render", *args, "-o", "a.png", status=1)
             self.assertFalse((self.root / "out.json").exists())
+    def test_stdio(self):
+        self.write("state.js", """
+            console.log("loaded");
+            const speed = mgfx.param("speed", {default: 1, max: 3});
+            let x = 0;
+            canvas.addEventListener("mousedown", () => x += 10);
+            function draw() {
+                x += speed.value;
+                ctx.fillRect(x, 0, 1, 1);
+                requestAnimationFrame(draw);
+            }
+            requestAnimationFrame(draw);
+            mgfx.inspect = () => ({x});
+        """)
+        self.write("bad.js", 'requestAnimationFrame(() => { throw Error("boom"); });')
+        requests = ["{"]
+        def call(method, **params):
+            requests.append(json.dumps(dict(jsonrpc="2.0", id=str(len(requests)), method=method, params=params)))
+        call("inspect")
+        call("load", path="state.js", width=64, fps=10, seed=5)
+        call("step")
+        call("set", values={"speed": 99})
+        call("set", values={"speed": 2})
+        call("input", event="mousedown 1 1 0")
+        call("step", frames=2)
+        call("inspect")
+        call("capture", path="live.png")
+        call("reload")
+        call("inspect")
+        call("input", event="invalid")
+        call("unknown")
+        call("load", path="bad.js")
+        call("step")
+        call("errors")
+        call("load", path="main.js")
+        requests.append('{"jsonrpc":"2.0","method":"step"}')
+        call("shutdown")
+        proc = subprocess.run([CLI, "serve", "--stdio"], cwd=self.root, env=ENV,
+                              input="\n".join(requests) + "\n", capture_output=True, timeout=30, encoding="utf-8")
+        self.assertEqual(proc.returncode, 0, (proc.stderr, proc.stdout))
+        replies = [json.loads(line) for line in proc.stdout.splitlines()]
+        self.assertEqual(len(replies), len(requests) - 1, replies)
+        self.assertEqual([r["id"] for r in replies], [None] + [str(i) for i in range(1, 18)] + ["19"])
+        self.assertEqual([r["error"]["code"] for r in replies if "error" in r],
+                         [-32700, -32002, -32602, -32602, -32601, -32003], replies)
+        self.assertEqual(replies[7]["result"]["timeMs"], 200)
+        self.assertEqual(replies[8]["result"]["sketch"]["state"]["x"], 15)
+        self.assertEqual(replies[11]["result"]["sketch"]["state"]["x"], 0)
+        self.assertEqual(replies[16]["result"]["frame"], 1)
+        self.assertTrue((self.root / "live.png").is_file())
 
 if __name__ == "__main__":
     unittest.main()

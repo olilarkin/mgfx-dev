@@ -6,7 +6,7 @@ if(NOT MGFX_STATIC)
 endif()
 
 set(p5_adapters host.js sound.js)
-add_executable(mgfx_cli cli/main.cpp cli/typescript.cpp cli/diagnostics.cpp cli/raster.cpp examples/js_canvas/main.cpp)
+add_executable(mgfx_cli cli/main.cpp cli/server.cpp cli/typescript.cpp cli/diagnostics.cpp cli/raster.cpp examples/js_canvas/main.cpp)
 target_compile_definitions(mgfx_cli PRIVATE MGFX_CLI_SINGLE MGFX_CLI_RUNTIME)
 
 # The p5 adapters, which js_canvas_demo reads beside it, as C++ strings.

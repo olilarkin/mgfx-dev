@@ -204,27 +204,19 @@ void JsContext::Impl::registerBindings()
         return c.undefined();
     });
 
-    registerFunc(ctx, "_console_warn", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-        std::cerr << "[WARN] ";
-        for (size_t i = 0; i < args.size(); ++i) {
-            if (i > 0) std::cerr << " ";
-            if (!args[i].isNullOrUndefined())
-                std::cerr << args[i].toString();
-        }
-        std::cerr << std::endl;
-        return c.undefined();
-    });
-
-    registerFunc(ctx, "_console_error", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-        std::cerr << "[ERROR] ";
-        for (size_t i = 0; i < args.size(); ++i) {
-            if (i > 0) std::cerr << " ";
-            if (!args[i].isNullOrUndefined())
-                std::cerr << args[i].toString();
-        }
-        std::cerr << std::endl;
-        return c.undefined();
-    });
+    auto consoleMessage = [](std::string_view severity, const char* prefix) {
+        return [severity, prefix](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            std::string message = log::diagnosticSink ? "" : prefix;
+            for (size_t i = 0; i < args.size(); ++i) {
+                if (i > 0) message += " ";
+                if (!args[i].isNullOrUndefined()) message += args[i].toString();
+            }
+            log::diagnostic(severity, "console", message);
+            return c.undefined();
+        };
+    };
+    registerFunc(ctx, "_console_warn", consoleMessage("warning", "[WARN] "));
+    registerFunc(ctx, "_console_error", consoleMessage("error", "[ERROR] "));
 
     // The clock behind performance.now(), where the engine has none of
     // its own. The same clock times the timers and stamps the gamepads.

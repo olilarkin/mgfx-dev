@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdio>
 #include <format>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -43,20 +44,31 @@ void info(std::format_string<Args...> fmt, Args&&... args) {
     std::fputc('\n', stdout);
 }
 
+// A standalone host can install a diagnostic sink before starting its threads.
+// Keep stdout (info, debug and script output) independent of diagnostics.
+using DiagnosticSink = void (*)(std::string_view severity, std::string_view code, std::string_view message);
+inline DiagnosticSink diagnosticSink = nullptr;
+
+inline void diagnostic(std::string_view severity, std::string_view code, const std::string& message) {
+    if (diagnosticSink) {
+        diagnosticSink(severity, code, message);
+        return;
+    }
+    std::fputs(detail::timestamp().c_str(), stderr);
+    std::fputs(message.c_str(), stderr);
+    std::fputc('\n', stderr);
+}
+
 /// Log warning message to stderr
 template <typename... Args>
 void warn(std::format_string<Args...> fmt, Args&&... args) {
-    std::fputs(detail::timestamp().c_str(), stderr);
-    std::fputs(std::format(fmt, std::forward<Args>(args)...).c_str(), stderr);
-    std::fputc('\n', stderr);
+    diagnostic("warning", "native", std::format(fmt, std::forward<Args>(args)...));
 }
 
 /// Log error message to stderr
 template <typename... Args>
 void error(std::format_string<Args...> fmt, Args&&... args) {
-    std::fputs(detail::timestamp().c_str(), stderr);
-    std::fputs(std::format(fmt, std::forward<Args>(args)...).c_str(), stderr);
-    std::fputc('\n', stderr);
+    diagnostic("error", "native", std::format(fmt, std::forward<Args>(args)...));
 }
 
 /// Log debug message to stdout (can be disabled in release builds)

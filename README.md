@@ -19,6 +19,7 @@ executables or portable project bundles. It is an opt-in desktop build.
 
 ```sh
 make cli
+build/cli/mgfx capabilities --json
 build/cli/mgfx run examples/js_canvas/scripts/breakout.js --watch
 build/cli/mgfx run examples/js_canvas/scripts/breakout.js --backend raster --screenshot preview.png
 build/cli/mgfx compile examples/js_canvas/scripts/breakout.js -o dist/breakout
@@ -26,6 +27,8 @@ build/cli/mgfx compile examples/js_canvas/scripts/breakout.js -o dist/breakout
 
 The [raster backend](cli/README.md#render-canvas2d-without-a-display) renders
 Canvas2D sketches and replays input without a display or GPU.
+For automation, [query the build and collect diagnostics](cli/README.md#automation)
+with `mgfx capabilities --json` and `--diagnostics=json` on `run` or `compile`.
 
 ## Feature Overview
 

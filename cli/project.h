@@ -6,6 +6,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 #ifdef MGFX_CLI_QUICKJS
 #include <quickjs.h>
@@ -30,6 +31,12 @@ inline fs::path checkedPath(const std::string& name) {
     }
     return path;
 }
+
+struct ModuleError : std::runtime_error {
+    std::string stack;
+    ModuleError(const std::string& message, std::string trace)
+        : std::runtime_error(message), stack(std::move(trace)) {}
+};
 
 struct Project {
     fs::path root;
@@ -84,8 +91,17 @@ struct Project {
             const char* message = JS_ToCString(ctx.get(), error);
             std::string detail = message ? message : "Cannot resolve modules";
             JS_FreeCString(ctx.get(), message);
+            auto trace = JS_GetPropertyStr(ctx.get(), error, "stack");
+            std::string stack;
+            if (JS_IsString(trace)) {
+                if (auto* text = JS_ToCString(ctx.get(), trace)) {
+                    stack = text;
+                    JS_FreeCString(ctx.get(), text);
+                }
+            }
+            JS_FreeValue(ctx.get(), trace);
             JS_FreeValue(ctx.get(), error);
-            throw std::runtime_error(detail);
+            throw ModuleError(detail, std::move(stack));
         }
     }
 #endif

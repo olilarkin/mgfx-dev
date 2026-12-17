@@ -2,7 +2,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <cstdint>
-#include <cstdio>
+#include "diagnostics.h"
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -83,7 +83,7 @@ FARPROC WINAPI delayLoad(unsigned event, PDelayLoadInfo info) {
         return reinterpret_cast<FARPROC>(egl ? display : gles);
     } catch (const std::exception& e) {
         // Returning null here would let delayimp search for a different DLL.
-        std::fprintf(stderr, "mgfx: WebGL initialization failed: %s\n", e.what());
+        mgfx_cli::report("runtime", std::string("WebGL initialization failed: ") + e.what());
         std::exit(EXIT_FAILURE);
     }
 }

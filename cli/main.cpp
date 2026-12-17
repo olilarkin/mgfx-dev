@@ -4,6 +4,8 @@
 #endif
 
 #include "bundle.h"
+#include "diagnostics.h"
+#include <algorithm>
 #include <iostream>
 #include <utility>
 #include <vector>
@@ -28,6 +30,7 @@ void setAngleDirectory(const fs::path& directory);
 namespace {
 using Args = std::vector<std::string>;
 constexpr const char* runtimeFlag = "--mgfx-runtime";
+constexpr const char* jsonRuntimeFlag = "--mgfx-runtime-json";
 
 fs::path executablePath() {
 #ifdef _WIN32
@@ -102,7 +105,7 @@ struct SignalScope {
 int run(const fs::path& runtime, Args args) {
     if (!fs::is_regular_file(runtime)) throw std::runtime_error("Missing runtime: " + runtime.string());
     args.insert(args.begin(), runtime.string());
-    args.insert(args.begin() + 1, runtimeFlag);
+    args.insert(args.begin() + 1, mgfx_cli::jsonDiagnostics() ? jsonRuntimeFlag : runtimeFlag);
 #if defined(_WIN32) && defined(MGFX_HAS_WEBGL)
     // The parent removes the DLLs after Windows releases the child's mappings.
     bundle::TempDirectory angle(fs::temp_directory_path());
@@ -133,12 +136,16 @@ int run(const fs::path& runtime, Args args) {
     int status;
     while (waitpid(pid, &status, 0) < 0)
         if (errno != EINTR) throw std::runtime_error("Cannot wait for runtime");
-    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+    if (WIFEXITED(status)) return WEXITSTATUS(status);
+    if (mgfx_cli::jsonDiagnostics())
+        mgfx_cli::report("runtime", "Runtime terminated by signal " + std::to_string(WTERMSIG(status)));
+    return 128 + WTERMSIG(status);
 #endif
 }
 
 void help() {
     std::cout << R"(mgfx )" MGFX_VERSION R"(
+  mgfx capabilities [--json]
   mgfx run <entry.js|app.bundle> [options]
   mgfx compile <entry.js> [--include path]... [--root dir] [-o output] [--bundle-only]
   mgfx --version
@@ -147,13 +154,14 @@ Run options include --watch (-w), --quiet (-q), --title, --width, --height,
 --headless, --frames, --screenshot, --video, --p5 and --p5-sound.
 Use --backend raster for Canvas2D without a display or GPU, optionally with --events.
 Use mgfx run --help for all runtime options.
+Add --diagnostics=json to run or compile for JSON Lines on stderr.
 
 Compile packages the entry and included files relative to --root (default cwd).
 --out, --output and -o set the destination. --bundle-only omits the native runtime.
 )";
 }
 
-void compile(const fs::path& self, const Args& args) {
+void compile(const fs::path& self, const Args& args, std::string& entryFile) {
     fs::path root = fs::current_path(), output, input;
     std::vector<fs::path> includes;
     bool dataOnly = false, quiet = false;
@@ -173,6 +181,7 @@ void compile(const fs::path& self, const Args& args) {
         else input = arg;
     }
     if (input.empty()) throw std::runtime_error("Expected a JavaScript entry file");
+    entryFile = input.string();
     Project project{fs::canonical(root), fs::canonical(input), {}};
     auto entry = project.add(project.entry);
 #ifdef MGFX_CLI_QUICKJS
@@ -195,13 +204,28 @@ void compile(const fs::path& self, const Args& args) {
     if (!quiet) std::cout << "Wrote " << output << " (" << fs::file_size(output) << " bytes)\n";
 }
 
-int launch(int argc, char** argv) try {
-    auto self = executablePath();
-    Args args(argv + 1, argv + argc);
+int launch(const fs::path& self, Args args, std::string_view& stage, std::string& file) {
+    // Select the format before validating other arguments or extracting a
+    // bundle. The child gets it via its private launch flag.
+    for (auto it = args.begin(); it != args.end();) {
+        if (*it == "--diagnostics=json") {
+            mgfx_cli::enableJsonDiagnostics();
+            it = args.erase(it);
+        } else if (*it == "--diagnostics") {
+            it = args.erase(it);
+            if (it == args.end() || *it != "json") throw std::runtime_error("Expected --diagnostics=json");
+            mgfx_cli::enableJsonDiagnostics();
+            it = args.erase(it);
+        } else {
+            ++it;
+        }
+    }
     if (bundle::hasFooter(self)) {
+        stage = "bundle";
         bundle::TempDirectory temp(fs::temp_directory_path());
         auto entry = bundle::extract(self, temp.path, true);
         args.insert(args.begin(), entry.string());
+        stage = "runtime";
         return run(self, std::move(args));
     }
     if (args.empty() || args[0] == "--help" || args[0] == "-h") {
@@ -212,28 +236,49 @@ int launch(int argc, char** argv) try {
     args.erase(args.begin());
     if (command == "--version" || command == "-v") {
         std::cout << "mgfx " MGFX_VERSION "\n";
+    } else if (command == "capabilities") {
+        if (std::find(args.begin(), args.end(), "--json") != args.end()) mgfx_cli::enableJsonDiagnostics();
+        if (args.size() == 1 && args.front() == "--json") {
+            mgfx_cli::printCapabilities(true);
+        } else if (args.empty()) {
+            mgfx_cli::printCapabilities(false);
+        } else if (args.size() == 1 && (args.front() == "--help" || args.front() == "-h")) {
+            help();
+        } else {
+            throw std::runtime_error("Expected mgfx capabilities [--json]");
+        }
     } else if (command == "compile") {
+        stage = "compile";
         if (args.size() == 1 && (args[0] == "--help" || args[0] == "-h")) help();
-        else compile(self, args);
+        else compile(self, args, file);
     } else if (command == "run") {
         if (args.empty()) throw std::runtime_error("Expected a JavaScript file or bundle");
+        file = args.front();
         if (fs::path(args.front()).extension() == ".bundle" || bundle::hasFooter(args.front())) {
+            stage = "bundle";
             bundle::TempDirectory temp(fs::temp_directory_path());
             args.front() = bundle::extract(args.front(), temp.path, false).string();
+            stage = "runtime";
             return run(self, std::move(args));
         }
+        stage = "runtime";
         return run(self, std::move(args));
     } else throw std::runtime_error("Unknown command: " + command);
     return 0;
-} catch (const std::exception& e) {
-    std::cerr << "mgfx: " << e.what() << '\n';
-    return 1;
 }
 } // namespace
 
 int main(int argc, char** argv) {
-    // Before anything else: a standalone executable has a payload too.
-    if (argc > 1 && std::string_view(argv[1]) == runtimeFlag) {
+    std::string_view stage = "usage";
+    std::string file;
+    try {
+        // A standalone executable has a payload too. Detect its child first.
+        std::string_view flag = argc > 1 ? argv[1] : "";
+        if (flag != runtimeFlag && flag != jsonRuntimeFlag)
+            return launch(executablePath(), Args(argv + 1, argv + argc), stage, file);
+
+        if (flag == jsonRuntimeFlag) mgfx_cli::enableJsonDiagnostics();
+        stage = "runtime";
 #if defined(_WIN32) && defined(MGFX_HAS_WEBGL)
         if (argc < 3) return 1;
         setAngleDirectory(argv[2]);
@@ -243,6 +288,10 @@ int main(int argc, char** argv) {
         argv[1] = argv[0];
         return mgfxRuntimeMain(argc - 1, argv + 1);
 #endif
+    } catch (const ModuleError& e) {
+        mgfx_cli::report("compile", e.what(), file, 0, 0, e.stack);
+    } catch (const std::exception& e) {
+        mgfx_cli::report(stage, e.what(), file);
     }
-    return launch(argc, argv);
+    return 1;
 }

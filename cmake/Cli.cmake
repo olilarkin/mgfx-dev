@@ -6,7 +6,7 @@ if(NOT MGFX_STATIC)
 endif()
 
 set(p5_adapters host.js sound.js)
-add_executable(mgfx_cli cli/main.cpp cli/raster.cpp examples/js_canvas/main.cpp)
+add_executable(mgfx_cli cli/main.cpp cli/diagnostics.cpp cli/raster.cpp examples/js_canvas/main.cpp)
 target_compile_definitions(mgfx_cli PRIVATE MGFX_CLI_SINGLE MGFX_CLI_RUNTIME)
 
 # The p5 adapters, which js_canvas_demo reads beside it, as C++ strings.
@@ -31,6 +31,12 @@ target_include_directories(mgfx_cli PRIVATE "${generated}" "${CMAKE_CURRENT_SOUR
 
 set_target_properties(mgfx_cli PROPERTIES OUTPUT_NAME mgfx ARCHIVE_OUTPUT_NAME mgfx_cli CXX_STANDARD 20)
 target_compile_definitions(mgfx_cli PRIVATE MGFX_VERSION="${PROJECT_VERSION}")
+# Use the framework target's actual definitions, including private and
+# platform-dependent features that may differ from the requested options.
+foreach(feature IN ITEMS WEBGL LABSOUND CAMERA MIDI LINK SVG SKPARAGRAPH SFX VIDEO WEBVIEW IMGUI)
+  target_compile_definitions(mgfx_cli PRIVATE
+    "MGFX_CLI_${feature}=$<IN_LIST:MGFX_HAS_${feature},$<TARGET_PROPERTY:mgfx,COMPILE_DEFINITIONS>>")
+endforeach()
 target_treat_all_warnings_as_errors(mgfx_cli)
 if(TARGET qjs)
   target_link_libraries(mgfx_cli PRIVATE qjs)
@@ -79,6 +85,9 @@ endif()
 install(TARGETS mgfx_cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT cli)
 
 if(MGFX_BUILD_TESTS)
+  add_test(NAME mgfx_cli_diagnostics COMMAND ${CMAKE_COMMAND} "-DCLI=$<TARGET_FILE:mgfx_cli>"
+    "-DCAMERA=${MGFX_ENABLE_CAMERA}" "-DWEBGL=${MGFX_ENABLE_WEBGL}" "-DLABSOUND=${MGFX_ENABLE_LABSOUND}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_diagnostics.cmake")
   add_test(NAME mgfx_cli_raster COMMAND ${CMAKE_COMMAND} "-DCLI=$<TARGET_FILE:mgfx_cli>"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_raster.cmake")
 endif()

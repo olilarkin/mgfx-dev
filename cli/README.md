@@ -31,6 +31,55 @@ existing cache settings, so explicitly set
 `MGFX_ENABLE_CAMERA`, `MGFX_ENABLE_WEBGL` and `MGFX_ENABLE_LABSOUND` to `ON`
 when reusing a build configured without them.
 
+## Automation
+
+```sh
+mgfx capabilities --json
+mgfx run sketch.js --backend raster --frames 2 --diagnostics=json 2>diagnostics.jsonl
+mgfx compile sketch.js --bundle-only --diagnostics=json -o sketch.bundle
+```
+
+`mgfx capabilities` prints a readable summary. Add `--json` for one object on
+stdout. The command works without a display and does no hardware or permission
+checks. Version 1 has these fields.
+
+| Field | Meaning |
+| --- | --- |
+| `schemaVersion` | Integer format version, currently `1` |
+| `version` | MGFX version string, as in `mgfx --version` |
+| `engine` | Default JavaScript engine, one of `quickjs`, `jsc`, `v8` |
+| `backends` | Values accepted by `run --backend`, currently `["gpu","raster"]` |
+| `features` | Boolean flags for functionality built into this executable |
+
+Feature keys are `canvas2d`, `webgpu`, `webgl`, `webAudio`, `camera`, `midi`,
+`abletonLink`, `svg`, `paragraph`, `sfx`, `videoPlayback`, `webview`, `imgui`,
+`inputReplay` and `staticImports`. The last two indicate support for raster
+`--events` and automatic discovery of static imports during `compile`.
+Backend restrictions still apply. For example, WebGPU requires the GPU backend.
+
+`run`, `compile` and compiled executables default to text diagnostics.
+`--diagnostics=json` (or `--diagnostics json`) writes one JSON object per
+MGFX diagnostic to stderr. Script logs, screenshot paths and packaging output
+stay on stdout. A failed replay might emit this line.
+
+```json
+{"schemaVersion":1,"severity":"error","code":"input","message":"events.txt:2: invalid input or out-of-order frame (1 to 2)","file":"events.txt","line":2}
+```
+
+Use `severity` (`warning` or `error`) and `code` for routing. Codes include
+`usage`, `input`, `compile`, `bundle`, `runtime`, `javascript`, `render`,
+`capture`, `native` and `console`. The human-readable `message` can change.
+`file`, `line`, `column`, `stack` and raster `frame` are included when
+available. Positions and frames start at 1. Ignore unknown fields.
+
+Check the exit status for success. In JSON mode an uncaught script error
+fails a non-watch run, even with `--quiet`. A script calling `console.warn`
+or `console.error` emits a diagnostic without failing the run. External
+libraries and system tools may write their own messages to stderr.
+
+Run the no-display checks from the repository root with
+`cmake -DCLI=build/cli/mgfx -P tests/cli_diagnostics.cmake`.
+
 ## Run
 
 ```sh

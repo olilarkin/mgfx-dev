@@ -2,6 +2,7 @@
 #include "bundle.h"
 #include <mgfx/mgfx_js.h>
 #include <SDL3/SDL_process.h>
+#include <SDL3/SDL_stdinc.h>
 #include <choc/text/choc_JSON.h>
 #include <cstdlib>
 #include <limits>
@@ -77,7 +78,7 @@ bool mapLocation(std::string& file, int& line, int& column) {
 }
 
 void transpile(const fs::path& input, const fs::path& output, const fs::path& root) {
-    const char* tool = std::getenv("MGFX_ESBUILD");
+    const char* tool = SDL_getenv("MGFX_ESBUILD");
     auto src = fs::canonical(input).string();
     auto dest = "--outfile=" + (fs::canonical(output.parent_path()) / output.filename()).string();
     const char* args[] = {tool && *tool ? tool : "esbuild", src.c_str(), "--bundle", "--platform=neutral",

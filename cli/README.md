@@ -245,3 +245,19 @@ Run the end-to-end test from the repository root with
 WebGL pixel readback from a script and a compiled app.
 It needs a graphics adapter and compares headless captures from source,
 a bundle and an independently launched executable.
+
+## Reproducible frames
+
+```sh
+mgfx render sketch.js --width 960 --height 640 --seed 42 --time 2.5 -o frame.png
+mgfx render game.bundle --frames 60 --fps 30 --events input.txt -o replay.png
+```
+
+`render` runs the raster backend from frame one. It defaults to an 800 × 600
+image, 60 fps, one frame and seed 0. Use a 32-bit unsigned `--seed` to
+control `Math.random()`. The virtual clock starts at the Unix epoch and
+drives timers, animation callbacks, `performance.now()` and `Date.now()`.
+`--time` in seconds includes a final partial step when necessary. At 60 fps,
+`--time 1` renders 61 frames including time zero. Use either time or frame count.
+Use the same build, fonts, timezone and input files for reproducible results.
+External I/O, audio and device state remain live. Ordinary `run` is unchanged.

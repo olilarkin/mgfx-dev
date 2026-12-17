@@ -2,6 +2,9 @@
 
 #include <filesystem>
 #include <string>
+#include <cstdint>
+#include <optional>
+#include <vector>
 
 namespace mgfx {
 class ArgParser;
@@ -9,6 +12,15 @@ struct RunOptions;
 }
 
 namespace mgfx_cli {
+struct RenderOptions {
+    int width = 800, height = 600, fps = 60, frames = 1;
+    std::optional<uint32_t> seed;
+    std::optional<double> seconds;
+    std::string events, output;
+};
+
+RenderOptions parseRender(const std::vector<std::string>& args);
+int render(const std::filesystem::path& script, const RenderOptions& options);
 int runRaster(const std::filesystem::path& script, const mgfx::ArgParser& args,
               const mgfx::RunOptions& options, const std::string& events);
 }

@@ -166,7 +166,7 @@ public:
         if (!js.executeScript(rasterGlobals)) return false;
         if (options.seed && !js.executeScript("{ let state = " + std::to_string(*options.seed) + ";" +
                                                deterministicGlobals)) return false;
-        return loadSketch(js, path) && !failed;
+        return options.preset.prepare(js) && loadSketch(js, path) && options.preset.check(js) && !failed;
     }
 
     bool step(double time, std::span<const Input> inputs) {
@@ -217,7 +217,7 @@ int drive(const std::filesystem::path& script, const RenderOptions& settings, Co
             return 1;
         pending = pending.subspan(count);
     }
-    return 0;
+    return settings.preset.save(session.js) ? 0 : 1;
 }
 
 template<typename T>
@@ -247,6 +247,8 @@ RenderOptions parseRender(const std::vector<std::string>& args, bool testing) {
         else if (testing && flag == "--tolerance") result.tolerance = number<int>(value, flag);
         else if (testing && flag == "--max-different-pixels") result.allowed = number<int>(value, flag);
         else if (!testing && (flag == "-o" || flag == "--output")) result.output = value;
+        else if (flag == "--params") result.preset.input = value;
+        else if (flag == "--save-params") result.preset.output = value;
         else if (flag == "--events") result.events = value;
         else if (flag == "--seed") result.seed = number<uint32_t>(value, flag);
         else if (flag == "--width") result.width = number<int>(value, flag);
@@ -319,7 +321,7 @@ int render(const std::filesystem::path& script, const RenderOptions& options) {
 }
 
 int runRaster(const std::filesystem::path& script, const mgfx::ArgParser& args,
-              const mgfx::RunOptions& options, const std::string& events) {
+              const mgfx::RunOptions& options, const std::string& events, const Preset& preset) {
     for (const char* flag : {"watch", "video", "fullscreen", "benchmark", "trace", "p5", "p5-sound"}) {
         if (args.wasProvided(flag)) {
             report("usage", std::string("--") + flag + " is unavailable with --backend raster");
@@ -351,6 +353,7 @@ int runRaster(const std::filesystem::path& script, const mgfx::ArgParser& args,
     settings.height = height;
     settings.frames = frames;
     settings.fps = options.videoFPS;
+    settings.preset = preset;
     settings.events = events;
     if (args.wasProvided("events") && events.empty()) {
         report("input", "Expected an events path");

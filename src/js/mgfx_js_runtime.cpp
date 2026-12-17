@@ -385,6 +385,73 @@ const console = {
     debug: (...args) => _console_log(...args.map(a => typeof a === 'object' ? JSON.stringify(a) : String(a)))
 };
 
+// Live sketch parameters. Presets are applied as each handle is created so
+// initialisation and the first frame both observe the requested values.
+globalThis.mgfx = globalThis.mgfx || {};
+(() => {
+    const registry = new Map();
+    let pending = Object.create(null);
+    const object = values => {
+        if (!values || typeof values !== "object" || Array.isArray(values))
+            throw TypeError("Expected a parameter object");
+        return values;
+    };
+    function check(spec, value) {
+        if (!Number.isFinite(value) || value < spec.min || value > spec.max)
+            throw RangeError("Out of range: " + spec.name);
+        return value;
+    }
+    mgfx.param = (name, {default: initial, min = 0, max = 1}) => {
+        if (typeof name !== "string" || !/^[a-zA-Z_][\w.-]*$/.test(name) ||
+            registry.has(name) || !Number.isFinite(min) || !Number.isFinite(max) || max <= min)
+            throw TypeError("Invalid or duplicate parameter: " + name);
+        const spec = {name, min, max, default: initial};
+        let current = check(spec, initial);
+        if (Object.prototype.hasOwnProperty.call(pending, name)) {
+            current = check(spec, pending[name]);
+            delete pending[name];
+        }
+        const handle = Object.freeze({...spec,
+            get value() { return current; },
+            set value(v) { current = check(spec, v); },
+            valueOf() { return current; },
+            toJSON() { return current; }
+        });
+        registry.set(name, handle);
+        return handle;
+    };
+    mgfx.params = {
+        visible: true,
+        list: () => Array.from(registry.values(), p => ({...p, value: p.value})),
+        values: () => Object.fromEntries(Array.from(registry, ([name, p]) => [name, p.value])),
+        apply(values) {
+            const updates = Object.entries(object(values)).map(([name, v]) => {
+                const p = registry.get(name);
+                if (!p) throw Error("Unknown parameter: " + name);
+                return [p, check(p, v)];
+            });
+            for (const [p, v] of updates) p.value = v;
+        },
+        reset() { for (const p of registry.values()) p.value = p.default; }
+    };
+    globalThis._mgfxPreset = values => { pending = object(values); };
+    globalThis._mgfxCheckPreset = () => {
+        const unknown = Object.keys(pending);
+        if (unknown.length) throw Error("Unknown parameter: " + unknown[0]);
+    };
+    globalThis._mgfxDrawParams = () => {
+        if (!mgfx.params.visible || !registry.size || typeof imgui === "undefined") return;
+        if (imgui.begin("Parameters")) {
+            for (const p of registry.values()) {
+                const v = imgui.sliderFloat(p.name, p.value, p.min, p.max);
+                p.value = Math.max(p.min, Math.min(p.max, v));
+            }
+            if (imgui.button("Reset")) mgfx.params.reset();
+        }
+        imgui.end();
+    };
+})();
+
 // Theme - centralized color palette for consistent styling
 // Colors are available as CSS hex strings and ARGB uint32 (for widget styles)
 const Theme = {
@@ -784,6 +851,20 @@ bool JsContext::executeScript(const std::string& code, const std::string& filena
         impl_->reportError(e.what());
         return false;
     }
+}
+
+bool JsContext::evaluateString(const std::string& code, std::string& result)
+{
+    try {
+        auto value = impl_->jsContext->eval(code);
+        if (!impl_->jsContext->hasException()) result = value.toString();
+        if (!impl_->jsContext->hasException()) return true;
+        impl_->reportError(impl_->jsContext->getExceptionMessage());
+        impl_->jsContext->clearException();
+    } catch (const std::exception& e) {
+        impl_->reportError(e.what());
+    }
+    return false;
 }
 
 void JsContext::reload()

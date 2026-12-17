@@ -33,6 +33,7 @@ void printCapabilities(bool json) {
         {"animationExport", true},
         {"visualTests", true},
         {"typescriptTranspilation", true},
+        {"parameters", true},
         {"deterministicRender", true}, {"inputReplay", true}, {"staticImports", staticImports}
     };
 

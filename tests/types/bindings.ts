@@ -1,4 +1,8 @@
 // Compile only. Each @ts-expect-error must trigger an error in strict mode.
+const rate = mgfx.param("rate", { default: 2, min: 1, max: 4 });
+mgfx.params.apply({rate: rate.value});
+// @ts-expect-error numeric parameters require numbers
+rate.value = "bad";
 const gradient = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
 gradient.addColorStop(0.5, Theme.accent);
 ctx.strokeStyle = gradient;

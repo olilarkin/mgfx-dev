@@ -113,6 +113,24 @@ class Tools(unittest.TestCase):
         self.assertIsNone(json.loads(self.cli(*args, "--width", "20", status=1).stdout)["maxDelta"])
         self.write("main.js", 'console.log("log"); throw Error("assertion failed")')
         self.assertEqual(self.cli(*args, status=1).stdout, "")
+    @unittest.skipUnless(ENV.get("MGFX_ESBUILD") or shutil.which("esbuild"), "requires esbuild")
+    def test_typescript(self):
+        self.write("pond.ts", 'import { draw } from "./draw"; requestAnimationFrame(draw)')
+        self.write("draw.ts", 'export function draw(t: number) { ctx.fillRect(0, 0, t + 1, 1) }')
+        self.cli("run", "pond.ts", "--backend", "raster", "--frames", "1")
+        self.cli("render", "pond.ts", "-o", "a.png")
+        self.cli("test", "pond.ts", "--reference", "a.png")
+        self.cli("compile", "pond.ts", "--bundle-only", "-o", "pond.bundle")
+        self.write("draw.ts", 'export function draw(t: number) {\n  throw Error("mapped")\n}')
+        self.cli("test", "pond.bundle", "--reference", "a.png")
+        self.cli("compile", "pond.ts", "--bundle-only", "-o", "bad.bundle")
+        for entry in ["pond.ts", "bad.bundle"]:
+            error = self.cli("render", entry, "-o", "b.png", "--diagnostics=json", status=1)
+            record = json.loads(error.stderr)
+            self.assertEqual((Path(record["file"]).name, record["line"]), ("draw.ts", 2))
+        self.write("pond.ts", "let x: = 3;")
+        error = self.cli("compile", "pond.ts", "--diagnostics=json", status=1)
+        self.assertEqual(json.loads(error.stderr)["line"], 1)
 
 if __name__ == "__main__":
     unittest.main()

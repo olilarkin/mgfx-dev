@@ -6,6 +6,7 @@
 #include "bundle.h"
 #include "diagnostics.h"
 #include "mgfx_types.h"
+#include "discovery.h"
 #include "raster.h"
 #include "typescript.h"
 #include <algorithm>
@@ -151,6 +152,9 @@ void help() {
     std::cout << R"(mgfx )" MGFX_VERSION R"(
   mgfx capabilities [--json]
   mgfx types > mgfx.d.ts
+  mgfx init <new-directory> [--template canvas2d|shader|spiral|koi]
+  mgfx examples [name] [--json]
+  mgfx docs [symbol] [--json]
   mgfx serve --stdio
   mgfx test <entry.js|app.bundle> --reference expected.png [--diff diff.png] [--tolerance N] [--json]
   mgfx render <entry.js|app.bundle> --duration seconds --fps N -o clip.mp4|clip.gif|img-{frame}.png
@@ -166,7 +170,7 @@ Use --backend raster for Canvas2D without a display or GPU, optionally with --ev
 Use mgfx run --help for all runtime options.
 Use --params preset.json and --save-params values.json with run, render or test.
 Use .ts entries with run, render, test and compile (requires esbuild).
-Add --diagnostics=json to run or compile for JSON Lines on stderr.
+Add --diagnostics=json for JSON Lines on stderr.
 
 Compile packages the entry and included files relative to --root (default cwd).
 --out, --output and -o set the destination. --bundle-only omits the native runtime.
@@ -216,7 +220,9 @@ void compile(const fs::path& self, const Args& args, std::string& entryFile) {
     if (input.extension() == ".ts") {
         temp.emplace(fs::temp_directory_path());
         auto js = temp->path / (input.filename().string() + ".js");
-        mgfx_cli::transpile(input, js, project.root);
+        if (fs::exists(output) && fs::equivalent(output, project.entry))
+            throw std::runtime_error("Output overlaps TypeScript entry");
+        mgfx_cli::transpile(input, js, project.root, output);
         project.files.erase("project/" + entry);
         entry += ".js";
         if (!project.files.emplace("project/" + entry, js).second ||
@@ -270,6 +276,8 @@ int launch(const fs::path& self, Args args, std::string_view& stage, std::string
         } else {
             throw std::runtime_error("Expected mgfx capabilities [--json]");
         }
+    } else if (command == "init" || command == "examples" || command == "docs") {
+        mgfx_cli::discover(command, args);
     } else if (command == "serve") {
         if (args != Args{"--stdio"}) throw std::runtime_error("Expected mgfx serve --stdio");
         return mgfx_cli::serve();

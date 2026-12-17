@@ -35,6 +35,7 @@ void printCapabilities(bool json) {
         {"typescriptTranspilation", true},
         {"parameters", true},
         {"stdioServer", true},
+        {"discovery", true},
         {"deterministicRender", true}, {"inputReplay", true}, {"staticImports", staticImports}
     };
 

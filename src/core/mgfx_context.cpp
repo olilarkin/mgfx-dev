@@ -273,7 +273,7 @@ bool savePixelsToFile(const uint8_t* pixels, int width, int height,
         auto absPath = std::filesystem::absolute(path);
         printf("SCREENSHOT:%s\n", absPath.string().c_str());
         fflush(stdout);
-        fprintf(stderr, "Screenshot saved to: %s\n", path.c_str());
+        if (!log::diagnosticSink) fprintf(stderr, "Screenshot saved to: %s\n", path.c_str());
     } else {
         log::error("Screenshot: Failed to encode image");
     }

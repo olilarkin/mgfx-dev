@@ -152,6 +152,7 @@ struct Window::Impl {
 
     Impl(Context& ctx, const Config& cfg) : context(&ctx), config(cfg) {
         initSDL();
+        if (!window) return; // Window creation already reported the SDL error.
 #ifdef MGFX_HAS_GRAPHITE
         // Only initialize WebGPU surface for Graphite builds
         initSurface();

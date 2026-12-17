@@ -2,6 +2,7 @@
 // Demonstrates QuickJS JavaScript integration with Canvas API bindings
 
 #include <mgfx/mgfx.h>
+#include <mgfx/mgfx_log.h>
 #include "../common/example_app.h"
 
 #ifdef MGFX_HAS_JS
@@ -29,6 +30,7 @@
 #ifdef MGFX_CLI_SINGLE
 #include "p5_adapters.h"
 #include "raster.h"
+#include "diagnostics.h"
 #endif
 
 #ifdef MGFX_HAS_IMGUI
@@ -140,6 +142,9 @@ int main(int argc, char* argv[]) {
     args.addString("engine", 'e', "JavaScript engine: quickjs, v8 or jsc (default: the one this build has)", &engineName);
 
     if (!args.parse(argc, argv, cli)) {
+        if (args.help() && cli) {
+            std::cerr << "      --diagnostics=json            Emit JSON Lines on stderr\n";
+        }
         if (args.help() && !cli) {
             printJsCanvasUsage(argv[0]);
         }
@@ -169,13 +174,13 @@ int main(int argc, char* argv[]) {
     } else if (engineName == "quickjs" || engineName == "QuickJS") {
         mgfx::JsContext::setDefaultEngineType(mgfx::JsEngineType::QuickJS);
     } else if (!engineName.empty()) {
-        std::cerr << "Unknown engine: " << engineName << ". Using the one this build has.\n";
+        mgfx::log::diagnostic("warning", "usage", "Unknown engine: " + engineName + ". Using the one this build has.");
     }
 
     // Get script path from positional args
     std::filesystem::path scriptPath;
     if (cli && args.positionalArgs().size() != 1) {
-        std::cerr << "Expected one JavaScript entry file\n";
+        mgfx::log::diagnostic("error", "usage", "Expected one JavaScript entry file");
         return 1;
     }
     if (!args.positionalArgs().empty()) {
@@ -189,10 +194,19 @@ int main(int argc, char* argv[]) {
     }
 
 #ifdef MGFX_CLI_SINGLE
+    // The JSC adapter prints a module fallback notice and echoes every
+    // exception to cerr. The child already reports exceptions via the JS
+    // callback on stderr. Keep those duplicates out of the JSON stream.
+    if (mgfx_cli::jsonDiagnostics() && mgfx::JsContext::defaultEngineType() == mgfx::JsEngineType::JavaScriptCore)
+        std::cerr.setstate(std::ios_base::failbit);
+    if (!std::filesystem::is_regular_file(scriptPath)) {
+        mgfx_cli::report("input", "Cannot read script: " + scriptPath.string(), scriptPath.string());
+        return 1;
+    }
     if (backend == "raster")
         return mgfx_cli::runRaster(scriptPath, args, runOptions, events);
     if (backend != "gpu" || args.wasProvided("events")) {
-        std::cerr << "Expected --backend gpu or --backend raster. --events requires raster.\n";
+        mgfx_cli::report("usage", "Expected --backend gpu or --backend raster. --events requires raster.");
         return 1;
     }
 #endif
@@ -260,14 +274,14 @@ int main(int argc, char* argv[]) {
         if (!std::filesystem::exists(library))
             library = scriptsDir / "p5" / "p5.min.js";
         if (!std::filesystem::exists(library)) {
-            std::cerr << "Install p5.js 1.x beside the sketch or run python3 examples/p5_js/p5.py "
-                      << argv[0] << "\n";
+            mgfx::log::diagnostic("error", "input",
+                std::string("Install p5.js 1.x beside the sketch or run python3 examples/p5_js/p5.py ") + argv[0]);
             return false;
         }
         auto execute = [&](const std::filesystem::path& file, const char* prefix, const char* suffix) {
             std::ifstream input(file, std::ios::binary);
             if (!input) {
-                std::cerr << "Cannot open " << file << "\n";
+                mgfx::log::diagnostic("error", "input", "Cannot open " + file.string());
                 return false;
             }
             std::string source(std::istreambuf_iterator<char>{input}, {});
@@ -297,6 +311,10 @@ int main(int argc, char* argv[]) {
                execute(path, "__installP5Resize();\n(function(window, self){\n", "\n__startP5(name => eval(name)); }).call(globalThis, globalThis, globalThis);");
     };
 
+#ifdef MGFX_CLI_SINGLE
+    bool scriptFailed = false;
+#endif
+
     // Helper to load a script
     auto loadScript = [&](const std::filesystem::path& path, ScriptMode mode) {
         auto absolutePath = std::filesystem::absolute(path);
@@ -318,19 +336,28 @@ int main(int argc, char* argv[]) {
         mgfx::registerWidgetBindings(*jsCtx, *widgetContext);
 
         // Set error callback
+#ifdef MGFX_CLI_SINGLE
+        scriptFailed = false;
+        jsCtx->setErrorCallback([&, entry = path.string()](const std::string& message, const std::string& stack) {
+            scriptFailed = true;
+            mgfx_cli::scriptError(message, stack, entry);
+            if (mgfx_cli::jsonDiagnostics() && !watch) ctx->quit();
+        });
+#else
         jsCtx->setErrorCallback([](const std::string& message, const std::string& stack) {
             std::cerr << "\n[JS Error] " << message << "\n";
             if (!stack.empty()) {
                 std::cerr << stack << "\n";
             }
         });
+#endif
 
         // Load the module
         const bool loaded = mode == ScriptMode::Module
             ? jsCtx->loadModule(absolutePath.filename().string())
             : loadP5(absolutePath, mode == ScriptMode::P5Sound);
         if (!loaded) {
-            std::cerr << "Failed to load: " << path << "\n";
+            if (!mgfx::log::diagnosticSink) std::cerr << "Failed to load: " << path << "\n";
             jsCtx.reset();
             widgetContext.reset();
             resources.reset();
@@ -575,7 +602,7 @@ int main(int argc, char* argv[]) {
                     refreshScriptList();  // Update selection in dropdown
                 }
             } else {
-                std::cerr << "Only .js files are supported.\n";
+                mgfx::log::diagnostic("warning", "input", "Only .js files are supported.");
             }
             isDragOver = false;
             return;
@@ -712,8 +739,13 @@ int main(int argc, char* argv[]) {
 #endif
 
     // Run the event loop
+#ifdef MGFX_CLI_SINGLE
+    if (scriptFailed && mgfx_cli::jsonDiagnostics() && !watch) return 1;
+#endif
     ctx->run(runOptions);
-
+#ifdef MGFX_CLI_SINGLE
+    if (scriptFailed && mgfx_cli::jsonDiagnostics()) return 1;
+#endif
     return 0;
 #endif
 }

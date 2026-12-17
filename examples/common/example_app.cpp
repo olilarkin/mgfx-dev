@@ -1,5 +1,6 @@
 #include "example_app.h"
 #include <mgfx/mgfx_theme.h>
+#include <mgfx/mgfx_log.h>
 #include <mgfx/mgfx_widget_context.h>
 #include <mgfx/mgfx_trace.h>
 
@@ -188,7 +189,7 @@ bool ArgParser::parse(int argc, char* argv[], bool rejectUnknown) {
                     if (i + 1 < argc) {
                         valueStr = argv[++i];
                     } else {
-                        fprintf(stderr, "Error: --region requires x,y,w,h argument\n");
+                        log::diagnostic("error", "usage", "Error: --region requires x,y,w,h argument");
                         return false;
                     }
                 }
@@ -201,7 +202,7 @@ bool ArgParser::parse(int argc, char* argv[], bool rejectUnknown) {
                     region_.valid = true;
                     providedArgs_.push_back("region");
                 } else {
-                    fprintf(stderr, "Error: --region requires x,y,w,h format\n");
+                    log::diagnostic("error", "usage", "Error: --region requires x,y,w,h format");
                     return false;
                 }
                 continue;
@@ -209,7 +210,8 @@ bool ArgParser::parse(int argc, char* argv[], bool rejectUnknown) {
 
             ArgDef* arg = findArg(name);
             if (!arg) {
-                fprintf(stderr, "%s: Unknown option '--%s'\n", rejectUnknown ? "Error" : "Warning", name.c_str());
+                log::diagnostic(rejectUnknown ? "error" : "warning", "usage",
+                                std::format("{}: Unknown option '--{}'", rejectUnknown ? "Error" : "Warning", name));
                 if (rejectUnknown) return false;
                 continue;
             }
@@ -229,12 +231,12 @@ bool ArgParser::parse(int argc, char* argv[], bool rejectUnknown) {
                     if (i + 1 < argc) {
                         valueStr = argv[++i];
                     } else {
-                        fprintf(stderr, "Error: --%s requires a value\n", name.c_str());
+                        log::diagnostic("error", "usage", std::format("Error: --{} requires a value", name.c_str()));
                         return false;
                     }
                 }
                 if (!setValue(*arg, valueStr)) {
-                    fprintf(stderr, "Error: Invalid value for --%s\n", name.c_str());
+                    log::diagnostic("error", "usage", std::format("Error: Invalid value for --{}", name.c_str()));
                     return false;
                 }
             }
@@ -245,7 +247,8 @@ bool ArgParser::parse(int argc, char* argv[], bool rejectUnknown) {
             ArgDef* arg = findArgByShort(shortName);
 
             if (!arg) {
-                fprintf(stderr, "%s: Unknown option '-%c'\n", rejectUnknown ? "Error" : "Warning", shortName);
+                log::diagnostic(rejectUnknown ? "error" : "warning", "usage",
+                                std::format("{}: Unknown option '-{}'", rejectUnknown ? "Error" : "Warning", shortName));
                 if (rejectUnknown) return false;
                 continue;
             }
@@ -267,11 +270,11 @@ bool ArgParser::parse(int argc, char* argv[], bool rejectUnknown) {
                 } else if (i + 1 < argc) {
                     valueStr = argv[++i];
                 } else {
-                    fprintf(stderr, "Error: -%c requires a value\n", shortName);
+                    log::diagnostic("error", "usage", std::format("Error: -{} requires a value", shortName));
                     return false;
                 }
                 if (!setValue(*arg, valueStr)) {
-                    fprintf(stderr, "Error: Invalid value for -%c\n", shortName);
+                    log::diagnostic("error", "usage", std::format("Error: Invalid value for -{}", shortName));
                     return false;
                 }
             }
@@ -434,21 +437,21 @@ bool Screenshot::save(const SkPixmap& pixels, const std::string& path, int quali
         const int w = std::min(region.w, pixels.width() - x);
         const int h = std::min(region.h, pixels.height() - y);
         if (w <= 0 || h <= 0 || !pixels.extractSubset(&image, SkIRect::MakeXYWH(x, y, w, h))) {
-            fprintf(stderr, "Screenshot: Region is outside image bounds\n");
+            log::diagnostic("error", "capture", "Screenshot: Region is outside image bounds");
             return false;
         }
     }
 
     const bool png = hasExtension(path, ".png");
     if (!png && !hasExtension(path, ".jpg") && !hasExtension(path, ".jpeg")) {
-        fprintf(stderr, "Screenshot: Unsupported file format. Use .png or .jpg\n");
+        log::diagnostic("error", "capture", "Screenshot: Unsupported file format. Use .png or .jpg");
         return false;
     }
 
     // Encode to file
     SkFILEWStream stream(path.c_str());
     if (!stream.isValid()) {
-        fprintf(stderr, "Screenshot: Failed to open file '%s' for writing\n", path.c_str());
+        log::diagnostic("error", "capture", std::format("Screenshot: Failed to open file '{}' for writing", path));
         return false;
     }
 
@@ -470,6 +473,7 @@ bool Screenshot::save(const SkPixmap& pixels, const std::string& path, int quali
         printf("SCREENSHOT:%s\n", absPath.string().c_str());
         fflush(stdout);
 #ifndef NDEBUG
+        if (log::diagnosticSink) return true;
         if (region.valid) {
             fprintf(stderr, "Screenshot saved to: %s (region: %d,%d %dx%d)\n",
                     path.c_str(), region.x, region.y, image.width(), image.height());
@@ -478,7 +482,7 @@ bool Screenshot::save(const SkPixmap& pixels, const std::string& path, int quali
         }
 #endif
     } else {
-        fprintf(stderr, "Screenshot: Failed to encode image\n");
+        log::diagnostic("error", "capture", "Screenshot: Failed to encode image");
     }
 
     return success;

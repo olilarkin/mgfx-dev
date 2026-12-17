@@ -1,4 +1,5 @@
 #include "raster.h"
+#include "diagnostics.h"
 #include "example_app.h"
 #include "../examples/js_canvas/widget_input.h"
 #include <mgfx/mgfx_js.h>
@@ -7,7 +8,6 @@
 
 #include <cmath>
 #include <fstream>
-#include <iostream>
 #include <sstream>
 #include <vector>
 
@@ -82,14 +82,14 @@ bool readEvents(const std::string& path, int frames, std::vector<Input>& inputs)
         std::string extra;
         if (!readEvent(line, input) || (line >> extra) || input.frame < 1 || input.frame > frames ||
             (!inputs.empty() && input.frame < inputs.back().frame)) {
-            std::cerr << path << ":" << number << ": invalid input or out-of-order frame (1 to "
-                      << frames << ")\n";
+            report("input", path + ":" + std::to_string(number) +
+                   ": invalid input or out-of-order frame (1 to " + std::to_string(frames) + ")", path, number);
             return false;
         }
         inputs.push_back(input);
     }
     if (!file.eof() || file.bad()) {
-        std::cerr << "Cannot read events from " << path << "\n";
+        report("input", "Cannot read events from " + path, path);
         return false;
     }
     return true;
@@ -116,7 +116,7 @@ int runRaster(const std::filesystem::path& script, const mgfx::ArgParser& args,
               const mgfx::RunOptions& options, const std::string& events) {
     for (const char* flag : {"watch", "video", "fullscreen", "benchmark", "trace", "p5", "p5-sound"}) {
         if (args.wasProvided(flag)) {
-            std::cerr << "--" << flag << " is unavailable with --backend raster\n";
+            report("usage", std::string("--") + flag + " is unavailable with --backend raster");
             return 1;
         }
     }
@@ -128,16 +128,16 @@ int runRaster(const std::filesystem::path& script, const mgfx::ArgParser& args,
     const int frames = args.wasProvided("frames") ? args.frames() : args.screenshotFrame();
     const int capture = args.wasProvided("screenshot-frame") ? args.screenshotFrame() : frames;
     if (width <= 0 || height <= 0 || int64_t(width) * height > 64 * 1024 * 1024) {
-        std::cerr << "Raster dimensions must be positive and fit within 64 megapixels\n";
+        report("usage", "Raster dimensions must be positive and fit within 64 megapixels");
         return 1;
     }
     if (frames < 1 || capture < 1 || capture > frames || options.videoFPS < 1) {
-        std::cerr << "Expected positive --fps and 1 <= --screenshot-frame <= --frames\n";
+        report("usage", "Expected positive --fps and 1 <= --screenshot-frame <= --frames");
         return 1;
     }
     if ((args.wasProvided("screenshot") && options.screenshotPath.empty()) ||
         options.jpegQuality < 1 || options.jpegQuality > 100) {
-        std::cerr << "Expected a screenshot path and --quality between 1 and 100\n";
+        report("usage", "Expected a screenshot path and --quality between 1 and 100");
         return 1;
     }
     std::vector<Input> inputs;
@@ -145,7 +145,7 @@ int runRaster(const std::filesystem::path& script, const mgfx::ArgParser& args,
 
     SkBitmap bitmap;
     if (!bitmap.tryAllocN32Pixels(width, height)) {
-        std::cerr << "Failed to allocate raster canvas\n";
+        report("render", "Failed to allocate raster canvas");
         return 1;
     }
     bitmap.eraseColor(SK_ColorTRANSPARENT);
@@ -156,11 +156,11 @@ int runRaster(const std::filesystem::path& script, const mgfx::ArgParser& args,
     mgfx::WidgetContext widgets(nullptr);
     widgets.root()->setBounds({0, 0, static_cast<float>(width), static_cast<float>(height)});
     bool failed = false;
+    int frame = 0;
     mgfx::JsContext js(nullptr);
     js.setErrorCallback([&](const std::string& message, const std::string& stack) {
         failed = true;
-        std::cerr << "[JS Error] " << message << "\n";
-        if (!stack.empty()) std::cerr << stack << "\n";
+        scriptError(message, stack, script.string(), frame);
     });
     js.setBasePath(path.parent_path());
     js.setResourceManager(&resources);
@@ -171,9 +171,10 @@ int runRaster(const std::filesystem::path& script, const mgfx::ArgParser& args,
 
     auto next = inputs.begin();
     for (int i = 0; i < frames; ++i) {
+        frame = i + 1;
         const double time = i * 1000.0 / options.videoFPS;
         js.setVirtualTime(time);
-        while (next != inputs.end() && next->frame == i + 1) {
+        while (next != inputs.end() && next->frame == frame) {
             js_canvas::dispatchWidgetEvent(widgets, next->event);
             js.dispatchEvent(next->event);
             ++next;
@@ -193,7 +194,7 @@ int runRaster(const std::filesystem::path& script, const mgfx::ArgParser& args,
             js.setOverlayCanvas(nullptr);
         }
         if (failed) return 1;
-        if (i + 1 == capture && !options.screenshotPath.empty() &&
+        if (frame == capture && !options.screenshotPath.empty() &&
             !mgfx::Screenshot::save(bitmap.pixmap(), options.screenshotPath,
                                     options.jpegQuality, options.screenshotRegion))
             return 1;

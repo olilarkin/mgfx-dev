@@ -3,6 +3,7 @@
 #ifdef MGFX_HAS_JS
 
 #include "mgfx_gamepad.h"
+#include "mgfx_json.h"
 
 namespace mgfx {
 using namespace js_detail;
@@ -10,24 +11,6 @@ using namespace js_detail;
 // ------------------------------------------------------------------
 // Game controllers: navigator.getGamepads() and friends (mgfx_gamepad.h)
 // ------------------------------------------------------------------
-static std::string gamepadJsonString(const std::string& s)
-{
-    std::string out = "\"";
-    for (unsigned char ch : s) {
-        switch (ch) {
-            case '"': out += "\\\""; break;
-            case '\\': out += "\\\\"; break;
-            case '\n': out += "\\n"; break;
-            case '\r': out += "\\r"; break;
-            case '\t': out += "\\t"; break;
-            default:
-                if (ch < 0x20) out += std::format("\\u{:04x}", static_cast<int>(ch));
-                else out += static_cast<char>(ch);
-        }
-    }
-    return out + "\"";
-}
-
 static std::optional<GamepadSensor> gamepadSensorFromName(const std::string& name)
 {
     if (name == "accelerometer" || name == "accel") return GamepadSensor::Accelerometer;
@@ -101,7 +84,7 @@ static std::string gamepadToJson(JoystickID id, double timestamp)
         "\"touchpads\":{},\"battery\":{{\"state\":\"{}\",\"level\":{}}},\"playerIndex\":{},"
         "\"wireless\":{},\"hasRumble\":{},\"hasTriggerRumble\":{},\"hasLED\":{},"
         "\"hasAccelerometer\":{},\"hasGyroscope\":{}}}",
-        id, info->slot, gamepadJsonString(idString), gamepadJsonString(info->name),
+        id, info->slot, jsonString(idString), jsonString(info->name),
         gamepads::typeName(info->type), s.connected ? "true" : "false", timestamp, buttons,
         s.axis(GamepadAxis::LeftX), s.axis(GamepadAxis::LeftY),
         s.axis(GamepadAxis::RightX), s.axis(GamepadAxis::RightY),

@@ -20,8 +20,15 @@ function(check expected)
 endfunction()
 
 file(WRITE "${work}/colour.js" "export const red = '#ff0000';")
-file(WRITE "${work}/draw.js" [=[
-import {red} from './colour.js';
+# JavaScriptCore's C API evaluates a classic script without ES modules.
+check(0 capabilities --json)
+string(JSON engine GET "${log}" engine)
+if(engine STREQUAL "jsc")
+  file(WRITE "${work}/draw.js" "const red = '#ff0000';\n")
+else()
+  file(WRITE "${work}/draw.js" "import {red} from './colour.js';\n")
+endif()
+file(APPEND "${work}/draw.js" [=[
 if (canvas.width !== 29 || window.innerHeight !== 17 || devicePixelRatio !== 1 ||
     canvas.getContext('2d') !== ctx || document.querySelector('canvas').getContext('2d') !== ctx ||
     navigator.gpu || canvas.getContext('webgpu')) throw Error('wrong canvas');

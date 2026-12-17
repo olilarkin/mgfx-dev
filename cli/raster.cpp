@@ -1,4 +1,6 @@
 #include "raster.h"
+#include "animation.h"
+#include <format>
 #include "diagnostics.h"
 #include "example_app.h"
 #include "../examples/js_canvas/widget_input.h"
@@ -232,6 +234,7 @@ RenderOptions parseRender(const std::vector<std::string>& args) {
     RenderOptions result;
     result.seed = 0;
     bool frames = false;
+    std::optional<double> duration;
     for (size_t i = 0; i < args.size(); ++i) {
         const auto& flag = args[i];
         if (++i == args.size() || args[i].empty()) throw std::runtime_error("Missing value for " + flag);
@@ -242,6 +245,7 @@ RenderOptions parseRender(const std::vector<std::string>& args) {
         else if (flag == "--width") result.width = number<int>(value, flag);
         else if (flag == "--height") result.height = number<int>(value, flag);
         else if (flag == "--fps") result.fps = number<int>(value, flag);
+        else if (flag == "--duration") duration = number<double>(value, flag);
         else if (flag == "--time") result.seconds = number<double>(value, flag);
         else if (flag == "--frames") {
             frames = true;
@@ -252,6 +256,18 @@ RenderOptions parseRender(const std::vector<std::string>& args) {
         throw std::runtime_error("Expected positive dimensions up to 64 megapixels");
     if (result.fps < 1 || result.frames < 1) throw std::runtime_error("Expected positive --fps and --frames");
     if (result.output.empty()) throw std::runtime_error("Expected -o output path");
+    result.movie = result.output.ends_with(".mp4") || result.output.ends_with(".gif");
+    result.sequence = result.output.find("{frame}");
+    if (result.sequence != std::string::npos && !result.output.ends_with(".png"))
+        throw std::runtime_error("Use {frame} with a PNG sequence");
+    const bool animated = result.movie || result.sequence != std::string::npos;
+    if (animated && result.seconds) throw std::runtime_error("Use --duration or --frames for animation");
+    if (duration) {
+        const double count = *duration * result.fps;
+        if (!animated || frames || count <= 0 || count > std::numeric_limits<int>::max())
+            throw std::runtime_error("Expected positive --duration for animation without --frames");
+        result.frames = std::max(1, static_cast<int>(std::ceil(std::nextafter(count, 0.0))));
+    }
     if (result.seconds) {
         const double steps = *result.seconds * result.fps;
         if (frames || steps < 0 || steps > std::numeric_limits<int>::max() - 1)
@@ -266,9 +282,22 @@ int render(const std::filesystem::path& script, const RenderOptions& options) {
         throw std::runtime_error("Output overlaps the sketch");
     if (jsonDiagnostics() && mgfx::JsContext::defaultEngineType() == mgfx::JsEngineType::JavaScriptCore)
         std::cerr.setstate(std::ios_base::failbit);
-    return drive(script, options, [&](const SkPixmap& image, int frame) {
+    std::optional<Animation> encoder;
+    if (options.movie) encoder.emplace(options.output, options.width, options.height, options.fps);
+    int status = drive(script, options, [&](const SkPixmap& image, int frame) {
+        if (encoder) {
+            encoder->append(image);
+            return true;
+        }
+        if (options.sequence != std::string::npos) {
+            auto path = options.output;
+            path.replace(options.sequence, 7, std::format("{:06}", frame));
+            return mgfx::Screenshot::save(image, path, 90);
+        }
         return frame != options.frames || mgfx::Screenshot::save(image, options.output, 90);
     });
+    if (!status && encoder) encoder->finish();
+    return status;
 }
 
 int runRaster(const std::filesystem::path& script, const mgfx::ArgParser& args,

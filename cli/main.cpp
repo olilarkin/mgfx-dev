@@ -149,6 +149,7 @@ void help() {
     std::cout << R"(mgfx )" MGFX_VERSION R"(
   mgfx capabilities [--json]
   mgfx types > mgfx.d.ts
+  mgfx render <entry.js|app.bundle> --duration seconds --fps N -o clip.mp4|clip.gif|img-{frame}.png
   mgfx render <entry.js|app.bundle> -o image.png [--seed N] [--time seconds | --frames N]
               [--fps N] [--width N] [--height N] [--events file]
   mgfx run <entry.js|app.bundle> [options]

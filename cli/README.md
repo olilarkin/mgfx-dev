@@ -261,3 +261,13 @@ drives timers, animation callbacks, `performance.now()` and `Date.now()`.
 `--time 1` renders 61 frames including time zero. Use either time or frame count.
 Use the same build, fonts, timezone and input files for reproducible results.
 External I/O, audio and device state remain live. Ordinary `run` is unchanged.
+
+### Animation export
+
+Run `mgfx render sketch.js --duration 10 --fps 60 -o clip.mp4` to advance a single
+raster session 600 times from t=0. The end time is exclusive. Use either
+`--duration` (rounded up to a frame) or `--frames`. Seed and input replay work
+as for stills. Use `-o 'img-{frame}.png'` for six-digit PNGs starting at 000001.
+MP4 (H.264, padded to even dimensions) and GIF stream RGBA to ffmpeg on PATH.
+These require an encoder installed separately. GIF timing has 10 ms precision.
+A failed render can leave a partial sequence but does not replace a movie.

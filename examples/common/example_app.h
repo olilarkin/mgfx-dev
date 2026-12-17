@@ -139,6 +139,9 @@ private:
     int height_ = 0;
     int frames_ = 0;
     bool headless_ = false;
+    bool fullscreen_ = false;
+    bool noVsync_ = false;
+    bool benchmark_ = false;
     int quality_ = 70;
     int screenshotFrame_ = 1;
     std::string screenshot_;

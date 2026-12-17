@@ -64,6 +64,9 @@ struct Window::Impl {
     WGPUTextureFormat surfaceFormat = WGPUTextureFormat_Undefined;
     WGPUCompositeAlphaMode preferredAlphaMode = WGPUCompositeAlphaMode_Auto;
     WGPUSurfaceConfiguration surfaceConfig = {};
+    WGPUPresentMode presentMode = WGPUPresentMode_Fifo;
+    uint64_t presents = 0;
+    std::chrono::steady_clock::time_point benchmarkStart;
 #endif
 
     // Dimensions
@@ -114,6 +117,14 @@ struct Window::Impl {
 
 #ifdef MGFX_HAS_GRAPHITE
     std::unique_ptr<GraphiteRecorder> graphiteRecorder;
+    // On Windows, Graphite, post-processing, overlays and presentation use
+    // the same ordered Dawn queue. Let CPU recording overlap GPU execution.
+    // Keep the existing waits elsewhere (notably macOS Space transitions).
+#ifdef _WIN32
+    static constexpr bool syncGraphiteToCpu = false;
+#else
+    static constexpr bool syncGraphiteToCpu = true;
+#endif
     SkiaRenderCallback skiaRenderCallback;
 
     // Post-processing pipeline (owned externally, we just hold a pointer)
@@ -352,6 +363,16 @@ struct Window::Impl {
         // Determine surface format and alpha mode from capabilities
         WGPUSurfaceCapabilities caps = {};
         wgpuSurfaceGetCapabilities(surface, context->adapter(), &caps);
+        if (!config.vsync) {
+            for (size_t i = 0; i < caps.presentModeCount; ++i) {
+                if (caps.presentModes[i] == WGPUPresentMode_Immediate) {
+                    presentMode = WGPUPresentMode_Immediate;
+                    break;
+                }
+            }
+            if (presentMode == WGPUPresentMode_Fifo)
+                log::warn("MGFX: Immediate presentation unavailable, using FIFO");
+        }
 
         // Prefer linear formats to avoid double gamma when using Skia
         surfaceFormat = WGPUTextureFormat_Undefined;
@@ -387,6 +408,7 @@ struct Window::Impl {
             log::warn("MGFX: No suitable alpha mode for transparency, window may not be transparent");
         }
         alphaModeDone:
+        wgpuSurfaceCapabilitiesFreeMembers(caps);
 
         configureSurface();
     }
@@ -428,7 +450,7 @@ struct Window::Impl {
                               WGPUTextureUsage_CopyDst;
         surfaceConfig.width = w;
         surfaceConfig.height = h;
-        surfaceConfig.presentMode = WGPUPresentMode_Fifo;  // Vsync
+        surfaceConfig.presentMode = presentMode;
         surfaceConfig.alphaMode = preferredAlphaMode;
         wgpuSurfaceConfigure(surface, &surfaceConfig);
         SDL_SyncWGPUSurfaceContentsScale(window);
@@ -726,12 +748,9 @@ struct Window::Impl {
                 // Snap and submit the recording to the GPU
                 // NOTE: Keep skSurface alive until after snap - the surface destructor will
                 // flush pending work, but snap() needs the device to still be tracked
-                // Always sync to CPU to ensure GPU work completes before surface present.
-                // This prevents GPU timeouts during fullscreen transitions on macOS where
-                // presenting while GPU work is in-flight can cause command buffer errors.
                 {
                     MGFX_TRACE_SCOPE("mgfx.skia", "snapAndSubmit");
-                    graphiteRecorder->snapAndSubmit(true);
+                    graphiteRecorder->snapAndSubmit(syncGraphiteToCpu);
                 }
 
                 // Now we can destroy the surface
@@ -811,7 +830,7 @@ struct Window::Impl {
                 for (auto& layer : layersNow) {
                     if (layer.draw) layer.draw(overlayCanvas);
                 }
-                graphiteRecorder->snapAndSubmit(true);
+                graphiteRecorder->snapAndSubmit(syncGraphiteToCpu);
                 overlaySurface.reset();
             }
         }
@@ -936,7 +955,18 @@ struct Window::Impl {
 #endif
         if (!skipPresent) {
             MGFX_TRACE_SCOPE("mgfx.gpu", "present");
-            wgpuSurfacePresent(surface);
+            const auto status = wgpuSurfacePresent(surface);
+            if (config.benchmark && status == WGPUStatus_Success && ++presents % 60 == 30) {
+                const auto now = std::chrono::steady_clock::now();
+                if (presents > 30) {
+                    const double seconds = std::chrono::duration<double>(now - benchmarkStart).count();
+                    log::info("MGFX benchmark: {}x{} {} {} {:.2f} FPS", textureWidth, textureHeight,
+                              (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) ? "fullscreen" : "windowed",
+                              presentMode == WGPUPresentMode_Fifo ? "fifo" : "immediate", 60.0 / seconds);
+                    std::fflush(stdout);
+                }
+                benchmarkStart = now;
+            }
         }
 #endif
 

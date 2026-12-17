@@ -84,6 +84,30 @@ Unloading, replacing or destroying the editor discards queued results and
 waits for the worker to finish its current decoder or file operation. Keep
 these operations off the audio callback.
 
+### Fullscreen FPS
+
+Native examples using `ArgParser::applyToConfig` accept `--fullscreen`,
+`--benchmark` and `--no-vsync`. The default FIFO mode follows display refresh.
+For uncapped throughput, `--no-vsync` requests immediate presentation, which
+can tear. MGFX warns and uses FIFO if the surface lacks immediate mode.
+Applications can set `Config::fullscreen`, `Config::benchmark` and
+`Config::vsync` directly.
+
+Run a Release build in a visible window. Each window skips 30 successful
+presents, then reports FPS over each block of 60 using a monotonic clock.
+This measures successful present calls per second. The display may show fewer
+frames. Keep the resolution and presentation mode the same across builds.
+
+```powershell
+./build/release/canvas_demo.exe --fullscreen --benchmark --no-vsync --frames 330
+./scripts/benchmark-fullscreen.ps1 -Samples 5 | Export-Csv results.csv -NoTypeInformation
+```
+
+The Windows script runs seven examples sequentially in FIFO and immediate
+modes, reporting total measured frames divided by elapsed time. It checks
+the requested mode and sample count. Use `-Examples skia,canvas -Modes fifo`
+for a shorter run or `-Build` to select another build directory.
+
 ### Native regression tests
 
 Configure a native Graphite build with `-DMGFX_BUILD_TESTS=ON`. The tests use

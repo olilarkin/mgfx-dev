@@ -10,12 +10,11 @@
 int main(int argc, char* argv[]) {
     mgfx::ArgParser args("aether_demo", "Aether: 2,097,152 interactive particles in a 150-second loop");
     float start = 0;
-    bool mute = false, paused = false, immersive = false, fullscreen = false;
+    bool mute = false, paused = false, immersive = false;
     args.addFloat("time", 't', "Start at this time in seconds (0-150)", &start);
     args.addFlag("mute", 'm', "Start without sound (skips synthesizing the score)", &mute);
     args.addFlag("paused", 'p', "Start with the choreography paused", &paused);
     args.addFlag("immersive", 'i', "Hide the controls", &immersive);
-    args.addFlag("fullscreen", 'f', "Start in full screen", &fullscreen);
     if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
 
     mgfx::Config config;
@@ -44,8 +43,6 @@ int main(int argc, char* argv[]) {
 
     window->setSkiaRenderCallback([&demo](SkCanvas* canvas) { demo->render(canvas); });
     window->setEventCallback([&demo](const mgfx::Event& event) { demo->onEvent(event); });
-
-    if (fullscreen) ctx->postUpdate([window]() { window->setFullscreen(true); });
 
     ctx->run(args.toRunOptions());
     demo.reset();

@@ -44,8 +44,8 @@ public:
                                                      WGPUTextureFormat format);
 
     // Snap a recording from this recorder and submit to the Graphite context
-    // Set syncToCpu=true if there are subsequent render passes (like ImGui) that
-    // need to read from this texture - this ensures Skia work completes first
+    // Set syncToCpu=true to wait for completion on the CPU. Subsequent
+    // passes submitted to the same WebGPU queue are already ordered.
     void snapAndSubmit(bool syncToCpu = false);
 
 private:

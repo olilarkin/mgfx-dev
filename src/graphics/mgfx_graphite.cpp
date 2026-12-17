@@ -118,8 +118,6 @@ void GraphiteRecorder::snapAndSubmit(bool syncToCpu) {
 #endif
 
     // Submit to the Graphite context
-    // Use SyncToCpu::kYes when there are subsequent render passes (like ImGui)
-    // to ensure Skia work completes before they begin
     skgpu::graphite::InsertRecordingInfo insertInfo;
     insertInfo.fRecording = recording.get();
     impl_->graphiteContext->insertRecording(insertInfo);

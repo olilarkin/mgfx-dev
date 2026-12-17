@@ -45,6 +45,9 @@ ArgParser::ArgParser(const char* appName, const char* description)
     addString("trace", 't', "Perfetto trace output path (.pftrace)", &trace_);
     addString("theme", '\0', "Color theme: dark, light", &theme_);
     addFlag("headless", '\0', "Run with hidden window (CI mode)", &headless_);
+    addFlag("fullscreen", '\0', "Start in fullscreen mode", &fullscreen_);
+    addFlag("no-vsync", '\0', "Request immediate presentation (may tear)", &noVsync_);
+    addFlag("benchmark", '\0', "Report FPS every 60 presents after 30 warmup frames", &benchmark_);
     // --region is handled specially in parse() since it needs x,y,w,h parsing
 
     // Video recording arguments
@@ -331,6 +334,9 @@ void ArgParser::applyToConfig(Config& config) const {
     if (width_ > 0) config.width = width_;
     if (height_ > 0) config.height = height_;
     if (headless_) config.hidden = true;
+    if (fullscreen_) config.fullscreen = true;
+    if (noVsync_) config.vsync = false;
+    if (benchmark_) config.benchmark = true;
 }
 
 void ArgParser::applyTheme() const {

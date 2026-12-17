@@ -137,6 +137,8 @@ struct Config {
     float imguiFontSize = 13.0f;           // Base size in logical pixels
     bool imguiGamepadNavigation = false;   // Navigate ImGui with a game controller (ImGuiConfigFlags_NavEnableGamepad)
 #endif
+    bool vsync = true;       // Request immediate presentation when false (may tear)
+    bool benchmark = false;  // Log presentation throughput after warmup
 };
 
 // Forward declarations

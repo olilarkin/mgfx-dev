@@ -6,7 +6,7 @@ if(NOT MGFX_STATIC)
 endif()
 
 set(p5_adapters host.js sound.js)
-add_executable(mgfx_cli cli/main.cpp cli/diagnostics.cpp cli/raster.cpp examples/js_canvas/main.cpp)
+add_executable(mgfx_cli cli/main.cpp cli/typescript.cpp cli/diagnostics.cpp cli/raster.cpp examples/js_canvas/main.cpp)
 target_compile_definitions(mgfx_cli PRIVATE MGFX_CLI_SINGLE MGFX_CLI_RUNTIME)
 
 # The p5 adapters, which js_canvas_demo reads beside it, as C++ strings.
@@ -40,6 +40,7 @@ inline constexpr char mgfxTypes[] = R"mgfx_ts(@types@)mgfx_ts";
 ]=] @ONLY)
 target_include_directories(mgfx_cli PRIVATE "${generated}" "${CMAKE_CURRENT_SOURCE_DIR}/cli")
 
+target_include_directories(mgfx_cli SYSTEM PRIVATE "${CHOC_INCLUDE_DIR}")
 set_target_properties(mgfx_cli PROPERTIES OUTPUT_NAME mgfx ARCHIVE_OUTPUT_NAME mgfx_cli CXX_STANDARD 20)
 target_compile_definitions(mgfx_cli PRIVATE MGFX_VERSION="${PROJECT_VERSION}")
 # Use the framework target's actual definitions, including private and

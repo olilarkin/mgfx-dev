@@ -322,7 +322,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            ninja-build pkg-config clang ccache python3 zlib1g-dev \
+            ninja-build pkg-config clang ccache python3 zlib1g-dev ffmpeg \
             libasound2-dev libpulse-dev libaudio-dev libfribidi-dev libjack-dev \
             libsndio-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev \
             libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev \
@@ -431,6 +431,10 @@ jobs:
           test -x "$work/game$exe"
           cmake -DCLI="$cli" -P tests/cli_diagnostics.cmake
           cmake -DCLI="$cli" -P tests/cli_raster.cmake
+          if [ "$RUNNER_OS" = Linux ]; then
+            npm install --prefix "$work" --ignore-scripts esbuild@0.28.2
+            export MGFX_ESBUILD="$work/node_modules/.bin/esbuild"
+          fi
           python3 tests/cli_tools.py "$cli"
           if [ "$RUNNER_OS" = Linux ]; then
             npx --yes --package typescript@5.9.3 tsc -p tests/types

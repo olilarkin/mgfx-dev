@@ -1,4 +1,5 @@
 #include "diagnostics.h"
+#include "typescript.h"
 #include "../src/js/mgfx_json.h"
 #include <mgfx/mgfx_js.h>
 #include <mgfx/mgfx_log.h>
@@ -31,6 +32,7 @@ void printCapabilities(bool json) {
         {"webview", MGFX_CLI_WEBVIEW}, {"imgui", MGFX_CLI_IMGUI},
         {"animationExport", true},
         {"visualTests", true},
+        {"typescriptTranspilation", true},
         {"deterministicRender", true}, {"inputReplay", true}, {"staticImports", staticImports}
     };
 
@@ -88,11 +90,19 @@ void emit(std::string_view severity, std::string_view code, std::string_view mes
             else line = last;
             // The module loader gives the engine paths relative to the entry
             // directory. Retain the caller's path when reporting a location.
-            source = (std::filesystem::path(file).parent_path() / location).generic_string();
+            source = code == "compile" && file.ends_with(".ts") ? std::string(location)
+                : (std::filesystem::path(file).parent_path() / location).generic_string();
+            mapLocation(source, line, column);
             file = source;
         }
     }
 
+    if (!jsonDiagnostics()) {
+        if (line) std::cerr << file << ":" << line << ":" << column << ": ";
+        std::cerr << "[JS Error] " << message << '\n';
+        if (!stack.empty()) std::cerr << stack << '\n';
+        return;
+    }
     auto record = std::format(R"({{"schemaVersion":1,"severity":{},"code":{},"message":{})",
                               jsonString(severity), jsonString(code), jsonString(message));
     if (!file.empty()) record += ",\"file\":" + jsonString(file);
@@ -122,11 +132,6 @@ void report(std::string_view code, std::string_view message, std::string_view fi
 }
 
 void scriptError(std::string_view message, std::string_view stack, std::string_view entry, int frame) {
-    if (!jsonDiagnostics()) {
-        std::cerr << "[JS Error] " << message << '\n';
-        if (!stack.empty()) std::cerr << stack << '\n';
-        return;
-    }
     int line = 0;
     const bool jsc = mgfx::JsContext::defaultEngineType() == mgfx::JsEngineType::JavaScriptCore;
     const auto separator = message.find(": ");
@@ -150,7 +155,7 @@ void scriptError(std::string_view message, std::string_view stack, std::string_v
             message = message.substr(0, start);
         }
     }
-    report("javascript", message, entry, line, frame, stack);
+    emit("error", "javascript", message, entry, line, frame, stack);
 }
 
 } // namespace mgfx_cli

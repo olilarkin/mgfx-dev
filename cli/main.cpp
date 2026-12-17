@@ -7,7 +7,9 @@
 #include "diagnostics.h"
 #include "mgfx_types.h"
 #include "raster.h"
+#include "typescript.h"
 #include <algorithm>
+#include <optional>
 #include <iostream>
 #include <utility>
 #include <vector>
@@ -161,6 +163,7 @@ Run options include --watch (-w), --quiet (-q), --title, --width, --height,
 --headless, --frames, --screenshot, --video, --p5 and --p5-sound.
 Use --backend raster for Canvas2D without a display or GPU, optionally with --events.
 Use mgfx run --help for all runtime options.
+Use .ts entries with run, render, test and compile (requires esbuild).
 Add --diagnostics=json to run or compile for JSON Lines on stderr.
 
 Compile packages the entry and included files relative to --root (default cwd).
@@ -192,7 +195,7 @@ void compile(const fs::path& self, const Args& args, std::string& entryFile) {
     Project project{fs::canonical(root), fs::canonical(input), {}};
     auto entry = project.add(project.entry);
 #ifdef MGFX_CLI_QUICKJS
-    project.collectImports();
+    if (input.extension() != ".ts") project.collectImports();
 #endif
     if (output.empty()) output = input.stem();
     if (dataOnly && !output.has_extension()) output += ".bundle";
@@ -206,6 +209,17 @@ void compile(const fs::path& self, const Args& args, std::string& entryFile) {
                 if (item.is_regular_file() && fs::absolute(item.path()).lexically_normal() != output)
                     project.add(item.path());
         } else project.add(path);
+    }
+    std::optional<bundle::TempDirectory> temp;
+    if (input.extension() == ".ts") {
+        temp.emplace(fs::temp_directory_path());
+        auto js = temp->path / (input.filename().string() + ".js");
+        mgfx_cli::transpile(input, js, project.root);
+        project.files.erase("project/" + entry);
+        entry += ".js";
+        if (!project.files.emplace("project/" + entry, js).second ||
+            !project.files.emplace("project/" + entry + ".map", js.string() + ".map").second)
+            throw std::runtime_error("Included files collide with TypeScript output");
     }
     bundle::write(output, dataOnly ? fs::path{} : self, entry, project.files);
     if (!quiet) std::cout << "Wrote " << output << " (" << fs::file_size(output) << " bytes)\n";

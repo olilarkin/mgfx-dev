@@ -1,4 +1,5 @@
 #include "raster.h"
+#include "typescript.h"
 #include "animation.h"
 #include "visual_test.h"
 #include <format>
@@ -165,7 +166,7 @@ public:
         if (!js.executeScript(rasterGlobals)) return false;
         if (options.seed && !js.executeScript("{ let state = " + std::to_string(*options.seed) + ";" +
                                                deterministicGlobals)) return false;
-        return js.loadModule(path) && !failed;
+        return loadSketch(js, path) && !failed;
     }
 
     bool step(double time, std::span<const Input> inputs) {

@@ -149,6 +149,7 @@ void help() {
     std::cout << R"(mgfx )" MGFX_VERSION R"(
   mgfx capabilities [--json]
   mgfx types > mgfx.d.ts
+  mgfx test <entry.js|app.bundle> --reference expected.png [--diff diff.png] [--tolerance N] [--json]
   mgfx render <entry.js|app.bundle> --duration seconds --fps N -o clip.mp4|clip.gif|img-{frame}.png
   mgfx render <entry.js|app.bundle> -o image.png [--seed N] [--time seconds | --frames N]
               [--fps N] [--width N] [--height N] [--events file]
@@ -257,7 +258,9 @@ int launch(const fs::path& self, Args args, std::string_view& stage, std::string
         if (args.empty()) std::cout << mgfxTypes;
         else if (args.size() == 1 && (args[0] == "--help" || args[0] == "-h")) help();
         else throw std::runtime_error("Expected mgfx types");
-    } else if (command == "render") {
+    } else if (command == "render" || command == "test") {
+        if (command == "test" && std::find(args.begin(), args.end(), "--json") != args.end())
+            mgfx_cli::enableJsonDiagnostics();
         if (args.size() == 1 && (args[0] == "--help" || args[0] == "-h")) {
             help();
             return 0;
@@ -265,7 +268,9 @@ int launch(const fs::path& self, Args args, std::string_view& stage, std::string
         if (args.empty() || args.front().starts_with('-')) throw std::runtime_error("Expected a sketch");
         file = args.front();
         args.erase(args.begin());
-        auto options = mgfx_cli::parseRender(args);
+        auto options = mgfx_cli::parseRender(args, command == "test");
+        for (auto& target : {options.output, options.diff})
+            if (fs::exists(target) && fs::equivalent(file, target)) throw std::runtime_error("Output overlaps input");
         stage = "render";
         if (fs::path(file).extension() == ".bundle" || bundle::hasFooter(file)) {
             stage = "bundle";

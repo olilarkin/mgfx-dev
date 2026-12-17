@@ -429,7 +429,7 @@ bool savePixelsToFile(const uint8_t* pixels, int width, int height,
 } // anonymous namespace
 
 bool Screenshot::save(const SkPixmap& pixels, const std::string& path, int quality,
-                      const ScreenshotRegion& region) {
+                      const ScreenshotRegion& region, bool announce) {
     SkPixmap image = pixels;
     if (region.valid) {
         const int x = std::clamp(region.x, 0, pixels.width());
@@ -467,6 +467,7 @@ bool Screenshot::save(const SkPixmap& pixels, const std::string& path, int quali
     }
 
     if (success) {
+        if (!announce) return true;
         // Print absolute path to stdout for agent parsing
         // Use SCREENSHOT: prefix for easy grep filtering
         auto absPath = std::filesystem::absolute(path);

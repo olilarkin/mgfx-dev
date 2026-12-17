@@ -29,6 +29,7 @@ void printCapabilities(bool json) {
         {"svg", MGFX_CLI_SVG}, {"paragraph", MGFX_CLI_SKPARAGRAPH},
         {"sfx", MGFX_CLI_SFX}, {"videoPlayback", MGFX_CLI_VIDEO},
         {"webview", MGFX_CLI_WEBVIEW}, {"imgui", MGFX_CLI_IMGUI},
+        {"animationExport", true},
         {"deterministicRender", true}, {"inputReplay", true}, {"staticImports", staticImports}
     };
 

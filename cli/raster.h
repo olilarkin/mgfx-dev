@@ -16,6 +16,8 @@ struct RenderOptions {
     int width = 800, height = 600, fps = 60, frames = 1;
     std::optional<uint32_t> seed;
     std::optional<double> seconds;
+    bool movie = false;
+    size_t sequence = std::string::npos;
     std::string events, output;
 };
 

@@ -6,7 +6,11 @@
 #include <include/core/SkBitmap.h>
 #include <include/core/SkCanvas.h>
 
+#include <charconv>
 #include <cmath>
+#include <limits>
+#include <iostream>
+#include <span>
 #include <fstream>
 #include <sstream>
 #include <vector>
@@ -110,7 +114,162 @@ constexpr auto rasterGlobals = R"JS(
 }
 )JS";
 
+// Opt in for render jobs. Ordinary "run --backend raster" retains its
+// ambient random stream and wall clock. Date arguments still parse normally.
+constexpr auto deterministicGlobals = R"JS(
+    const now = () => Math.floor(_performance_now());
+    const NativeDate = Date;
+    NativeDate.now = now;
+    globalThis.Date = new Proxy(NativeDate, {
+        apply() { return new NativeDate(now()).toString(); },
+        construct(target, args, ctor) {
+            return Reflect.construct(target, args.length ? args : [now()], ctor);
+        }
+    });
+    performance.timeOrigin = 0;
+    // Mulberry32 uses 32-bit integer operations on every engine.
+    Math.random = () => {
+        let n = state = (state + 0x6d2b79f5) | 0;
+        n = Math.imul(n ^ (n >>> 15), n | 1);
+        n ^= n + Math.imul(n ^ (n >>> 7), n | 61);
+        return ((n ^ (n >>> 14)) >>> 0) / 4294967296;
+    };
+}
+)JS";
+
+class Session {
+public:
+    bool load(const std::filesystem::path& script, const RenderOptions& options) {
+        if (!bitmap.tryAllocN32Pixels(options.width, options.height)) {
+            report("render", "Failed to allocate raster canvas");
+            return false;
+        }
+        bitmap.eraseColor(SK_ColorTRANSPARENT);
+        surface = std::make_unique<SkCanvas>(bitmap);
+        canvas = std::make_unique<mgfx::Canvas2D>(surface.get());
+        const auto path = std::filesystem::absolute(script);
+        resources = std::make_unique<mgfx::ResourceManager>(path.parent_path().string());
+        widgets.root()->setBounds({0, 0, static_cast<float>(options.width), static_cast<float>(options.height)});
+        js.setErrorCallback([this, entry = script.string()](const std::string& message, const std::string& stack) {
+            failed = true;
+            scriptError(message, stack, entry, frame);
+        });
+        js.setBasePath(path.parent_path());
+        js.setResourceManager(resources.get());
+        js.setCurrentCanvas(canvas.get());
+        js.setVirtualTime(0);
+        mgfx::registerWidgetBindings(js, widgets);
+        if (!js.executeScript(rasterGlobals)) return false;
+        if (options.seed && !js.executeScript("{ let state = " + std::to_string(*options.seed) + ";" +
+                                               deterministicGlobals)) return false;
+        return js.loadModule(path) && !failed;
+    }
+
+    bool step(double time, std::span<const Input> inputs) {
+        ++frame;
+        js.setVirtualTime(time);
+        for (const auto& input : inputs) {
+            js_canvas::dispatchWidgetEvent(widgets, input.event);
+            js.dispatchEvent(input.event);
+            if (failed) return false;
+        }
+        js.processTimers();
+        if (failed) return false;
+        js.processAnimationFrame(time);
+        if (failed) return false;
+        // Keep the sketch's clip and transform off the UI.
+        SkCanvas ui(bitmap);
+        mgfx::Canvas2D overlay(&ui);
+        widgets.drawAll(overlay);
+        js.setOverlayCanvas(&overlay);
+        js.callOverlayRender();
+        js.setOverlayCanvas(nullptr);
+        return !failed;
+    }
+
+    SkBitmap bitmap;
+    int frame = 0;
+    bool failed = false;
+    std::unique_ptr<SkCanvas> surface;
+    std::unique_ptr<mgfx::Canvas2D> canvas;
+    std::unique_ptr<mgfx::ResourceManager> resources;
+    mgfx::WidgetContext widgets{nullptr};
+    mgfx::JsContext js{nullptr};
+};
+
+template<typename Consumer>
+int drive(const std::filesystem::path& script, const RenderOptions& settings, Consumer consume) {
+    std::vector<Input> inputs;
+    if (!settings.events.empty() && !readEvents(settings.events, settings.frames, inputs)) return 1;
+    Session session;
+    if (!session.load(script, settings)) return 1;
+    std::span<const Input> pending(inputs);
+    for (int i = 0; i < settings.frames; ++i) {
+        size_t count = 0;
+        while (count < pending.size() && pending[count].frame == i + 1) ++count;
+        double time = i * 1000.0 / settings.fps;
+        if (settings.seconds && i + 1 == settings.frames) time = *settings.seconds * 1000;
+        if (!session.step(time, pending.first(count)) || !consume(session.bitmap.pixmap(), session.frame))
+            return 1;
+        pending = pending.subspan(count);
+    }
+    return 0;
+}
+
+template<typename T>
+T number(const std::string& value, const std::string& flag) {
+    T result{};
+    const auto end = value.data() + value.size();
+    auto [ptr, error] = std::from_chars(value.data(), end, result);
+    if (error != std::errc{} || ptr != end || !std::isfinite(result))
+        throw std::runtime_error("Invalid value for " + flag);
+    return result;
+}
+
 } // namespace
+
+RenderOptions parseRender(const std::vector<std::string>& args) {
+    RenderOptions result;
+    result.seed = 0;
+    bool frames = false;
+    for (size_t i = 0; i < args.size(); ++i) {
+        const auto& flag = args[i];
+        if (++i == args.size() || args[i].empty()) throw std::runtime_error("Missing value for " + flag);
+        const auto& value = args[i];
+        if (flag == "-o" || flag == "--output") result.output = value;
+        else if (flag == "--events") result.events = value;
+        else if (flag == "--seed") result.seed = number<uint32_t>(value, flag);
+        else if (flag == "--width") result.width = number<int>(value, flag);
+        else if (flag == "--height") result.height = number<int>(value, flag);
+        else if (flag == "--fps") result.fps = number<int>(value, flag);
+        else if (flag == "--time") result.seconds = number<double>(value, flag);
+        else if (flag == "--frames") {
+            frames = true;
+            result.frames = number<int>(value, flag);
+        } else throw std::runtime_error("Unknown render option " + flag);
+    }
+    if (result.width <= 0 || result.height <= 0 || int64_t(result.width) * result.height > 64 * 1024 * 1024)
+        throw std::runtime_error("Expected positive dimensions up to 64 megapixels");
+    if (result.fps < 1 || result.frames < 1) throw std::runtime_error("Expected positive --fps and --frames");
+    if (result.output.empty()) throw std::runtime_error("Expected -o output path");
+    if (result.seconds) {
+        const double steps = *result.seconds * result.fps;
+        if (frames || steps < 0 || steps > std::numeric_limits<int>::max() - 1)
+            throw std::runtime_error("Use non-negative --time without --frames");
+        result.frames = static_cast<int>(std::ceil(std::nextafter(steps, 0.0))) + 1;
+    }
+    return result;
+}
+
+int render(const std::filesystem::path& script, const RenderOptions& options) {
+    if (std::filesystem::exists(options.output) && std::filesystem::equivalent(script, options.output))
+        throw std::runtime_error("Output overlaps the sketch");
+    if (jsonDiagnostics() && mgfx::JsContext::defaultEngineType() == mgfx::JsEngineType::JavaScriptCore)
+        std::cerr.setstate(std::ios_base::failbit);
+    return drive(script, options, [&](const SkPixmap& image, int frame) {
+        return frame != options.frames || mgfx::Screenshot::save(image, options.output, 90);
+    });
+}
 
 int runRaster(const std::filesystem::path& script, const mgfx::ArgParser& args,
               const mgfx::RunOptions& options, const std::string& events) {
@@ -140,66 +299,20 @@ int runRaster(const std::filesystem::path& script, const mgfx::ArgParser& args,
         report("usage", "Expected a screenshot path and --quality between 1 and 100");
         return 1;
     }
-    std::vector<Input> inputs;
-    if (args.wasProvided("events") && !readEvents(events, frames, inputs)) return 1;
-
-    SkBitmap bitmap;
-    if (!bitmap.tryAllocN32Pixels(width, height)) {
-        report("render", "Failed to allocate raster canvas");
+    RenderOptions settings;
+    settings.width = width;
+    settings.height = height;
+    settings.frames = frames;
+    settings.fps = options.videoFPS;
+    settings.events = events;
+    if (args.wasProvided("events") && events.empty()) {
+        report("input", "Expected an events path");
         return 1;
     }
-    bitmap.eraseColor(SK_ColorTRANSPARENT);
-    SkCanvas surface(bitmap);
-    mgfx::Canvas2D canvas(&surface);
-    const auto path = std::filesystem::absolute(script);
-    mgfx::ResourceManager resources(path.parent_path().string());
-    mgfx::WidgetContext widgets(nullptr);
-    widgets.root()->setBounds({0, 0, static_cast<float>(width), static_cast<float>(height)});
-    bool failed = false;
-    int frame = 0;
-    mgfx::JsContext js(nullptr);
-    js.setErrorCallback([&](const std::string& message, const std::string& stack) {
-        failed = true;
-        scriptError(message, stack, script.string(), frame);
+    return drive(script, settings, [&](const SkPixmap& image, int frame) {
+        return frame != capture || options.screenshotPath.empty() ||
+               mgfx::Screenshot::save(image, options.screenshotPath, options.jpegQuality, options.screenshotRegion);
     });
-    js.setBasePath(path.parent_path());
-    js.setResourceManager(&resources);
-    js.setCurrentCanvas(&canvas);
-    js.setVirtualTime(0);
-    mgfx::registerWidgetBindings(js, widgets);
-    if (!js.executeScript(rasterGlobals) || !js.loadModule(path) || failed) return 1;
-
-    auto next = inputs.begin();
-    for (int i = 0; i < frames; ++i) {
-        frame = i + 1;
-        const double time = i * 1000.0 / options.videoFPS;
-        js.setVirtualTime(time);
-        while (next != inputs.end() && next->frame == frame) {
-            js_canvas::dispatchWidgetEvent(widgets, next->event);
-            js.dispatchEvent(next->event);
-            ++next;
-            if (failed) return 1;
-        }
-        js.processTimers();
-        if (failed) return 1;
-        js.processAnimationFrame(time);
-        if (failed) return 1;
-        {
-            // Share the pixels, but keep the sketch's clip and transform off the UI.
-            SkCanvas ui(bitmap);
-            mgfx::Canvas2D overlay(&ui);
-            widgets.drawAll(overlay);
-            js.setOverlayCanvas(&overlay);
-            js.callOverlayRender();
-            js.setOverlayCanvas(nullptr);
-        }
-        if (failed) return 1;
-        if (frame == capture && !options.screenshotPath.empty() &&
-            !mgfx::Screenshot::save(bitmap.pixmap(), options.screenshotPath,
-                                    options.jpegQuality, options.screenshotRegion))
-            return 1;
-    }
-    return 0;
 }
 
 } // namespace mgfx_cli

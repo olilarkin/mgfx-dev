@@ -49,6 +49,62 @@ file. `--quiet` (`-q`) suppresses stdout. Use the long options `--width` and
 installed and packaged copies can ask for those permissions. Video recording needs ffmpeg. For p5 sketches, pass `--p5` or
 `--p5-sound` and supply the corresponding p5.js libraries beside the sketch.
 
+## Render Canvas2D without a display
+
+Use `--backend raster` for screenshots and scripted tests on machines without
+a display server or graphics adapter. This runs the JavaScript module against
+a transparent Skia bitmap, without creating an SDL window or a WebGPU device.
+It works with source, bundles and compiled apps. The default `--backend gpu`
+still uses an SDL window, hidden if you pass `--headless`.
+
+From the repository root, render the example once and then move its paddle.
+
+```sh
+mgfx run examples/js_canvas/scripts/breakout.js --backend raster --screenshot start.png
+echo '2 mousemove 600 580' > input.txt
+mgfx run examples/js_canvas/scripts/breakout.js --backend raster --frames 2 --events input.txt --screenshot moved.png
+```
+
+- The bitmap is fixed at 800 × 600 physical pixels by default. Set `--width`
+  and `--height` to change it. The pixel ratio is 1. Window resize requests
+  have no effect. Pixels and Canvas2D state persist between frames.
+- The runner executes one frame by default. Use `--frames N` to run a finite
+  sequence. Frame 1 starts at 0 ms. `--fps` (default 60) sets the step for
+  animation timestamps, `performance.now()` and JS timers without sleeping.
+  This does not virtualise `Date.now()`, randomness, audio or external I/O.
+- `--screenshot` writes the last frame unless you specify `--screenshot-frame N`.
+  If you omit `--frames`, the runner stops at the requested frame. PNG preserves
+  transparency. JPEG accepts `--quality`. Use `--region x,y,w,h` to crop.
+  Omit the output path to run script assertions only.
+- Canvas2D widgets and overlays render after animation callbacks. Use the GPU
+  backend for WebGPU, WebGL, GPU post-processing, p5, native windows, ImGui,
+  video recording or watch mode.
+
+### Simulated input
+
+`--events path` reads a whitespace-separated text file. List events in frame
+order within the requested run. Blank lines and lines starting with `#` are
+ignored. Events on the same frame run in file order before timers and animation
+callbacks. Coordinates are canvas pixels from the top left.
+
+```text
+1 mousemove 30 40
+2 mousedown 30 40 0
+3 mousemove 80 40
+4 mouseup 80 40 0
+4 wheel 80 40 0 -1
+5 keydown ArrowRight
+6 keyup ArrowRight
+```
+
+Mouse buttons use 0 for left, 1 for middle and 2 for right. A release also
+generates a click. Wheel arguments are x, y, deltaX and deltaY. Keys can be
+single printable ASCII characters or `Space`, `Enter`, `Escape`, `Tab`,
+`Backspace`, `ArrowLeft`, `ArrowRight`, `ArrowUp` and `ArrowDown`.
+Malformed input, script exceptions and capture failures return a nonzero exit
+status. Run the display-independent tests with
+`cmake -DCLI=build/cli/mgfx -P tests/cli_raster.cmake`.
+
 ## Package
 
 ```sh

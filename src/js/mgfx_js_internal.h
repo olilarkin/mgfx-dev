@@ -190,6 +190,8 @@ struct JsContext::Impl {
     std::recursive_mutex jsMutex;
 
     // Timer state
+    std::optional<double> virtualTime;
+    double timerNow() const { return virtualTime ? *virtualTime : js_detail::getCurrentTimeMs(); }
     std::vector<Timer> timers;
     int nextTimerId = 1;
 

@@ -141,6 +141,10 @@ public:
     // Animation frame handling (call each frame with timestamp in ms)
     void processAnimationFrame(double timestamp);
 
+    // Offline hosts can supply a clock for setTimeout / setInterval. Set it
+    // before loading the module and advance it before dispatching frame events.
+    void setVirtualTime(double milliseconds);
+
     // Timer processing (call each frame)
     void processTimers();
 

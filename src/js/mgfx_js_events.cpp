@@ -83,6 +83,9 @@ static std::string keycodeToKeyString(int32_t keycode)
 {
     // Handle special keys (SDL scancodes use high values)
     switch (keycode) {
+        // The key string is interpolated into a single-quoted JS literal.
+        case '\'': return "\\'";
+        case '\\': return "\\\\";
         // Arrow keys
         case 0x4000004F: return "ArrowRight";
         case 0x40000050: return "ArrowLeft";

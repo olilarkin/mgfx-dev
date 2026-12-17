@@ -145,6 +145,7 @@ void help() {
 
 Run options include --watch (-w), --quiet (-q), --title, --width, --height,
 --headless, --frames, --screenshot, --video, --p5 and --p5-sound.
+Use --backend raster for Canvas2D without a display or GPU, optionally with --events.
 Use mgfx run --help for all runtime options.
 
 Compile packages the entry and included files relative to --root (default cwd).

@@ -9,7 +9,6 @@
 #include <filesystem>
 
 // Skia headers for image encoding and overlay rendering
-#include "include/core/SkBitmap.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColorSpace.h"
 #include "include/core/SkData.h"
@@ -283,11 +282,6 @@ bool ArgParser::parse(int argc, char* argv[], bool rejectUnknown) {
         }
     }
 
-    // Auto-set screenshotFrame to 1 if screenshot specified but frame is 0
-    if (!screenshot_.empty() && screenshotFrame_ == 0) {
-        screenshotFrame_ = 1;
-    }
-
     return true;
 }
 
@@ -349,11 +343,12 @@ RunOptions ArgParser::toRunOptions() const {
     RunOptions opts;
     opts.maxFrames = frames_;
     opts.screenshotPath = screenshot_;
-    // When --frames is specified with --screenshot, capture the last frame
-    if (!screenshot_.empty() && frames_ > 1 && screenshotFrame_ == 1) {
-        opts.screenshotFrame = frames_ - 1;
-    } else {
-        opts.screenshotFrame = screenshotFrame_;
+    // Apply the windowed capture defaults here so offline hosts can read
+    // the original frame number and validate it against their own timeline.
+    opts.screenshotFrame = screenshotFrame_;
+    if (!screenshot_.empty()) {
+        if (opts.screenshotFrame == 0) opts.screenshotFrame = 1;
+        if (frames_ > 1 && opts.screenshotFrame == 1) opts.screenshotFrame = frames_ - 1;
     }
     opts.jpegQuality = quality_;
     opts.screenshotRegion = region_;
@@ -424,35 +419,30 @@ bool savePixelsToFile(const uint8_t* pixels, int width, int height,
             return false;
     }
 
-    // Determine output dimensions (full image or region)
-    int outX = 0, outY = 0, outW = width, outH = height;
-    if (region.valid) {
-        // Clamp region to image bounds
-        outX = std::max(0, std::min(region.x, width));
-        outY = std::max(0, std::min(region.y, height));
-        outW = std::max(0, std::min(region.w, width - outX));
-        outH = std::max(0, std::min(region.h, height - outY));
+    auto info = SkImageInfo::Make(width, height, colorType, kPremul_SkAlphaType);
+    return Screenshot::save(SkPixmap(info, pixels, srcRowBytes), path, quality, region);
+}
 
-        if (outW <= 0 || outH <= 0) {
+} // anonymous namespace
+
+bool Screenshot::save(const SkPixmap& pixels, const std::string& path, int quality,
+                      const ScreenshotRegion& region) {
+    SkPixmap image = pixels;
+    if (region.valid) {
+        const int x = std::clamp(region.x, 0, pixels.width());
+        const int y = std::clamp(region.y, 0, pixels.height());
+        const int w = std::min(region.w, pixels.width() - x);
+        const int h = std::min(region.h, pixels.height() - y);
+        if (w <= 0 || h <= 0 || !pixels.extractSubset(&image, SkIRect::MakeXYWH(x, y, w, h))) {
             fprintf(stderr, "Screenshot: Region is outside image bounds\n");
             return false;
         }
     }
 
-    // Create SkImageInfo for output dimensions
-    SkImageInfo info = SkImageInfo::Make(outW, outH, colorType, kPremul_SkAlphaType);
-
-    // Create a bitmap with packed rows (no padding)
-    SkBitmap bitmap;
-    if (!bitmap.tryAllocPixels(info)) {
-        fprintf(stderr, "Screenshot: Failed to allocate bitmap\n");
+    const bool png = hasExtension(path, ".png");
+    if (!png && !hasExtension(path, ".jpg") && !hasExtension(path, ".jpeg")) {
+        fprintf(stderr, "Screenshot: Unsupported file format. Use .png or .jpg\n");
         return false;
-    }
-
-    // Copy row by row, extracting the region
-    for (int y = 0; y < outH; ++y) {
-        const uint8_t* srcRow = pixels + static_cast<size_t>(outY + y) * srcRowBytes + static_cast<size_t>(outX) * 4;
-        memcpy(bitmap.getAddr(0, y), srcRow, static_cast<size_t>(outW) * 4);
     }
 
     // Encode to file
@@ -463,18 +453,14 @@ bool savePixelsToFile(const uint8_t* pixels, int width, int height,
     }
 
     bool success = false;
-    if (hasExtension(path, ".png")) {
+    if (png) {
         SkPngEncoder::Options options;
-        success = SkPngEncoder::Encode(&stream, bitmap.pixmap(), options);
-    }
-    else if (hasExtension(path, ".jpg") || hasExtension(path, ".jpeg")) {
-        SkJpegEncoder::Options options;
-        options.fQuality = quality;
-        success = SkJpegEncoder::Encode(&stream, bitmap.pixmap(), options);
+        success = SkPngEncoder::Encode(&stream, image, options);
     }
     else {
-        fprintf(stderr, "Screenshot: Unsupported file format. Use .png or .jpg\n");
-        return false;
+        SkJpegEncoder::Options options;
+        options.fQuality = quality;
+        success = SkJpegEncoder::Encode(&stream, image, options);
     }
 
     if (success) {
@@ -486,7 +472,7 @@ bool savePixelsToFile(const uint8_t* pixels, int width, int height,
 #ifndef NDEBUG
         if (region.valid) {
             fprintf(stderr, "Screenshot saved to: %s (region: %d,%d %dx%d)\n",
-                    path.c_str(), outX, outY, outW, outH);
+                    path.c_str(), region.x, region.y, image.width(), image.height());
         } else {
             fprintf(stderr, "Screenshot saved to: %s\n", path.c_str());
         }
@@ -497,8 +483,6 @@ bool savePixelsToFile(const uint8_t* pixels, int width, int height,
 
     return success;
 }
-
-} // anonymous namespace
 
 Screenshot::Screenshot(Context& ctx, Window* window)
     : ctx_(ctx)

@@ -413,8 +413,8 @@ jobs:
         run: mv dist/install/bin "dist/$PACKAGE"
 
       # From the installed copy with the build tree moved away, so a file the
-      # install leaves out fails here. Packaging needs no GPU; rendering
-      # (tests/cli.cmake) does, so that runs on macOS only.
+      # install leaves out fails here. Run raster tests everywhere and
+      # the GPU rendering tests (tests/cli.cmake) on macOS only.
       - name: Check the installed CLI
         shell: bash
         run: |
@@ -429,6 +429,7 @@ jobs:
           (cd "$work" && "$cli" compile main.js --bundle-only -o game.bundle && "$cli" compile main.js -o game)
           test -s "$work/game.bundle"
           test -x "$work/game$exe"
+          cmake -DCLI="$cli" -P tests/cli_raster.cmake
           if [ "$RUNNER_OS" = macOS ]; then
             cmake -DCLI="$cli" -P tests/cli.cmake
           fi

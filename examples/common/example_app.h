@@ -10,6 +10,7 @@
 
 // Forward declaration for Skia canvas (must be in global namespace)
 class SkCanvas;
+class SkPixmap;
 
 namespace mgfx {
 
@@ -192,6 +193,10 @@ public:
     // Request a screenshot to be captured on the next frame
     // The callback will be called with the pixel data after capture
     void capture(ScreenshotCallback callback);
+
+    // Encode an existing raster image without a window or a GPU readback.
+    static bool save(const SkPixmap& pixels, const std::string& path, int quality,
+                     const ScreenshotRegion& region = {});
 
     // Request a screenshot and save to file
     // Supports: .jpg, .jpeg, .png

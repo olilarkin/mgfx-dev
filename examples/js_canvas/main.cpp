@@ -8,7 +8,7 @@
 #include <mgfx/mgfx_js.h>
 #include <mgfx/mgfx_canvas.h>
 #include <mgfx/mgfx_resources.h>
-#include <mgfx/mgfx_widget_context.h>
+#include "widget_input.h"
 #include <mgfx/mgfx_controls_vector.h>
 #include <include/core/SkCanvas.h>
 #include <include/core/SkPaint.h>
@@ -25,35 +25,14 @@
 #include <chrono>
 #include <functional>
 #include <algorithm>
-#include <SDL3/SDL_keycode.h>
+
 #ifdef MGFX_CLI_SINGLE
 #include "p5_adapters.h"
+#include "raster.h"
 #endif
 
 #ifdef MGFX_HAS_IMGUI
 #include <imgui.h>
-#endif
-
-#ifdef MGFX_HAS_JS
-namespace {
-mgfx::WidgetKey sdlToWidgetKey(int32_t keycode) {
-    switch (keycode) {
-        case SDLK_TAB: return mgfx::WidgetKey::Tab;
-        case SDLK_RETURN: return mgfx::WidgetKey::Enter;
-        case SDLK_SPACE: return mgfx::WidgetKey::Space;
-        case SDLK_ESCAPE: return mgfx::WidgetKey::Escape;
-        case SDLK_UP: return mgfx::WidgetKey::Up;
-        case SDLK_DOWN: return mgfx::WidgetKey::Down;
-        case SDLK_LEFT: return mgfx::WidgetKey::Left;
-        case SDLK_RIGHT: return mgfx::WidgetKey::Right;
-        case SDLK_HOME: return mgfx::WidgetKey::Home;
-        case SDLK_END: return mgfx::WidgetKey::End;
-        case SDLK_PAGEUP: return mgfx::WidgetKey::PageUp;
-        case SDLK_PAGEDOWN: return mgfx::WidgetKey::PageDown;
-        default: return mgfx::WidgetKey::Unknown;
-    }
-}
-} // namespace
 #endif
 
 // Custom printUsage with js_canvas-specific examples
@@ -137,6 +116,11 @@ int main(int argc, char* argv[]) {
     bool watch = false;
     bool quiet = false;
     std::string title;
+#ifdef MGFX_CLI_SINGLE
+    std::string backend = "gpu", events;
+    args.addString("backend", '\0', "gpu (default) or raster (windowless Canvas2D)", &backend);
+    args.addString("events", '\0', "Replay a frame-numbered input file (raster only)", &events);
+#endif
     if (cli) {
         args.clearShortName('q');
         args.clearShortName('w');
@@ -203,6 +187,15 @@ int main(int argc, char* argv[]) {
     if (!args.wasProvided("quality")) {
         runOptions.jpegQuality = 90;  // Higher default for js_canvas
     }
+
+#ifdef MGFX_CLI_SINGLE
+    if (backend == "raster")
+        return mgfx_cli::runRaster(scriptPath, args, runOptions, events);
+    if (backend != "gpu" || args.wasProvided("events")) {
+        std::cerr << "Expected --backend gpu or --backend raster. --events requires raster.\n";
+        return 1;
+    }
+#endif
 
     // Auto-exit after screenshot
     if (!runOptions.screenshotPath.empty()) {
@@ -598,65 +591,7 @@ int main(int argc, char* argv[]) {
             return;
         }
 
-        // Dispatch events to widget context for mouse/keyboard handling
-        if (widgetContext) {
-            switch (event.type) {
-                case mgfx::Event::Type::MouseMotion: {
-                    mgfx::Modifiers mods;  // Motion events don't have modifiers
-                    widgetContext->dispatchMouseMove(event.motion.x, event.motion.y, mods);
-                    break;
-                }
-                case mgfx::Event::Type::MouseButtonDown: {
-                    mgfx::Modifiers mods;
-                    mods.shift = !!(event.key.mod & mgfx::KeyMod::Shift);
-                    mods.ctrl = !!(event.key.mod & mgfx::KeyMod::Ctrl);
-                    mods.alt = !!(event.key.mod & mgfx::KeyMod::Alt);
-                    mods.gui = !!(event.key.mod & mgfx::KeyMod::Gui);
-                    widgetContext->dispatchMouseDown(
-                        event.button.x, event.button.y,
-                        static_cast<mgfx::MouseButton>(1 << (event.button.button - 1)), mods);
-                    break;
-                }
-                case mgfx::Event::Type::MouseButtonUp: {
-                    mgfx::Modifiers mods;
-                    mods.shift = !!(event.key.mod & mgfx::KeyMod::Shift);
-                    mods.ctrl = !!(event.key.mod & mgfx::KeyMod::Ctrl);
-                    mods.alt = !!(event.key.mod & mgfx::KeyMod::Alt);
-                    mods.gui = !!(event.key.mod & mgfx::KeyMod::Gui);
-                    widgetContext->dispatchMouseUp(
-                        event.button.x, event.button.y,
-                        static_cast<mgfx::MouseButton>(1 << (event.button.button - 1)), mods);
-                    break;
-                }
-                case mgfx::Event::Type::MouseWheel: {
-                    mgfx::Modifiers mods;
-                    widgetContext->dispatchMouseWheel(
-                        event.wheel.mouseX, event.wheel.mouseY,
-                        event.wheel.x, event.wheel.y, mods);
-                    break;
-                }
-                case mgfx::Event::Type::KeyDown: {
-                    mgfx::Modifiers mods;
-                    mods.shift = !!(event.key.mod & mgfx::KeyMod::Shift);
-                    mods.ctrl = !!(event.key.mod & mgfx::KeyMod::Ctrl);
-                    mods.alt = !!(event.key.mod & mgfx::KeyMod::Alt);
-                    mods.gui = !!(event.key.mod & mgfx::KeyMod::Gui);
-                    widgetContext->dispatchKeyDown(sdlToWidgetKey(event.key.keycode), mods);
-                    break;
-                }
-                case mgfx::Event::Type::KeyUp: {
-                    mgfx::Modifiers mods;
-                    mods.shift = !!(event.key.mod & mgfx::KeyMod::Shift);
-                    mods.ctrl = !!(event.key.mod & mgfx::KeyMod::Ctrl);
-                    mods.alt = !!(event.key.mod & mgfx::KeyMod::Alt);
-                    mods.gui = !!(event.key.mod & mgfx::KeyMod::Gui);
-                    widgetContext->dispatchKeyUp(sdlToWidgetKey(event.key.keycode), mods);
-                    break;
-                }
-                default:
-                    break;
-            }
-        }
+        if (widgetContext) js_canvas::dispatchWidgetEvent(*widgetContext, event);
 
         // Pass events to JavaScript (only if script is loaded)
         if (jsCtx) {

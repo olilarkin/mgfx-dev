@@ -6,6 +6,7 @@
 #include "mgfx_js_modules.h"
 #include <chrono>
 #include <fstream>
+#include <format>
 #include <iostream>
 #include <sstream>
 
@@ -180,7 +181,7 @@ void JsContext::Impl::initContext()
     registerWebGPUBindings(*jsContext, window, webgpuRegistry, &resourceManager);
     injectWebGPUPreamble(*jsContext);
 #ifdef MGFX_HAS_WEBGL
-    registerWebGLBindings(*jsContext, &currentCanvas, presentWebGL);
+    if (window) registerWebGLBindings(*jsContext, &currentCanvas, presentWebGL);
 #endif
     registerFetchBindings(*jsContext, &resourceManager, &basePath_);
 #ifdef MGFX_HAS_LABSOUND
@@ -227,8 +228,8 @@ void JsContext::Impl::registerBindings()
 
     // The clock behind performance.now(), where the engine has none of
     // its own. The same clock times the timers and stamps the gamepads.
-    registerFunc(ctx, "_performance_now", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
-        return c.number(getCurrentTimeMs());
+    registerFunc(ctx, "_performance_now", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
+        return c.number(timerNow());
     });
 
     // Timers - store callback as string to call later
@@ -238,7 +239,7 @@ void JsContext::Impl::registerBindings()
 
         Timer timer;
         timer.id = nextTimerId++;
-        timer.fireTime = getCurrentTimeMs() + delay;
+        timer.fireTime = timerNow() + delay;
         timer.callback = callbackName;
         timer.interval = 0;
         timers.push_back(timer);
@@ -252,7 +253,7 @@ void JsContext::Impl::registerBindings()
 
         Timer timer;
         timer.id = nextTimerId++;
-        timer.fireTime = getCurrentTimeMs() + delay;
+        timer.fireTime = timerNow() + delay;
         timer.callback = callbackName;
         timer.interval = delay;
         timers.push_back(timer);
@@ -902,7 +903,7 @@ void JsContext::processAnimationFrame(double timestamp)
         if (cb.cancelled) continue;
 
         try {
-            std::string code = cb.callback + "(" + std::to_string(timestamp) + ")";
+            auto code = std::format("{}({})", cb.callback, timestamp);
             impl_->evalCallback(code);
         } catch (const std::exception& e) {
             impl_->reportError(e.what());
@@ -914,11 +915,17 @@ void JsContext::processAnimationFrame(double timestamp)
 #endif
 }
 
+void JsContext::setVirtualTime(double milliseconds)
+{
+    std::lock_guard<std::recursive_mutex> lock(impl_->jsMutex);
+    impl_->virtualTime = milliseconds;
+}
+
 void JsContext::processTimers()
 {
     std::lock_guard<std::recursive_mutex> lock(impl_->jsMutex);
 
-    double now = getCurrentTimeMs();
+    double now = impl_->timerNow();
 
     // Callbacks can add timers (a setTimeout chain) and cancel them, so the
     // list is not walked while they run: the timers that are due are noted

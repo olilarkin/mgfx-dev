@@ -6,7 +6,7 @@ if(NOT MGFX_STATIC)
 endif()
 
 set(p5_adapters host.js sound.js)
-add_executable(mgfx_cli cli/main.cpp examples/js_canvas/main.cpp)
+add_executable(mgfx_cli cli/main.cpp cli/raster.cpp examples/js_canvas/main.cpp)
 target_compile_definitions(mgfx_cli PRIVATE MGFX_CLI_SINGLE MGFX_CLI_RUNTIME)
 
 # The p5 adapters, which js_canvas_demo reads beside it, as C++ strings.
@@ -27,7 +27,7 @@ string(APPEND content "    return {};\n}\n} // namespace mgfx_cli\n")
 set(generated "${CMAKE_CURRENT_BINARY_DIR}/cli-generated")
 file(WRITE "${generated}/p5_adapters.h.tmp" "${content}")
 configure_file("${generated}/p5_adapters.h.tmp" "${generated}/p5_adapters.h" COPYONLY)
-target_include_directories(mgfx_cli PRIVATE "${generated}")
+target_include_directories(mgfx_cli PRIVATE "${generated}" "${CMAKE_CURRENT_SOURCE_DIR}/cli")
 
 set_target_properties(mgfx_cli PROPERTIES OUTPUT_NAME mgfx ARCHIVE_OUTPUT_NAME mgfx_cli CXX_STANDARD 20)
 target_compile_definitions(mgfx_cli PRIVATE MGFX_VERSION="${PROJECT_VERSION}")
@@ -77,6 +77,11 @@ if(WIN32)
 endif()
 
 install(TARGETS mgfx_cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT cli)
+
+if(MGFX_BUILD_TESTS)
+  add_test(NAME mgfx_cli_raster COMMAND ${CMAKE_COMMAND} "-DCLI=$<TARGET_FILE:mgfx_cli>"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_raster.cmake")
+endif()
 
 if(MGFX_BUILD_TESTS AND TARGET qjs AND MGFX_ENABLE_SVG)
   add_test(NAME mgfx_cli_bundle COMMAND ${CMAKE_COMMAND} "-DCLI=$<TARGET_FILE:mgfx_cli>"

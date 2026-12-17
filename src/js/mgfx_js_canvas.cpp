@@ -4580,6 +4580,7 @@ function setImGuiRender(callback) {
 
 // Internal function called by C++ to invoke ImGui render callback
 globalThis._jsImGuiRender = function() {
+    _mgfxDrawParams();
     if (_imguiRenderCallback) {
         _imguiRenderCallback();
     }

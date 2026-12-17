@@ -290,3 +290,17 @@ to zero. The optional red-on-black mask is written for equal sizes only.
 A mismatch exits 1. JSON metrics are null on a size mismatch. Script exceptions
 (including thrown assertions) and I/O failures exit 1 with diagnostics on stderr
 and no comparison result. Sketch logs go to stderr in JSON mode.
+
+### Parameters and presets
+
+Declare `const speed = mgfx.param("speed", {default: 1, min: 0, max: 5})`
+during setup and read `speed.value` each frame. The default range is 0–1.
+The windowed ImGui host draws sliders automatically. Set `mgfx.params.visible`
+to false to hide them. Assign `speed.value` or call `mgfx.params.apply({speed: 2})`
+to automate the sketch. `list()` returns descriptors, `values()` returns the
+current preset and `reset()` restores defaults.
+
+Use `--params input.json` with `run`, `render` or `test`. A JSON object such
+as `{"speed": 2}` supplies initial values, including during setup. Unknown
+names and out-of-range values fail. `--save-params output.json` writes the
+final values. Try these options with `examples/typescript/sketch.ts`.

@@ -271,3 +271,14 @@ as for stills. Use `-o 'img-{frame}.png'` for six-digit PNGs starting at 000001.
 MP4 (H.264, padded to even dimensions) and GIF stream RGBA to ffmpeg on PATH.
 These require an encoder installed separately. GIF timing has 10 ms precision.
 A failed render can leave a partial sequence but does not replace a movie.
+
+### Visual regression tests
+
+`mgfx test sketch.js --reference expected.png --diff diff.png --json`
+uses the same seed, size, clock and event options as still rendering. A pixel
+fails if any unpremultiplied RGBA channel differs by more than `--tolerance`
+(0–255). `--max-different-pixels` allows a count of failing pixels. Both default
+to zero. The optional red-on-black mask is written for equal sizes only.
+A mismatch exits 1. JSON metrics are null on a size mismatch. Script exceptions
+(including thrown assertions) and I/O failures exit 1 with diagnostics on stderr
+and no comparison result. Sketch logs go to stderr in JSON mode.

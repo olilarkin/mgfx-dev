@@ -96,6 +96,23 @@ class Tools(unittest.TestCase):
             self.write("bad.js", "requestAnimationFrame(() => { throw Error('boom') })")
             self.cli("render", "bad.js", "-o", out, status=1)
             self.assertEqual(out.read_bytes(), before)
+    def test_comparison(self):
+        args = ["test", "main.js", "--reference", "base.png", "--json"]
+        self.cli("render", "main.js", "-o", "base.png")
+        self.assertTrue(json.loads(self.cli(*args).stdout)["passed"])
+        self.write("click.txt", "1 mousedown 1 1 0\n")
+        click = [*args, "--events", "click.txt"]
+        result = json.loads(self.cli(*click, "--diff", "diff.png", status=1).stdout)
+        self.assertEqual(result["differentPixels"], 800 * 600)
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["maxDelta"], 255)
+        self.assertTrue((self.root / "diff.png").read_bytes().startswith(b"\x89PNG"))
+        self.cli(*click, "--tolerance", "255")
+        self.cli(*click, "--max-different-pixels", "480000")
+        self.cli(*args, "--diff", "base.png", status=1)
+        self.assertIsNone(json.loads(self.cli(*args, "--width", "20", status=1).stdout)["maxDelta"])
+        self.write("main.js", 'console.log("log"); throw Error("assertion failed")')
+        self.assertEqual(self.cli(*args, status=1).stdout, "")
 
 if __name__ == "__main__":
     unittest.main()

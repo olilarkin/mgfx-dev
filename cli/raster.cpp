@@ -1,5 +1,6 @@
 #include "raster.h"
 #include "animation.h"
+#include "visual_test.h"
 #include <format>
 #include "diagnostics.h"
 #include "example_app.h"
@@ -230,16 +231,21 @@ T number(const std::string& value, const std::string& flag) {
 
 } // namespace
 
-RenderOptions parseRender(const std::vector<std::string>& args) {
+RenderOptions parseRender(const std::vector<std::string>& args, bool testing) {
     RenderOptions result;
     result.seed = 0;
     bool frames = false;
     std::optional<double> duration;
     for (size_t i = 0; i < args.size(); ++i) {
         const auto& flag = args[i];
+        if (testing && flag == "--json") { result.json = true; continue; }
         if (++i == args.size() || args[i].empty()) throw std::runtime_error("Missing value for " + flag);
         const auto& value = args[i];
-        if (flag == "-o" || flag == "--output") result.output = value;
+        if (testing && flag == "--reference") result.reference = value;
+        else if (testing && flag == "--diff") result.diff = value;
+        else if (testing && flag == "--tolerance") result.tolerance = number<int>(value, flag);
+        else if (testing && flag == "--max-different-pixels") result.allowed = number<int>(value, flag);
+        else if (!testing && (flag == "-o" || flag == "--output")) result.output = value;
         else if (flag == "--events") result.events = value;
         else if (flag == "--seed") result.seed = number<uint32_t>(value, flag);
         else if (flag == "--width") result.width = number<int>(value, flag);
@@ -255,7 +261,14 @@ RenderOptions parseRender(const std::vector<std::string>& args) {
     if (result.width <= 0 || result.height <= 0 || int64_t(result.width) * result.height > 64 * 1024 * 1024)
         throw std::runtime_error("Expected positive dimensions up to 64 megapixels");
     if (result.fps < 1 || result.frames < 1) throw std::runtime_error("Expected positive --fps and --frames");
-    if (result.output.empty()) throw std::runtime_error("Expected -o output path");
+    if (testing) {
+        if (result.reference.empty()) throw std::runtime_error("Expected --reference");
+        if (result.allowed < 0 || result.tolerance < 0 || result.tolerance > 255)
+            throw std::runtime_error("Expected tolerance 0..255 and nonnegative pixel allowance");
+        if (!result.diff.empty() && (!result.diff.ends_with(".png") ||
+            (fs::exists(result.diff) && fs::equivalent(result.diff, result.reference))))
+            throw std::runtime_error("Choose a separate PNG diff path");
+    } else if (result.output.empty()) throw std::runtime_error("Expected -o output path");
     result.movie = result.output.ends_with(".mp4") || result.output.ends_with(".gif");
     result.sequence = result.output.find("{frame}");
     if (result.sequence != std::string::npos && !result.output.ends_with(".png"))
@@ -282,9 +295,13 @@ int render(const std::filesystem::path& script, const RenderOptions& options) {
         throw std::runtime_error("Output overlaps the sketch");
     if (jsonDiagnostics() && mgfx::JsContext::defaultEngineType() == mgfx::JsEngineType::JavaScriptCore)
         std::cerr.setstate(std::ios_base::failbit);
+    std::optional<ProtocolOutput> replies;
+    if (options.json) replies.emplace();
     std::optional<Animation> encoder;
     if (options.movie) encoder.emplace(options.output, options.width, options.height, options.fps);
     int status = drive(script, options, [&](const SkPixmap& image, int frame) {
+        if (!options.reference.empty())
+            return frame != options.frames || compare(image, options, replies ? &*replies : nullptr);
         if (encoder) {
             encoder->append(image);
             return true;

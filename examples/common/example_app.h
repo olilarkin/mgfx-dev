@@ -196,7 +196,7 @@ public:
 
     // Encode an existing raster image without a window or a GPU readback.
     static bool save(const SkPixmap& pixels, const std::string& path, int quality,
-                     const ScreenshotRegion& region = {});
+                     const ScreenshotRegion& region = {}, bool announce = true);
 
     // Request a screenshot and save to file
     // Supports: .jpg, .jpeg, .png

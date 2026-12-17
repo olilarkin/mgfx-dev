@@ -117,14 +117,6 @@ struct Window::Impl {
 
 #ifdef MGFX_HAS_GRAPHITE
     std::unique_ptr<GraphiteRecorder> graphiteRecorder;
-    // On Windows, Graphite, post-processing, overlays and presentation use
-    // the same ordered Dawn queue. Let CPU recording overlap GPU execution.
-    // Keep the existing waits elsewhere (notably macOS Space transitions).
-#ifdef _WIN32
-    static constexpr bool syncGraphiteToCpu = false;
-#else
-    static constexpr bool syncGraphiteToCpu = true;
-#endif
     SkiaRenderCallback skiaRenderCallback;
 
     // Post-processing pipeline (owned externally, we just hold a pointer)
@@ -705,6 +697,19 @@ struct Window::Impl {
 #endif
 
 #ifdef MGFX_HAS_GRAPHITE
+        // Graphite, post-processing and overlays share one ordered Dawn queue.
+        // Let the CPU record the next frame while the GPU finishes this one.
+        // On macOS we skip Space transitions above and wait once before present
+        // around resizes below. Keep the old behavior for non-fullscreen frames.
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+        const bool syncGraphiteToCpu = skipPresent || !SDL_IsMainThread() ||
+                                       !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN);
+#elif defined(_WIN32)
+        constexpr bool syncGraphiteToCpu = false;
+#else
+        constexpr bool syncGraphiteToCpu = true;
+#endif
+
         // Post-processing: check if we should resize the pipeline
         bool usePostProcess = postProcessPipeline != nullptr &&
                               postProcessPipeline->isEnabled() &&

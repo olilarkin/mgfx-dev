@@ -98,6 +98,24 @@ presents, then reports FPS over each block of 60 using a monotonic clock.
 This measures successful present calls per second. The display may show fewer
 frames. Keep the resolution and presentation mode the same across builds.
 
+On macOS, fullscreen Skia windows on the main thread submit frames without
+waiting for each Graphite pass to finish on the GPU. The CPU can record the
+next frame while the GPU renders. MGFX still pauses during fullscreen Space
+transitions and waits for GPU work before presenting around resizes.
+
+```sh
+python3 scripts/benchmark-fullscreen.py > fifo.csv
+python3 scripts/benchmark-fullscreen.py --mode immediate \
+    skia canvas paragraph shader lygia postprocess triangle > immediate.csv
+python3 scripts/benchmark-fullscreen.py --build build/release --samples 3 skia canvas
+```
+
+By default the macOS script runs Skia, Canvas, Glass Widgets, Widget,
+Widget Library, Offscreen 3D and a WebGPU triangle for comparison.
+It allows extra frames for Space transitions, checks the mode and resolution
+and reports total frames divided by elapsed time for the last five complete
+blocks by default. Leave the demos in fullscreen until they exit.
+
 ```powershell
 ./build/release/canvas_demo.exe --fullscreen --benchmark --no-vsync --frames 330
 ./scripts/benchmark-fullscreen.ps1 -Samples 5 | Export-Csv results.csv -NoTypeInformation

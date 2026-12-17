@@ -407,6 +407,7 @@ addVisualTest("lineWidth", (x, y, w, h) => {
 });
 
 addVisualTest("lineCap (butt/round/square)", (x, y, w, h) => {
+    /** @type {MGFX.LineCap[]} */
     const caps = ['butt', 'round', 'square'];
     caps.forEach((cap, i) => {
         ctx.beginPath();
@@ -420,6 +421,7 @@ addVisualTest("lineCap (butt/round/square)", (x, y, w, h) => {
 });
 
 addVisualTest("lineJoin (miter/round/bevel)", (x, y, w, h) => {
+    /** @type {MGFX.LineJoin[]} */
     const joins = ['miter', 'round', 'bevel'];
     joins.forEach((join, i) => {
         ctx.beginPath();
@@ -523,6 +525,7 @@ addVisualTest("textBaseline", (x, y, w, h) => {
     ctx.lineWidth = 1;
     ctx.stroke();
 
+    /** @type {CanvasRenderingContext2D["textBaseline"][]} */
     const baselines = ['top', 'middle', 'bottom'];
     baselines.forEach((bl, i) => {
         ctx.textBaseline = bl;

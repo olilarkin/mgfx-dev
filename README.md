@@ -30,6 +30,11 @@ Canvas2D sketches and replays input without a display or GPU.
 For automation, [query the build and collect diagnostics](cli/README.md#automation)
 with `mgfx capabilities --json` and `--diagnostics=json` on `run` or `compile`.
 
+For editor completion and type checking, run `mgfx types > mgfx.d.ts` or include
+[the runtime declarations](types/mgfx.d.ts) directly. See the
+[TypeScript setup](cli/README.md#typescript-and-javascript-editors) and
+[interactive sketch](examples/typescript/sketch.ts).
+
 ## Feature Overview
 
 ### Core Framework

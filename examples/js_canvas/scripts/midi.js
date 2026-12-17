@@ -78,6 +78,7 @@ function chord() {
 }
 chord();
 
+/** @param {{data: number[] | Uint8Array}} event */
 function receive({data: [status, a, b]}) {
     const kind = status & 0xf0;
     if (kind === 0x90 && b) {
@@ -163,6 +164,7 @@ function ribbon(note, power, cycle) {
     ctx.globalAlpha = 1;
 }
 
+/** @param {MGFX.Align} [align] */
 function text(s, x, y, size, color, align = 'left') {
     ctx.fillStyle = color;
     ctx.font = size + 'px sans-serif';

@@ -5,6 +5,7 @@
 
 #include "bundle.h"
 #include "diagnostics.h"
+#include "mgfx_types.h"
 #include <algorithm>
 #include <iostream>
 #include <utility>
@@ -146,6 +147,7 @@ int run(const fs::path& runtime, Args args) {
 void help() {
     std::cout << R"(mgfx )" MGFX_VERSION R"(
   mgfx capabilities [--json]
+  mgfx types > mgfx.d.ts
   mgfx run <entry.js|app.bundle> [options]
   mgfx compile <entry.js> [--include path]... [--root dir] [-o output] [--bundle-only]
   mgfx --version
@@ -247,6 +249,10 @@ int launch(const fs::path& self, Args args, std::string_view& stage, std::string
         } else {
             throw std::runtime_error("Expected mgfx capabilities [--json]");
         }
+    } else if (command == "types") {
+        if (args.empty()) std::cout << mgfxTypes;
+        else if (args.size() == 1 && (args[0] == "--help" || args[0] == "-h")) help();
+        else throw std::runtime_error("Expected mgfx types");
     } else if (command == "compile") {
         stage = "compile";
         if (args.size() == 1 && (args[0] == "--help" || args[0] == "-h")) help();

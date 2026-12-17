@@ -190,6 +190,7 @@ function drawPrimitives() {
     ctx.fillText('addArc()', spacing * 2.5, cy + 80 * scale);
 
     // Polygon (star)
+    /** @type {[number, number][]} */
     const starPoints = [];
     for (let i = 0; i < 10; i++) {
         const angle = (i * Math.PI / 5) - Math.PI / 2;
@@ -301,6 +302,7 @@ function drawStrokeToFill() {
     ctx.fillText('Original (stroked)', spacing * 0.5, cy + 120 * scale);
 
     // Convert stroke to fill with different caps/joins
+    /** @type {{ cap: MGFX.LineCap, join: MGFX.LineJoin, x: number }[]} */
     const configs = [
         { cap: 'butt', join: 'miter', x: spacing * 1.5 },
         { cap: 'round', join: 'round', x: spacing * 2.5 },

@@ -70,7 +70,7 @@ function createWidgets() {
     widgets.panKnob.onValueChange = (value, widget) => {
         values.pan = value;
         const panDisplay = ((value - 0.5) * 200).toFixed(0);
-        console.log(`Pan: ${panDisplay > 0 ? '+' : ''}${panDisplay}`);
+        console.log(`Pan: ${Number(panDisplay) > 0 ? '+' : ''}${panDisplay}`);
     };
 
     // Create sliders
@@ -195,7 +195,7 @@ function drawLabels() {
     ctx.fillText(`${(values.gain * 100).toFixed(0)}%`, 115, 205);
 
     const panDisplay = ((values.pan - 0.5) * 200).toFixed(0);
-    ctx.fillText(`${panDisplay > 0 ? '+' : ''}${panDisplay}`, 215, 205);
+    ctx.fillText(`${Number(panDisplay) > 0 ? '+' : ''}${panDisplay}`, 215, 205);
 
     ctx.fillText(`${(values.filter * 100).toFixed(0)}%`, 332, 235);
     ctx.fillText(`${(values.mix * 100).toFixed(0)}%`, 392, 235);

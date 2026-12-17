@@ -92,6 +92,7 @@ function drawPlaceholderImage(x, y, w, h, label) {
 
 // Draw a caption under something. It sets every text property it depends on,
 // so it does not matter what was drawn before it.
+/** @param {MGFX.Align} [align] */
 function drawLabel(text, x, y, align = 'center', size = 10) {
     ctx.fillStyle = '#888';
     ctx.font = `${size}px monospace`;
@@ -268,6 +269,7 @@ function drawSection3(y, h) {
     const loaded = patternLoaded && patternImage.complete;
     let xOffset = padding;
 
+    /** @type {MGFX.Repetition[]} */
     const repetitions = ['repeat', 'repeat-x', 'repeat-y', 'no-repeat'];
 
     for (const rep of repetitions) {

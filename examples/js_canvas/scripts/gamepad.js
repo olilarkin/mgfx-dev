@@ -9,6 +9,7 @@ const ships = new Map();          // gamepad index -> ship
 const previous = new Map();       // gamepad index -> pressed flags of the last frame
 const log = [];
 const colours = ['#4fa3ff', '#ff5a5a', '#38d97a', '#f05af0', '#ffb400', '#00dcdc'];
+/** @type {[number, number, number][]} */
 const LED = [[40, 120, 255], [255, 60, 60], [40, 220, 90], [240, 60, 240], [255, 180, 0], [0, 220, 220]];
 let virtualPad = null;
 let lastTime = 0;

@@ -1,0 +1,73 @@
+// Compile only. Each @ts-expect-error must trigger an error in strict mode.
+const gradient = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+gradient.addColorStop(0.5, Theme.accent);
+ctx.strokeStyle = gradient;
+const path = new Path2D();
+path.addPolygon([[0, 0], [10, 0], [10, 10]]);
+const outline = path.strokeToFill(2, "round");
+if (outline) ctx.fill(outline);
+const shader = new RuntimeShader("half4 main(float2 p) { return half4(1); }");
+shader.setUniform("time", performance.now()).drawFullscreen();
+ctx.fillWithShader(shader, path);
+const image = new Image();
+ctx.drawImage(image, 0, 0);
+ctx.drawImage(image, 0, 0, 40, 30);
+ctx.drawImage(image, 0, 0, 40, 30, 0, 0, 80, 60);
+// @ts-expect-error Only complete drawImage overloads are accepted.
+ctx.drawImage(image, 0, 0, 40);
+// @ts-expect-error The native overlay has a smaller drawing API.
+overlayCtx.fillWithShader(shader, path);
+// @ts-expect-error The main canvas size is read-only.
+canvas.width = 20;
+// @ts-expect-error No browser DOM is installed in this runtime.
+document.createElement("video");
+
+const handle = canvas.addEventListener("keydown", event => {
+    if (!event.repeat) console.log(event.key.toLowerCase());
+    // @ts-expect-error Pointer coordinates do not exist on a keyboard event.
+    console.log(event.clientX);
+});
+canvas.removeEventListener("keydown", handle);
+canvas.addEventListener("wheel", event => ctx.rotate(event.deltaY / 100));
+window.addEventListener("gamepadbuttondown", event => event.gamepad?.setLED(0, 0, 255));
+navigator.attachVirtualGamepad()?.setAxis("leftx", 0.5);
+const knob = mgfx.root.createKnob({ x: 10, y: 10, paramIndex: 2 });
+knob.onValueChange = (value, widget) => {
+    widget.name = value.toFixed(2);
+    // @ts-expect-error Values are numeric.
+    widget.value = "loud";
+};
+mgfx.root.createScope().pushSamples(new Float32Array(128));
+// @ts-expect-error Knobs have no scope methods.
+knob.pushSamples([0]);
+const secondary = mgfx.createWindow({ width: 400, title: "Meter" });
+// @ts-expect-error Window creation can fail.
+secondary.show();
+secondary?.onResize((w, h) => console.log(w * h));
+mgfx.clock.setTempo(120);
+const phase: number = mgfx.clock.capture().phase;
+new FrameCapture().captureFrame({ mimeType: "image/png" }).then(frame => console.log(frame.dataURL));
+setImGuiRender(() => { knob.value = imgui.sliderFloat("Gain", knob.value, 0, 1); });
+
+async function optionalFeatures() {
+    if (navigator.requestMIDIAccess) {
+        const midi = await navigator.requestMIDIAccess();
+        for (const input of midi.inputs.values()) {
+            input.onmidimessage = event => console.log(event.data[0]);
+        }
+    }
+    if (navigator.gpu) {
+        const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+        const target = createOffscreen3DTexture(256, 256);
+        if (target) ctx.drawImage(target, 0, 0);
+        const encoder = device.createCommandEncoder();
+        target?.beginRenderPass(encoder)?.end();
+        device.queue.submit([encoder.finish()]);
+    }
+    if (typeof AudioContext !== "undefined") {
+        const audio = new AudioContext();
+        const osc = audio.createOscillator();
+        osc.frequency.setValueAtTime(440, audio.currentTime);
+        osc.connect(audio.createGain()).connect(audio.destination);
+    }
+}

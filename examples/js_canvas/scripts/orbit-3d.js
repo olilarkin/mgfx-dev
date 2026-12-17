@@ -425,7 +425,7 @@ canvas.addEventListener('mouseup', () => {
     isDragging = false;
 });
 
-canvas.addEventListener('mouseleave', () => {
+canvas.addEventListener('blur', () => {
     isDragging = false;
 });
 

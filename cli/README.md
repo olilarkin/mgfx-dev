@@ -14,17 +14,30 @@ Copy just `mgfx` (Windows `mgfx.exe`) anywhere on PATH. The CLI links in
 MGFX, SDL3, the JavaScript host and the p5 adapters. It starts a second
 copy of itself to run a script.
 
+The macOS, Windows and Linux CI packages also enable [video playback](../Documentation/video.md),
+[Ableton Link and MIDI](../README.md#shared-beat-clock-and-ableton-link). On Ubuntu 24.04
+install `libmpv2` for the Linux CLI and apps it compiles. macOS uses AVFoundation.
+Check the installed build with `mgfx capabilities --json`. Its `features` object
+should report `videoPlayback`, `abletonLink` and `midi` as true. Network sync
+stays off until the script calls `mgfx.clock.setLinkEnabled(true)`.
+
 On Windows, Skia reads ICU text data directly from an embedded resource.
-With WebGL enabled, the launcher reserves a private temporary directory
-for each run. The first WebGL call extracts and loads `libEGL.dll` and
-`libGLESv2.dll` there. Other scripts extract no runtime files. The launcher
-removes the directory after the host exits. Compiled apps work the same way.
+The launcher reserves a private temporary directory for embedded DLLs.
+The first WebGL call extracts and loads `libEGL.dll` and `libGLESv2.dll`
+there. The Windows CI build also embeds `libmpv-2.dll` and loads it on
+demand for movie playback. The launcher removes the directory after the
+host exits. Compiled apps work the same way.
 
 Use a fresh build directory to get the CLI defaults. These enable camera,
 ANGLE WebGL and LabSound Web Audio alongside MGFX's Graphite, WebGPU, Canvas,
 widgets, ImGui, gamepad, SVG, audio and text support. The first build fetches
 additional dependencies. Use the repository's pinned jsengine submodule with
 its QuickJS submodule initialized.
+
+To include the three additional CI features locally, add
+`-DMGFX_ENABLE_VIDEO=ON -DMGFX_ENABLE_LINK=ON -DMGFX_ENABLE_MIDI=ON`
+to the configure command above. For a single-file Windows build supply
+`-DMGFX_CLI_MPV_DLL=path/to/libmpv-2.dll` from the same SDK as the import library.
 
 The CLI requires `MGFX_STATIC=ON` on all platforms. CMake preserves
 existing cache settings, so explicitly set

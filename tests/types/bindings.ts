@@ -54,6 +54,11 @@ new FrameCapture().captureFrame({ mimeType: "image/png" }).then(frame => console
 setImGuiRender(() => { knob.value = imgui.sliderFloat("Gain", knob.value, 0, 1); });
 
 async function optionalFeatures() {
+    if (typeof VideoPlayer !== "undefined") {
+        const movie = new VideoPlayer();
+        if (movie.open("intro.mp4", false) && movie.update()) ctx.drawImage(movie.frame, 0, 0);
+        movie.close();
+    }
     if (navigator.requestMIDIAccess) {
         const midi = await navigator.requestMIDIAccess();
         for (const input of midi.inputs.values()) {

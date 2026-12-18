@@ -46,7 +46,32 @@ supply a GNU import library usable with lld-link. Put the matching
 `libmpv-2.dll` beside the executable or on PATH. Linking MGFX statically
 still requires the runtime when linking against shared libmpv. Check the
 [license of the specific mpv build and its dependencies](https://github.com/mpv-player/mpv/blob/master/Copyright)
-before distributing it. MGFX does not download or bundle them.
+before distributing it. The Windows CLI workflow downloads a pinned SDK and
+embeds the DLL in the executable. Other builds use the supplied installation.
+
+### JavaScript and TypeScript
+
+The [CI CLI](../cli/README.md) exposes the native player as `VideoPlayer`.
+Paths are relative to the script directory. Include movies explicitly with
+`mgfx compile main.js --include movie.mp4` when packaging a sketch.
+
+```js
+const movie = new VideoPlayer();
+if (!movie.open("movie.mp4")) throw Error(movie.error);
+movie.setLooping(true);
+function draw() {
+    movie.update();
+    if (movie.error) throw Error(movie.error);
+    if (movie.frame.complete) ctx.drawImage(movie.frame, 0, 0);
+    requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+```
+
+`open(path, false)` starts paused. Call `update()` each frame to poll for
+decoded pixels, including while paused. Use `play()`, `pause()`, `seek(seconds)`,
+`setVolume(0.5)` and `close()` for transport and cleanup. Playback follows
+the media clock independently of the raster renderer's simulated frame times.
 
 ### iOS
 

@@ -299,6 +299,24 @@ declare class FrameCapture {
     saveToFileAsync(path: string, quality?: number, region?: MGFX.Region | null): Promise<string>;
     destroy(): void;
 }
+/** Local movie playback when capabilities.features.videoPlayback is true. */
+declare class VideoPlayer {
+    readonly frame: Image;
+    readonly error: string;
+    readonly paused: boolean;
+    readonly ended: boolean;
+    readonly position: number;
+    readonly duration: number;
+    open(path: string, autoplay?: boolean): boolean;
+    /** Poll once per animation frame, including while paused. */
+    update(): boolean;
+    play(): void;
+    pause(): void;
+    seek(seconds: number): boolean;
+    setLooping(enabled: boolean): void;
+    setVolume(volume: number): void;
+    close(): void;
+}
 declare class CameraCapture {
     static enumerate(): { id: number; name: string }[];
     open(deviceId?: number): boolean;

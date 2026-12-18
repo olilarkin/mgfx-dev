@@ -21,6 +21,7 @@ double checkedQuantum(double q) { return q >= 0.000001 && q <= 1000000 ? q : 4; 
 struct BeatClock::Impl {
     explicit Impl(double bpm) : link(bpm) {}
     ableton::Link link;
+    Time lastTransportCommit = link.clock().micros();
 
     static BeatSnapshot read(const ableton::Link::SessionState& state, Time at, double q) {
         return {at, state.tempo(), state.beatAtTime(at, q), state.phaseAtTime(at, q),
@@ -49,8 +50,13 @@ bool BeatClock::setTempo(double bpm) {
 void BeatClock::setPlaying(bool playing) {
     auto state = impl_->link.captureAppSessionState();
     if (state.isPlaying() == playing) return;
-    state.setIsPlaying(playing, now());
+    // Link ignores transport commits with equal microsecond timestamps.
+    // Only the control thread writes transport state.
+    auto at = now();
+    while (at == impl_->lastTransportCommit) at = now();
+    state.setIsPlaying(playing, at);
     impl_->link.commitAppSessionState(state);
+    impl_->lastTransportCommit = now();
 }
 
 bool BeatClock::setLinkEnabled(bool enabled) {

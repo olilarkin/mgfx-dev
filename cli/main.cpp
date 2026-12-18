@@ -28,14 +28,18 @@
 #endif
 
 int mgfxRuntimeMain(int argc, char* argv[]);
-#if defined(_WIN32) && defined(MGFX_HAS_WEBGL)
-void setAngleDirectory(const fs::path& directory);
+#ifdef MGFX_CLI_EMBED_DLLS
+void setDllDirectory(const fs::path& directory);
+bool hasDllDirectory();
 #endif
 
 namespace {
 using Args = std::vector<std::string>;
 constexpr const char* runtimeFlag = "--mgfx-runtime";
 constexpr const char* jsonRuntimeFlag = "--mgfx-runtime-json";
+#ifdef MGFX_CLI_EMBED_MPV
+constexpr const char* toolsFlag = "--mgfx-tools";
+#endif
 
 fs::path executablePath() {
 #ifdef _WIN32
@@ -107,14 +111,15 @@ struct SignalScope {
 };
 #endif
 
-int run(const fs::path& runtime, Args args) {
+int run(const fs::path& runtime, Args args, const char* flag = nullptr) {
     if (!fs::is_regular_file(runtime)) throw std::runtime_error("Missing runtime: " + runtime.string());
     args.insert(args.begin(), runtime.string());
-    args.insert(args.begin() + 1, mgfx_cli::jsonDiagnostics() ? jsonRuntimeFlag : runtimeFlag);
-#if defined(_WIN32) && defined(MGFX_HAS_WEBGL)
+    if (!flag) flag = mgfx_cli::jsonDiagnostics() ? jsonRuntimeFlag : runtimeFlag;
+    args.insert(args.begin() + 1, flag);
+#ifdef MGFX_CLI_EMBED_DLLS
     // The parent removes the DLLs after Windows releases the child's mappings.
-    bundle::TempDirectory angle(fs::temp_directory_path());
-    args.insert(args.begin() + 2, angle.path.string());
+    bundle::TempDirectory dlls(fs::temp_directory_path());
+    args.insert(args.begin() + 2, dlls.path.string());
 #endif
 #ifdef _WIN32
     std::vector<std::wstring> values;
@@ -262,6 +267,14 @@ int launch(const fs::path& self, Args args, std::string_view& stage, std::string
         return 0;
     }
     auto command = args.front();
+#ifdef MGFX_CLI_EMBED_MPV
+    // These commands execute scripts directly. Give them the same parent-owned
+    // DLL directory as "run" so Windows can release libmpv before cleanup.
+    if (!hasDllDirectory() && (command == "render" || command == "test" || command == "serve")) {
+        if (mgfx_cli::jsonDiagnostics()) args.emplace_back("--diagnostics=json");
+        return run(self, std::move(args), toolsFlag);
+    }
+#endif
     args.erase(args.begin());
     if (command == "--version" || command == "-v") {
         std::cout << "mgfx " MGFX_VERSION "\n";
@@ -334,14 +347,21 @@ int main(int argc, char** argv) {
     try {
         // A standalone executable has a payload too. Detect its child first.
         std::string_view flag = argc > 1 ? argv[1] : "";
+#ifdef MGFX_CLI_EMBED_MPV
+        if (flag == toolsFlag) {
+            if (argc < 3) return 1;
+            setDllDirectory(argv[2]);
+            return launch(executablePath(), Args(argv + 3, argv + argc), stage, file);
+        }
+#endif
         if (flag != runtimeFlag && flag != jsonRuntimeFlag)
             return launch(executablePath(), Args(argv + 1, argv + argc), stage, file);
 
         if (flag == jsonRuntimeFlag) mgfx_cli::enableJsonDiagnostics();
         stage = "runtime";
-#if defined(_WIN32) && defined(MGFX_HAS_WEBGL)
+#ifdef MGFX_CLI_EMBED_DLLS
         if (argc < 3) return 1;
-        setAngleDirectory(argv[2]);
+        setDllDirectory(argv[2]);
         argv[2] = argv[0];
         return mgfxRuntimeMain(argc - 2, argv + 2);
 #else

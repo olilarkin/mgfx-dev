@@ -14,7 +14,7 @@ function(mgfx_enable_midi)
       set(LIBREMIDI_NO_WINMIDI ON)
     endif()
     FetchContent_Declare(libremidi
-      GIT_REPOSITORY git@github.com:celtera/libremidi.git
+      GIT_REPOSITORY https://github.com/celtera/libremidi.git
       GIT_TAG 34fbdfc6d4eb32fe5792bc310fa63aba7cdad4dd
       GIT_SUBMODULES ""
     )

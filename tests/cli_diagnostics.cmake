@@ -72,11 +72,15 @@ foreach(key canvas2d webgpu webgl webAudio camera midi abletonLink svg paragraph
 endforeach()
 expect("${features}" canvas2d ON)
 expect("${features}" inputReplay ON)
-foreach(option CAMERA WEBGL LABSOUND)
+foreach(option CAMERA WEBGL LABSOUND VIDEO LINK MIDI)
   if(DEFINED ${option})
     string(TOLOWER "${option}" key)
     if(option STREQUAL "LABSOUND")
       set(key webAudio)
+    elseif(option STREQUAL "VIDEO")
+      set(key videoPlayback)
+    elseif(option STREQUAL "LINK")
+      set(key abletonLink)
     endif()
     if(${option})
       expect("${features}" "${key}" ON)
@@ -108,6 +112,48 @@ console.warn("one\ntwo");
 console.error("three");
 ]=])
 set(raster --backend raster --frames 2)
+# Check the actual script bindings without joining a Link session or opening MIDI ports.
+file(WRITE "${work}/features.js" "const features = ${features};\n" [=[
+if (mgfx.clock.linkAvailable !== features.abletonLink ||
+    (typeof navigator.requestMIDIAccess === 'function') !== features.midi ||
+    (typeof VideoPlayer === 'function') !== features.videoPlayback)
+    throw Error('Capabilities disagree with script bindings');
+if (features.abletonLink && !(mgfx.clock.capture().bpm > 0)) throw Error('Missing clock');
+if (features.videoPlayback) {
+    const video = new VideoPlayer();
+    if (video.open('missing.mp4') || !video.error) throw Error('Expected missing video');
+    video.close();
+    if (video.error || video.frame.complete) throw Error('Video did not close');
+}
+]=])
+check(0 run features.js ${raster})
+if(VIDEO AND (NOT APPLE OR VIDEO_BACKEND STREQUAL "mpv"))
+  # A white YUV4MPEG frame exercises the installed libmpv, including DLL
+  # extraction on Windows. The unseeded raster runner keeps Date.now in real time.
+  string(ASCII 235 white)
+  string(ASCII 128 neutral)
+  string(REPEAT "${white}" 256 y)
+  string(REPEAT "${neutral}" 128 uv)
+  file(WRITE "${work}/white.y4m" "YUV4MPEG2 W16 H16 F10:1 Ip A1:1 C420jpeg\nFRAME\n${y}${uv}")
+  file(WRITE "${work}/movie.js" [=[
+const movie = new VideoPlayer();
+if (!movie.open('white.y4m', false)) throw Error(movie.error);
+const deadline = Date.now() + 5000;
+while (!movie.update()) {
+    if (movie.error || Date.now() >= deadline) throw Error(movie.error || 'Video frame timeout');
+}
+if (!movie.paused || movie.frame.width !== 16 || movie.frame.height !== 16)
+    throw Error('Unexpected video frame');
+ctx.drawImage(movie.frame, 0, 0);
+movie.close();
+]=])
+  check(0 run movie.js ${raster} --width 16 --height 16 --screenshot movie.png)
+  file(WRITE "${work}/pixels.js" [=[
+const pixel = loadImageData('movie.png').data.slice(4 * (8 * 16 + 8), 4 * (8 * 16 + 9));
+if (pixel.length !== 4 || pixel.some(v => v < 220)) throw Error('Expected white video');
+]=])
+  check(0 run pixels.js ${raster})
+endif()
 check(0 run good.js ${raster} --diagnostics=json)
 if(NOT out STREQUAL "normal output" OR NOT err STREQUAL "")
   message(FATAL_ERROR "Unexpected output from successful run: ${out} / ${err}")

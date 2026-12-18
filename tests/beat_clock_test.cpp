@@ -56,6 +56,12 @@ int main(int argc, char** argv) {
     clock.setPlaying(false);
     CHECK(!clock.capture(clock.now()).playing);
 #ifdef MGFX_HAS_LINK
+    // Consecutive commits can land in the same Link clock tick.
+    for (int i = 0; i < 100; ++i) {
+        const bool playing = i % 2 == 0;
+        clock.setPlaying(playing);
+        CHECK(clock.capture(clock.now()).playing == playing);
+    }
     CHECK(clock.setStartStopSync(true) && clock.startStopSync());
     CHECK(clock.setStartStopSync(false));
 #else
@@ -63,6 +69,7 @@ int main(int argc, char** argv) {
 #endif
     std::thread writer([&] {
         for (int i = 0; i < 1000; ++i) clock.setTempo(i % 2 ? 80 : 160);
+        clock.setTempo(96);
     });
     bool valid = true;
     for (int i = 0; i < 2000; ++i) {
@@ -71,7 +78,14 @@ int main(int argc, char** argv) {
     }
     writer.join();
     CHECK(valid);
-    CHECK(std::abs(clock.captureAudio(clock.now()).bpm - 80) < 0.001);
+#ifdef MGFX_HAS_LINK
+    // The writer can finish while Link's worker is still processing commits.
+    for (int i = 0; i < 100; ++i) {
+        std::this_thread::sleep_for(1ms);
+        if (std::abs(clock.captureAudio(clock.now()).bpm - 96) < 0.001) break;
+    }
+#endif
+    CHECK(std::abs(clock.captureAudio(clock.now()).bpm - 96) < 0.001);
 #ifdef MGFX_HAS_JS
     // The host and script must use the same timeline, including after reload.
     auto shared = std::make_shared<mgfx::BeatClock>(100);

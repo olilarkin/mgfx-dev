@@ -271,8 +271,8 @@ queue.process([](const mgfx::MidiMessage& msg) {
 
 For native device access, configure with `-DMGFX_ENABLE_MIDI=ON` and link
 `mgfx`. CMake reuses a parent project's `libremidi::libremidi` or `libremidi`
-target if defined before MGFX. Otherwise it fetches a pinned revision via GitHub
-SSH. To use a local checkout, set `FETCHCONTENT_SOURCE_DIR_LIBREMIDI` to its
+target if defined before MGFX. Otherwise it fetches a pinned revision over
+HTTPS. To use a local checkout, set `FETCHCONTENT_SOURCE_DIR_LIBREMIDI` to its
 absolute path. Windows builds using the fetched library use WinMM by default.
 
 ```cpp

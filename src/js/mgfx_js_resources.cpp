@@ -14,6 +14,9 @@
 #include "include/encode/SkPngEncoder.h"
 
 #include <SDL3/SDL.h>
+#ifdef MGFX_HAS_VIDEO
+#include "mgfx_video.h"
+#endif
 #ifdef MGFX_HAS_CAMERA
 #include "mgfx_camera.h"
 #include "mgfx_graphite.h"
@@ -37,6 +40,59 @@ jsengine::Value JsContext::Impl::createImageObject(jsengine::Context& c, ImageIn
 void JsContext::Impl::registerImageBindings()
 {
     auto& ctx = *jsContext;
+#ifdef MGFX_HAS_VIDEO
+    // Keep a single drawable Image per player. Its JS finalizer owns the decoder
+    // and the latest frame, just as a regular Image owns its decoded pixels.
+    struct Movie {
+        ImageInfo image;
+        VideoPlayer player;
+    };
+    auto movies = std::make_shared<std::unordered_map<void*, std::unique_ptr<Movie>>>();
+    auto movieClass = ctx.registerClass("VideoFrame", [movies](void* data) { movies->erase(data); });
+    registerFunc(ctx, "_video_create", [movies, movieClass](jsengine::Context& c, jsengine::Value, auto) {
+        auto movie = std::make_unique<Movie>();
+        auto* key = &movie->image;
+        auto obj = c.newInstance(movieClass);
+        obj.setPrivateData(key);
+        movies->emplace(key, std::move(movie));
+        return obj;
+    });
+    registerFunc(ctx, "_video", [this, movies](jsengine::Context& c, jsengine::Value, auto args) {
+        auto it = movies->find(args.empty() ? nullptr : args[0].getPrivateData());
+        if (it == movies->end()) return c.undefined();
+        auto& [image, player] = *it->second;
+        const auto method = getArgStr(args, 1);
+        if (method == "open") {
+            const auto path = getArgStr(args, 2);
+            auto file = (basePath_ / std::u8string(path.begin(), path.end())).u8string();
+            image = {};
+            return c.boolean(player.open(std::string(file.begin(), file.end()), getArg<bool>(args, 3, true)));
+        }
+        if (method == "update") {
+            if (!player.update()) return c.boolean(false);
+            image.image = sk_ref_sp(player.frame());
+            image.width = image.image->width();
+            image.height = image.image->height();
+            image.complete = true;
+            return c.boolean(true);
+        }
+        if (method == "error") return c.string(player.error());
+        if (method == "paused") return c.boolean(player.isPaused());
+        if (method == "ended") return c.boolean(player.ended());
+        if (method == "position") return c.number(player.position());
+        if (method == "duration") return c.number(player.duration());
+        if (method == "seek") return c.boolean(player.seek(getArg<double>(args, 2, 0)));
+        if (method == "play") player.play();
+        else if (method == "pause") player.pause();
+        else if (method == "loop") player.setLooping(getArg<bool>(args, 2, false));
+        else if (method == "volume") player.setVolume(getArg<double>(args, 2, 1));
+        else if (method == "close") {
+            player.close();
+            image = {};
+        }
+        return c.undefined();
+    });
+#endif
     // Create an image object and return it
     registerFunc(ctx, "_image_create", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
         return createImageObject(c, new ImageInfo());
@@ -935,7 +991,31 @@ class Image {
     set onerror(fn) { this._onerror = fn; }
 }
 
-)JS" R"JS(// FrameCapture class - Capture window framebuffer
+)JS"
+#ifdef MGFX_HAS_VIDEO
+R"JS(
+class VideoPlayer {
+    constructor() {
+        this.frame = Object.create(Image.prototype);
+        this.frame._native = _video_create();
+    }
+    open(path, autoplay = true) { return _video(this.frame._native, 'open', path, autoplay); }
+    update() { return _video(this.frame._native, 'update'); }
+    play() { _video(this.frame._native, 'play'); }
+    pause() { _video(this.frame._native, 'pause'); }
+    seek(seconds) { return _video(this.frame._native, 'seek', seconds); }
+    setLooping(enabled) { _video(this.frame._native, 'loop', enabled); }
+    setVolume(volume) { _video(this.frame._native, 'volume', volume); }
+    close() { _video(this.frame._native, 'close'); }
+    get error() { return _video(this.frame._native, 'error'); }
+    get paused() { return _video(this.frame._native, 'paused'); }
+    get ended() { return _video(this.frame._native, 'ended'); }
+    get position() { return _video(this.frame._native, 'position'); }
+    get duration() { return _video(this.frame._native, 'duration'); }
+}
+)JS"
+#endif
+R"JS(// FrameCapture class - Capture window framebuffer
 // Captures the rendered frame and provides access as data URL or saves to file
 class FrameCapture {
     constructor(windowId = 0) {

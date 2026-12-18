@@ -248,7 +248,7 @@ jobs:
           if-no-files-found: error
 
   # The mgfx CLI is configured on its own (MGFX_BUILD_CLI: static MGFX,
-  # camera, ANGLE WebGL and LabSound), as `make cli` builds it. It
+  # camera, ANGLE WebGL and LabSound) with video playback, Link and MIDI. It
   # needs JavaScript, so a fork's pull request, which cannot read the private
   # jsengine, skips it.
   cli:
@@ -317,12 +317,41 @@ jobs:
         if: runner.os == 'Windows'
         run: choco install ninja ccache -y --no-progress
 
+      - name: Prepare libmpv SDK (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = "$env:RUNNER_TEMP/mpv-dev.7z"
+          $sdk = "$env:RUNNER_TEMP/mpv-dev"
+          Invoke-WebRequest -OutFile $archive -Uri 'https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-dev-x86_64-20261210-git-afd386480c.7z'
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne '9f7cb0c52e4e1297aa5ab2e33fe59273b81646a8d93b9361042d8d4c875d3af5') {
+            throw 'Unexpected mpv-dev archive checksum'
+          }
+          7z x $archive "-o$sdk" -y
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $header = Get-ChildItem $sdk -Recurse -Filter render.h | Where-Object { $_.Directory.Name -eq 'mpv' }
+          $dll = Get-ChildItem $sdk -Recurse -Filter libmpv-2.dll
+          if ($header.Count -ne 1 -or $dll.Count -ne 1) { throw 'Incomplete mpv SDK' }
+          "MPV_INCLUDE_DIR=$($header.Directory.Parent.FullName)" >> $env:GITHUB_ENV
+          "MPV_DLL=$($dll.FullName)" >> $env:GITHUB_ENV
+
+          # libmpv imports vulkan-1.dll even when using the software renderer.
+          # Bundle the loader for machines without a Vulkan driver installation.
+          $runtime = 'VulkanRT-X64-1.4.370.0-Components'
+          $zip = "$env:RUNNER_TEMP/$runtime.zip"
+          Invoke-WebRequest -OutFile $zip -Uri "https://sdk.lunarg.com/sdk/download/1.4.370.0/windows/$runtime.zip"
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'c6da9e9a9cd77302e93fa4d1c5e1bbe7587abad80108d5dbebebe0d9ee9dd82f') {
+            throw 'Unexpected Vulkan runtime archive checksum'
+          }
+          Expand-Archive -Path $zip -DestinationPath $sdk
+          "MPV_VULKAN_RUNTIME=$sdk/$runtime" >> $env:GITHUB_ENV
+
       - name: Install build tools and libraries (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            ninja-build pkg-config clang ccache python3 zlib1g-dev ffmpeg \
+            ninja-build pkg-config clang ccache python3 zlib1g-dev ffmpeg libmpv-dev libreaderwriterqueue-dev \
             libasound2-dev libpulse-dev libaudio-dev libfribidi-dev libjack-dev \
             libsndio-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev \
             libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev \
@@ -370,22 +399,30 @@ jobs:
           cmake -S . -B build/cli -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DFETCHCONTENT_BASE_DIR="$DEPS_CACHE" \
+            -DMGFX_ENABLE_VIDEO=ON -DMGFX_ENABLE_LINK=ON -DMGFX_ENABLE_MIDI=ON \
             -DMGFX_BUILD_CLI=ON -DMGFX_BUILD_EXAMPLES=OFF \
             -DBUILD_TESTING=OFF -DJSENGINE_BUILD_TESTS=OFF "${extra[@]}"
           cmake --build build/cli --target mgfx_cli
           cmake --install build/cli --component cli --prefix dist/install
 
-      # Windows links MGFX and SDL statically and delay-loads embedded ANGLE.
+      # Use a native import library so /DELAYLOAD works with the embedded DLL.
       - name: Configure and build (Windows)
         if: runner.os == 'Windows'
         shell: cmd
         run: |
           call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          >mpv.def echo LIBRARY libmpv-2.dll
+          >>mpv.def echo EXPORTS
+          for /f "tokens=4" %%s in ('dumpbin /nologo /exports "%MPV_DLL%" ^| findstr /c:" mpv_"') do >>mpv.def echo %%s
+          lib /nologo /machine:x64 /def:mpv.def /out:mpv.lib || exit /b 1
           cmake -S . -B build/cli -G Ninja -DCMAKE_BUILD_TYPE=Release ^
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ ^
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache ^
             -DFETCHCONTENT_BASE_DIR="%DEPS_CACHE%" ^
-              -DMGFX_BUILD_CLI=ON -DMGFX_STATIC=ON -DMGFX_BUILD_EXAMPLES=OFF ^
+            -DMPV_INCLUDE_DIR="%MPV_INCLUDE_DIR%" -DMPV_LIBRARY="%CD%\mpv.lib" -DMGFX_CLI_MPV_DLL="%MPV_DLL%" ^
+            -DMGFX_CLI_VULKAN_RUNTIME="%MPV_VULKAN_RUNTIME%" ^
+            -DMGFX_ENABLE_VIDEO=ON -DMGFX_ENABLE_LINK=ON -DMGFX_ENABLE_MIDI=ON ^
+            -DMGFX_BUILD_CLI=ON -DMGFX_STATIC=ON -DMGFX_BUILD_EXAMPLES=OFF ^
             -DBUILD_TESTING=OFF -DJSENGINE_BUILD_TESTS=OFF || exit /b 1
           cmake --build build/cli --target mgfx_cli || exit /b 1
           cmake --install build/cli --component cli --prefix dist/install
@@ -429,7 +466,7 @@ jobs:
           (cd "$work" && "$cli" compile main.js --bundle-only -o game.bundle && "$cli" compile main.js -o game)
           test -s "$work/game.bundle"
           test -x "$work/game$exe"
-          cmake -DCLI="$cli" -P tests/cli_diagnostics.cmake
+          cmake -DCLI="$cli" -DVIDEO=ON -DLINK=ON -DMIDI=ON -P tests/cli_diagnostics.cmake
           cmake -DCLI="$cli" -P tests/cli_raster.cmake
           if [ "$RUNNER_OS" = Linux ]; then
             npm install --prefix "$work" --ignore-scripts esbuild@0.28.2

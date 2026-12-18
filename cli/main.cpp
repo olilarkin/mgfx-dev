@@ -6,6 +6,7 @@
 #include "bundle.h"
 #include "diagnostics.h"
 #include "mgfx_types.h"
+#include "raster.h"
 #include <algorithm>
 #include <iostream>
 #include <utility>
@@ -148,6 +149,8 @@ void help() {
     std::cout << R"(mgfx )" MGFX_VERSION R"(
   mgfx capabilities [--json]
   mgfx types > mgfx.d.ts
+  mgfx render <entry.js|app.bundle> -o image.png [--seed N] [--time seconds | --frames N]
+              [--fps N] [--width N] [--height N] [--events file]
   mgfx run <entry.js|app.bundle> [options]
   mgfx compile <entry.js> [--include path]... [--root dir] [-o output] [--bundle-only]
   mgfx --version
@@ -253,6 +256,24 @@ int launch(const fs::path& self, Args args, std::string_view& stage, std::string
         if (args.empty()) std::cout << mgfxTypes;
         else if (args.size() == 1 && (args[0] == "--help" || args[0] == "-h")) help();
         else throw std::runtime_error("Expected mgfx types");
+    } else if (command == "render") {
+        if (args.size() == 1 && (args[0] == "--help" || args[0] == "-h")) {
+            help();
+            return 0;
+        }
+        if (args.empty() || args.front().starts_with('-')) throw std::runtime_error("Expected a sketch");
+        file = args.front();
+        args.erase(args.begin());
+        auto options = mgfx_cli::parseRender(args);
+        stage = "render";
+        if (fs::path(file).extension() == ".bundle" || bundle::hasFooter(file)) {
+            stage = "bundle";
+            bundle::TempDirectory temp(fs::temp_directory_path());
+            auto entry = bundle::extract(file, temp.path, false);
+            stage = "render";
+            return mgfx_cli::render(entry, options);
+        }
+        return mgfx_cli::render(file, options);
     } else if (command == "compile") {
         stage = "compile";
         if (args.size() == 1 && (args[0] == "--help" || args[0] == "-h")) help();

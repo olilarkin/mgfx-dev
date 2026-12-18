@@ -163,6 +163,7 @@ Run options include --watch (-w), --quiet (-q), --title, --width, --height,
 --headless, --frames, --screenshot, --video, --p5 and --p5-sound.
 Use --backend raster for Canvas2D without a display or GPU, optionally with --events.
 Use mgfx run --help for all runtime options.
+Use --params preset.json and --save-params values.json with run, render or test.
 Use .ts entries with run, render, test and compile (requires esbuild).
 Add --diagnostics=json to run or compile for JSON Lines on stderr.
 

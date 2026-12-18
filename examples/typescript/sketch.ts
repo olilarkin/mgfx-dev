@@ -1,5 +1,6 @@
 // Move the pointer to bend the spiral. Space reverses it.
 const pointer: MGFX.Point = { x: canvas.width / 2, y: canvas.height / 2 };
+const speed = mgfx.param("speed", { default: 1, min: 0, max: 5 });
 let direction = 1;
 canvas.addEventListener("pointermove", event => {
     pointer.x = event.clientX;
@@ -21,7 +22,7 @@ function draw(time: number) {
     ctx.fillStyle = ink;
     for (let i = 1; i <= 360; i++) {
         const t = Math.sqrt(i / 360);
-        const angle = i * 2.399963 + direction * time * 0.001 * (1 - t);
+        const angle = i * 2.399963 + direction * speed.value * time * 0.001 * (1 - t);
         const x = pointer.x * (1 - t) + width * t / 2;
         const y = pointer.y * (1 - t) + height * t / 2;
         ctx.beginPath();

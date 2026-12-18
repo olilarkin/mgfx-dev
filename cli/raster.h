@@ -1,4 +1,5 @@
 #pragma once
+#include "params.h"
 
 #include <filesystem>
 #include <string>
@@ -13,6 +14,7 @@ struct RunOptions;
 
 namespace mgfx_cli {
 struct RenderOptions {
+    Preset preset;
     int width = 800, height = 600, fps = 60, frames = 1;
     std::optional<uint32_t> seed;
     std::optional<double> seconds;
@@ -27,5 +29,5 @@ struct RenderOptions {
 RenderOptions parseRender(const std::vector<std::string>& args, bool testing);
 int render(const std::filesystem::path& script, const RenderOptions& options);
 int runRaster(const std::filesystem::path& script, const mgfx::ArgParser& args,
-              const mgfx::RunOptions& options, const std::string& events);
+              const mgfx::RunOptions& options, const std::string& events, const Preset& preset);
 }

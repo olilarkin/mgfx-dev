@@ -120,6 +120,9 @@ int main(int argc, char* argv[]) {
     bool quiet = false;
     std::string title;
 #ifdef MGFX_CLI_SINGLE
+    mgfx_cli::Preset preset;
+    args.addString("params", '\0', "Apply JSON sketch parameters", &preset.input);
+    args.addString("save-params", '\0', "Save final sketch parameters", &preset.output);
     std::string backend = "gpu", events;
     args.addString("backend", '\0', "gpu (default) or raster (windowless Canvas2D)", &backend);
     args.addString("events", '\0', "Replay a frame-numbered input file (raster only)", &events);
@@ -205,7 +208,7 @@ int main(int argc, char* argv[]) {
         return 1;
     }
     if (backend == "raster")
-        return mgfx_cli::runRaster(scriptPath, args, runOptions, events);
+        return mgfx_cli::runRaster(scriptPath, args, runOptions, events, preset);
     if (backend != "gpu" || args.wasProvided("events")) {
         mgfx_cli::report("usage", "Expected --backend gpu or --backend raster. --events requires raster.");
         return 1;
@@ -356,7 +359,7 @@ int main(int argc, char* argv[]) {
         // Load the module
         const bool loaded = mode == ScriptMode::Module
 #ifdef MGFX_CLI_SINGLE
-            ? mgfx_cli::loadSketch(*jsCtx, absolutePath)
+            ? preset.prepare(*jsCtx) && mgfx_cli::loadSketch(*jsCtx, absolutePath) && preset.check(*jsCtx)
 #else
             ? jsCtx->loadModule(absolutePath.filename().string())
 #endif
@@ -750,6 +753,7 @@ int main(int argc, char* argv[]) {
     ctx->run(runOptions);
 #ifdef MGFX_CLI_SINGLE
     if (scriptFailed && mgfx_cli::jsonDiagnostics()) return 1;
+    if (jsCtx && !preset.save(*jsCtx)) return 1;
 #endif
     return 0;
 #endif

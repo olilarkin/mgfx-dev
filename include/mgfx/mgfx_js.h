@@ -123,6 +123,9 @@ public:
     // Script execution (for inline scripts, REPL, etc.)
     bool executeScript(const std::string& code, const std::string& filename = "<script>");
 
+    // Evaluate a host expression and copy the result before returning to the caller.
+    bool evaluateString(const std::string& code, std::string& result);
+
     // Hot reload - destroys and recreates context, reloads entry module
     void reload();
 

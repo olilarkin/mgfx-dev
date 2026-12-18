@@ -131,6 +131,27 @@ class Tools(unittest.TestCase):
         self.write("pond.ts", "let x: = 3;")
         error = self.cli("compile", "pond.ts", "--diagnostics=json", status=1)
         self.assertEqual(json.loads(error.stderr)["line"], 1)
+    def test_params(self):
+        self.write("tunable.js", """
+            const p = mgfx.param("speed", { default: 1, min: 0, max: 4 });
+            if (p.value !== 2 || mgfx.params.list()[0].max !== 4) throw Error("load");
+            try { mgfx.params.apply({speed: 3, missing: 1}) } catch {}
+            if (p.value !== 2) throw Error("partial update");
+            mgfx.params.reset();
+            if (+p !== 1) throw Error("reset");
+            requestAnimationFrame(() => { p.value = 3 });
+        """)
+        self.write("in.json", '{"speed":2}')
+        args = ["tunable.js", "--params", "in.json", "--save-params", "out.json"]
+        for command, more in [("render", ["-o", "a.png"]), ("run", ["--backend", "raster", "--frames", "1"]),
+                              ("test", ["--reference", "a.png"])]:
+            self.cli(command, *args, *more)
+            self.assertEqual(json.loads((self.root / "out.json").read_text()), {"speed": 3})
+            (self.root / "out.json").unlink()
+        for bad in ['{"speed":5}', '{"speed":2,"typo":1}', '[]', 'not json']:
+            self.write("in.json", bad)
+            self.cli("render", *args, "-o", "a.png", status=1)
+            self.assertFalse((self.root / "out.json").exists())
 
 if __name__ == "__main__":
     unittest.main()

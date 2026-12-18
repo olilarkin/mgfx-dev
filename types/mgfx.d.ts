@@ -430,7 +430,26 @@ declare const Theme: Readonly<Record<Exclude<MGFX.Color, "controlFrame" | "contr
     getArgb(colorName: MGFX.Color): number;
     set(themeName: MGFX.ThemeName): boolean;
 };
+interface MgfxParameterSpec {
+    readonly name: string;
+    readonly default: number;
+    readonly min: number;
+    readonly max: number;
+}
+interface MgfxParameter extends MgfxParameterSpec {
+    value: number;
+    valueOf(): number;
+    toJSON(): number;
+}
 declare const mgfx: {
+    param(name: string, options: { default: number; min?: number; max?: number }): MgfxParameter;
+    readonly params: {
+        visible: boolean;
+        list(): (MgfxParameterSpec & { value: number })[];
+        values(): Record<string, number>;
+        apply(values: Record<string, number>): void;
+        reset(): void;
+    };
     readonly clock: MGFX.BeatClock;
     readonly root: MgfxContainer;
     rect(x: number, y: number, w: number, h: number): MGFX.Rect;

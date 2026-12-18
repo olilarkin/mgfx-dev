@@ -426,9 +426,7 @@ function focusNextInput() {
 
 // Event handlers
 canvas.addEventListener('mousedown', (event) => {
-    const rect = canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : { left: 0, top: 0 };
-    const x = event.clientX - rect.left;
-    const y = event.clientY - rect.top;
+    const { clientX: x, clientY: y } = event;
 
     const hit = hitTest(x, y);
     if (hit) {
@@ -445,9 +443,7 @@ canvas.addEventListener('mousedown', (event) => {
 canvas.addEventListener('mousemove', (event) => {
     if (!isDragging || !focusedInput) return;
 
-    const rect = canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : { left: 0, top: 0 };
-    const x = event.clientX - rect.left;
-    const y = event.clientY - rect.top;
+    const { clientX: x, clientY: y } = event;
 
     // Find the bounds for focused input
     for (const bounds of inputBounds) {

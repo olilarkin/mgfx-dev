@@ -31,6 +31,59 @@ existing cache settings, so explicitly set
 `MGFX_ENABLE_CAMERA`, `MGFX_ENABLE_WEBGL` and `MGFX_ENABLE_LABSOUND` to `ON`
 when reusing a build configured without them.
 
+## TypeScript and JavaScript editors
+
+Run `mgfx types > mgfx.d.ts` in your sketch directory. The CLI writes its
+embedded copy of [mgfx.d.ts](../types/mgfx.d.ts) to stdout. Refresh it after
+upgrading the CLI. The declarations describe globals, so there is nothing to
+import. No Node installation is needed to export the file or run JavaScript.
+
+For a TypeScript sketch, save this as `tsconfig.json` alongside `sketch.ts`.
+
+```json
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "lib": ["ES2022"],
+    "types": [],
+    "strict": true,
+    "noEmitOnError": true,
+    "outDir": "dist"
+  },
+  "include": ["mgfx.d.ts", "*.ts"]
+}
+```
+
+Keep the native sketch in its own project. The explicit `lib` and `types`
+settings prevent browser DOM and Node globals from conflicting with MGFX's
+`window`, `Image`, `Audio`, timers and other built-ins.
+
+```sh
+npx --yes --package typescript@5.9.3 tsc -p .
+mgfx run dist/sketch.js --backend raster --screenshot preview.png
+```
+
+`mgfx run` and `mgfx compile` take JavaScript. Point them at the emitted
+`.js` file. Keep assets relative to that file and use `.js` extensions for
+local imports. For an example in this repository, run
+`tsc -p examples/typescript` then `mgfx run build/typescript/sketch.js`.
+
+For existing JavaScript, use [jsconfig.json](../examples/js_canvas/jsconfig.json)
+as a template. Include your `mgfx.d.ts` and sketches, enable `checkJs` and
+`noEmit`, and set `moduleDetection` to `"force"` to keep sketches independent.
+The editor infers event fields from the event name and offers completions
+for drawing, shaders, controls, audio, input and window APIs.
+
+The declarations cover the native host across builds. Check
+`mgfx capabilities --json` for optional features and guard APIs such as
+`navigator.gpu` at runtime. The WebGPU declarations cover the native subset.
+WebGL contexts are opaque, and third-party libraries such as p5.js provide
+their own types.
+
+When changing bindings, update the declarations and run
+`tsc -p tests/types` and `tsc -p examples/js_canvas/jsconfig.json`.
+
 ## Automation
 
 ```sh

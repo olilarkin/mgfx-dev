@@ -27,6 +27,17 @@ string(APPEND content "    return {};\n}\n} // namespace mgfx_cli\n")
 set(generated "${CMAKE_CURRENT_BINARY_DIR}/cli-generated")
 file(WRITE "${generated}/p5_adapters.h.tmp" "${content}")
 configure_file("${generated}/p5_adapters.h.tmp" "${generated}/p5_adapters.h" COPYONLY)
+
+# Keep the standalone CLI and the declarations in the source tree in sync.
+# Split at line breaks to stay below MSVC's per-literal length limit.
+set(declarations "${CMAKE_CURRENT_SOURCE_DIR}/types/mgfx.d.ts")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${declarations}")
+file(READ "${declarations}" types)
+string(REPLACE "\n" "\n)mgfx_ts\"\nR\"mgfx_ts(" types "${types}")
+file(CONFIGURE OUTPUT "${generated}/mgfx_types.h"
+  CONTENT [=[#pragma once
+inline constexpr char mgfxTypes[] = R"mgfx_ts(@types@)mgfx_ts";
+]=] @ONLY)
 target_include_directories(mgfx_cli PRIVATE "${generated}" "${CMAKE_CURRENT_SOURCE_DIR}/cli")
 
 set_target_properties(mgfx_cli PROPERTIES OUTPUT_NAME mgfx ARCHIVE_OUTPUT_NAME mgfx_cli CXX_STANDARD 20)

@@ -1,0 +1,5 @@
+{
+  "extends": "../../examples/typescript/tsconfig.json",
+  "compilerOptions": { "noEmit": true },
+  "include": ["../../types/mgfx.d.ts", "bindings.ts"]
+}

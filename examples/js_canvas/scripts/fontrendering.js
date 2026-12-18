@@ -159,6 +159,7 @@ function renderBasicStyling(x, y, width) {
 // Demo: Text Alignment
 // ============================================================================
 function renderTextAlignment(x, y, width) {
+    /** @type {(MGFX.Align | "justify")[]} */
     const alignments = ['left', 'center', 'right', 'justify'];
     let currentY = y;
 

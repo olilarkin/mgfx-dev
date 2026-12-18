@@ -431,6 +431,13 @@ jobs:
           test -x "$work/game$exe"
           cmake -DCLI="$cli" -P tests/cli_diagnostics.cmake
           cmake -DCLI="$cli" -P tests/cli_raster.cmake
+          if [ "$RUNNER_OS" = Linux ]; then
+            npx --yes --package typescript@5.9.3 tsc -p tests/types
+            npx --yes --package typescript@5.9.3 tsc -p examples/js_canvas/jsconfig.json
+            npx --yes --package typescript@5.9.3 tsc -p examples/typescript
+            "$cli" run build/typescript/sketch.js --backend raster --frames 2 --screenshot "$work/sketch.png"
+            test -s "$work/sketch.png"
+          fi
           if [ "$RUNNER_OS" = macOS ]; then
             cmake -DCLI="$cli" -P tests/cli.cmake
           fi

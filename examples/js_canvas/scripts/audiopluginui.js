@@ -287,7 +287,7 @@ function drawKnob(knob) {
     let displayValue;
     if (knob.bipolar) {
         displayValue = ((value - 0.5) * 200).toFixed(0);
-        if (displayValue > 0) displayValue = '+' + displayValue;
+        if (Number(displayValue) > 0) displayValue = '+' + displayValue;
     } else {
         displayValue = (value * 100).toFixed(0) + '%';
     }

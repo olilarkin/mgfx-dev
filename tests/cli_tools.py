@@ -120,6 +120,8 @@ class Tools(unittest.TestCase):
         self.cli("run", "pond.ts", "--backend", "raster", "--frames", "1")
         self.cli("render", "pond.ts", "-o", "a.png")
         self.cli("test", "pond.ts", "--reference", "a.png")
+        for source in ["pond.ts", "draw.ts"]:
+            self.cli("compile", "pond.ts", "--bundle-only", "-o", source, status=1)
         self.cli("compile", "pond.ts", "--bundle-only", "-o", "pond.bundle")
         self.write("draw.ts", 'export function draw(t: number) {\n  throw Error("mapped")\n}')
         self.cli("test", "pond.bundle", "--reference", "a.png")
@@ -202,6 +204,30 @@ class Tools(unittest.TestCase):
         self.assertEqual(replies[11]["result"]["sketch"]["state"]["x"], 0)
         self.assertEqual(replies[16]["result"]["frame"], 1)
         self.assertTrue((self.root / "live.png").is_file())
+    def test_discovery(self):
+        symbols = json.loads(self.cli("docs", "--json").stdout)["symbols"]
+        self.assertIn("ctx", [s["name"] for s in symbols])
+        api = json.loads(self.cli("docs", "RuntimeShader", "--json").stdout)["symbols"]
+        self.assertIn("drawFullscreen", api[0]["declaration"])
+        self.assertIn(api[0]["declaration"], self.cli("types").stdout)
+        error = self.cli("docs", "MissingSymbol", "--json", status=1)
+        self.assertEqual(json.loads(error.stderr)["code"], "usage")
+        self.cli("init", "bad", "--template", "../escape", status=1)
+        self.assertFalse((self.root / "bad").exists())
+        catalog = json.loads(self.cli("examples", "--json").stdout)["examples"]
+        self.assertEqual({e["name"] for e in catalog}, {"canvas2d", "shader", "spiral", "koi"})
+        for example in catalog:
+            name = example["name"]
+            self.cli("init", name, "--template", name)
+            source = self.root / name / example["entry"]
+            detail = json.loads(self.cli("examples", name, "--json").stdout)
+            self.assertEqual(source.read_text(), detail["source"])
+            self.assertEqual((source.parent / "mgfx.d.ts").read_text(), self.cli("types").stdout)
+            if source.suffix == ".js" or ENV.get("MGFX_ESBUILD") or shutil.which("esbuild"):
+                self.cli("render", source, "--frames", "2", "-o", "image.png")
+            source.write_text("keep")
+            self.cli("init", name, status=1)
+            self.assertEqual(source.read_text(), "keep")
 
 if __name__ == "__main__":
     unittest.main()

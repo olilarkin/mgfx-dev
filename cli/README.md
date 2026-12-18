@@ -329,3 +329,23 @@ again from disk. `input` queues an event without a frame number for the next
 without advancing. `inspect` returns timing, parameters and optional state from
 `mgfx.inspect = () => ({...})`. `errors` returns the latest structured diagnostic
 or null since load. Reload after a script exception. EOF also stops the server.
+
+### Start a project and look up APIs
+
+```sh
+mgfx examples --json
+mgfx examples shader --json
+mgfx init my-sketch --template canvas2d
+cd my-sketch
+mgfx render sketch.js --time 1 -o preview.png
+mgfx docs RuntimeShader --json
+```
+
+`init` creates a new directory with the sketch, local `mgfx.d.ts` and
+a matching editor config. Choose `canvas2d` (default) or `shader` for JavaScript,
+`spiral` or `koi` for TypeScript. Existing directories are refused.
+`examples NAME` prints runnable source. `docs` lists top-level symbols
+in the embedded declarations. Pass an exact name for the full declaration,
+including overloads. For example, `mgfx docs CanvasRenderingContext2D`
+shows the drawing API available on `ctx`. Both queries accept `--json`
+and work offline.

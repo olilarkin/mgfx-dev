@@ -77,7 +77,8 @@ bool mapLocation(std::string& file, int& line, int& column) {
     return found;
 }
 
-void transpile(const fs::path& input, const fs::path& output, const fs::path& root) {
+void transpile(const fs::path& input, const fs::path& output, const fs::path& root,
+               const fs::path& package) {
     const char* tool = SDL_getenv("MGFX_ESBUILD");
     auto src = fs::canonical(input).string();
     auto dest = "--outfile=" + (fs::canonical(output.parent_path()) / output.filename()).string();
@@ -121,6 +122,10 @@ void transpile(const fs::path& input, const fs::path& output, const fs::path& ro
     for (auto item : map["sources"]) {
         auto path = (fs::canonical(output.parent_path()) / item.getString()).lexically_normal();
         if (!root.empty()) {
+            // These sources are folded into the generated module and absent
+            // from the file list used by bundle::write's overlap check.
+            if (fs::exists(package) && fs::equivalent(path, package))
+                throw std::runtime_error("Output overlaps TypeScript dependency: " + path.string());
             auto underRoot = fs::canonical(path).lexically_relative(root);
             if (underRoot.empty() || *underRoot.begin() == "..")
                 throw std::runtime_error("TypeScript dependency outside --root: " + path.string());

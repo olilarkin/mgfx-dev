@@ -34,6 +34,7 @@ void printCapabilities(bool json) {
         {"visualTests", true},
         {"typescriptTranspilation", true},
         {"parameters", true},
+        {"stdioServer", true},
         {"deterministicRender", true}, {"inputReplay", true}, {"staticImports", staticImports}
     };
 
@@ -53,6 +54,14 @@ void printCapabilities(bool json) {
             std::cout << name << ": " << (enabled ? "yes" : "no") << '\n';
     }
 }
+
+namespace {
+thread_local std::string recent;
+}
+
+// Retain just the latest error for stdio session inspection.
+std::string_view lastDiagnostic() { return recent; }
+void clearDiagnostic() { recent.clear(); }
 
 namespace {
 
@@ -111,7 +120,9 @@ void emit(std::string_view severity, std::string_view code, std::string_view mes
     if (column) record += ",\"column\":" + std::to_string(column);
     if (frame) record += ",\"frame\":" + std::to_string(frame);
     if (!stack.empty()) record += ",\"stack\":" + jsonString(stack);
-    record += "}\n";
+    record += "}";
+    if (severity == "error") recent = record;
+    record += "\n";
     std::fwrite(record.data(), 1, record.size(), stderr);
     std::fflush(stderr);
 }

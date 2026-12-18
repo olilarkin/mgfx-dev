@@ -442,6 +442,8 @@ interface MgfxParameter extends MgfxParameterSpec {
     toJSON(): number;
 }
 declare const mgfx: {
+    /** Optional JSON-serializable state for stdio inspection. */
+    inspect?: () => unknown;
     param(name: string, options: { default: number; min?: number; max?: number }): MgfxParameter;
     readonly params: {
         visible: boolean;

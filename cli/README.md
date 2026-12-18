@@ -304,3 +304,28 @@ Use `--params input.json` with `run`, `render` or `test`. A JSON object such
 as `{"speed": 2}` supplies initial values, including during setup. Unknown
 names and out-of-range values fail. `--save-params output.json` writes the
 final values. Try these options with `examples/typescript/sketch.ts`.
+
+### Persistent raster session
+
+`mgfx serve --stdio` reads one JSON-RPC 2.0 object per line. Use named params
+and integer or string IDs. Notifications omit id. Batches are unsupported.
+Only run trusted local sketches. The process has the caller's file access.
+Read logs and diagnostics from stderr separately.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"load","params":{"path":"sketch.ts","seed":42}}
+{"jsonrpc":"2.0","id":2,"method":"set","params":{"values":{"speed":2}}}
+{"jsonrpc":"2.0","id":3,"method":"input","params":{"event":"mousedown 100 80 0"}}
+{"jsonrpc":"2.0","id":4,"method":"step","params":{"frames":2}}
+{"jsonrpc":"2.0","id":5,"method":"capture","params":{"path":"frame.png"}}
+{"jsonrpc":"2.0","id":6,"method":"inspect"}
+{"jsonrpc":"2.0","id":7,"method":"shutdown"}
+```
+
+`load` accepts JS, TypeScript or a bundle, with optional width, height, fps,
+seed and preset path. It replaces the existing session. `reload` starts it
+again from disk. `input` queues an event without a frame number for the next
+`step` (default one frame, limit 10000). `capture` writes the current PNG
+without advancing. `inspect` returns timing, parameters and optional state from
+`mgfx.inspect = () => ({...})`. `errors` returns the latest structured diagnostic
+or null since load. Reload after a script exception. EOF also stops the server.

@@ -151,6 +151,7 @@ void help() {
     std::cout << R"(mgfx )" MGFX_VERSION R"(
   mgfx capabilities [--json]
   mgfx types > mgfx.d.ts
+  mgfx serve --stdio
   mgfx test <entry.js|app.bundle> --reference expected.png [--diff diff.png] [--tolerance N] [--json]
   mgfx render <entry.js|app.bundle> --duration seconds --fps N -o clip.mp4|clip.gif|img-{frame}.png
   mgfx render <entry.js|app.bundle> -o image.png [--seed N] [--time seconds | --frames N]
@@ -269,6 +270,9 @@ int launch(const fs::path& self, Args args, std::string_view& stage, std::string
         } else {
             throw std::runtime_error("Expected mgfx capabilities [--json]");
         }
+    } else if (command == "serve") {
+        if (args != Args{"--stdio"}) throw std::runtime_error("Expected mgfx serve --stdio");
+        return mgfx_cli::serve();
     } else if (command == "types") {
         if (args.empty()) std::cout << mgfxTypes;
         else if (args.size() == 1 && (args[0] == "--help" || args[0] == "-h")) help();

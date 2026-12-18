@@ -335,6 +335,17 @@ jobs:
           "MPV_INCLUDE_DIR=$($header.Directory.Parent.FullName)" >> $env:GITHUB_ENV
           "MPV_DLL=$($dll.FullName)" >> $env:GITHUB_ENV
 
+          # libmpv imports vulkan-1.dll even when using the software renderer.
+          # Bundle the loader for machines without a Vulkan driver installation.
+          $runtime = 'VulkanRT-X64-1.4.370.0-Components'
+          $zip = "$env:RUNNER_TEMP/$runtime.zip"
+          Invoke-WebRequest -OutFile $zip -Uri "https://sdk.lunarg.com/sdk/download/1.4.370.0/windows/$runtime.zip"
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'c6da9e9a9cd77302e93fa4d1c5e1bbe7587abad80108d5dbebebe0d9ee9dd82f') {
+            throw 'Unexpected Vulkan runtime archive checksum'
+          }
+          Expand-Archive -Path $zip -DestinationPath $sdk
+          "MPV_VULKAN_RUNTIME=$sdk/$runtime" >> $env:GITHUB_ENV
+
       - name: Install build tools and libraries (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -409,6 +420,7 @@ jobs:
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache ^
             -DFETCHCONTENT_BASE_DIR="%DEPS_CACHE%" ^
             -DMPV_INCLUDE_DIR="%MPV_INCLUDE_DIR%" -DMPV_LIBRARY="%CD%\mpv.lib" -DMGFX_CLI_MPV_DLL="%MPV_DLL%" ^
+            -DMGFX_CLI_VULKAN_RUNTIME="%MPV_VULKAN_RUNTIME%" ^
             -DMGFX_ENABLE_VIDEO=ON -DMGFX_ENABLE_LINK=ON -DMGFX_ENABLE_MIDI=ON ^
             -DMGFX_BUILD_CLI=ON -DMGFX_STATIC=ON -DMGFX_BUILD_EXAMPLES=OFF ^
             -DBUILD_TESTING=OFF -DJSENGINE_BUILD_TESTS=OFF || exit /b 1

@@ -24,8 +24,8 @@ stays off until the script calls `mgfx.clock.setLinkEnabled(true)`.
 On Windows, Skia reads ICU text data directly from an embedded resource.
 The launcher reserves a private temporary directory for embedded DLLs.
 The first WebGL call extracts and loads `libEGL.dll` and `libGLESv2.dll`
-there. The Windows CI build also embeds `libmpv-2.dll` and loads it on
-demand for movie playback. The launcher removes the directory after the
+there. The Windows CI build also embeds `libmpv-2.dll` and its Vulkan loader
+for movie playback on systems without Vulkan installed. The launcher removes the directory after the
 host exits. Compiled apps work the same way.
 
 Use a fresh build directory to get the CLI defaults. These enable camera,
@@ -38,6 +38,9 @@ To include the three additional CI features locally, add
 `-DMGFX_ENABLE_VIDEO=ON -DMGFX_ENABLE_LINK=ON -DMGFX_ENABLE_MIDI=ON`
 to the configure command above. For a single-file Windows build supply
 `-DMGFX_CLI_MPV_DLL=path/to/libmpv-2.dll` from the same SDK as the import library.
+If that DLL imports `vulkan-1.dll`, also set `MGFX_CLI_VULKAN_RUNTIME` to the
+extracted LunarG components directory containing `x64/vulkan-1.dll` and
+`VulkanRT-License.txt`.
 
 The CLI requires `MGFX_STATIC=ON` on all platforms. CMake preserves
 existing cache settings, so explicitly set

@@ -54,7 +54,7 @@ namespace fs = std::filesystem;
 namespace {
 fs::path dllDirectory;
 
-HMODULE loadDll(const wchar_t* id, const wchar_t* filename) {
+fs::path extractResource(const wchar_t* id, const wchar_t* filename) {
     static const bool created = !dllDirectory.empty() && fs::create_directory(dllDirectory);
     if (!created) throw std::runtime_error("Cannot create runtime DLL directory");
     auto data = resource(id);
@@ -63,10 +63,18 @@ HMODULE loadDll(const wchar_t* id, const wchar_t* filename) {
     out.exceptions(std::ios::badbit | std::ios::failbit);
     out.write(data.data(), static_cast<std::streamsize>(data.size()));
     out.close();
+    return path;
+}
+
+HMODULE loadDll(const wchar_t* id, const wchar_t* filename) {
+    auto path = extractResource(id, filename);
     auto module = LoadLibraryExW(path.c_str(), nullptr,
         LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if (!module) throw std::runtime_error("Cannot load embedded DLL (Windows error " +
-                                          std::to_string(GetLastError()) + ")");
+    if (!module) {
+        const auto error = GetLastError();
+        throw std::runtime_error("Cannot load " + path.filename().string() +
+                                 " (Windows error " + std::to_string(error) + ")");
+    }
     return module;
 }
 
@@ -75,7 +83,14 @@ FARPROC WINAPI delayLoad(unsigned event, PDelayLoadInfo info) {
     try {
 #ifdef MGFX_CLI_EMBED_MPV
         if (_stricmp(info->szDll, "libmpv-2.dll") == 0) {
-            static const auto mpv = loadDll(L"MPV", L"libmpv-2.dll");
+            static const auto mpv = [] {
+#ifdef MGFX_CLI_EMBED_VULKAN
+                // LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR resolves libmpv's imports here.
+                extractResource(L"VULKAN_LICENSE", L"VulkanRT-License.txt");
+                extractResource(L"VULKAN_LOADER", L"vulkan-1.dll");
+#endif
+                return loadDll(L"MPV", L"libmpv-2.dll");
+            }();
             return reinterpret_cast<FARPROC>(mpv);
         }
 #endif

@@ -1,6 +1,7 @@
 """Integration tests for the installed mgfx CLI. No display or GPU required."""
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -71,6 +72,30 @@ class Tools(unittest.TestCase):
         self.cli("render", "main.js", "--frames", "2", "-o", "b.png")
         self.assertNotEqual((self.root / "a.png").read_bytes(), (self.root / "b.png").read_bytes())
 
+    def test_sequence(self):
+        self.write("click.txt", "2 mousedown 1 1 0\n")
+        args = ["render", "main.js", "--events", "click.txt", "--fps", "10", "--duration", ".3"]
+        self.cli(*args, "-o", "frame-{frame}.png")
+        frames = sorted(self.root.glob("frame-*.png"))
+        self.assertEqual([p.name for p in frames], [f"frame-{n:06}.png" for n in range(1, 4)])
+        self.assertNotEqual(frames[0].read_bytes(), frames[1].read_bytes())
+        self.assertEqual(frames[1].read_bytes(), frames[2].read_bytes())
+        for bad in [["-o", "one.png"], ["-o", "m.gif", "--time", "1"], ["-o", "m.mp4", "--frames", "5"]]:
+            self.cli(*args, *bad, status=1)
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires ffmpeg")
+    def test_animation(self):
+        for suffix in ["mp4", "gif"]:
+            out = self.root / ("clip with spaces." + suffix)
+            self.cli("render", "main.js", "--duration", ".3", "--fps", "10",
+                     "--width", "65", "--height", "50", "-o", out)
+            probe = subprocess.check_output(["ffprobe", "-v", "error", "-count_frames",
+                "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", out])
+            self.assertEqual(int(probe), 3)
+            before = out.read_bytes()
+            self.write("bad.js", "requestAnimationFrame(() => { throw Error('boom') })")
+            self.cli("render", "bad.js", "-o", out, status=1)
+            self.assertEqual(out.read_bytes(), before)
 
 if __name__ == "__main__":
     unittest.main()

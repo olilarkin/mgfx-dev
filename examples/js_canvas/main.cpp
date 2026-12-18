@@ -30,6 +30,7 @@
 #ifdef MGFX_CLI_SINGLE
 #include "p5_adapters.h"
 #include "raster.h"
+#include "typescript.h"
 #include "diagnostics.h"
 #endif
 
@@ -354,7 +355,11 @@ int main(int argc, char* argv[]) {
 
         // Load the module
         const bool loaded = mode == ScriptMode::Module
+#ifdef MGFX_CLI_SINGLE
+            ? mgfx_cli::loadSketch(*jsCtx, absolutePath)
+#else
             ? jsCtx->loadModule(absolutePath.filename().string())
+#endif
             : loadP5(absolutePath, mode == ScriptMode::P5Sound);
         if (!loaded) {
             if (!mgfx::log::diagnosticSink) std::cerr << "Failed to load: " << path << "\n";

@@ -38,6 +38,14 @@ embedded copy of [mgfx.d.ts](../types/mgfx.d.ts) to stdout. Refresh it after
 upgrading the CLI. The declarations describe globals, so there is nothing to
 import. No Node installation is needed to export the file or run JavaScript.
 
+Use `mgfx run sketch.ts`, `mgfx render sketch.ts -o frame.png`, `mgfx test`
+or `mgfx compile sketch.ts` with esbuild on PATH or set `MGFX_ESBUILD` to its
+executable. No automatic downloads. The CLI bundles static dependencies to
+ES2022, keeps resources relative to the entry, and includes a source map
+in packages so runtime diagnostics point back to TypeScript. The stack field
+retains generated locations. Packaged sketches run without esbuild. Watch
+reloads when the entry changes. Use tsc separately for type checking.
+
 For a TypeScript sketch, save this as `tsconfig.json` alongside `sketch.ts`.
 
 ```json
@@ -225,7 +233,7 @@ mgfx run dist/game.bundle --headless --frames 2 --screenshot check.png
 - The default QuickJS build follows static imports and re-exports without
   executing the program. Include dynamically loaded modules, p5 libraries
   and assets explicitly. Alternate engine builds without QuickJS require
-  explicit includes for all dependencies. Transpile TypeScript first.
+  explicit includes for JavaScript dependencies. TypeScript entries use esbuild.
 - A standalone executable contains the host, runtime files and project for
   the build platform. At launch it extracts them to a private temporary
   folder, waits for the host to exit and removes the folder. Store persistent

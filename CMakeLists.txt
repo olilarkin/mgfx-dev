@@ -354,6 +354,17 @@ set(MGFX_SOURCES
   src/widgets/mgfx_controls_specialty.cpp
   include/mgfx/mgfx_controls_svg.h
   src/widgets/mgfx_controls_svg.cpp
+  include/mgfx/mgfx_knob_morphology.h
+  src/widgets/mgfx_knob_morphology.cpp
+  src/widgets/mgfx_knob_field.cpp
+  src/widgets/mgfx_knob_design.cpp
+  include/mgfx/mgfx_knob_design.h
+  include/mgfx/mgfx_knob_material.h
+  src/widgets/mgfx_knob_material.cpp
+  include/mgfx/mgfx_knob_procedural.h
+  src/widgets/mgfx_knob_procedural.cpp
+  include/mgfx/mgfx_controls_morphology.h
+  src/widgets/mgfx_controls_morphology.cpp
   include/mgfx/mgfx_anim.h
   include/mgfx/mgfx_sender.h
   include/mgfx/mgfx_window_function.h
@@ -668,6 +679,7 @@ if(WIN32 AND EXISTS "${SKIA_SOURCE_DIR}/share/icudtl.dat")
   configure_file("${SKIA_SOURCE_DIR}/share/icudtl.dat" "${CMAKE_BINARY_DIR}/icudtl.dat" COPYONLY)
 endif()
 include(GNUInstallDirs)
+target_include_directories(mgfx PRIVATE ${CHOC_INCLUDE_DIR}) # Knob preset JSON
 target_include_directories(mgfx
   PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -805,7 +817,6 @@ if(MGFX_ENABLE_JS)
       target_compile_definitions(mgfx PRIVATE MGFX_FETCH_CURL)
     endif()
   endif()
-  target_include_directories(mgfx PRIVATE ${CHOC_INCLUDE_DIR})  # For JSON parsing
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_JS)
   # FileWatcher (choc::file::Watcher): FSEvents on macOS, inotify on Linux
   if((APPLE AND NOT IOS AND NOT VISIONOS) OR (UNIX AND NOT APPLE AND NOT ANDROID AND NOT EMSCRIPTEN))
@@ -1010,6 +1021,11 @@ list(APPEND MGFX_PUBLIC_HEADERS
     include/mgfx/mgfx_controls.h
     include/mgfx/mgfx_controls_bitmap.h
     include/mgfx/mgfx_controls_vector.h
+    include/mgfx/mgfx_controls_morphology.h
+    include/mgfx/mgfx_knob_morphology.h
+    include/mgfx/mgfx_knob_material.h
+    include/mgfx/mgfx_knob_design.h
+    include/mgfx/mgfx_knob_procedural.h
     include/mgfx/mgfx_param.h
     include/mgfx/mgfx_anim.h
     include/mgfx/mgfx_rect.h
@@ -1019,6 +1035,11 @@ list(APPEND MGFX_PUBLIC_HEADERS
 )
 
 install(FILES ${MGFX_PUBLIC_HEADERS}
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/mgfx
+)
+# Included by mgfx_knob_morphology.h; not a standalone header, so it is kept out
+# of MGFX_PUBLIC_HEADERS and its per-header compile checks.
+install(FILES include/mgfx/mgfx_knob_morphology_enum.inc
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/mgfx
 )
 
@@ -1066,6 +1087,20 @@ if(MGFX_BUILD_TESTS AND SKIA_USE_GRAPHITE AND NOT EMSCRIPTEN AND NOT IOS)
   target_compile_features(widget_rendering_test PRIVATE cxx_std_20)
   target_treat_all_warnings_as_errors(widget_rendering_test)
   add_test(NAME widget_rendering COMMAND widget_rendering_test)
+  add_executable(knob_design_test tests/knob_design_test.cpp examples/morphology_knobs/exports.cpp)
+  target_link_libraries(knob_design_test PRIVATE mgfx)
+  target_compile_features(knob_design_test PRIVATE cxx_std_20)
+  target_treat_all_warnings_as_errors(knob_design_test)
+  add_test(NAME knob_design COMMAND knob_design_test)
+
+  add_executable(knob_graphite_test tests/knob_graphite_test.cpp)
+  target_link_libraries(knob_graphite_test PRIVATE mgfx)
+  target_compile_features(knob_graphite_test PRIVATE cxx_std_20)
+  target_treat_all_warnings_as_errors(knob_graphite_test)
+  add_test(NAME knob_graphite COMMAND knob_graphite_test)
+  set_tests_properties(knob_graphite PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77
+    FAIL_REGULAR_EXPRESSION "Couldn't convert SkImage;draw dropped")
+
 endif()
 
 # Video playback test. On iOS it is built for the simulator and run with
@@ -1474,6 +1509,23 @@ if(SKIA_USE_GRAPHITE)
   mgfx_web_embed(glass_widgets_demo
     ${CMAKE_SOURCE_DIR}/examples/glass_widgets/shaders
     ${CMAKE_SOURCE_DIR}/examples/glass_widgets/shaders)
+endif()
+endif()
+
+# Morphology knob demo - requires Graphite
+if(SKIA_USE_GRAPHITE)
+add_executable(morphology_knob_demo
+    examples/morphology_knobs/main.cpp
+    examples/morphology_knobs/exports.cpp
+)
+target_link_libraries(morphology_knob_demo PRIVATE mgfx example_common)
+set_target_properties(morphology_knob_demo PROPERTIES CXX_STANDARD 20)
+target_treat_all_warnings_as_errors(morphology_knob_demo)
+target_copy_webgpu_binaries(morphology_knob_demo)
+target_copy_sdl3_binaries(morphology_knob_demo)
+target_copy_mgfx_binaries(morphology_knob_demo)
+if(SKIA_USE_GRAPHITE)
+  configure_emscripten_target(morphology_knob_demo)
 endif()
 endif()
 

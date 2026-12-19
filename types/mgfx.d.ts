@@ -563,7 +563,39 @@ interface MgfxWidget {
     onValueChange: ((value: number, widget: this) => void) | null;
     setDirty(): void;
 }
+interface MgfxKnobDesign {
+    version?: 1;
+    morphology?: number;
+    target?: number;
+    blend?: number;
+    procedural?: {
+        shape?: number; numTeeth?: number; toothDepth?: number; toothDuty?: number;
+        toothShape?: number; pointer?: number; pointerSize?: number; pointerWidth?: number;
+        pointerInset?: number; cornerRadius?: number; edgeRounding?: number; hasSkirt?: boolean;
+        skirtWidth?: number; innerRadiusRatio?: number; capRadius?: number; gripWidth?: number;
+    };
+    body?: MgfxKnobSurface;
+    cap?: MgfxKnobSurface;
+    skirt?: MgfxKnobSurface;
+    grip?: MgfxKnobSurface;
+    detail?: MgfxKnobSurface;
+    showArc?: boolean; showDetail?: boolean; showIndicator?: boolean; showFocus?: boolean;
+    bodyScale?: number; trackRadius?: number; trackWidth?: number; bodyColor?: number;
+    detailColor?: number; trackColor?: number; accentColor?: number;
+}
+interface MgfxKnobSurface {
+    preset?: number; baseColor?: number; specularColor?: number; finish?: number;
+    metallic?: number; roughness?: number; bevelSize?: number; bevelDepth?: number;
+    bevelProfile?: number; bevelTechnique?: number; domeHeight?: number; capSize?: number;
+    lightAngle?: number; lightElevation?: number; ambientStrength?: number; noiseAmount?: number;
+    rimLight?: number; shadowOpacity?: number; shadowBlur?: number; shadowDistance?: number;
+    relief?: number; grooves?: number;
+}
+interface MgfxMorphologyKnob extends MgfxWidget {
+    setDesign(design: MgfxKnobDesign | string): void;
+}
 interface MgfxContainer extends MgfxWidget {
+    createMorphologyKnob(options?: MGFX.ControlOptions & { design?: MgfxKnobDesign | string }): MgfxMorphologyKnob;
     createKnob(options?: MGFX.ControlOptions): MgfxWidget;
     createSVGKnob(options: MGFX.ControlOptions & { svg: SVGImage; rotationRange?: number; startAngle?: number }): MgfxSVGKnob | null;
     createSlider(options?: MGFX.ControlOptions): MgfxWidget;

@@ -9,7 +9,10 @@ enum class EdgeFeatureShape {
     Rounded = 1,
     Triangular = 2,
     Sinusoidal = 3,
+    Scalloped,
 };
+
+enum class KnobShape { Round, ChickenHead, Asymmetric };
 
 enum class PointerStyle {
     None = 0,
@@ -35,6 +38,12 @@ struct MGFX_API ProceduralKnobParams {
     float skirtWidth = 0.12f;
 
     float innerRadiusRatio = 0.75f;
+    KnobShape shape = KnobShape::Round;
+    float edgeRounding = 0.f;
+    float capRadius = 0.f; // zero omits the cap
+    float gripWidth = 0.f;
+    float pointerInset = .08f;
+    bool operator==(const ProceduralKnobParams&) const = default;
 };
 
 MGFX_API KnobMorphology buildProceduralKnob(const ProceduralKnobParams& params);

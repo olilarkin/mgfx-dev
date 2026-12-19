@@ -13,6 +13,8 @@ enum class BevelTechnique {
     ChiselSoft = 2,
 };
 
+enum class KnobFinish { Plain, Brushed, Chrome, Rubber, Bakelite, Acrylic, Knurled, Grooved, Emissive };
+
 struct MGFX_API KnobMaterial {
     uint32_t baseColor = 0xFF2A2A2A;
     uint32_t specularColor = 0xFFFFFFFF;
@@ -38,12 +40,22 @@ struct MGFX_API KnobMaterial {
     float shadowBlur = 12.f;
     float shadowDistance = 8.f;
 
+    KnobFinish finish = KnobFinish::Plain;
+    float relief = 1.f; // negative for engraving, zero for paint
+    float grooves = 28.f;
+
+    bool operator==(const KnobMaterial&) const = default;
     static KnobMaterial DarkPlastic();
     static KnobMaterial BrushedMetal();
     static KnobMaterial Chrome();
     static KnobMaterial SoftRubber();
     static KnobMaterial BlackAnodized();
     static KnobMaterial Cream();
+    static KnobMaterial Bakelite();
+    static KnobMaterial Acrylic();
+    static KnobMaterial Knurled();
+    static KnobMaterial Grooved();
+    static KnobMaterial Illuminated();
 };
 
 MGFX_API RuntimeShader createKnobMaterialShader();

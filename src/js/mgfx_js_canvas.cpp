@@ -7,6 +7,7 @@
 #include "mgfx_widget_context.h"
 #include "mgfx_controls.h"
 #include "mgfx_controls_vector.h"
+#include "mgfx_knob_design.h"
 #include "mgfx_controls_meters.h"
 #include "mgfx_controls_svg.h"
 #include <SDL3/SDL.h>
@@ -4825,7 +4826,7 @@ void registerWidgetBindings(JsContext& js, WidgetContext& widgetCtx)
 
         auto result = c.object();
 
-        if (auto* knob = dynamic_cast<VectorKnob*>(widget)) {
+        if (auto* knob = dynamic_cast<VectorMixin<KnobBase>*>(widget)) {
             const auto& s = knob->style();
             result.setProperty("fgColor", c.number(static_cast<double>(s.fgColor)));
             result.setProperty("bgColor", c.number(static_cast<double>(s.bgColor)));
@@ -4889,7 +4890,7 @@ void registerWidgetBindings(JsContext& js, WidgetContext& widgetCtx)
         VectorStyle style;
 
         // Read existing style first to preserve unset properties
-        if (auto* knob = dynamic_cast<VectorKnob*>(widget)) {
+        if (auto* knob = dynamic_cast<VectorMixin<KnobBase>*>(widget)) {
             style = knob->style();
         } else if (auto* slider = dynamic_cast<VectorSlider*>(widget)) {
             style = slider->style();
@@ -4927,7 +4928,7 @@ void registerWidgetBindings(JsContext& js, WidgetContext& widgetCtx)
         }
 
         // Apply to widget
-        if (auto* knob = dynamic_cast<VectorKnob*>(widget)) {
+        if (auto* knob = dynamic_cast<VectorMixin<KnobBase>*>(widget)) {
             knob->setStyle(style);
         } else if (auto* slider = dynamic_cast<VectorSlider*>(widget)) {
             slider->setStyle(style);
@@ -4973,7 +4974,17 @@ void registerWidgetBindings(JsContext& js, WidgetContext& widgetCtx)
         int paramIdx = args.size() > 4 ? static_cast<int>(args[4].toNumber()) : ParameterWidget::kNoParameter;
 
         Container* root = gCurrentWidgetContext->root();
-        auto* knob = root->createChild<VectorKnob>(Rect(x, y, x + w, y + h), paramIdx);
+        auto bounds = Rect::xywh(x,y,w,h);
+        KnobBase* knob;
+        if (args.size() > 5) {
+            auto design = KnobDesign::fromJSON(args[5].toString());
+            if (!design) return c.string(design.error);
+            auto* morphology = root->createChild<MorphologyKnob>(bounds, paramIdx);
+            design->apply(*morphology);
+            knob = morphology;
+        } else {
+            knob = root->createChild<VectorKnob>(bounds, paramIdx);
+        }
         int widgetId = registerWidget(knob);
 
         // Set up action callback to invoke JS callback
@@ -4988,6 +4999,16 @@ void registerWidgetBindings(JsContext& js, WidgetContext& widgetCtx)
         });
 
         return c.number(widgetId);
+    });
+
+    registerFunc(ctx, "_widget_setKnobDesign", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 2) return c.string("Expected a knob and a design");
+        auto* knob = dynamic_cast<MorphologyKnob*>(getWidgetById(getWidgetIdArg(args[0])));
+        if (!knob) return c.string("Unknown morphology knob");
+        auto design = KnobDesign::fromJSON(args[1].toString());
+        if (!design) return c.string(design.error);
+        design->apply(*knob);
+        return c.undefined();
     });
 
 #ifdef MGFX_HAS_SVG
@@ -5500,6 +5521,21 @@ class MgfxContainer extends MgfxWidget {
         );
         if (id < 0) return null;
         return new MgfxSVGKnob(id);
+    }
+
+    createMorphologyKnob(opts = {}) {
+        const encode = d => typeof d === 'string' ? d : JSON.stringify(d);
+        const id = _widget_createVectorKnob(
+            opts.x || 0, opts.y || 0, opts.w || opts.width || 80, opts.h || opts.height || 80,
+            opts.paramIndex ?? -1, encode(opts.design ?? {})
+        );
+        if (typeof id === 'string') throw new TypeError(id);
+        const knob = new MgfxWidget(id);
+        knob.setDesign = design => {
+            const error = _widget_setKnobDesign(id, encode(design));
+            if (error) throw new TypeError(error);
+        };
+        return knob;
     }
 
     createKnob(opts = {}) {

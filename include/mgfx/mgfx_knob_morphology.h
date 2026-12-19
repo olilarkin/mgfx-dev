@@ -18,6 +18,10 @@ enum class KnobMorphologyPreset {
 enum class MorphologyLayerRole {
     Body = 0,
     Detail = 1,
+    Skirt,
+    Grip,
+    Cap,
+    Count
 };
 
 struct MorphologyLayer {
@@ -62,6 +66,9 @@ private:
     struct Impl;
     std::unique_ptr<Impl> mImpl;
 };
+
+// Blends solid outlines. At either endpoint the original layers are preserved.
+MGFX_API KnobMorphology morphKnobSilhouettes(const KnobMorphology& a, const KnobMorphology& b, float mix);
 
 MGFX_API const KnobMorphology& knobMorphology(KnobMorphologyPreset preset);
 

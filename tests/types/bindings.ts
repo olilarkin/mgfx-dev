@@ -80,3 +80,11 @@ async function optionalFeatures() {
         osc.connect(audio.createGain()).connect(audio.destination);
     }
 }
+
+const morphKnob = mgfx.root.createMorphologyKnob({
+    design: { body: {preset: 2}, procedural: {numTeeth: 16}, showArc: true }
+});
+morphKnob.setDesign('{"morphology":43}');
+morphKnob.setDesign({cap: {preset: 6, relief: -0.5}});
+// @ts-expect-error Blend is a numeric fraction.
+morphKnob.setDesign({blend: "half"});

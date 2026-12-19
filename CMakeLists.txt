@@ -1075,6 +1075,16 @@ if(MGFX_BUILD_TESTS AND SKIA_USE_GRAPHITE AND NOT EMSCRIPTEN AND NOT IOS)
     target_treat_all_warnings_as_errors(canvas_font_test)
     add_test(NAME canvas_font COMMAND canvas_font_test)
   endif()
+  # Static builds only: the test replaces CGWarpMouseCursorPosition() at link time
+  if(APPLE AND MGFX_STATIC)
+    add_executable(embedded_mouse_test tests/embedded_mouse_test.mm)
+    set_source_files_properties(tests/embedded_mouse_test.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+    target_link_libraries(embedded_mouse_test PRIVATE mgfx "-framework Cocoa")
+    target_compile_features(embedded_mouse_test PRIVATE cxx_std_20)
+    target_treat_all_warnings_as_errors(embedded_mouse_test)
+    add_test(NAME embedded_mouse COMMAND embedded_mouse_test)
+    set_tests_properties(embedded_mouse PROPERTIES TIMEOUT 60)
+  endif()
 endif()
 
 # Video playback test. On iOS it is built for the simulator and run with

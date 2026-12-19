@@ -97,7 +97,19 @@ private:
 
         // Default font manager (system fonts): share the process-wide one rather
         // than building a second (enumerating system fonts takes ~10ms)
-        collection_->setDefaultFontManager(getFontManager());
+        // Name its default family, which is used for families that don't exist,
+        // including generic ones like "sans-serif". Otherwise Skia uses the first
+        // custom font, so registering any font would restyle that text.
+        sk_sp<SkFontMgr> systemFonts = getFontManager();
+        SkString defaultFamily;
+        if (auto typeface = systemFonts->legacyMakeTypeface(nullptr, SkFontStyle::Normal())) {
+            typeface->getFamilyName(&defaultFamily);
+        }
+        if (defaultFamily.isEmpty()) {
+            collection_->setDefaultFontManager(std::move(systemFonts));
+        } else {
+            collection_->setDefaultFontManager(std::move(systemFonts), defaultFamily.c_str());
+        }
 
         // Set up asset font manager for custom fonts
         if (!fontProvider_) {

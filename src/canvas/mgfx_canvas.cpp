@@ -580,8 +580,14 @@ std::mutex& fontRegistryMutex() {
     return m;
 }
 
-std::map<std::string, sk_sp<SkTypeface>>& fontRegistry() {
-    static std::map<std::string, sk_sp<SkTypeface>> reg;
+struct RegisteredFont {
+    sk_sp<SkData> data;
+    sk_sp<SkTypeface> typeface;
+    std::string paragraphFamily;  // Set once SkParagraph knows the typeface
+};
+
+std::map<std::string, RegisteredFont>& fontRegistry() {
+    static std::map<std::string, RegisteredFont> reg;
     return reg;
 }
 
@@ -599,11 +605,28 @@ std::string normalizeFamilyName(const char* family) {
     return s;
 }
 
-sk_sp<SkTypeface> findRegisteredTypeface(const std::string& family) {
+// On a match, `family` becomes the name that SkParagraph knows the typeface by.
+sk_sp<SkTypeface> findRegisteredTypeface(std::string& family) {
+    const std::string key = normalizeFamilyName(family.c_str());
     std::lock_guard<std::mutex> lock(fontRegistryMutex());
     auto& reg = fontRegistry();
-    auto it = reg.find(normalizeFamilyName(family.c_str()));
-    return it != reg.end() ? it->second : nullptr;
+    auto it = reg.find(key);
+    if (it == reg.end()) {
+        return nullptr;
+    }
+    RegisteredFont& font = it->second;
+#ifdef MGFX_HAS_SKPARAGRAPH
+    // Registered here rather than in registerFont(), which any thread may call,
+    // because the font collection must not change while a paragraph is laid out.
+    // The name is unique since SkParagraph can't replace a family's typeface.
+    if (font.paragraphFamily.empty()) {
+        static int count = 0;
+        font.paragraphFamily = "mgfx-canvas-" + std::to_string(++count) + "-" + key;
+        ParagraphBuilder::registerFont(font.typeface, font.paragraphFamily);
+    }
+    family = font.paragraphFamily;
+#endif
+    return font.typeface;
 }
 
 } // namespace
@@ -1078,12 +1101,20 @@ bool Canvas2D::registerFont(const void* data, size_t length, const char* familyN
         return false;
     }
     sk_sp<SkData> bytes = SkData::MakeWithCopy(data, length);
-    sk_sp<SkTypeface> typeface = getFontManager()->makeFromData(std::move(bytes));
+    {
+        // Nothing to do for the same font again, e.g. each time a plugin UI opens
+        std::lock_guard<std::mutex> lock(fontRegistryMutex());
+        auto it = fontRegistry().find(key);
+        if (it != fontRegistry().end() && it->second.data->equals(bytes.get())) {
+            return true;
+        }
+    }
+    sk_sp<SkTypeface> typeface = getFontManager()->makeFromData(bytes);
     if (!typeface) {
         return false;
     }
     std::lock_guard<std::mutex> lock(fontRegistryMutex());
-    fontRegistry()[key] = std::move(typeface);
+    fontRegistry()[key] = {std::move(bytes), std::move(typeface), {}};
     return true;
 }
 

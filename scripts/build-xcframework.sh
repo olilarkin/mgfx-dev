@@ -4,7 +4,7 @@
 # This script builds MGFX as a static library for:
 # - macOS (arm64 + x86_64 universal)
 # - iOS (arm64)
-# - iOS Simulator (arm64 + x86_64)
+# - iOS Simulator (arm64)
 # - visionOS (arm64)
 # - visionOS Simulator (arm64)
 #
@@ -188,7 +188,7 @@ if [ "$USE_LOCAL_SKIA" = true ]; then
 fi
 
 # Platform configurations: "preset:output-slice-name:skia-arch-subdir"
-# skia-arch-subdir is used to find the correct Skia libraries (e.g., device-arm64, simulator-x86_64)
+# skia-arch-subdir is used to find the correct Skia libraries (e.g., device-arm64, simulator-arm64)
 PLATFORMS=()
 
 # Add macOS platforms (unless --ios-only or --visionos-only)
@@ -204,7 +204,7 @@ fi
 # Add iOS platforms (unless --macos-only or --visionos-only)
 if [ "$MACOS_ONLY" != true ] && [ "$VISIONOS_ONLY" != true ]; then
     PLATFORMS+=("ios-release${PRESET_SUFFIX}:ios-arm64:device-arm64")
-    PLATFORMS+=("ios-simulator-release${PRESET_SUFFIX}:ios-x86_64-simulator:simulator-x86_64")
+    PLATFORMS+=("ios-simulator-release${PRESET_SUFFIX}:ios-arm64-simulator:simulator-arm64")
 fi
 
 # Add visionOS platforms (unless --macos-only, --ios-only, or --no-visionos)
@@ -338,7 +338,7 @@ for config in "${PLATFORMS[@]}"; do
 
     # Determine Skia platform directory based on platform type and arch
     if [ "$IS_IOS" = true ]; then
-        # iOS: use SKIA_ARCH_SUBDIR (device-arm64 or simulator-x86_64)
+        # iOS: use SKIA_ARCH_SUBDIR (device-arm64 or simulator-arm64)
         SKIA_PLATFORM_DIR="$SKIA_LIB_DIR/ios-gpu/lib/Release/$SKIA_ARCH_SUBDIR"
     elif [ "$IS_VISIONOS" = true ]; then
         # visionOS: use SKIA_ARCH_SUBDIR (device-arm64 or simulator-arm64)
@@ -383,32 +383,14 @@ for config in "${PLATFORMS[@]}"; do
         log_info "Library size (after lipo thin): $(du -h "$SLICE_DIR/lib/libmgfx.a" | cut -f1)"
     fi
 
-    # Fix platform tags for visionOS builds (prebuilt Skia libs may have IOS platform)
-    if [ "$IS_VISIONOS" = true ]; then
-        # Determine target platform: visionos for device, visionossim for simulator
-        if [[ "$SLICE_NAME" == *"simulator"* ]]; then
-            VISIONOS_PLATFORM="visionossim"
-        else
-            VISIONOS_PLATFORM="visionos"
+    # Fix platform tags (the prebuilt Skia libraries have some objects with the wrong one)
+    if [ "$IS_IOS" = true ] || [ "$IS_VISIONOS" = true ]; then
+        TAG_PLATFORM="${PRESET%%-*}"
+        if [[ "$PRESET" == *-simulator-* ]]; then
+            TAG_PLATFORM+="sim"
         fi
-        log_info "Fixing platform tags for visionOS (IOS -> $VISIONOS_PLATFORM)..."
-        TEMP_AR_DIR=$(mktemp -d)
-        pushd "$TEMP_AR_DIR" > /dev/null
-
-        # Extract all object files
-        ar -x "$SLICE_DIR/lib/libmgfx.a"
-
-        # Fix platform tags in parallel (vtool -replace is safe even if already correct)
-        find . -name '*.o' -print0 | xargs -0 -P "$(sysctl -n hw.ncpu)" -n 1 \
-            sh -c 'vtool -set-build-version "'"$VISIONOS_PLATFORM"'" 1.0 1.0 -replace -output "$1.fixed" "$1" 2>/dev/null && mv "$1.fixed" "$1"' _
-
-        # Recreate the archive
-        rm -f "$SLICE_DIR/lib/libmgfx.a"
-        ar -rcs "$SLICE_DIR/lib/libmgfx.a" *.o
-
-        popd > /dev/null
-        rm -rf "$TEMP_AR_DIR"
-        log_info "Platform tags fixed for visionOS"
+        log_info "Checking platform tags ($TAG_PLATFORM)..."
+        python3 "$SCRIPT_DIR/set-archive-platform.py" "$TAG_PLATFORM" "$SLICE_DIR/lib/libmgfx.a"
     fi
 
     # Strip debug symbols to reduce size
@@ -452,6 +434,9 @@ for config in "${PLATFORMS[@]}"; do
     # WebGPU header from Skia's bundled Dawn (fundamental to MGFX API)
     mkdir -p "$INCLUDE_DIR/webgpu"
     cp "$WEBGPU_HEADER" "$INCLUDE_DIR/webgpu/"
+    # webgpu.h includes "dawn/dawn_version.h"
+    mkdir -p "$INCLUDE_DIR/dawn"
+    cp "$(dirname "$WEBGPU_HEADER")/dawn_version.h" "$INCLUDE_DIR/dawn/"
     log_info "Copied WebGPU header for $SLICE_NAME"
 
     # MGFX headers are already installed by cmake --install

@@ -1,0 +1,78 @@
+name: XCFramework
+
+# Builds MGFX.xcframework (macOS, iOS and visionOS), links a small program
+# against each slice and uploads the zipped framework as a workflow artifact.
+# It compiles MGFX for five platforms, so pull requests only run it when they
+# touch something that goes into the framework.
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/xcframework.yml'
+      - '.gitmodules'
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
+      - 'cmake/**'
+      - 'include/**'
+      - 'modules/**'
+      - 'scripts/*xcframework.sh'
+      - 'scripts/set-archive-platform.py'
+      - 'src/**'
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: xcframework-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build:
+    # Pull requests from forks get no secrets, so no private jsengine
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      # The repository token cannot read the private jsengine submodule.
+      - name: Read pinned jsengine revision
+        id: engine
+        run: echo "revision=$(git rev-parse HEAD:modules/jsengine)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v6
+        with:
+          repository: olilarkin/jsengine
+          ref: ${{ steps.engine.outputs.revision }}
+          path: modules/jsengine
+          ssh-key: ${{ secrets.JSENGINE_DEPLOY_KEY }}
+          persist-credentials: false
+      - name: Fetch public submodules over HTTPS
+        run: |
+          git -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1 -- modules ':(exclude)modules/jsengine'
+          git -C modules/jsengine -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1
+
+      - name: Install build tools
+        run: brew install ninja ccache
+
+      - name: Show Xcode and its SDKs
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks
+
+      - name: Build
+        run: ./scripts/build-xcframework.sh --zip
+
+      - name: Link against every slice
+        run: ./scripts/check-xcframework.sh
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: MGFX.xcframework
+          path: build/MGFX.xcframework.zip
+          if-no-files-found: error
+          retention-days: 14

@@ -142,6 +142,14 @@ ios-simulator-release: ## Build for the iOS simulator
 	cmake -B build/ios-simulator-release $(NINJA_ARGS) $(FETCHCONTENT_CACHE_IOS) -DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/cmake/toolchains/ios-simulator.cmake -DCMAKE_BUILD_TYPE=Release $(VIDEO_ARGS)
 	cmake --build build/ios-simulator-release
 
+# MGFX.xcframework for macOS, iOS and visionOS, in build/
+# Pass script options with XCFRAMEWORK_ARGS, e.g. make xcframework XCFRAMEWORK_ARGS="--macos-only --arm64"
+# The check needs every slice, so builds that leave some out skip it
+.PHONY: xcframework
+xcframework: ## Build MGFX.xcframework and check that each slice links
+	./scripts/build-xcframework.sh $(XCFRAMEWORK_ARGS)
+	$(if $(filter --macos-only --ios-only --visionos-only --no-visionos,$(XCFRAMEWORK_ARGS)),,./scripts/check-xcframework.sh)
+
 # Clean targets
 .PHONY: clean clean-web clean-ios clean-all
 
@@ -164,3 +172,4 @@ help: ## Show this help
 	@echo
 	@echo "Options for debug and release: STATIC=1 CAMERA=1 WEBGL=1 VIDEO=1 MIDI=1 ABLETON_LINK=1"
 	@echo "Options for iOS: VIDEO=1"
+	@echo "Options for xcframework: XCFRAMEWORK_ARGS=\"--macos-only --arm64 --zip ...\" (see scripts/build-xcframework.sh)"

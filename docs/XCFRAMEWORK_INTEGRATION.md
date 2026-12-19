@@ -51,6 +51,7 @@ MGFX.xcframework/
     Headers/
       mgfx/         # MGFX public API headers
       webgpu/        # webgpu.h (Dawn)
+      dawn/          # dawn_version.h, which webgpu.h includes
 ```
 
 ### Required System Frameworks
@@ -58,24 +59,45 @@ MGFX.xcframework/
 The static library depends on system frameworks that you must link in your target:
 
 **macOS:**
-- `Metal`
-- `QuartzCore`
+- `AppKit`
+- `AudioToolbox`
+- `AVFoundation`
+- `Carbon`
+- `CoreAudio`
+- `CoreFoundation`
+- `CoreGraphics`
+- `CoreHaptics`
+- `CoreMedia`
+- `CoreServices`
+- `CoreText`
+- `CoreVideo`
+- `ForceFeedback`
+- `Foundation`
+- `GameController`
 - `IOKit`
 - `IOSurface`
-- `CoreFoundation`
-- `Foundation`
-- `AppKit`
+- `Metal`
+- `QuartzCore`
 - `UniformTypeIdentifiers`
-- `WebKit` (if using WebView features)
+- `WebKit`
 
 **iOS / visionOS:**
+- `AudioToolbox`
+- `AVFoundation`
+- `CoreFoundation`
+- `CoreGraphics`
+- `CoreHaptics`
+- `CoreMotion`
+- `CoreText`
+- `CoreVideo`
+- `Foundation`
+- `GameController`
+- `IOSurface`
 - `Metal`
 - `QuartzCore`
-- `IOKit`
-- `IOSurface`
-- `CoreFoundation`
-- `Foundation`
 - `UIKit`
+- `CoreBluetooth` (iOS only)
+- `OpenGLES` (iOS only)
 
 ### Other Linker Flags
 

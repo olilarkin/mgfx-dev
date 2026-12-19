@@ -1066,6 +1066,15 @@ if(MGFX_BUILD_TESTS AND SKIA_USE_GRAPHITE AND NOT EMSCRIPTEN AND NOT IOS)
   target_compile_features(widget_rendering_test PRIVATE cxx_std_20)
   target_treat_all_warnings_as_errors(widget_rendering_test)
   add_test(NAME widget_rendering COMMAND widget_rendering_test)
+  if(MGFX_ENABLE_SKPARAGRAPH)
+    add_executable(canvas_font_test tests/canvas_font_test.cpp)
+    target_link_libraries(canvas_font_test PRIVATE mgfx)
+    target_compile_features(canvas_font_test PRIVATE cxx_std_20)
+    target_compile_definitions(canvas_font_test PRIVATE
+      MGFX_TEST_FONT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples/paragraph/fonts")
+    target_treat_all_warnings_as_errors(canvas_font_test)
+    add_test(NAME canvas_font COMMAND canvas_font_test)
+  endif()
 endif()
 
 # Video playback test. On iOS it is built for the simulator and run with

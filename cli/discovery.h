@@ -3,6 +3,7 @@
 #include "mgfx_types.h"
 #include "sketch_source.h"
 #include "koi_source.h"
+#include "escher_source.h"
 #include "diagnostics.h"
 #include "../src/js/mgfx_json.h"
 #include <algorithm>
@@ -61,7 +62,8 @@ constexpr Example catalog[] = {
     {"canvas2d", "sketch.js", "Pointer-controlled orbit with a speed parameter", canvasSource},
     {"shader", "sketch.js", "Animated SkSL RuntimeShader", shaderSource},
     {"spiral", "sketch.ts", "Interactive spiral with gradients and key events", sketchSource},
-    {"koi", "sketch.ts", "Koi pond with steering, paths and clipping", koiSource}
+    {"koi", "sketch.ts", "Koi pond with steering, paths and clipping", koiSource},
+    {"escher", "sketch.ts", "The Long Way Up: an impossible staircase with animated walkers and SkSL paper grain", escherSource}
 };
 
 inline const Example& lookup(std::string_view name) {

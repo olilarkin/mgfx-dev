@@ -157,7 +157,7 @@ void help() {
     std::cout << R"(mgfx )" MGFX_VERSION R"(
   mgfx capabilities [--json]
   mgfx types > mgfx.d.ts
-  mgfx init <new-directory> [--template canvas2d|shader|spiral|koi]
+  mgfx init <new-directory> [--template canvas2d|shader|spiral|koi|escher]
   mgfx examples [name] [--json]
   mgfx docs [symbol] [--json]
   mgfx serve --stdio

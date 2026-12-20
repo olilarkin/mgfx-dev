@@ -269,6 +269,7 @@ done
 
 # Merge all static libraries into one fat library per platform
 log_info "Merging static libraries..."
+STRIP_PIDS=()
 for config in "${PLATFORMS[@]}"; do
     parse_config "$config"
     SLICE_DIR="$STAGING_DIR/$SLICE_NAME"
@@ -289,6 +290,10 @@ for config in "${PLATFORMS[@]}"; do
         "$PRESET_BUILD_DIR/modules/SDL/libSDL3.a"
         "$PRESET_BUILD_DIR/modules/sdl3webgpu/libsdl3webgpu.a"
     )
+
+    if [ -f "$PRESET_BUILD_DIR/_deps/cmark-build/src/libcmark.a" ]; then
+        LIBS_TO_MERGE+=("$PRESET_BUILD_DIR/_deps/cmark-build/src/libcmark.a")
+    fi
 
     # Add jsengine and quickjs (if JS is enabled)
     if [ -f "$PRESET_BUILD_DIR/modules/jsengine/libjsengine.a" ]; then
@@ -399,9 +404,11 @@ for config in "${PLATFORMS[@]}"; do
     done
 
     # Strip debug symbols to reduce size
-    strip -S "$SLICE_DIR/lib/libmgfx.a"
-
-    log_info "Merged library size (after strip): $(du -h "$SLICE_DIR/lib/libmgfx.a" | cut -f1)"
+    strip -S "$SLICE_DIR/lib/libmgfx.a" &
+    STRIP_PIDS+=($!)
+done
+for pid in "${STRIP_PIDS[@]}"; do
+    wait "$pid"
 done
 
 # Copy minimal headers (only MGFX + WebGPU)

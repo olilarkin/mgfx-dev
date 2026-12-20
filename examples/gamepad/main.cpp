@@ -435,6 +435,7 @@ int main(int argc, char* argv[]) {
     bool verbose = false;
     std::string mappings;
     args.addFlag("virtual", 'V', "Attach a virtual gamepad that plays itself", &virtualPad);
+    args.clearShortName('v');  // -v is --video by default
     args.addFlag("verbose", 'v', "Print controller events", &verbose);
     args.addString("mappings", 'm', "Load gamepad mappings (gamecontrollerdb.txt)", &mappings);
     if (!args.parse(argc, argv)) return args.help() ? 0 : 1;

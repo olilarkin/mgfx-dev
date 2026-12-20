@@ -79,6 +79,19 @@ if(APPLE)
   set_property(TARGET mgfx_cli APPEND PROPERTY LINK_DEPENDS "${plist}" "${saver_zip}")
 endif()
 
+if(CMAKE_SYSTEM_NAME MATCHES "Linux|BSD")
+  # XScreenSaver-style savers. libX11 is loaded at run time, so only its headers are needed.
+  find_path(MGFX_XLIB_INCLUDE_DIR X11/Xlib.h)
+  if(NOT MGFX_XLIB_INCLUDE_DIR)
+    message(FATAL_ERROR "The mgfx CLI's Linux screen savers need the X11 headers (libx11-dev, libX11-devel)")
+  endif()
+  target_sources(mgfx_cli PRIVATE examples/screensaver/SaverLinux.cpp examples/screensaver/X11Window.cpp)
+  set_source_files_properties(examples/screensaver/X11Window.cpp PROPERTIES
+    INCLUDE_DIRECTORIES "${MGFX_XLIB_INCLUDE_DIR}")
+  find_package(Threads REQUIRED)
+  target_link_libraries(mgfx_cli PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
+endif()
+
 if(WIN32)
   target_sources(mgfx_cli PRIVATE examples/screensaver/Saver.cpp)
   target_link_libraries(mgfx_cli PRIVATE shell32 user32 gdi32)
@@ -149,11 +162,17 @@ if(MGFX_BUILD_TESTS AND TARGET qjs AND MGFX_ENABLE_SVG)
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.cmake")
 endif()
 
-if((WIN32 OR APPLE) AND MGFX_BUILD_TESTS AND TARGET qjs)
-  if(NOT TARGET screensaver_test)
+if(MGFX_BUILD_TESTS AND TARGET qjs)
+  if(NOT TARGET screensaver_test AND WIN32)
     add_executable(screensaver_test examples/screensaver/Test.cpp)
     target_compile_features(screensaver_test PRIVATE cxx_std_20)
     target_link_libraries(screensaver_test PRIVATE user32 gdi32)
+  elseif(NOT TARGET screensaver_test AND NOT APPLE)
+    # Hosts the saver in an X11 window, as XScreenSaver's preview does.
+    find_package(X11 REQUIRED)
+    add_executable(screensaver_test examples/screensaver/TestLinux.cpp)
+    target_compile_features(screensaver_test PRIVATE cxx_std_20)
+    target_link_libraries(screensaver_test PRIVATE X11::X11)
   endif()
   add_test(NAME mgfx_cli_screensaver COMMAND ${CMAKE_COMMAND}
     "-DCLI=$<TARGET_FILE:mgfx_cli>" "-DPREVIEW=$<TARGET_FILE:screensaver_test>"

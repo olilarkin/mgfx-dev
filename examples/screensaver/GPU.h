@@ -2,11 +2,14 @@
 #ifdef _WIN32
 #include <windows.h>
 #include "windows_resource.h"
-#else
+#elif defined(__APPLE__)
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
+#else
+#include <cstdio>
 #endif
 #include <algorithm>
+#include <functional>
 #include <chrono>
 #include <string_view>
 #include <mgfx/mgfx_context.h>
@@ -27,10 +30,22 @@ using SaverView = HWND;
 void logError(const std::string& message, const std::string& stack = {}) {
     OutputDebugStringA(("MGFXSaver: " + message + "\n" + stack + "\n").c_str());
 }
-#else
+#elif defined(__APPLE__)
 using SaverView = NSView*;
 void logError(const std::string& message, const std::string& stack) {
     NSLog(@"MGFXSaver: %s\n%s", message.c_str(), stack.c_str());
+}
+#else
+// An X11 window supplied by XScreenSaver, or none for a window of our own.
+struct LinuxView {
+    unsigned long window = 0;
+    int width = 0, height = 0;
+    bool fullscreen = true;
+};
+using SaverView = const LinuxView&;
+void logError(const std::string& message, const std::string& stack = {}) {
+    std::fprintf(stderr, "MGFXSaver: %s\n%s%s", message.c_str(), stack.c_str(),
+                 stack.empty() || stack.back() == '\n' ? "" : "\n");
 }
 #endif
 bool loadEntry(mgfx::JsContext& js, const std::filesystem::path& entry) {
@@ -58,7 +73,9 @@ struct GPU {
     std::unique_ptr<mgfx::JsContext> js;
     double start = 0;
     bool failed = false;
-#ifdef _WIN32
+    bool closed = false;  // A window of our own was closed or dismissed.
+    std::function<bool(const mgfx::Event&)> dismiss;
+#if defined(_WIN32) || !defined(__APPLE__)
     int width = 0, height = 0;
 #else
     NSSize size{}, backing{};
@@ -74,13 +91,31 @@ struct GPU {
         config.nativeView = view;
         config.width = rect.right;
         config.height = rect.bottom;
+#elif !defined(__APPLE__)
+        const bool embedded = view.window != 0;
+        if (embedded) {
+            config.nativeView = reinterpret_cast<void*>(static_cast<uintptr_t>(view.window));
+            config.width = std::max(1, view.width);
+            config.height = std::max(1, view.height);
+        } else {
+            config.title = "MGFX Sketch";
+            config.width = 960;
+            config.height = 540;
+            config.fullscreen = view.fullscreen;
+            config.resizable = true;
+            config.centered = !view.fullscreen;
+        }
 #else
         config.nativeView = (__bridge void*)view;
         config.width = std::max(1, int(view.bounds.size.width));
         config.height = std::max(1, int(view.bounds.size.height));
 #endif
         mgfx::ContextOptions options{};
+#if defined(__APPLE__) || defined(_WIN32)
         options.pluginMode = true;
+#else
+        options.pluginMode = embedded;  // Our own window pumps its events in runFrame().
+#endif
         context = mgfx::Context::Create(options);
         if (!context || !context->adapter())
             throw NoSurface("No GPU context");
@@ -95,7 +130,7 @@ struct GPU {
         if (!window)
             throw NoSurface("No embedded GPU surface");
         id = window->id();
-#ifndef _WIN32
+#ifdef __APPLE__
         for (NSView* child in view.subviews) {
             child.frame = view.bounds;
             child.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -143,6 +178,19 @@ struct GPU {
             js->setOverlayCanvas(nullptr);
         });
         window->setEventCallback([this](const mgfx::Event& event) {
+#if !defined(_WIN32) && !defined(__APPLE__)
+            // Only a Linux saver's own window delivers these. Hosts own the others.
+            if (event.type == mgfx::Event::Type::WindowCloseRequested) {
+                // runFrame() retires this window before returning to tick().
+                closed = true;
+                js.reset();
+                return;
+            }
+            if (dismiss && dismiss(event)) {
+                closed = true;
+                return;
+            }
+#endif
             if (!failed)
                 js->dispatchEvent(event);
         });
@@ -179,6 +227,14 @@ struct GPU {
         width = rect.right;
         height = rect.bottom;
         window->setSizePixels(width, height, width, height);
+#elif !defined(__APPLE__)
+        // SDL tracks the size of a window it created. XScreenSaver's window is
+        // external, and SDL doesn't watch it for changes.
+        if (!view.window || (width == view.width && height == view.height))
+            return;
+        width = view.width;
+        height = view.height;
+        window->setSizePixels(width, height, width, height);
 #else
         NSSize s = view.bounds.size, p = [view convertSizeToBacking:s];
         if (NSEqualSizes(size, s) && NSEqualSizes(backing, p))
@@ -209,12 +265,14 @@ struct GPU {
             return;
         }
         resize(view, window);
+        if (closed)
+            return;
         window->invalidate();
         // Surface acquisition can time out without invoking the render callback.
         if (!lastRender)
             lastRender = saverTime();
         context->runFrame();
-        if (saverTime() - lastRender > 2.0)
+        if (!closed && saverTime() - lastRender > 2.0)
             throw NoSurface("No drawable for two seconds");
     }
 };

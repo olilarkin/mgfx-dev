@@ -11,7 +11,9 @@ Screen savers skip ImGui render callbacks and the parameter panel. The
 The [CLI packager](../../cli/README.md#screen-savers) exports JavaScript and
 TypeScript sketches without rebuilding the host. Run
 `mgfx compile examples/screensaver/sketch/main.js --screensaver -o Ribbons`
-for `Ribbons.saver` on macOS or `Ribbons.scr` on Windows.
+for `Ribbons.saver` on macOS or `Ribbons.scr` on Windows. On Linux the
+CLI writes an XScreenSaver-style executable, `Ribbons`; this CMake template
+doesn't build Linux savers.
 
 ## Windows
 

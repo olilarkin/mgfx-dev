@@ -120,6 +120,7 @@ struct Config {
     // Native view attachment (optional - nullptr creates standalone window)
     // On macOS: NSView* to embed into (SDL creates subview for rendering)
     // On Windows: HWND to attach to
+    // On Linux: X11 Window ID cast to void*, with SDL's x11 video driver
     void* nativeView = nullptr;
 
 #ifdef __EMSCRIPTEN__

@@ -2,6 +2,7 @@
 
 #ifdef MGFX_HAS_JS
 
+#include "../canvas/mgfx_canvas_blend.h"
 #include "mgfx_fonts.h"
 #include "mgfx_widget.h"
 #include "mgfx_widget_context.h"
@@ -391,6 +392,7 @@ void JsContext::Impl::registerCanvasBindings()
             auto skShader = info->shader.makeShader(info->uniforms);
             if (skShader) {
                 SkPaint paint;
+                paint.setBlendMode(compositeOpToBlendMode(currentCanvas->globalCompositeOperation()));
                 paint.setShader(skShader);
                 currentCanvas->skCanvas()->drawRect(
                     SkRect::MakeXYWH(x, y, width, height), paint);

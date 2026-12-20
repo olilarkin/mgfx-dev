@@ -158,7 +158,7 @@ TypeScript, rendering modes and testing without changing system settings.
 ## Requirements
 
 - C++17 compiler
-- CMake 3.11+
+- CMake 3.25+
 - Ninja (optional, recommended)
 - ccache (optional, for faster rebuilds)
 

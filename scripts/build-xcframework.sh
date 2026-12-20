@@ -4,7 +4,7 @@
 # This script builds MGFX as a static library for:
 # - macOS (arm64 + x86_64 universal)
 # - iOS (arm64)
-# - iOS Simulator (arm64)
+# - iOS Simulator (arm64 + x86_64)
 # - visionOS (arm64)
 # - visionOS Simulator (arm64)
 #
@@ -204,7 +204,7 @@ fi
 # Add iOS platforms (unless --macos-only or --visionos-only)
 if [ "$MACOS_ONLY" != true ] && [ "$VISIONOS_ONLY" != true ]; then
     PLATFORMS+=("ios-release${PRESET_SUFFIX}:ios-arm64:device-arm64")
-    PLATFORMS+=("ios-simulator-release${PRESET_SUFFIX}:ios-arm64-simulator:simulator-arm64")
+    PLATFORMS+=("ios-simulator-release${PRESET_SUFFIX}:ios-arm64_x86_64-simulator:simulator-arm64")
 fi
 
 # Add visionOS platforms (unless --macos-only, --ios-only, or --no-visionos)
@@ -354,44 +354,49 @@ for config in "${PLATFORMS[@]}"; do
     fi
     log_info "Using Skia libraries from: $SKIA_PLATFORM_DIR"
 
-    # Add Skia libraries (Dawn is needed for Graphite on all platforms)
-    SKIA_LIBS="libskia.a libskshaper.a libskparagraph.a libskunicode_core.a libskunicode_icu.a libsvg.a libsksg.a libdawn_combined.a"
-    for lib in $SKIA_LIBS; do
-        if [ -f "$SKIA_PLATFORM_DIR/$lib" ]; then
-            LIBS_TO_MERGE+=("$SKIA_PLATFORM_DIR/$lib")
+    # Build each architecture separately. The iOS simulator SDK ships separate
+    # Skia archives and the platform tag repair operates on thin archives.
+    ARCHS=(arm64)
+    if [[ "$SLICE_NAME" == *x86_64* ]]; then
+        ARCHS+=(x86_64)
+    fi
+    THIN_LIBS=()
+    for arch in "${ARCHS[@]}"; do
+        directory="$SKIA_PLATFORM_DIR"
+        if [ "$IS_IOS" = true ] && [ "$arch" = x86_64 ]; then
+            directory="${SKIA_PLATFORM_DIR%/*}/simulator-x86_64"
         fi
+        if [ ! -d "$directory" ]; then
+            log_error "Missing $arch Skia libraries in $directory"
+            exit 1
+        fi
+        libraries=("${LIBS_TO_MERGE[@]}")
+        for lib in skia skshaper skparagraph skunicode_core skunicode_icu svg sksg dawn_combined; do
+            if [ -f "$directory/lib$lib.a" ]; then
+                libraries+=("$directory/lib$lib.a")
+            fi
+        done
+        thin="$SLICE_DIR/lib/mgfx-$arch.a"
+        log_info "Merging ${#libraries[@]} libraries for $SLICE_NAME ($arch)..."
+        libtool -static -arch_only "$arch" -o "$thin" "${libraries[@]}"
+        if [ "$IS_IOS" = true ] || [ "$IS_VISIONOS" = true ]; then
+            platform="${PRESET%%-*}"
+            if [[ "$PRESET" == *-simulator-* ]]; then
+                platform+="sim"
+            fi
+            python3 "$SCRIPT_DIR/set-archive-platform.py" "$platform" "$thin"
+        fi
+        THIN_LIBS+=("$thin")
     done
 
-    log_info "Merging ${#LIBS_TO_MERGE[@]} libraries for $SLICE_NAME..."
-
-    # Use libtool to merge all static libraries
-    libtool -static -o "$SLICE_DIR/lib/libmgfx_all.a" "${LIBS_TO_MERGE[@]}"
-
-    # Replace the original libmgfx.a with the merged one
-    mv "$SLICE_DIR/lib/libmgfx_all.a" "$SLICE_DIR/lib/libmgfx.a"
-
-    log_info "Merged library size (before strip): $(du -h "$SLICE_DIR/lib/libmgfx.a" | cut -f1)"
-
-    # Extract target architecture only to avoid "binaries with multiple platforms" error
-    # Check if the library is a fat binary and extract arm64 if needed
-    ARCHS=$(lipo -archs "$SLICE_DIR/lib/libmgfx.a" 2>/dev/null || echo "")
-    if [[ "$ARCHS" == *" "* ]]; then
-        # Fat binary detected - extract arm64 only
-        log_info "Fat binary detected ($ARCHS), extracting arm64 only..."
-        lipo -thin arm64 "$SLICE_DIR/lib/libmgfx.a" -output "$SLICE_DIR/lib/libmgfx_arm64.a"
-        mv "$SLICE_DIR/lib/libmgfx_arm64.a" "$SLICE_DIR/lib/libmgfx.a"
-        log_info "Library size (after lipo thin): $(du -h "$SLICE_DIR/lib/libmgfx.a" | cut -f1)"
+    if [ "${#THIN_LIBS[@]}" -eq 1 ]; then
+        mv "${THIN_LIBS[0]}" "$SLICE_DIR/lib/libmgfx.a"
+    else
+        lipo -create "${THIN_LIBS[@]}" -output "$SLICE_DIR/lib/libmgfx.a"
     fi
-
-    # Fix platform tags (the prebuilt Skia libraries have some objects with the wrong one)
-    if [ "$IS_IOS" = true ] || [ "$IS_VISIONOS" = true ]; then
-        TAG_PLATFORM="${PRESET%%-*}"
-        if [[ "$PRESET" == *-simulator-* ]]; then
-            TAG_PLATFORM+="sim"
-        fi
-        log_info "Checking platform tags ($TAG_PLATFORM)..."
-        python3 "$SCRIPT_DIR/set-archive-platform.py" "$TAG_PLATFORM" "$SLICE_DIR/lib/libmgfx.a"
-    fi
+    for arch in "${ARCHS[@]}"; do
+        lipo "$SLICE_DIR/lib/libmgfx.a" -verify_arch "$arch"
+    done
 
     # Strip debug symbols to reduce size
     strip -S "$SLICE_DIR/lib/libmgfx.a"
@@ -445,6 +450,12 @@ for config in "${PLATFORMS[@]}"; do
         log_error "MGFX headers not found at $INCLUDE_DIR/mgfx"
         exit 1
     fi
+    # Include the slice definitions even when a guarded header is included first.
+    for header in "$INCLUDE_DIR"/mgfx/*.h; do
+        { echo '#include "mgfx_features.h"'; cat "$header"; } > "$header.tmp"
+        mv "$header.tmp" "$header"
+    done
+    cp "$(build_dir_for "$PRESET")/mgfx_features.h" "$INCLUDE_DIR/mgfx/"
     log_info "MGFX headers verified for $SLICE_NAME"
 
     # Report header sizes

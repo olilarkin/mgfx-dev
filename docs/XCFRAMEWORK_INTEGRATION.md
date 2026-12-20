@@ -18,7 +18,7 @@
 
 ```bash
 make xcframework                                            # All slices, then a link check of each one
-make xcframework XCFRAMEWORK_ARGS="--macos-only --arm64"    # Some slices, without the check
+make xcframework XCFRAMEWORK_ARGS="--macos-only --arm64"    # Build and check just macOS arm64
 ```
 
 The output is `build/MGFX.xcframework`. `XCFRAMEWORK_ARGS` takes the options listed at the top of `scripts/build-xcframework.sh`.
@@ -55,7 +55,7 @@ Headers are organized as:
 
 ```
 MGFX.xcframework/
-  macos-arm64/
+  macos-arm64_x86_64/
     libmgfx.a
     Headers/
       mgfx/         # MGFX public API headers
@@ -136,18 +136,14 @@ WebGPU is available as:
 
 ## Compile Definitions
 
-The XCFramework is built with the following features enabled. Define these in your target's preprocessor macros to match:
+Each slice includes a generated `mgfx/mgfx_features.h` with the public definitions
+from its CMake target. The packaged headers include it automatically. Remove manual
+`MGFX_HAS_*` overrides so the application uses the same `mgfx::Config` layout as the
+library. The default macOS build includes ImGui. The mobile toolchains disable it.
+Camera support is off by default.
 
-```
-MGFX_HAS_GRAPHITE=1
-MGFX_HAS_SVG=1
-MGFX_HAS_SKPARAGRAPH=1
-MGFX_HAS_JS=1
-MGFX_HAS_CAMERA=1
-MGFX_HAS_SFX=1
-```
-
-> **Note:** `MGFX_HAS_IMGUI` is only defined for macOS builds. ImGui is not available on iOS or visionOS.
+`make xcframework` compiles and links a consumer for each requested architecture.
+Use `scripts/check-xcframework.sh --partial` to check a platform subset separately.
 
 ## Using Skia Types
 

@@ -925,6 +925,21 @@ install(TARGETS mgfx
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
 
+# Export the public feature switches for each XCFramework slice. Some of these
+# affect struct layout, and some public headers test them before any includes.
+if(APPLE AND MGFX_STATIC)
+  get_target_property(mgfx_features mgfx INTERFACE_COMPILE_DEFINITIONS)
+  list(FILTER mgfx_features INCLUDE REGEX "^MGFX_(HAS|ENABLE)_[A-Z0-9_]+$")
+  set(feature_header "#pragma once\n")
+  foreach(feature IN LISTS mgfx_features)
+    string(APPEND feature_header "#define ${feature} 1\n")
+  endforeach()
+  if(NOT MGFX_ENABLE_IMGUI)
+    string(APPEND feature_header "#ifdef MGFX_HAS_IMGUI\n#error This MGFX slice excludes ImGui\n#endif\n")
+  endif()
+  file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/mgfx_features.h" CONTENT "${feature_header}")
+endif()
+
 # Core public headers (always installed)
 set(MGFX_PUBLIC_HEADERS
     include/mgfx/mgfx.h

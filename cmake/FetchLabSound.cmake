@@ -1,5 +1,5 @@
-function(mgfx_audio_unpack name url hash dir)
-    set(file "${CMAKE_CURRENT_BINARY_DIR}/${name}.tgz")
+function(mgfx_audio_unpack url hash dir)
+    set(file "${CMAKE_CURRENT_BINARY_DIR}/${dir}.tgz")
     if(NOT EXISTS "${file}")
         file(DOWNLOAD "${url}" "${file}" EXPECTED_HASH SHA256=${hash} TLS_VERIFY ON)
     endif()
@@ -17,11 +17,12 @@ function(mgfx_add_labsound)
         return()
     endif()
     set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-    set(lab b5de2522b64a382f9e4e14520ecd395d068d1cda)
+    # LabSound main (b5de2522) plus sample-accurate buffer source start and stop
+    set(lab fd654de5c552cf4b00795cf31ed8b1ecea1bb0a9)
     set(ny e687b0ed3e68e2cfd82fb9d4caa652dbdce2b762)
-    mgfx_audio_unpack(lab https://codeload.github.com/LabSound/LabSound/tar.gz/${lab}
-        407dc1e12c3cdb7986017d45e2f1d909399e50abeb856d74723d89ac24535fbf LabSound-${lab})
-    mgfx_audio_unpack(libnyquist https://codeload.github.com/LabSound/libnyquist/tar.gz/${ny}
+    mgfx_audio_unpack(https://codeload.github.com/olilarkin/LabSound/tar.gz/${lab}
+        adf9b179498d555364e6a57aba37ac6136a91ba1a72fb628d50daf63f57e77f9 LabSound-${lab})
+    mgfx_audio_unpack(https://codeload.github.com/LabSound/libnyquist/tar.gz/${ny}
         faf74f33715dc653c2bf3a384ae02776a73d311989f910a05e7b558331632c70 libnyquist-${ny})
     # Build the pinned sources directly. Upstream requires a default hardware
     # backend and configures examples. MGFX drives AudioDevice_Null through SDL.

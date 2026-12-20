@@ -204,6 +204,21 @@ class Tools(unittest.TestCase):
         self.assertEqual(replies[11]["result"]["sketch"]["state"]["x"], 0)
         self.assertEqual(replies[16]["result"]["frame"], 1)
         self.assertTrue((self.root / "live.png").is_file())
+
+    @unittest.skipUnless(ENV.get("MGFX_ESBUILD") or shutil.which("esbuild"), "requires esbuild")
+    def test_escher_loop(self):
+        source = Path(__file__).resolve().parents[1] / "examples/typescript/escher.ts"
+        self.cli("compile", source, "--bundle-only", "-o", "stairs.bundle")
+
+        def frame(seconds):
+            self.cli("render", "stairs.bundle", "--width", "320", "--height", "240",
+                     "--fps", "1", "--time", str(seconds), "-o", "stairs.png")
+            return (self.root / "stairs.png").read_bytes()
+
+        start = frame(0)
+        self.assertNotEqual(start, frame(6))
+        self.assertEqual(start, frame(24))
+
     def test_discovery(self):
         symbols = json.loads(self.cli("docs", "--json").stdout)["symbols"]
         self.assertIn("ctx", [s["name"] for s in symbols])
@@ -212,22 +227,25 @@ class Tools(unittest.TestCase):
         self.assertIn(api[0]["declaration"], self.cli("types").stdout)
         error = self.cli("docs", "MissingSymbol", "--json", status=1)
         self.assertEqual(json.loads(error.stderr)["code"], "usage")
-        self.cli("init", "bad", "--template", "../escape", status=1)
+
+    def test_starter_project(self):
+        self.cli("examples", status=1)
+        self.cli("init", "bad", "--template", "canvas2d", status=1)
         self.assertFalse((self.root / "bad").exists())
-        catalog = json.loads(self.cli("examples", "--json").stdout)["examples"]
-        self.assertEqual({e["name"] for e in catalog}, {"canvas2d", "shader", "spiral", "koi"})
-        for example in catalog:
-            name = example["name"]
-            self.cli("init", name, "--template", name)
-            source = self.root / name / example["entry"]
-            detail = json.loads(self.cli("examples", name, "--json").stdout)
-            self.assertEqual(source.read_text(), detail["source"])
-            self.assertEqual((source.parent / "mgfx.d.ts").read_text(), self.cli("types").stdout)
-            if source.suffix == ".js" or ENV.get("MGFX_ESBUILD") or shutil.which("esbuild"):
-                self.cli("render", source, "--frames", "2", "-o", "image.png")
-            source.write_text("keep")
-            self.cli("init", name, status=1)
-            self.assertEqual(source.read_text(), "keep")
+        self.cli("init", "project")
+        project = self.root / "project"
+        source = project / "sketch.js"
+        def preview(seconds):
+            self.cli("render", source, "--width", "480", "--height", "270",
+                     "--time", str(seconds), "-o", "preview.png")
+            return (self.root / "preview.png").read_bytes()
+
+        self.assertNotEqual(preview(0), preview(0.25))
+        self.assertEqual((project / "mgfx.d.ts").read_text(), self.cli("types").stdout)
+        self.assertIn("sketch.*", json.loads((project / "jsconfig.json").read_text())["include"])
+        source.write_text("keep")
+        self.cli("init", "project", status=1)
+        self.assertEqual(source.read_text(), "keep")
 
 if __name__ == "__main__":
     unittest.main()

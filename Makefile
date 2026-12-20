@@ -63,15 +63,15 @@ MIDI_ARGS = -DMGFX_ENABLE_MIDI=$(if $(filter 1,$(MIDI)),ON,OFF)
 ABLETON_LINK_ARGS = -DMGFX_ENABLE_LINK=$(if $(filter 1,$(ABLETON_LINK)),ON,OFF)
 .PHONY: debug release cli
 
-cli:
+cli: ## Build the mgfx CLI (build/cli)
 	cmake -B build/cli $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_NATIVE) -DCMAKE_BUILD_TYPE=Release -DMGFX_BUILD_CLI=ON -DMGFX_STATIC=ON -DMGFX_BUILD_EXAMPLES=OFF -DJSENGINE_BUILD_TESTS=OFF
 	cmake --build build/cli --target mgfx_cli
 
-debug:
+debug: ## Configure and build debug
 	cmake -B build/debug$(LINK_SUFFIX) $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_NATIVE) $(LINK_ARGS) $(CAMERA_ARGS) $(MIDI_ARGS) $(ABLETON_LINK_ARGS) $(WEBGL_ARGS) $(VIDEO_ARGS) -DCMAKE_BUILD_TYPE=Debug
 	cmake --build build/debug$(LINK_SUFFIX)
 
-release:
+release: ## Configure and build release
 	cmake -B build/release$(LINK_SUFFIX) $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_NATIVE) $(LINK_ARGS) $(CAMERA_ARGS) $(MIDI_ARGS) $(ABLETON_LINK_ARGS) $(WEBGL_ARGS) $(VIDEO_ARGS) -DCMAKE_BUILD_TYPE=Release
 	cmake --build build/release$(LINK_SUFFIX)
 
@@ -98,31 +98,31 @@ $(WEB_EMSDK_STAMP):
 	cd $(WEB_EMSDK) && ./emsdk install $(WEB_EMSCRIPTEN_VERSION) && ./emsdk activate $(WEB_EMSCRIPTEN_VERSION)
 	touch $@
 
-web-emsdk: $(WEB_EMSDK_STAMP)
+web-emsdk: $(WEB_EMSDK_STAMP) ## Install the pinned Emscripten SDK in the cache
 
-web-debug: web-emsdk
+web-debug: web-emsdk ## Build the web examples (debug)
 	$(WEB_ENV) && emcmake cmake -B build/web-debug $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_WEB) $(WEB_CMAKE_ARGS) -DCMAKE_BUILD_TYPE=Debug
 	$(WEB_ENV) && cmake --build build/web-debug
 
-web-release: web-emsdk
+web-release: web-emsdk ## Build the web examples (release)
 	$(WEB_ENV) && emcmake cmake -B build/web-release $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_WEB) $(WEB_CMAKE_ARGS) -DCMAKE_BUILD_TYPE=Release
 	$(WEB_ENV) && cmake --build build/web-release
 
-web-lib-release: web-emsdk
+web-lib-release: web-emsdk ## Build all web targets except the examples
 	$(WEB_ENV) && emcmake cmake -B build/web-lib-release $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_WEB) $(WEB_CMAKE_ARGS) -DMGFX_BUILD_EXAMPLES=OFF -DCMAKE_BUILD_TYPE=Release
 	$(WEB_ENV) && cmake --build build/web-lib-release
 
 # The browser runtime only (mgfx.js + mgfx.wasm, host page, demo project)
-web-runtime: web-emsdk
+web-runtime: web-emsdk ## Build only the browser runtime, host page and demo project
 	$(WEB_ENV) && emcmake cmake -B build/web-lib-release $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_WEB) $(WEB_CMAKE_ARGS) -DMGFX_BUILD_EXAMPLES=OFF -DCMAKE_BUILD_TYPE=Release
 	$(WEB_ENV) && cmake --build build/web-lib-release --target mgfx_web
 
 # WebGPU needs a secure context: localhost is one
-web-serve: web-runtime
+web-serve: web-runtime ## Build the browser runtime and serve it on localhost
 	python3 wasm/serve.py build/web-lib-release/web $(WEB_PORT)
 
 # The C++ examples (and the runtime, under web/), with an index page
-web-serve-examples: web-release
+web-serve-examples: web-release ## Build the web examples and serve them on localhost
 	python3 wasm/serve.py build/web-release $(WEB_PORT)
 
 SCREENSAVER_OPTIONS = -DCMAKE_BUILD_TYPE=Release -DMGFX_STATIC=ON -DMGFX_BUILD_SCREENSAVER=ON \
@@ -137,31 +137,48 @@ screensaver: ## Build the macOS or Windows JavaScript screen saver
 # SwiftUI glass app (macOS 26+): build into build/release and open it
 # Pass script options with SWIFTUI_ARGS, e.g. make swiftui SWIFTUI_ARGS=--logs
 .PHONY: swiftui
-swiftui:
+swiftui: ## Build and open the SwiftUI glass app (macOS 26+)
 	./examples/swiftui_glass/script/build_and_run.sh $(SWIFTUI_ARGS)
 
 # iOS builds
 .PHONY: ios-release ios-simulator-release
 
-ios-release:
+ios-release: ## Build for iOS devices
 	cmake -B build/ios-release $(NINJA_ARGS) $(FETCHCONTENT_CACHE_IOS) -DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/cmake/toolchains/ios.cmake -DCMAKE_BUILD_TYPE=Release $(VIDEO_ARGS)
 	cmake --build build/ios-release
 
-ios-simulator-release:
+ios-simulator-release: ## Build for the iOS simulator
 	cmake -B build/ios-simulator-release $(NINJA_ARGS) $(FETCHCONTENT_CACHE_IOS) -DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/cmake/toolchains/ios-simulator.cmake -DCMAKE_BUILD_TYPE=Release $(VIDEO_ARGS)
 	cmake --build build/ios-simulator-release
+
+# MGFX.xcframework for macOS, iOS and visionOS, in build/
+# Pass script options with XCFRAMEWORK_ARGS, e.g. make xcframework XCFRAMEWORK_ARGS="--macos-only --arm64"
+# The check needs every slice, so builds that leave some out skip it
+.PHONY: xcframework
+xcframework: ## Build MGFX.xcframework and check that each slice links
+	./scripts/build-xcframework.sh $(XCFRAMEWORK_ARGS)
+	$(if $(filter --macos-only --ios-only --visionos-only --no-visionos,$(XCFRAMEWORK_ARGS)),,./scripts/check-xcframework.sh)
 
 # Clean targets
 .PHONY: clean clean-web clean-ios clean-all
 
-clean:
+clean: ## Remove native debug and release builds
 	rm -rf build/debug build/debug-static build/release build/release-static
 
-clean-web:
+clean-web: ## Remove web builds
 	rm -rf build/web-debug build/web-release build/web-lib-release
 
-clean-ios:
+clean-ios: ## Remove iOS builds
 	rm -rf build/ios-release build/ios-simulator-release
 
-clean-all:
+clean-all: ## Remove the whole build directory
 	rm -rf build
+
+# List the targets: the text after "##" on a target's line is its description
+.PHONY: help
+help: ## Show this help
+	@awk -F ':.*## ' '/^[a-zA-Z0-9_-]+:.*## / { printf "  %-24s %s\n", $$1, $$2 }' $(firstword $(MAKEFILE_LIST))
+	@echo
+	@echo "Options for debug and release: STATIC=1 CAMERA=1 WEBGL=1 VIDEO=1 MIDI=1 ABLETON_LINK=1"
+	@echo "Options for iOS: VIDEO=1"
+	@echo "Options for xcframework: XCFRAMEWORK_ARGS=\"--macos-only --arm64 --zip ...\" (see scripts/build-xcframework.sh)"

@@ -1,8 +1,6 @@
 #pragma once
 
 #include "mgfx_types.h"
-#include "sketch_source.h"
-#include "koi_source.h"
 #include "diagnostics.h"
 #include "../src/js/mgfx_json.h"
 #include <algorithm>
@@ -15,71 +13,47 @@ namespace mgfx_cli {
 namespace discovery {
 using mgfx::js_detail::jsonString;
 
-constexpr auto canvasSource = R"JS(// Move the pointer to bring the orbit with you.
-const speed = mgfx.param("speed", { default: 1, min: 0, max: 4 });
-let x = canvas.width / 2, y = canvas.height / 2;
-canvas.addEventListener("pointermove", e => { x = e.clientX; y = e.clientY; });
-
-/** @param {number} ms */
-function draw(ms) {
-    ctx.fillStyle = "#0e1929";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    const radius = Math.min(canvas.width, canvas.height) * 0.25;
-    for (let i = 0; i < 32; ++i) {
-        const angle = speed.value * ms * 0.002 - i * 0.12;
-        ctx.fillStyle = i === 0 ? "#fff5c3" : "#47ddbf";
-        ctx.beginPath();
-        ctx.arc(x + Math.cos(angle) * radius, y + Math.sin(angle) * radius,
-                radius * (32 - i) / 400, 0, Math.PI * 2);
-        ctx.fill();
-    }
-    requestAnimationFrame(draw);
-}
-requestAnimationFrame(draw);
-)JS";
-
-constexpr auto shaderSource = R"JS(// A moving interference pattern in SkSL.
-const shader = new RuntimeShader(
-    "uniform float time;" +
-    "half4 main(float2 p) {" +
-    "  float wave = cos(p.x * 0.025 + time + 3.0 * sin(p.y * 0.02 - time));" +
-    "  return half4(0.5 + 0.4 * wave, 0.35, 0.65 - 0.3 * wave, 1.0);" +
-    "}"
-);
-/** @param {number} ms */
-function draw(ms) {
-    shader.setUniform("time", ms * 0.001).drawFullscreen();
-    requestAnimationFrame(draw);
-}
-requestAnimationFrame(draw);
-)JS";
-
-struct Example {
-    std::string_view name, entry, description, source;
-};
-constexpr Example catalog[] = {
-    {"canvas2d", "sketch.js", "Pointer-controlled orbit with a speed parameter", canvasSource},
-    {"shader", "sketch.js", "Animated SkSL RuntimeShader", shaderSource},
-    {"spiral", "sketch.ts", "Interactive spiral with gradients and key events", sketchSource},
-    {"koi", "sketch.ts", "Koi pond with steering, paths and clipping", koiSource}
-};
-
-inline const Example& lookup(std::string_view name) {
-    for (auto& e : catalog) if (e.name == name) return e;
-    throw std::runtime_error("Unknown example " + std::string(name));
-}
-
-inline void init(const std::filesystem::path& dir, const Example& example) {
+inline void init(const std::filesystem::path& dir) {
     if (!std::filesystem::create_directory(dir))
         throw std::runtime_error("Choose a new project directory");
     auto write = [&](std::string_view name, std::string_view content) {
         std::ofstream out(dir / name, std::ios::binary);
         if (!(out << content).flush()) throw std::runtime_error("Cannot write " + std::string(name));
     };
-    write(example.entry, example.source);
+    write("sketch.js", R"JS(const rainbow = new RuntimeShader(`
+    uniform float time;
+    half4 main(float2 p) {
+        float stripe = floor((p.x + 0.5 * p.y - time * 48.0) / 8.0);
+        float3 rgb = 0.6 + 0.4 * cos((stripe + float3(0, -2, 2)) * 1.0472);
+        return half4(rgb, 1);
+    }
+`);
+
+/** @param {number} ms */
+function draw(ms) {
+    const { width, height } = canvas;
+    ctx.clearRect(0, 0, width, height);
+    ctx.font = "bold 64px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("mgfx", width / 2, height / 2);
+
+    // Keep the stripes inside the letters, then paint behind them.
+    ctx.globalCompositeOperation = "source-in";
+    rainbow.setUniform("time", ms / 1000);
+    ctx.fillRectWithShader(rainbow, 0, 0, width, height);
+    ctx.globalCompositeOperation = "destination-over";
+    ctx.fillStyle = "#182033";
+    ctx.fillRect(0, 0, width, height);
+    ctx.globalCompositeOperation = "source-over";
+
+    requestAnimationFrame(draw);
+}
+
+requestAnimationFrame(draw);
+)JS");
     write("mgfx.d.ts", mgfxTypes);
-    const bool ts = example.entry.ends_with(".ts");
-    write(ts ? "tsconfig.json" : "jsconfig.json", R"({
+    write("jsconfig.json", R"({
   "compilerOptions": {
     "target": "ES2022", "module": "ESNext", "lib": ["ES2022"], "types": [],
     "strict": true, "noEmit": true, "allowJs": true, "checkJs": true
@@ -87,8 +61,7 @@ inline void init(const std::filesystem::path& dir, const Example& example) {
   "include": ["mgfx.d.ts", "sketch.*"]
 }
 )");
-    std::cout << "Created " << dir << "\nFrom that directory run mgfx run " << example.entry << '\n';
-    if (ts) std::cout << "TypeScript requires esbuild on PATH or MGFX_ESBUILD.\n";
+    std::cout << "Created " << dir << "\nFrom that directory run mgfx run sketch.js\n";
 }
 
 // Index top-level declarations in the same file exported by mgfx types.
@@ -133,32 +106,13 @@ inline void docs(std::string_view symbol, bool json) {
 inline void discover(std::string_view command, std::vector<std::string> args) {
     using namespace discovery;
     if (command == "init") {
-        if ((args.size() != 1 && (args.size() != 3 || args[1] != "--template")) ||
-            args.front().empty() || args.front().starts_with('-'))
-            throw std::runtime_error("Expected mgfx init <new-directory> [--template name]");
-        return init(args.front(), lookup(args.size() == 1 ? "canvas2d" : args[2]));
+        if (args.size() != 1 || args.front().empty() || args.front().starts_with('-'))
+            throw std::runtime_error("Expected mgfx init <new-directory>");
+        return init(args.front());
     }
     bool json = std::erase(args, "--json") != 0;
     if (json) enableJsonDiagnostics();
     if (args.size() > 1) throw std::runtime_error("Expected at most one name");
-    if (command == "docs") return docs(args.empty() ? "" : args.front(), json);
-    if (!args.empty()) {
-        const auto& example = lookup(args.front());
-        if (!json) std::cout << example.source;
-        else std::cout << R"({"schemaVersion":1,"name":)" << jsonString(example.name)
-                       << R"(,"entry":)" << jsonString(example.entry)
-                       << R"(,"source":)" << jsonString(example.source) << "}\n";
-        return;
-    }
-    if (json) std::cout << R"({"schemaVersion":1,"examples":[)";
-    for (auto& e : catalog) {
-        if (!json) std::cout << e.name << "  " << e.description << '\n';
-        else {
-            if (&e != catalog) std::cout << ',';
-            std::cout << R"({"name":)" << jsonString(e.name) << R"(,"entry":)" << jsonString(e.entry)
-                      << R"(,"description":)" << jsonString(e.description) << '}';
-        }
-    }
-    if (json) std::cout << "]}\n";
+    docs(args.empty() ? "" : args.front(), json);
 }
 }

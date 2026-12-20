@@ -10,6 +10,7 @@ make screensaver # Build the macOS or Windows JavaScript screen saver in build/s
 make release    # Configure and build release
 make debug      # Configure and build debug (build debug builds when trying to debug crashes)
 make swiftui    # Build and open the SwiftUI glass app (macOS 26+; SWIFTUI_ARGS=--debug|--logs|--verify)
+make xcframework # Build and check build/MGFX.xcframework for macOS, iOS and visionOS (XCFRAMEWORK_ARGS=--macos-only|--arm64|--zip|...)
 
 # Using CMake Presets
 cmake --preset release        # Configure release build

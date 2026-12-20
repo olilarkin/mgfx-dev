@@ -42,6 +42,9 @@ The Make target builds **build/screensaver/MGFX Sketch.saver** with JavaScriptCo
 
 To try it, use Finder’s Go to Folder to open `~/Library/Screen Savers/`,
 copy the bundle there and select **MGFX Sketch** in System Settings.
+Packaging runs the staged sketch in an offscreen preview window and saves
+one frame as `thumbnail.png` (90 × 58) and `thumbnail@2x.png` (180 × 116).
+This requires a graphical macOS session and a working renderer for the chosen mode.
 The build signs the bundle ad hoc for local use. Distribution requires
 separate signing and notarization.
 

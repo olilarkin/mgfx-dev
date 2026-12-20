@@ -1,28 +1,5 @@
-#import <ScreenSaver/ScreenSaver.h>
-@interface ScreenSaverView (Snapshot)
-- (NSData*)mgfxSnapshot;
-- (BOOL)mgfxRaster;
-@end
-static NSData* capture(ScreenSaverView* v) {
-    if (![v mgfxRaster])
-        return [v mgfxSnapshot];
-    NSRect r = v.bounds;
-    NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
-                                                                    pixelsWide:r.size.width
-                                                                    pixelsHigh:r.size.height
-                                                                 bitsPerSample:8
-                                                               samplesPerPixel:4
-                                                                      hasAlpha:YES
-                                                                      isPlanar:NO
-                                                                colorSpaceName:NSDeviceRGBColorSpace
-                                                                   bytesPerRow:0
-                                                                  bitsPerPixel:32];
-    [NSGraphicsContext saveGraphicsState];
-    NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
-    [v drawRect:r];
-    [NSGraphicsContext restoreGraphicsState];
-    return [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-}
+#import "Capture.h"
+
 int main(int argc, char** argv) {
     @autoreleasepool {
         if (argc < 2)
@@ -51,9 +28,17 @@ int main(int argc, char** argv) {
                 return 2;
             if (!preview && argc > 2)
                 [second writeToFile:@(argv[2]) atomically:YES];
+            BOOL gpu = ![v mgfxRaster];
+            if (gpu && ![v mgfxObserveResize])
+                return 5;
             [v setFrameSize:NSMakeSize(400, 600)];
             [v animateOneFrame];
+            // GPU capture ticks again at the same size. Expect just one event.
             NSData* portrait = capture(v);
+            if (gpu && ![[v mgfxResizeLog] isEqualToString:@"[[400,600,400,600]]"]) {
+                NSLog(@"Unexpected GPU resize events: %@", [v mgfxResizeLog]);
+                return 6;
+            }
             [v stopAnimation];
             [v startAnimation];
             [NSThread sleepForTimeInterval:.12];

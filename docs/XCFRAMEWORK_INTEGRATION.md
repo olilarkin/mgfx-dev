@@ -14,6 +14,15 @@
 | visionOS | arm64 |
 | visionOS Simulator | arm64 |
 
+## Building
+
+```bash
+make xcframework                                            # All slices, then a link check of each one
+make xcframework XCFRAMEWORK_ARGS="--macos-only --arm64"    # Some slices, without the check
+```
+
+The output is `build/MGFX.xcframework`. `XCFRAMEWORK_ARGS` takes the options listed at the top of `scripts/build-xcframework.sh`.
+
 ## JavaScript Engine
 
 The framework runs scripts with QuickJS. `--v8` builds the macOS slice with V8 instead:

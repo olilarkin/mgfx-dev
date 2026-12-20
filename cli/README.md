@@ -401,19 +401,19 @@ or null since load. Reload after a script exception. EOF also stops the server.
 ### Start a project and look up APIs
 
 ```sh
-mgfx examples --json
-mgfx examples shader --json
-mgfx init my-sketch --template canvas2d
+mgfx init my-sketch
 cd my-sketch
+# Add your drawing code to sketch.js
 mgfx render sketch.js --time 1 -o preview.png
 mgfx docs RuntimeShader --json
 ```
 
-`init` creates a new directory with the sketch, local `mgfx.d.ts` and
-a matching editor config. Choose `canvas2d` (default) or `shader` for JavaScript,
-`spiral` or `koi` for TypeScript. Existing directories are refused.
-`examples NAME` prints runnable source. `docs` lists top-level symbols
+`init` creates a new directory with `sketch.js`, `mgfx.d.ts` and `jsconfig.json`.
+The starter animates rainbow stripes inside “mgfx” on a dark blue background. Edit
+`draw(ms)`, where `ms` is the frame timestamp in milliseconds.
+Existing directories are refused.
+
+`docs` lists top-level symbols
 in the embedded declarations. Pass an exact name for the full declaration,
 including overloads. For example, `mgfx docs CanvasRenderingContext2D`
-shows the drawing API available on `ctx`. Both queries accept `--json`
-and work offline.
+shows the drawing API available on `ctx`. `docs` accepts `--json` and works offline.

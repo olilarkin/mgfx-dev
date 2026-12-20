@@ -38,17 +38,6 @@ file(CONFIGURE OUTPUT "${generated}/mgfx_types.h"
   CONTENT [=[#pragma once
 inline constexpr char mgfxTypes[] = R"mgfx_ts(@types@)mgfx_ts";
 ]=] @ONLY)
-# Embed runnable sketches in both installed and standalone CLI builds.
-foreach(sketch IN ITEMS sketch koi)
-  set(file "${CMAKE_CURRENT_SOURCE_DIR}/examples/typescript/${sketch}.ts")
-  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${file}")
-  file(READ "${file}" source)
-  string(REPLACE "\n" "\n)mgfx_src\"\nR\"mgfx_src(" source "${source}")
-  file(CONFIGURE OUTPUT "${generated}/${sketch}_source.h"
-    CONTENT [=[#pragma once
-inline constexpr char @sketch@Source[] = R"mgfx_src(@source@)mgfx_src";
-]=] @ONLY)
-endforeach()
 target_include_directories(mgfx_cli PRIVATE "${generated}" "${CMAKE_CURRENT_SOURCE_DIR}/cli")
 
 target_include_directories(mgfx_cli SYSTEM PRIVATE "${CHOC_INCLUDE_DIR}")

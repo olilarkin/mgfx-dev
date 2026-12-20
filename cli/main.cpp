@@ -201,8 +201,7 @@ void help() {
     std::cout << R"(mgfx )" MGFX_VERSION R"(
   mgfx capabilities [--json]
   mgfx types > mgfx.d.ts
-  mgfx init <new-directory> [--template canvas2d|shader|spiral|koi]
-  mgfx examples [name] [--json]
+  mgfx init <new-directory>
   mgfx docs [symbol] [--json]
   mgfx serve --stdio
   mgfx test <entry.js|app.bundle> --reference expected.png [--diff diff.png] [--tolerance N] [--json]
@@ -366,7 +365,7 @@ int launch(const fs::path& self, Args args, std::string_view& stage, std::string
         } else {
             throw std::runtime_error("Expected mgfx capabilities [--json]");
         }
-    } else if (command == "init" || command == "examples" || command == "docs") {
+    } else if (command == "init" || command == "docs") {
         mgfx_cli::discover(command, args);
     } else if (command == "serve") {
         if (args != Args{"--stdio"}) throw std::runtime_error("Expected mgfx serve --stdio");

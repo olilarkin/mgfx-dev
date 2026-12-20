@@ -53,11 +53,15 @@ set_target_properties(mgfx_saver_host PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STAND
 target_compile_options(mgfx_saver_host PRIVATE -fobjc-arc)
 target_link_libraries(mgfx_saver_host PRIVATE mgfx "-framework ScreenSaver" "-framework QuartzCore")
 
+add_executable(screensaver_thumbnail Thumbnail.m)
+target_compile_options(screensaver_thumbnail PRIVATE -fobjc-arc)
+target_link_libraries(screensaver_thumbnail PRIVATE "-framework AppKit" "-framework ScreenSaver")
+
 # Always restage assets so edits and deletions are reflected without relinking.
 add_custom_target(screensaver ALL
     COMMAND /bin/bash "${CMAKE_CURRENT_SOURCE_DIR}/package.sh"
         "$<TARGET_FILE:mgfx_saver_host>" "${MGFX_SAVER_SKETCH_DIR}" "${MGFX_SAVER_MODE}" "${CMAKE_BINARY_DIR}"
-    DEPENDS mgfx_saver_host
+    DEPENDS mgfx_saver_host screensaver_thumbnail
     VERBATIM)
 
 if(MGFX_BUILD_TESTS)

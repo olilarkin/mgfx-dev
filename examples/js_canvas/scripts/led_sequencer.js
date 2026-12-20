@@ -70,6 +70,7 @@ const TRACKS = [
 const ROWS = TRACKS.length, HAT = 7, OPEN = 6;
 
 let ac = null, master = null, openHat = null;
+const scheduled = new Map();        // sources that have not ended, and when they start
 
 function initAudio() {
     if (typeof AudioContext === "undefined") return;      // built without Web Audio
@@ -103,9 +104,15 @@ function playBuffer(track, time, level) {
     source.buffer = track.buffer;
     gain.gain.value = track.gain * level;
     source.connect(gain).connect(track.out);
-    source.onended = () => { source.disconnect(); gain.disconnect(); };
+    source.onended = () => { scheduled.delete(source); source.disconnect(); gain.disconnect(); };
     source.start(time);
+    scheduled.set(source, time);
     return source;
+}
+
+// Drop steps and echoes that have not started. What is already sounding rings out.
+function cancelScheduled() {
+    for (const [source, time] of scheduled) if (time > ac.currentTime) source.stop();
 }
 
 function trigger(row, time, velocity, stepLength) {
@@ -171,6 +178,7 @@ let waiting = false;                    // started, holding for the next bar
 let audioOffset = 0, offsetSamples = 0; // audio clock minus Link clock, in seconds
 
 function resetTransport() {
+    cancelScheduled();
     nextStep = 0;
     nextTime = -1;
     playhead = -1;
@@ -259,14 +267,15 @@ function advanceLink(state) {
     const horizon = position + (LOOKAHEAD + latency) / stepLength;
     if (linkIndex !== null && (linkIndex < position - 1 || (!waiting && linkIndex > horizon + 2))) {
         linkIndex = null;                           // a stall, or the session's beat jumped
+        cancelScheduled();
         pending = [];
     }
     if (linkIndex === null) {
         linkIndex = Math.ceil(position);
         if (waiting) {
-            // First bar line at or after the moment play was pressed
+            // First bar line that is after the moment play was pressed and not yet past
             const pressed = position + (state.transportTimeMs / 1000 - now) / stepLength;
-            linkIndex = Math.max(linkIndex, Math.ceil((pressed - 0.5) / STEPS) * STEPS);
+            linkIndex = Math.ceil(Math.max(position, pressed) / STEPS) * STEPS;
         }
     }
     while (linkIndex < horizon) {

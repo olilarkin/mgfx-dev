@@ -46,6 +46,13 @@ if grep -q '^// MGFXSaver: independent-frames$' "$entry"; then
     plutil -insert MGFXIndependentFrames -bool YES "$plist"
 fi
 
+# Render once through the staged saver so both sizes show the same frame.
+capture="$(dirname "$host")/screensaver_thumbnail"
+[[ -x "$capture" ]] || fail "Build the screensaver_thumbnail target first"
+"$capture" "$bundle" "$tmp/frame.png" || fail "Could not capture sketch thumbnail"
+sips -z 58 90 "$tmp/frame.png" --out "$resources/thumbnail.png" >/dev/null
+sips -z 116 180 "$tmp/frame.png" --out "$resources/thumbnail@2x.png" >/dev/null
+
 codesign --force --sign - "$bundle"
 codesign --verify --strict "$bundle"
 rm -rf "$out/MGFX Sketch.saver"

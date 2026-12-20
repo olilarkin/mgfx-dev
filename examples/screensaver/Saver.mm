@@ -240,7 +240,8 @@ struct RasterSketch {
         return nil;
     return [NSString stringWithUTF8String:result.c_str()];
 }
-// Explicit test readback. Normal animation presents directly to Metal.
+#endif
+// Explicit readback for packaging and tests. Normal animation presents directly to Metal.
 - (BOOL)mgfxRaster {
     return _sketch && !_failed;
 }
@@ -255,7 +256,15 @@ struct RasterSketch {
     [self animateOneFrame];
     if (!capture.isReady() || _failed)
         return nil;
-    auto fmt = NSBitmapFormatAlphaFirst | NSBitmapFormatThirtyTwoBitLittleEndian;
+    // Convert the padded GPU rows to the RGBA layout expected by the PNG encoder.
+    auto format = capture.getFormat();
+    bool bgra = format == WGPUTextureFormat_BGRA8Unorm || format == WGPUTextureFormat_BGRA8UnormSrgb;
+    if (!bgra && format != WGPUTextureFormat_RGBA8Unorm && format != WGPUTextureFormat_RGBA8UnormSrgb)
+        return nil;
+    auto info = SkImageInfo::Make(capture.getWidth(), capture.getHeight(),
+                                  bgra ? kBGRA_8888_SkColorType : kRGBA_8888_SkColorType,
+                                  kPremul_SkAlphaType);
+    SkPixmap pixels(info, capture.getBufferData(), capture.getBytesPerRow());
     NSBitmapImageRep* rep =
         [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
                                                 pixelsWide:capture.getWidth()
@@ -265,16 +274,15 @@ struct RasterSketch {
                                                   hasAlpha:YES
                                                   isPlanar:NO
                                             colorSpaceName:NSDeviceRGBColorSpace
-                                              bitmapFormat:fmt
-                                               bytesPerRow:capture.getBytesPerRow()
+                                              bitmapFormat:0
+                                               bytesPerRow:0
                                               bitsPerPixel:32];
-    if (!rep)
+    if (!rep || !pixels.readPixels(info.makeColorType(kRGBA_8888_SkColorType), rep.bitmapData,
+                                   rep.bytesPerRow))
         return nil;
-    memcpy(rep.bitmapData, capture.getBufferData(), capture.getHeight() * capture.getBytesPerRow());
     capture.clearReady();
     return [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
 }
-#endif
 - (void)drawRect:(NSRect)dirty {
     [[NSColor blackColor] setFill];
     NSRectFill(dirty);

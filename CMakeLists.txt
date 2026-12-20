@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.11.0...3.25.0)
+cmake_minimum_required(VERSION 3.25)
 project(mygraphics-examples VERSION 1.0.0 LANGUAGES C CXX)
 
 # Detect visionOS (CMAKE_SYSTEM_NAME is "visionOS" when building for Vision Pro)

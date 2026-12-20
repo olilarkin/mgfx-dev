@@ -125,6 +125,14 @@ web-serve: web-runtime
 web-serve-examples: web-release
 	python3 wasm/serve.py build/web-release $(WEB_PORT)
 
+.PHONY: screensaver
+screensaver: ## Build the macOS JavaScript screen saver
+	cmake -B build/screensaver $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_NATIVE) \
+	  -DCMAKE_BUILD_TYPE=Release -DMGFX_STATIC=ON -DMGFX_BUILD_SCREENSAVER=ON \
+	  -DMGFX_BUILD_EXAMPLES=OFF -DMGFX_ENABLE_JS_JSC=ON -DJSENGINE_BUILD_TESTS=OFF \
+	  $(CAMERA_ARGS) $(MIDI_ARGS) $(ABLETON_LINK_ARGS) $(WEBGL_ARGS) $(VIDEO_ARGS) $(SCREENSAVER_ARGS)
+	cmake --build build/screensaver --target screensaver
+
 # SwiftUI glass app (macOS 26+): build into build/release and open it
 # Pass script options with SWIFTUI_ARGS, e.g. make swiftui SWIFTUI_ARGS=--logs
 .PHONY: swiftui

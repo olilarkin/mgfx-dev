@@ -35,6 +35,14 @@ For editor completion and type checking, run `mgfx types > mgfx.d.ts` or include
 [TypeScript setup](cli/README.md#typescript-and-javascript-editors) and
 [interactive sketch](examples/typescript/sketch.ts).
 
+## macOS screen saver
+
+Run `make screensaver` to build `build/screensaver/MGFX Sketch.saver`. Edit
+[sketch/main.js](examples/screensaver/sketch/main.js) and run
+`cmake --build build/screensaver --target screensaver` to repackage it.
+The [screen saver template](examples/screensaver/README.md) covers installation,
+TypeScript, rendering modes and testing without changing System Settings.
+
 ## Feature Overview
 
 ### Core Framework
@@ -173,6 +181,7 @@ brew install ninja ccache
 
 | Option | Default | Description |
 |--------|---------|-------------|
+| `MGFX_BUILD_SCREENSAVER` | OFF | macOS screen saver template. Requires static linking, JavaScript and Graphite. |
 | `MGFX_STATIC` | OFF | Static linking: self-contained apps and plugins. On Windows this gives a single `.exe`; see [Distributing a Windows App](Documentation/README.md#distributing-a-windows-app) |
 | `MGFX_ENABLE_IMGUI` | ON | Enable Dear ImGui integration |
 | `SKIA_USE_GRAPHITE` | ON | Use Skia Graphite GPU backend with Dawn |

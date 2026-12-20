@@ -5,7 +5,7 @@
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkSurface.h"
-#include <SDL3/SDL_keycode.h>
+#include "widget_input.h"
 #include <iostream>
 #include <cmath>
 
@@ -507,92 +507,11 @@ void WidgetDemo::onRender(SkCanvas* skCanvas) {
     skCanvas->restore();
 }
 
-// Helper to convert SDL keycodes to WidgetKey
-namespace {
-mgfx::WidgetKey sdlToWidgetKey(int32_t keycode) {
-    switch (keycode) {
-        case SDLK_TAB: return mgfx::WidgetKey::Tab;
-        case SDLK_RETURN: return mgfx::WidgetKey::Enter;
-        case SDLK_SPACE: return mgfx::WidgetKey::Space;
-        case SDLK_ESCAPE: return mgfx::WidgetKey::Escape;
-        case SDLK_UP: return mgfx::WidgetKey::Up;
-        case SDLK_DOWN: return mgfx::WidgetKey::Down;
-        case SDLK_LEFT: return mgfx::WidgetKey::Left;
-        case SDLK_RIGHT: return mgfx::WidgetKey::Right;
-        case SDLK_HOME: return mgfx::WidgetKey::Home;
-        case SDLK_END: return mgfx::WidgetKey::End;
-        case SDLK_PAGEUP: return mgfx::WidgetKey::PageUp;
-        case SDLK_PAGEDOWN: return mgfx::WidgetKey::PageDown;
-        default: return mgfx::WidgetKey::Unknown;
-    }
-}
-} // namespace
-
 void WidgetDemo::onEvent(const mgfx::Event& event) {
     if (!widgetContext_) return;
-
-    // Convert MGFX events to widget events
-    switch (event.type) {
-        case mgfx::Event::Type::MouseMotion: {
-            mgfx::Modifiers mods;  // Empty - motion event lacks mod field
-            widgetContext_->dispatchMouseMove(event.motion.x, event.motion.y, mods);
-            break;
-        }
-        case mgfx::Event::Type::MouseButtonDown: {
-            mgfx::Modifiers mods;
-            mods.shift = (event.key.mod & mgfx::KeyMod::Shift) != mgfx::KeyMod::None;
-            mods.ctrl = (event.key.mod & mgfx::KeyMod::Ctrl) != mgfx::KeyMod::None;
-            mods.alt = (event.key.mod & mgfx::KeyMod::Alt) != mgfx::KeyMod::None;
-            mods.gui = (event.key.mod & mgfx::KeyMod::Gui) != mgfx::KeyMod::None;
-            widgetContext_->dispatchMouseDown(
-                event.button.x, event.button.y,
-                static_cast<mgfx::MouseButton>(1 << (event.button.button - 1)), mods
-            );
-            break;
-        }
-        case mgfx::Event::Type::MouseButtonUp: {
-            mgfx::Modifiers mods;
-            mods.shift = (event.key.mod & mgfx::KeyMod::Shift) != mgfx::KeyMod::None;
-            mods.ctrl = (event.key.mod & mgfx::KeyMod::Ctrl) != mgfx::KeyMod::None;
-            mods.alt = (event.key.mod & mgfx::KeyMod::Alt) != mgfx::KeyMod::None;
-            mods.gui = (event.key.mod & mgfx::KeyMod::Gui) != mgfx::KeyMod::None;
-            widgetContext_->dispatchMouseUp(
-                event.button.x, event.button.y,
-                static_cast<mgfx::MouseButton>(1 << (event.button.button - 1)), mods
-            );
-            break;
-        }
-        case mgfx::Event::Type::KeyDown: {
-            mgfx::Modifiers mods;
-            mods.shift = (event.key.mod & mgfx::KeyMod::Shift) != mgfx::KeyMod::None;
-            mods.ctrl = (event.key.mod & mgfx::KeyMod::Ctrl) != mgfx::KeyMod::None;
-            mods.alt = (event.key.mod & mgfx::KeyMod::Alt) != mgfx::KeyMod::None;
-            mods.gui = (event.key.mod & mgfx::KeyMod::Gui) != mgfx::KeyMod::None;
-            widgetContext_->dispatchKeyDown(sdlToWidgetKey(event.key.keycode), mods);
-            break;
-        }
-        case mgfx::Event::Type::KeyUp: {
-            mgfx::Modifiers mods;
-            mods.shift = (event.key.mod & mgfx::KeyMod::Shift) != mgfx::KeyMod::None;
-            mods.ctrl = (event.key.mod & mgfx::KeyMod::Ctrl) != mgfx::KeyMod::None;
-            mods.alt = (event.key.mod & mgfx::KeyMod::Alt) != mgfx::KeyMod::None;
-            mods.gui = (event.key.mod & mgfx::KeyMod::Gui) != mgfx::KeyMod::None;
-            widgetContext_->dispatchKeyUp(sdlToWidgetKey(event.key.keycode), mods);
-            break;
-        }
-        case mgfx::Event::Type::MouseWheel: {
-            mgfx::Modifiers mods;
-            widgetContext_->dispatchMouseWheel(
-                event.wheel.mouseX, event.wheel.mouseY,
-                event.wheel.x, event.wheel.y,
-                mods
-            );
-            break;
-        }
-        case mgfx::Event::Type::WindowResized:
-            relayout();
-            break;
-        default:
-            break;
+    if (event.type == mgfx::Event::Type::WindowResized) {
+        relayout();
+    } else {
+        widget_demo::dispatchInput(*widgetContext_, event, modifiers_);
     }
 }

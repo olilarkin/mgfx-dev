@@ -157,7 +157,7 @@ void help() {
     std::cout << R"(mgfx )" MGFX_VERSION R"(
   mgfx capabilities [--json]
   mgfx types > mgfx.d.ts
-  mgfx init <new-directory>
+  mgfx init <new-directory> [--ts|--typescript]
   mgfx docs [symbol] [--json]
   mgfx serve --stdio
   mgfx test <entry.js|app.bundle> --reference expected.png [--diff diff.png] [--tolerance N] [--json]

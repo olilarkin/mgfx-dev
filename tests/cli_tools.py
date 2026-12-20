@@ -208,7 +208,7 @@ class Tools(unittest.TestCase):
     @unittest.skipUnless(ENV.get("MGFX_ESBUILD") or shutil.which("esbuild"), "requires esbuild")
     def test_escher_loop(self):
         source = Path(__file__).resolve().parents[1] / "examples/typescript/escher.ts"
-        self.cli("compile", source, "--bundle-only", "-o", "stairs.bundle")
+        self.cli("compile", source, "--root", source.parent, "--bundle-only", "-o", "stairs.bundle")
 
         def frame(seconds):
             self.cli("render", "stairs.bundle", "--width", "320", "--height", "240",
@@ -246,6 +246,28 @@ class Tools(unittest.TestCase):
         source.write_text("keep")
         self.cli("init", "project", status=1)
         self.assertEqual(source.read_text(), "keep")
+
+    def test_typescript_starter(self):
+        self.cli("init", "--ts", "--typescript", "bad", status=1)
+        result = self.cli("init", "project", "--ts")
+        self.assertIn("mgfx run sketch.ts", result.stdout)
+        project = self.root / "project"
+        self.assertEqual({p.name for p in project.iterdir()},
+                         {"sketch.ts", "mgfx.d.ts", "tsconfig.json"})
+        config = json.loads((project / "tsconfig.json").read_text())
+        self.assertTrue(config["compilerOptions"]["strict"])
+        self.assertEqual((project / "mgfx.d.ts").read_text(), self.cli("types").stdout)
+        self.cli("init", "--typescript", "other")
+        self.assertEqual((project / "sketch.ts").read_text(),
+                         (self.root / "other/sketch.ts").read_text())
+
+    @unittest.skipUnless(ENV.get("MGFX_ESBUILD") or shutil.which("esbuild"), "requires esbuild")
+    def test_starter_render_matches_typescript(self):
+        self.cli("init", "js")
+        self.cli("init", "ts", "--ts")
+        for ext in ("js", "ts"):
+            self.cli("render", f"{ext}/sketch.{ext}", "--time", "0.5", "-o", f"{ext}.png")
+        self.assertEqual((self.root / "js.png").read_bytes(), (self.root / "ts.png").read_bytes())
 
 if __name__ == "__main__":
     unittest.main()

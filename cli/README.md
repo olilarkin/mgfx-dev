@@ -357,9 +357,13 @@ mgfx docs RuntimeShader --json
 ```
 
 `init` creates a new directory with `sketch.js`, `mgfx.d.ts` and `jsconfig.json`.
-The starter animates rainbow stripes inside “mgfx” on a dark blue background. Edit
-`draw(ms)`, where `ms` is the frame timestamp in milliseconds.
-Existing directories are refused.
+Use `mgfx init my-sketch --ts` (or `--typescript`) for `sketch.ts`, `mgfx.d.ts`
+and `tsconfig.json`. Run it with `mgfx run sketch.ts` from the new directory
+with [esbuild available](#typescript-and-javascript-editors). Both variants
+refuse existing directories.
+
+The starter animates red, green and blue waves beside the mgfx wordmark.
+Press Escape to quit. Edit `draw(ms)`, where `ms` is the frame timestamp in milliseconds.
 
 `docs` lists top-level symbols
 in the embedded declarations. Pass an exact name for the full declaration,

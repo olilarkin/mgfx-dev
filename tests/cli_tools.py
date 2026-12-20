@@ -204,6 +204,21 @@ class Tools(unittest.TestCase):
         self.assertEqual(replies[11]["result"]["sketch"]["state"]["x"], 0)
         self.assertEqual(replies[16]["result"]["frame"], 1)
         self.assertTrue((self.root / "live.png").is_file())
+
+    @unittest.skipUnless(ENV.get("MGFX_ESBUILD") or shutil.which("esbuild"), "requires esbuild")
+    def test_escher_loop(self):
+        self.cli("init", "stairs", "--template", "escher")
+        self.cli("compile", "stairs/sketch.ts", "--bundle-only", "-o", "stairs.bundle")
+
+        def frame(seconds):
+            self.cli("render", "stairs.bundle", "--width", "320", "--height", "240",
+                     "--fps", "1", "--time", str(seconds), "-o", "stairs.png")
+            return (self.root / "stairs.png").read_bytes()
+
+        start = frame(0)
+        self.assertNotEqual(start, frame(6))
+        self.assertEqual(start, frame(24))
+
     def test_discovery(self):
         symbols = json.loads(self.cli("docs", "--json").stdout)["symbols"]
         self.assertIn("ctx", [s["name"] for s in symbols])
@@ -215,7 +230,7 @@ class Tools(unittest.TestCase):
         self.cli("init", "bad", "--template", "../escape", status=1)
         self.assertFalse((self.root / "bad").exists())
         catalog = json.loads(self.cli("examples", "--json").stdout)["examples"]
-        self.assertEqual({e["name"] for e in catalog}, {"canvas2d", "shader", "spiral", "koi"})
+        self.assertEqual({e["name"] for e in catalog}, {"canvas2d", "shader", "spiral", "koi", "escher"})
         for example in catalog:
             name = example["name"]
             self.cli("init", name, "--template", name)

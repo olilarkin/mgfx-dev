@@ -96,7 +96,9 @@ async function main() {
     let time = 0, pending = 0, frame = 0, current = 0;
     let last: number | undefined;
     let sceneIndex = 0, sceneStart = 0, held = false;
-    let typed = "", shownWord = "", foodGain = 0;
+    // undefined uses the scene word. An empty string clears it for this scene.
+    let typed: string | undefined;
+    let shownWord = "", foodGain = 0;
     let strokeCount = 0, strokeRadius = 0;
     let framesPerSecond = 60;
 
@@ -107,7 +109,11 @@ async function main() {
         background: scenes[0]!.background,
     };
 
-    const choose = (index: number) => { sceneIndex = index; sceneStart = time; };
+    const choose = (index: number) => {
+        if (index !== sceneIndex && typed === "") typed = undefined;
+        sceneIndex = index;
+        sceneStart = time;
+    };
     const view = (): [number, number] => {
         const ratio = (canvas.width / canvas.height) / (field.width / field.height);
         return ratio > 1 ? [1, 1 / ratio] : [ratio, 1];
@@ -130,12 +136,12 @@ async function main() {
         const digit = Number(e.key);
         if (e.key === "Tab") mgfx.params.visible = !mgfx.params.visible;
         else if (e.key === "Escape") typed = "";
-        else if (e.key === "Backspace") typed = typed.slice(0, -1);
-        else if (/^[a-z]$/i.test(e.key) || (e.key === " " && typed)) typed = (typed + e.key).toUpperCase().slice(0, maxLetters);
+        else if (e.key === "Backspace") typed = typed?.slice(0, -1);
+        else if (/^[a-z]$/i.test(e.key) || (e.key === " " && typed)) typed = ((typed ?? "") + e.key).toUpperCase().slice(0, maxLetters);
         else if (digit >= 1 && digit <= scenes.length) { choose(digit - 1); held = true; }
     });
 
-    function ease(dt: number) {
+    function ease(dt: number, word: string) {
         const scene = scenes[sceneIndex]!;
         const t = 1 - Math.exp(-dt * 1.1);
         for (const key of Object.keys(live.behaviour) as (keyof Behaviour)[]) {
@@ -144,7 +150,7 @@ async function main() {
         live.palette = [0, 1, 2].map(i => mixRGB(live.palette[i]!, scene.palette[i]!, t)) as [RGB, RGB, RGB];
         live.background = mixRGB(live.background, scene.background, t);
         pointer.pull = mix(pointer.pull, pointer.down ? 1 : 0, 1 - Math.exp(-dt * 9));
-        foodGain = mix(foodGain, typed.trim() || scene.word ? 5 : 0, 1 - Math.exp(-dt * 1.6));
+        foodGain = mix(foodGain, word ? 5 : 0, 1 - Math.exp(-dt * 1.6));
     }
 
     function writeUniforms() {
@@ -176,8 +182,7 @@ async function main() {
     }
     const tiles = (size: number) => Math.ceil(size / 8);
 
-    function updateWord() {
-        const word = typed.trim() || scenes[sceneIndex]!.word || "";
+    function updateWord(word: string) {
         // With no word the old one stays in the food map while its pull fades.
         if (!word || word === shownWord) return;
         shownWord = word;
@@ -194,13 +199,14 @@ async function main() {
         time += dt;
         frame++;
         if (!held && time - sceneStart > sceneSeconds) choose((sceneIndex + 1) % scenes.length);
-        ease(dt);
+        const word = typed?.trim() ?? scenes[sceneIndex]!.word ?? "";
+        ease(dt, word);
         strikes.push(...score.advance(time, scenes[sceneIndex]!, volume.value));
         for (const s of strikes.filter(s => s.time <= time)) {
             pulse((.5 + s.pan * .42) * field.width, (.12 + s.height * .76) * field.height, s.strength * shock.value);
         }
         strikes = strikes.filter(s => s.time > time);
-        updateWord();
+        updateWord(word);
         writeUniforms();
         compute([kernels.wander, agentCount / 256], [kernels.spread, tiles(field.width), tiles(field.height)]);
         current = 1 - current;

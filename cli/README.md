@@ -290,17 +290,18 @@ the CLI integration tests to exercise both packed formats.
 
 ### Screen savers
 
-Run the same command on either platform to build a native screen saver.
+Run the same command on macOS, Windows or Linux to build a native screen saver.
 
 ```sh
 mgfx compile examples/screensaver/sketch/main.js --screensaver -o Ribbons
 ```
 
-The CLI writes `Ribbons.saver` on macOS and `Ribbons.scr` on Windows.
-Without `-o`, it uses the entry filename without its extension. Specifying
+The CLI writes `Ribbons.saver` on macOS, `Ribbons.scr` on Windows and an
+executable named `Ribbons` on Linux. Without `-o`, it uses the entry filename without its extension. Specifying
 the native extension also selects screen saver mode, for example
 `mgfx compile examples/typescript/sketch.ts -o Spiral.saver --backend gpu`
-on macOS or `-o Spiral.scr` on Windows.
+on macOS or `-o Spiral.scr` on Windows. Linux has no saver extension, so
+`--screensaver` is always needed there.
 
 Use the usual `--root` and `--include`
 options for assets. Static JavaScript imports and TypeScript work as in
@@ -328,6 +329,42 @@ and choose **Install** to use it in Windows. Windows supplies the preview
 parent with `/p HWND` and opens settings with `/c`. See the
 [screen saver example](../examples/screensaver/README.md) for the CMake
 template, p5 modes and macOS builds.
+
+**Linux** — The saver is a single executable that behaves like an
+[XScreenSaver](https://www.jwz.org/xscreensaver/) hack. `-root` draws into
+the window named by `$XSCREENSAVER_WINDOW`, or the X11 root window, and
+`-window-id ID` into any X11 window. These need an X11 session or XWayland.
+Started with no option, it opens a full-screen window of its own, on Wayland
+or X11, and exits on a key press, click or mouse movement. `-window` opens a
+normal resizable window for testing. `--help` lists the options, and other
+options are ignored with a warning. The saver extracts project files into a
+temporary folder and removes them when it exits normally or receives
+SIGTERM, SIGINT or SIGHUP, which is how XScreenSaver stops a hack. libX11
+is loaded only for `-root` and `-window-id`. Errors go to stderr with an
+`MGFXSaver:` prefix.
+
+For XScreenSaver, install the file, for example with
+`install -m 755 Ribbons ~/.local/bin/`, and add a line to the `programs:`
+list in `~/.xscreensaver`:
+
+```
+programs:                                   \
+              "Ribbons"  ~/.local/bin/Ribbons -root  \n\
+```
+
+For a Wayland idle daemon, run the saver with no options, for example in
+`~/.config/hypr/hypridle.conf`:
+
+```
+listener {
+    timeout = 300
+    on-timeout = ~/.local/bin/Ribbons
+}
+```
+
+GNOME and KDE Plasma can't run third-party screen savers. Lockers that set
+`$XSCREENSAVER_WINDOW`, such as xsecurelock with `XSECURELOCK_SAVER`, can
+run the saver with no options.
 
 ## Reproducible frames
 

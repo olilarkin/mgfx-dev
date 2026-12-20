@@ -216,6 +216,10 @@ struct Window::Impl {
             SDL_SetPointerProperty(props, SDL_PROP_WINDOW_CREATE_COCOA_PARENT_VIEW_POINTER, config.nativeView);
 #elif defined(_WIN32)
             SDL_SetPointerProperty(props, SDL_PROP_WINDOW_CREATE_WIN32_HWND_POINTER, config.nativeView);
+#elif defined(__linux__) || defined(__FreeBSD__)
+            // An X11 Window ID to wrap. Only SDL's X11 driver can draw into it.
+            SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X11_WINDOW_NUMBER,
+                                  static_cast<Sint64>(reinterpret_cast<uintptr_t>(config.nativeView)));
 #endif
             SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, config.width);
             SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, config.height);

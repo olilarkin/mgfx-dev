@@ -39,6 +39,8 @@ void bundle::useGuiSubsystem(std::ostream& out) {
 #include <mach-o/dyld.h>
 void writeMacSaver(const fs::path& output, const std::string& entry,
                    const Files& files, const std::string& backend);
+#else
+int mgfxLinuxScreenSaver(const fs::path& self, int argc, char** argv);
 #endif
 #endif
 
@@ -212,7 +214,7 @@ void help() {
               [--fps N] [--width N] [--height N] [--events file]
   mgfx run <entry.js|app.bundle> [options]
   mgfx compile <entry.js> [--include path]... [--root dir] [-o output] [--bundle-only | --upx]
-  mgfx compile <entry.js> --screensaver [-o output] [--backend auto|gpu|raster] (macOS, Windows)
+  mgfx compile <entry.js> --screensaver [-o output] [--backend auto|gpu|raster]
   mgfx --version
 
 Run options include --watch (-w), --quiet (-q), --title, --width, --height,
@@ -226,6 +228,7 @@ Add --diagnostics=json for JSON Lines on stderr.
 Compile packages the entry and included files relative to --root (default cwd).
 --out, --output and -o set the destination. --bundle-only omits the native runtime.
 An output ending in .saver (macOS) or .scr (Windows) also selects --screensaver.
+On Linux, --screensaver writes an executable for XScreenSaver or an idle daemon.
 --upx compresses Windows .exe and .scr launchers with UPX (MGFX_UPX, beside mgfx.exe or on PATH).
 )";
 }
@@ -276,9 +279,6 @@ void compile(const fs::path& self, const Args& args, std::string& entryFile) {
 #endif
 #ifndef __APPLE__
         if (macSaver) throw std::runtime_error("Compiling .saver screen savers requires the macOS CLI");
-#endif
-#if !defined(_WIN32) && !defined(__APPLE__)
-        throw std::runtime_error("--screensaver requires the macOS or Windows CLI");
 #endif
         if (dataOnly) throw std::runtime_error("--screensaver cannot be combined with --bundle-only");
         if (backend.empty()) backend = "auto";
@@ -458,6 +458,12 @@ int main(int argc, char** argv) {
 #else
             return mgfxScreenSaver(self, 0);
 #endif
+        }
+#elif !defined(__APPLE__)
+        // Linux savers draw in this process, as XScreenSaver expects of a hack.
+        if (const auto self = executablePath(); bundle::hasFooter(self, bundle::saverMagic)) {
+            stage = "screensaver";
+            return mgfxLinuxScreenSaver(self, argc, argv);
         }
 #endif
 #ifdef MGFX_CLI_EMBED_MPV

@@ -7,6 +7,10 @@
 #include <array>
 #include <execution>
 #include <numeric>
+#elif !defined(__APPLE__)
+#include <atomic>
+#include <thread>
+#include <vector>
 #endif
 
 namespace {
@@ -77,8 +81,22 @@ struct RasterSketch {
         std::array<int, 16> rows;
         std::iota(rows.begin(), rows.end(), 0);
         std::for_each(std::execution::par, rows.begin(), rows.begin() + count, drawTile);
-#else
+#elif defined(__APPLE__)
         dispatch_apply(count, DISPATCH_APPLY_AUTO, ^(size_t i) { drawTile(int(i)); });
+#else
+        // libstdc++'s parallel algorithms would need TBB.
+        std::atomic<int> nextTile{0};
+        auto worker = [&] {
+            for (int i; (i = nextTile++) < count;)
+                drawTile(i);
+        };
+        const int helpers = std::min<int>(count, std::max(1u, std::thread::hardware_concurrency())) - 1;
+        std::vector<std::thread> threads;
+        for (int i = 0; i < helpers; ++i)
+            threads.emplace_back(worker);
+        worker();
+        for (auto& thread : threads)
+            thread.join();
 #endif
     }
     void tick(bool independent) {

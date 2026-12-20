@@ -35,11 +35,12 @@ For editor completion and type checking, run `mgfx types > mgfx.d.ts` or include
 [TypeScript setup](cli/README.md#typescript-and-javascript-editors) and
 [interactive sketch](examples/typescript/sketch.ts).
 
-## macOS and Windows screen savers
+## macOS, Windows and Linux screen savers
 
 Run `mgfx compile examples/screensaver/sketch/main.js --screensaver -o Ribbons`
 to create a [standalone screen saver](cli/README.md#screen-savers).
-The CLI writes `Ribbons.saver` on macOS and `Ribbons.scr` on Windows.
+The CLI writes `Ribbons.saver` on macOS, `Ribbons.scr` on Windows and a
+`Ribbons` executable for XScreenSaver or a Wayland idle daemon on Linux.
 
 Run `make screensaver` to build `MGFX Sketch.saver` on macOS or
 a self-contained `MGFX Sketch.scr` on Windows in `build/screensaver/`. Edit

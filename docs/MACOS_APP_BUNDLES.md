@@ -4,17 +4,17 @@ This document explains how to create macOS App Bundles for MGFX applications, pa
 
 ## Why App Bundles?
 
-On macOS, certain system features require applications to be distributed as `.app` bundles with an `Info.plist` file. Without a proper bundle:
-
-- Camera permission dialogs won't appear
-- Microphone access won't work
-- Other privacy-sensitive APIs may fail silently
-
-Raw executables cannot request these permissions - macOS requires the app to be bundled with metadata describing why it needs access.
+An app bundle groups an executable, privacy usage descriptions, resources
+and shared libraries. MGFX builds `js_canvas_demo` as a bundle on macOS
+when camera or LabSound support is enabled. The command-line tool uses
+another arrangement. [Cli.cmake](../cmake/Cli.cmake) embeds the
+[CLI property list](../cli/Info.plist) in the executable's `__TEXT,__info_plist`
+section at link time.
 
 ## Info.plist Requirements
 
-The `Info.plist` file is an XML property list that describes your application to macOS. It must be placed inside the bundle at `YourApp.app/Contents/Info.plist`.
+For a bundle, place the property list at `YourApp.app/Contents/Info.plist`.
+Include usage descriptions for the devices the application accesses.
 
 ### Minimal Info.plist
 
@@ -99,6 +99,8 @@ Here's the `Info.plist` used by `js_canvas_demo`:
     <string>APPL</string>
     <key>CFBundleVersion</key>
     <string>1.0</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>JavaScript sketches can use the microphone for audio analysis and recording.</string>
     <key>NSCameraUsageDescription</key>
     <string>This app requires camera access to display video from your camera in JavaScript scripts.</string>
     <key>NSCameraUseContinuityCameraDeviceType</key>
@@ -127,7 +129,10 @@ add_custom_command(TARGET my_app POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         $<TARGET_FILE:SDL3::SDL3>
         $<TARGET_FILE_DIR:my_app>/../Frameworks/$<TARGET_FILE_NAME:SDL3::SDL3>
-    COMMENT "Copying shared libraries to bundle"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_FILE:mgfx>
+        $<TARGET_FILE_DIR:my_app>/../Frameworks/$<TARGET_FILE_NAME:mgfx>
+    COMMENT "Copying SDL3 and MGFX to the bundle"
 )
 
 # Set rpath so executable finds libraries in Frameworks/
@@ -168,7 +173,7 @@ my_app.app/
 To only create bundles when needed (e.g., for camera support):
 
 ```cmake
-if(APPLE AND MGFX_ENABLE_CAMERA)
+if(APPLE AND (MGFX_ENABLE_CAMERA OR MGFX_ENABLE_LABSOUND))
     set_target_properties(my_app PROPERTIES
         MACOSX_BUNDLE TRUE
         MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/Info.plist
@@ -177,18 +182,17 @@ if(APPLE AND MGFX_ENABLE_CAMERA)
 else()
     # Non-bundle: just copy libraries next to executable
     target_copy_sdl3_binaries(my_app)
+    target_copy_mgfx_binaries(my_app)
 endif()
 ```
 
 ## First Launch Permissions
 
-When your bundled app first requests a permission (like camera access):
-
-1. **Launch from Finder**: Double-click the `.app` bundle in Finder
-2. **Permission Dialog**: macOS shows the permission request with your `NSCameraUsageDescription` text
-3. **User Grants/Denies**: The choice is remembered in System Preferences
-
-If you launch from terminal (`./my_app.app/Contents/MacOS/my_app`), the permission dialog may not appear on first run. Always launch bundled apps from Finder initially.
+Test the same launch path your users will use. For a bundle, open the
+`.app` in Finder or run `open my_app.app`. Trigger camera or microphone
+access and check the usage description if a prompt appears. Previous
+decisions can suppress a new prompt. Check Privacy & Security in System
+Settings when testing a different launch path, such as a terminal.
 
 ### Resetting Permissions (for testing)
 
@@ -204,15 +208,15 @@ tccutil reset All com.yourcompany.your-app
 
 ### Permission Dialog Not Appearing
 
-1. Ensure you're launching the `.app` bundle, not the raw executable
-2. Verify `Info.plist` is at the correct path inside the bundle
+1. Check which app or terminal launched the process and its existing permissions.
+2. Verify the usage keys in the bundle's `Contents/Info.plist` or the executable's embedded plist.
 3. Check that the bundle identifier in code matches `CFBundleIdentifier`
 4. Try resetting permissions with `tccutil`
 
 ### Camera Returns No Frames
 
 1. Check `camera.permissionState()` - it may be `Denied`
-2. Open System Preferences > Privacy & Security > Camera
+2. Open System Settings > Privacy & Security > Camera
 3. Ensure your app is listed and enabled
 4. Try removing and re-adding the permission
 
@@ -226,4 +230,4 @@ tccutil reset All com.yourcompany.your-app
 
 - [Apple: Information Property List](https://developer.apple.com/documentation/bundleresources/information_property_list)
 - [Apple: Requesting Authorization for Media Capture](https://developer.apple.com/documentation/avfoundation/capture_setup/requesting_authorization_to_capture_and_save_media)
-- [Camera Capture documentation](../CLAUDE.md#camera-capture) in CLAUDE.md
+- [MGFX camera API](../include/mgfx/mgfx_camera.h)

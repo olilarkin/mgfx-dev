@@ -22,7 +22,9 @@ When using post-processing effects like CRT or bloom, HUD elements (score, lives
 **JavaScript:**
 ```javascript
 // Game scene - affected by CRT shader
-postprocess.addEffect('crt', { scanlineIntensity: 0.4, curvature: 0.06 });
+postprocess.addEffect('crt');
+postprocess.setEffectParam('crt', 'scanlineIntensity', 0.4);
+postprocess.setEffectParam('crt', 'curvature', 0.06);
 
 function draw(t) {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -42,7 +44,8 @@ requestAnimationFrame(draw);
 
 **C++:**
 ```cpp
-window->setOverlayRenderCallback([](SkCanvas* canvas) {
+// Capture an initialized SkFont by value for the callback.
+window->setOverlayRenderCallback([font](SkCanvas* canvas) {
     // Render crisp HUD elements here
     SkPaint paint;
     paint.setColor(SK_ColorWHITE);
@@ -62,7 +65,7 @@ See the JavaScript scripting documentation for full overlay canvas and ImGui API
 | `colorgrade` | saturation, contrast, brightness, gamma, temperature | Color adjustment |
 | `crt` | scanlineIntensity, curvature, chromaticAberration, vignetteIntensity, flickerIntensity, noiseIntensity | CRT monitor simulation |
 | `filmgrain` | intensity, speed, colored | Film grain overlay |
-| `bloom` | threshold, intensity, blurPasses | Glow on bright areas |
+| `bloom` | threshold, intensity, blurPasses (C++ only) | Glow on bright areas |
 
 ## C++ API
 
@@ -72,7 +75,7 @@ See the JavaScript scripting documentation for full overlay canvas and ImGui API
 #include <mgfx/mgfx_postprocess.h>
 #include <mgfx/mgfx_postprocess_effects.h>
 
-// Create pipeline
+// Keep the pipeline alive while attached to the window.
 auto pipeline = mgfx::PostProcessPipeline::Create(
     window->device(),
     window->queue(),
@@ -131,21 +134,20 @@ window->setSkiaRenderCallback([](SkCanvas* canvas) {
 
 ## JavaScript API
 
-The `postprocess` singleton is available in JavaScript canvas scripts:
+Add each effect by name and set its parameters individually. The native
+binding ignores a second options argument to `addEffect`. JavaScript
+`setEffectParam` calls the float setter, so integer-only settings such
+as bloom's `blurPasses` keep their defaults.
 
 ```javascript
-// Add effect with parameters
-postprocess.addEffect('crt', {
-    scanlineIntensity: 0.3,
-    curvature: 0.02,
-    noiseIntensity: 0.05
-});
+postprocess.addEffect('crt');
+postprocess.setEffectParam('crt', 'scanlineIntensity', 0.3);
+postprocess.setEffectParam('crt', 'curvature', 0.02);
+postprocess.setEffectParam('crt', 'noiseIntensity', 0.05);
 
-postprocess.addEffect('bloom', {
-    threshold: 0.6,
-    intensity: 1.5,
-    blurPasses: 4
-});
+postprocess.addEffect('bloom');
+postprocess.setEffectParam('bloom', 'threshold', 0.6);
+postprocess.setEffectParam('bloom', 'intensity', 1.5);
 
 // Modify effect parameters
 postprocess.setEffectParam('bloom', 'intensity', 2.0);
@@ -164,11 +166,9 @@ postprocess.enabled = false;
 
 ```javascript
 // Neon glow effect
-postprocess.addEffect('bloom', {
-    threshold: 0.5,
-    intensity: 2.0,
-    blurPasses: 5
-});
+postprocess.addEffect('bloom');
+postprocess.setEffectParam('bloom', 'threshold', 0.5);
+postprocess.setEffectParam('bloom', 'intensity', 2.0);
 
 function draw(t) {
     ctx.fillStyle = '#000011';
@@ -227,21 +227,21 @@ Simulates a CRT monitor display.
 Adds animated film grain texture.
 - `intensity` (0-0.5): Grain visibility
 - `speed` (1-30): Animation speed
-- `colored` (bool): Colored vs monochrome grain
+- `colored` selects colored (1) or monochrome (0) grain. Use numeric values in JavaScript.
 
 ### Bloom
 Creates a glow around bright areas.
 - `threshold` (0-1): Brightness cutoff for glow
 - `intensity` (0-3): Glow strength
-- `blurPasses` (1-10): Blur iterations (more = softer)
+- `blurPasses` controls blur iterations (1–10, default 3). Set it with `setInt` in C++.
 
 ## Performance Considerations
 
 1. **Effect Order**: Effects are processed in the order added. Place expensive effects (bloom) after cheaper ones.
 
-2. **Bloom Performance**: Bloom uses multiple render passes. Reduce `blurPasses` for better performance.
+2. **Bloom performance** depends on the number of blur passes. C++ callers can lower `blurPasses`.
 
-3. **Resolution**: Post-processing operates at full resolution. Consider window size for performance-critical applications.
+3. **Resolution** affects the cost of the full-size output and intermediate passes. Bloom uses half-resolution textures for its blur.
 
 4. **Disable When Not Needed**: Use `pipeline->setEnabled(false)` to bypass all processing when effects aren't needed.
 
@@ -255,7 +255,7 @@ public:
     const char* name() const override { return "myeffect"; }
 
     bool initialize(const mgfx::PostProcessContext& ctx) override {
-        // Create pipeline, uniform buffer, sampler
+        // Keep the pipeline alive while attached to the window., uniform buffer, sampler
         return true;
     }
 

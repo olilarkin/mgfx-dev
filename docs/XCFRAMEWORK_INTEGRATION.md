@@ -2,19 +2,28 @@
 
 ## Overview
 
-`MGFX.xcframework` is a self-contained static library that bundles MGFX and all its dependencies (Skia, Dawn, SDL3, QuickJS) into a single `libmgfx.a` per platform slice. It ships with minimal headers: only the MGFX public API and `webgpu.h`.
+`MGFX.xcframework` combines MGFX and dependencies such as Skia, Dawn, SDL3
+and QuickJS into one `libmgfx.a` per slice. The packaged headers include
+the MGFX public API, `webgpu/webgpu.h` and `dawn/dawn_version.h`.
 
 ## Supported Platforms
 
 | Slice | Architectures |
 |-------|---------------|
-| macOS | arm64 (or arm64 + x86_64 universal) |
+| macOS | arm64 |
 | iOS | arm64 |
-| iOS Simulator | arm64 + x86_64 |
+| iOS Simulator | arm64 |
 | visionOS | arm64 |
 | visionOS Simulator | arm64 |
 
+The [packaging script](../scripts/build-xcframework.sh) thins universal
+archives to arm64 before merging, including macOS and iOS Simulator inputs.
+The [link check](../scripts/check-xcframework.sh) tests arm64 only.
+
 ## Building
+
+Follow the [preset and submodule requirements](../README.md#requirements)
+and install Xcode with the SDKs for the requested platforms.
 
 ```bash
 make xcframework                                            # All slices, then a link check of each one
@@ -136,18 +145,26 @@ WebGPU is available as:
 
 ## Compile Definitions
 
-The XCFramework is built with the following features enabled. Define these in your target's preprocessor macros to match:
+Compile consumers as C++20. Match the public definitions of each slice in
+the target's preprocessor macros. These are common to the default builds.
 
 ```
 MGFX_HAS_GRAPHITE=1
 MGFX_HAS_SVG=1
 MGFX_HAS_SKPARAGRAPH=1
 MGFX_HAS_JS=1
-MGFX_HAS_CAMERA=1
+MGFX_HAS_MARKDOWN=1
 MGFX_HAS_SFX=1
 ```
 
-> **Note:** `MGFX_HAS_IMGUI` is only defined for macOS builds. ImGui is not available on iOS or visionOS.
+For the default **macOS** slice also define `MGFX_HAS_IMGUI=1` and
+`MGFX_HAS_WEBVIEW=1`. Leave both undefined on iOS and visionOS, including
+simulators. `MGFX_HAS_IMGUI` changes the layout of `mgfx::Config`.
+
+Camera capture defaults to off. Leave `MGFX_HAS_CAMERA` undefined unless
+you built that slice with camera support. For custom builds, check the
+public definitions on the `mgfx` target for each SDK. Defining an
+`#ifdef`-guarded macro to zero still enables the guarded declarations.
 
 ## Using Skia Types
 
@@ -158,7 +175,7 @@ Most MGFX headers use forward declarations for Skia types (`SkImage`, `sk_sp<T>`
 | Header | Skia Dependency | Notes |
 |--------|----------------|-------|
 | `mgfx_controls_bitmap.h` | `SkImage.h` | Header-only template; needs full include |
-| All others | Forward declarations only | Compile without Skia headers |
+| `mgfx_skia.h` | `SkCanvas.h` and `SkSurface.h` | Includes both headers directly |
 
 ### When You Need Skia Headers
 
@@ -179,12 +196,17 @@ $(SRCROOT)/path/to/skia
 
 The Skia headers must match the version bundled in `libmgfx.a`. You can find the headers in the prebuilt Skia package used to build the framework (typically under `skia_prebuilt-src/include/`).
 
-> **Tip:** Many MGFX workflows (2D canvas drawing, shaders, widgets, JS scripting, audio) don't require direct Skia type access. The `Canvas2D` API, `RuntimeShader`, widget system, and JS engine all work without Skia headers.
+For Canvas2D drawing through a borrowed `SkCanvas*`, the forward
+declaration is sufficient. Include the matching Skia headers when you
+need concrete Skia types.
 
 ## Minimal Example (macOS)
 
-```objc
-// AppDelegate.m
+Use an Objective-C++ source file and call `runMGFX()` on the main thread
+when MGFX owns the event loop.
+
+```objective-c++
+// AppDelegate.mm
 #import <Cocoa/Cocoa.h>
 
 #include <mgfx/mgfx.h>
@@ -198,46 +220,53 @@ void runMGFX() {
     config.width = 800;
     config.height = 600;
 
-    mgfx::Context ctx(config);
-    auto* win = ctx.mainWindow();
+    auto ctx = mgfx::Context::Create(config);
+    if (!ctx) return;
+    auto* win = ctx->windows().front();
 
-    win->setDrawCallback([](mgfx::Canvas2D& canvas, float width, float height) {
+    win->setSkiaRenderCallback([win](SkCanvas* skia) {
+        mgfx::Canvas2D canvas(skia);
+        float scale = win->effectiveScale();
+        canvas.scale(scale, scale);
         canvas.setFillStyle("#2196F3");
-        canvas.fillRect(50, 50, width - 100, height - 100);
+        canvas.fillRect(50, 50, 700, 500);
 
         canvas.setFillStyle("white");
         canvas.setFont("24px sans-serif");
         canvas.fillText("Hello from MGFX!", 100, 100);
     });
 
-    ctx.run();
+    ctx->run();
 }
 ```
 
 ## Plugin Mode (Embedding in a Host App)
 
-For embedding MGFX into an existing app (e.g., an audio plugin):
+Pass the host's NSView when creating the context on macOS.
 
 ```cpp
 #include <mgfx/mgfx.h>
-#include <mgfx/mgfx_context.h>
-#include <mgfx/mgfx_window.h>
 
-// Attach to an existing native view
-mgfx::Config config;
-config.title = "Plugin UI";
-config.width = 600;
-config.height = 400;
-
-mgfx::Context ctx(config);
-auto* win = ctx.mainWindow();
-win->attachToNativeParent(parentNSView);  // NSView* on macOS
-
-// Non-blocking mode for plugin integration
-ctx.start();
-// ... later ...
-ctx.stop();
+std::unique_ptr<mgfx::Context> attachEditor(void* parentNSView) {
+    mgfx::Config config;
+    config.nativeView = parentNSView;
+    config.width = 600;
+    config.height = 400;
+    auto ctx = mgfx::Context::Create(config);
+    if (!ctx) return nullptr;
+    auto* win = ctx->windows().front();
+    win->setSkiaRenderCallback([](SkCanvas* skia) {
+        mgfx::Canvas2D canvas(skia);
+        // Draw the editor here.
+    });
+    ctx->start();
+    return ctx;
+}
 ```
+
+Check the result and retain the context while the editor is open. Call
+`ctx->pollEvents()` on the host UI thread. Call `ctx->stop()` from the host
+to join the worker before destroying the view.
 
 ## Troubleshooting
 
@@ -248,4 +277,6 @@ You're including a header that returns Skia types but haven't added Skia headers
 You're likely missing a required system framework. See [Required System Frameworks](#required-system-frameworks). Common missing ones: `Metal`, `QuartzCore`, `IOSurface`.
 
 ### "webgpu/webgpu.h not found"
-The framework's `Headers/webgpu/` directory isn't in your search path. Verify the xcframework is properly added to your target.
+Verify that the XCFramework is added to your target. The include search
+path must contain the selected slice's `Headers` directory so both
+`webgpu/webgpu.h` and `dawn/dawn_version.h` resolve.

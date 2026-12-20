@@ -1,6 +1,9 @@
 # Linux Setup
 
-This guide covers setting up the build environment for mgfx on Linux.
+For preset builds use CMake 3.25+, Ninja, ccache and a C++20 toolchain
+with `std::format` and `std::span`. Check the versions supplied by your
+distribution and [initialize the submodules](../README.md#building)
+before configuring.
 
 ## Ubuntu/Debian
 
@@ -17,6 +20,14 @@ sudo apt-get update && sudo apt-get install -y \
     libfontconfig1-dev libfreetype-dev libglu1-mesa-dev \
     libx11-xcb-dev libxcb1-dev libxcb-xkb-dev \
     libpipewire-0.3-dev libwayland-dev libdecor-0-dev liburing-dev
+```
+
+For optional WebView support, also install the WebKitGTK 4.1 and GTK 3
+development packages. CMake skips the Linux backend if it cannot find
+both, even when `MGFX_ENABLE_WEBVIEW=ON`.
+
+```bash
+sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev
 ```
 
 ### Build
@@ -61,7 +72,7 @@ sudo pacman -S base-devel git cmake ninja clang ccache python \
 ### Install Dependencies
 
 ```bash
-sudo zypper in gcc gcc-c++ git cmake ninja clang python3 \
+sudo zypper in gcc gcc-c++ git cmake ninja clang ccache python3 \
     libunwind-devel libusb-1_0-devel Mesa-libGL-devel libxkbcommon-devel \
     libdrm-devel libgbm-devel pipewire-devel libpulse-devel sndio-devel \
     Mesa-libEGL-devel alsa-devel xwayland-devel wayland-devel \

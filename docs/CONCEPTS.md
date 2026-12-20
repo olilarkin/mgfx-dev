@@ -24,10 +24,11 @@ These concepts describe the requirements for various callback types used through
 struct WGPURenderPassEncoderImpl;
 typedef WGPURenderPassEncoderImpl* WGPURenderPassEncoder;
 
+class SkCanvas;
+
 namespace mgfx {
 
-class Event;
-class SkCanvas;
+struct Event;
 
 // Concept for WebGPU render callbacks
 template<typename F>
@@ -35,7 +36,7 @@ concept RenderCallable = std::invocable<F, WGPURenderPassEncoder>;
 
 // Concept for Skia render callbacks (used with Graphite backend)
 template<typename F>
-concept SkiaRenderCallable = std::invocable<F, SkCanvas*>;
+concept SkiaRenderCallable = std::invocable<F, ::SkCanvas*>;
 
 // Concept for event handler callbacks
 template<typename F>
@@ -70,7 +71,7 @@ If you were to use concepts internally:
 void setRenderCallback(std::function<void(WGPURenderPassEncoder)> callback);
 
 // You could use (for internal/template code):
-template<RenderCallable F>
+template<mgfx::RenderCallable F>
 void setRenderCallbackImpl(F&& callback) {
     // Implementation
 }

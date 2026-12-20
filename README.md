@@ -2,6 +2,9 @@
 
 A multi-window WebGPU graphics framework using SDL3 for window management, designed for plugins and standalone apps.
 
+For a first build, check the [tool requirements](#requirements) and
+[initialize the submodules](#building) before running the commands below.
+
 [Run the web examples](https://olilarkin.github.io/mgfx/) in a browser with WebGPU and JSPI.
 The [Web examples workflow](.github/workflows/web-examples.yml) publishes the public site
 from `main` using GitHub Pages with GitHub Actions as its source. It needs the
@@ -54,8 +57,8 @@ TypeScript, rendering modes and testing without changing system settings.
 ### Core Framework
 - **Multi-window support** - Create and manage multiple windows with independent rendering and event handling
 - **WebGPU rendering** - Modern GPU API with Dawn (via Skia Graphite)
-- **Dual run modes** - Blocking `run()` for standalone apps; non-blocking `start()`/`stop()` for plugins
-- **Thread-safe updates** - `postUpdate()` queue for safe cross-thread communication (e.g., audio→UI)
+- **Run modes** - `run()` blocks in standalone apps. In plugins, `start()` returns immediately and the host's `stop()` waits for the render thread to finish.
+- **Cross-thread updates** - `postUpdate()` takes a lock and may allocate. Use a preallocated single-producer, single-consumer sender for real-time audio. See [Audio visualization](docs/audio_visualization.md).
 - **HiDPI/Retina support** - Automatic display scale detection and pixel-perfect rendering
 
 ### 2D Graphics (Skia Graphite)
@@ -95,8 +98,8 @@ TypeScript, rendering modes and testing without changing system settings.
 
 ### Text Input Widget
 - **TextInput** - Native-feel text editing
-- **Selection** - Click, drag, double-click word selection
-- **Keyboard shortcuts** - Ctrl+A/C/V/X/Z, arrow keys, Home/End
+- **Selection** - Click to place the caret, drag to select, or extend selection with Shift and the arrow keys
+- **Keyboard shortcuts** - Ctrl/Cmd+A, arrows, Home and End. Hosts supply clipboard actions and undo.
 - **Multi-line option** - Single-line or multi-line modes
 - **Styling** - Configurable colors for text, selection, cursor, placeholder
 
@@ -141,7 +144,7 @@ TypeScript, rendering modes and testing without changing system settings.
 - **[TypeGPU on native WebGPU](examples/typegpu/README.md)** - Compile TypeScript shaders and run eight upstream examples, including boids, confetti and ray marching
 - **QuickJS integration** - Enable with `MGFX_ENABLE_JS=ON`
 - **ES modules** - Modern JavaScript module loading
-- **Canvas2D bindings** - Full Canvas API accessible from JavaScript
+- **Canvas2D bindings** - See the [JavaScript declarations](types/mgfx.d.ts) and [WebGPU coverage](docs/webgpu-js-api.md). Canvas supports a single numeric `roundRect` radius and omits `reset`, `createConicGradient` and `getContextAttributes`.
 - **Timer support** - setTimeout, setInterval, requestAnimationFrame
 - **Hot reload** - Reload scripts without restarting
 - **Event dispatch** - Handle input events in JavaScript
@@ -152,35 +155,54 @@ TypeScript, rendering modes and testing without changing system settings.
 
 ### Plugin Embedding
 - **Native view attachment** - Embed in NSView (macOS) or HWND (Windows)
-- **Non-blocking mode** - Vsync-driven render thread via `start()`/`stop()`
-- **Static linking** - `MGFX_STATIC` option for self-contained plugins
+- **Threaded rendering** - Call `start()`, poll events on the host UI thread and invalidate the window when content changes
+- **Static linking** - `MGFX_STATIC` links MGFX into the plugin
 
 ## Requirements
 
-- C++17 compiler
-- CMake 3.11+
-- Ninja (optional, recommended)
-- ccache (optional, for faster rebuilds)
+- A C++20 compiler and standard library with `std::format` and `std::span`
+- Git and CMake 3.25+ (required for the version 6 preset file)
+- Ninja for the presets and Makefile recipes, including `make release` and `make cli`
+- ccache for the presets. The Makefile detects it when available.
+
+On macOS, install the command-line tools for Xcode and run `brew install cmake ninja ccache`.
+See also [Linux setup](docs/linux-setup.md) and [Windows ARM64](docs/WINDOWS_ARM64.md).
 
 ## Building
 
+From the repository root, choose one of the following paths. The first
+configure downloads Skia unless a local build is supplied.
+
+### Default build with JavaScript
+
+Several submodules use GitHub SSH URLs even if you cloned MGFX over HTTPS.
+Configure SSH access and ensure you can read the private `modules/jsengine`
+repository. Recursive initialization also checks out its QuickJS dependency.
+
 ```bash
-# Basic build
-cmake -B build
-cmake --build build
-
-# With Ninja (faster)
-cmake -B build -G Ninja
-cmake --build build
-
-# With Ninja + ccache (fastest rebuilds)
-cmake -B build -G Ninja -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-cmake --build build
+git submodule update --init --recursive
+cmake --preset release
+cmake --build --preset release
 ```
 
-On macOS, install dependencies with:
+The release preset writes to `build/release`. For a manual build with your
+default generator, use a separate directory. This path can omit Ninja and
+ccache.
+
 ```bash
-brew install ninja ccache
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+```
+
+### Native C++ build without jsengine
+
+To use only the public submodules over HTTPS, skip jsengine and turn off
+JavaScript. The CLI and screen saver targets require JavaScript.
+
+```bash
+git -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --recursive -- modules ':(exclude)modules/jsengine'
+cmake -S . -B build/native-cpp -G Ninja -DCMAKE_BUILD_TYPE=Release -DMGFX_ENABLE_JS=OFF
+cmake --build build/native-cpp
 ```
 
 ## Build Options
@@ -188,7 +210,8 @@ brew install ninja ccache
 | Option | Default | Description |
 |--------|---------|-------------|
 | `MGFX_BUILD_SCREENSAVER` | OFF | macOS and Windows screen saver template. Requires static linking, JavaScript and Graphite. |
-| `MGFX_STATIC` | OFF | Static linking: self-contained apps and plugins. On Windows this gives a single `.exe`; see [Distributing a Windows App](Documentation/README.md#distributing-a-windows-app) |
+| `MGFX_STATIC` | OFF | Link MGFX statically. Windows apps may still need ICU data, ANGLE or libmpv DLLs and assets. See [Distributing a Windows App](Documentation/README.md#distributing-a-windows-app). |
+| `MGFX_ENABLE_JS` | ON | Build JavaScript support through jsengine. Disable for the [native C++ build](#native-c-build-without-jsengine). |
 | `MGFX_ENABLE_IMGUI` | ON | Enable Dear ImGui integration |
 | `SKIA_USE_GRAPHITE` | ON | Use Skia Graphite GPU backend with Dawn |
 | `MGFX_ENABLE_VIDEO` | OFF | [Movie playback](Documentation/video.md) on macOS, iOS, Windows and Linux: AVFoundation on Apple, libmpv elsewhere (`make release VIDEO=1`). |
@@ -361,12 +384,15 @@ Requests with `{sysex: true}` reject. When MIDI is off,
 
 ## Examples
 
+These paths assume the release preset. Use `build/native-cpp` for the
+C++-only build, or the generator's output directory for a manual build.
+
 ```bash
-./build/triangle_demo      # WebGPU triangle with drag-to-move, scroll-to-zoom
-./build/skia_demo          # Skia 2D graphics demo
-./build/event_viewer       # Event testing/debugging
-./build/dialogs_test       # Native dialog testing
-./build/multiwindow_demo   # Multi-window support demo
+./build/release/triangle_demo      # WebGPU triangle with drag-to-move, scroll-to-zoom
+./build/release/skia_demo          # Skia 2D graphics demo
+./build/release/event_viewer       # Event testing/debugging
+./build/release/dialogs_test       # Native dialog testing
+./build/release/multiwindow_demo   # Multi-window support demo
 ```
 
 ### Audiovisual demos
@@ -460,4 +486,6 @@ destroying the parent view.
 
 ## License
 
-TBC - GPLv3 for now
+MGFX provisionally lists GPLv3. This checkout contains no project-level
+license file. The maintainers still need to confirm the terms and add the
+corresponding license text.

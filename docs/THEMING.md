@@ -102,7 +102,9 @@ console.log(Theme.current);  // 'dark' or 'light'
 
 ### CLI Support
 
-All examples support the `--theme` argument:
+The example argument parser recognizes `--theme`. An example must also
+call `args.applyTheme()` to use the selected palette. The paragraph and
+widget examples do this. The triangle example skips that step.
 
 ```bash
 ./build/release/paragraph_demo --theme=dark
@@ -150,31 +152,33 @@ style.fgColor = mgfx::theme::success();  // Override just foreground
 knob->setStyle(style);
 ```
 
-### 2. No OS Theme Detection
+### 2. Following the OS theme
 
-The system does not currently detect the operating system's light/dark mode preference.
-
-**Future improvement:** Auto-detect and respond to OS theme changes:
+`Context::systemTheme()` reports `Light`, `Dark` or `Unknown`. MGFX
+reports changes with `SystemThemeChanged`. The application decides when
+to change the palette. For example, in a standalone app with
+`<mgfx/mgfx_theme.h>` included, apply the initial preference and handle
+changes in the window's event callback.
 
 ```cpp
-// Proposed API
-mgfx::theme::setAutoDetect(true);  // Follow OS preference
-
-// Or query manually
-if (mgfx::theme::systemPrefersDark()) {
-    mgfx::theme::setTheme(mgfx::theme::themes::Dark);
-}
-
-// Callback for theme changes
-mgfx::theme::onSystemThemeChange([](bool isDark) {
-    // Handle theme change
+auto followSystem = [&](mgfx::SystemTheme preference) {
+    if (preference == mgfx::SystemTheme::Dark)
+        ctx->setTheme(mgfx::theme::themes::Dark);
+    else if (preference == mgfx::SystemTheme::Light)
+        ctx->setTheme(mgfx::theme::themes::Light);
+    else
+        return;  // Keep the existing palette for Unknown.
+    ctx->invalidateAll();
+};
+followSystem(ctx->systemTheme());
+window->setEventCallback([followSystem](const mgfx::Event& event) {
+    if (event.type == mgfx::Event::Type::SystemThemeChanged)
+        followSystem(event.systemTheme.theme);
 });
 ```
 
-Platform APIs for detection:
-- **macOS:** `NSApp.effectiveAppearance` / `NSAppearance`
-- **Windows:** Registry key `AppsUseLightTheme` or `UISettings.GetColorValue`
-- **Linux:** Portal API `org.freedesktop.portal.Settings` / GTK settings
+Draw with the current theme and refresh any cached widget styles when
+the palette changes.
 
 ### 3. Inline Color Values in Examples
 
@@ -298,10 +302,9 @@ Theme = {
 - [ ] Consider theme-aware default styles for widgets
 
 ### Phase 3: OS Integration
-- [ ] Implement OS theme detection (macOS, Windows, Linux)
-- [ ] Add `theme::systemPrefersDark()` query
-- [ ] Add `theme::setAutoDetect()` mode
-- [ ] Add callback for OS theme changes
+- [x] Query the OS preference using `Context::systemTheme()`
+- [x] Report changes through `SystemThemeChanged`
+- [ ] Add an opt-in mode to apply the OS palette automatically
 
 ### Phase 4: Advanced Features
 - [ ] Theme persistence (save/load preference)

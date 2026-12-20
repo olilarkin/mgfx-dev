@@ -1,10 +1,14 @@
 # MGFX Widget System
 
-A retained-mode widget library for building plugin UIs, inspired by iPlug2's IGraphics but with modern C++17 design and proper focus management.
+A retained-mode C++20 widget library for plugin UIs, inspired by iPlug2's IGraphics.
 
 > **See also:** [widget_controls.md](widget_controls.md) for a comprehensive reference of all 36+ built-in controls including meters, text input, keyboards, and more.
 
 ## Quick Start
+
+This fixed-layout standalone example forwards left-button dragging and
+tracks keyboard modifiers. For a resizable editor, update the root bounds
+and layout when the logical window size changes.
 
 ```cpp
 #include <mgfx/mgfx.h>
@@ -12,56 +16,76 @@ A retained-mode widget library for building plugin UIs, inspired by iPlug2's IGr
 #include <mgfx/mgfx_widget_context.h>
 #include <mgfx/mgfx_controls_vector.h>
 
-// Create context and window
-auto ctx = mgfx::Context::Create(mgfx::Config{.title = "My Plugin", .width = 800, .height = 600});
-if (!ctx) return 1;
-auto* window = ctx->windows().front();
+int main() {
+    auto ctx = mgfx::Context::Create(mgfx::Config{
+        .title = "My Plugin", .width = 800, .height = 600});
+    if (!ctx) return 1;
+    auto* window = ctx->windows().front();
+    mgfx::WidgetContext widgets(window);
+    auto* root = widgets.root();
+    root->setBounds(mgfx::Rect::xywh(0, 0, 800, 600));
+    auto* knob = root->createChild<mgfx::VectorKnob>(
+        mgfx::Rect::xywh(100, 100, 80, 80));
+    knob->setValue(0.75);
 
-// Create widget context for the window
-auto widgetCtx = std::make_unique<mgfx::WidgetContext>(window);
-auto* root = widgetCtx->root();
-
-// Create a knob
-auto* knob = root->createChild<mgfx::VectorKnob>(
-    mgfx::Rect(100, 100, 80, 80),  // bounds
-    0                               // parameter index (or kNoParameter)
-);
-knob->setValue(0.75);
-knob->setActionFunc([](mgfx::Widget* w) {
-    auto* k = static_cast<mgfx::VectorKnob*>(w);
-    printf("Knob value: %.2f\n", k->value());
-});
-
-// Render in Skia callback
-window->setSkiaRenderCallback([&](SkCanvas* canvas) {
-    mgfx::Canvas2D ctx(canvas);
-    ctx.setFillStyle(0xFF1A1A2E);
-    ctx.fillRect(0, 0, 800, 600);
-    widgetCtx->drawAll(ctx);
-});
-
-ctx->run();
+    mgfx::Modifiers mods{};
+    window->setEventCallback([&](const mgfx::Event& event) {
+        using Type = mgfx::Event::Type;
+        using Button = mgfx::MouseButton;
+        switch (event.type) {
+            case Type::KeyDown:
+            case Type::KeyUp:
+                mods = mgfx::Modifiers::fromSDL(static_cast<uint16_t>(event.key.mod));
+                break;
+            case Type::WindowFocusLost:
+                mods = {};
+                break;
+            case Type::MouseButtonDown:
+                if (event.button.button == 1)
+                    widgets.dispatchMouseDown(event.button.x, event.button.y, Button::Left, mods);
+                break;
+            case Type::MouseButtonUp:
+                if (event.button.button == 1)
+                    widgets.dispatchMouseUp(event.button.x, event.button.y, Button::Left, mods);
+                break;
+            case Type::MouseMotion:
+                widgets.dispatchMouseMove(event.motion.x, event.motion.y, mods);
+                break;
+            default:
+                break;
+        }
+    });
+    window->setSkiaRenderCallback([&](SkCanvas* canvas) {
+        mgfx::Canvas2D painter(canvas);
+        float scale = window->effectiveScale();
+        painter.scale(scale, scale);
+        painter.setFillStyle(0xFF1A1A2E);
+        painter.fillRect(0, 0, 800, 600);
+        widgets.drawAll(painter);
+    });
+    ctx->run();
+}
 ```
 
 ## Layout with Rect
 
-The `Rect` class provides iPlug2-style subdivision for precise UI layout:
+`Rect(left, top, right, bottom)` takes edge coordinates. Use `Rect::xywh(x, y, width, height)` when you have dimensions.
 
 ```cpp
 mgfx::Rect window(0, 0, 800, 600);
 
 // Padding
 mgfx::Rect content = window.padded(20);           // All sides
-mgfx::Rect content = window.padded(10, 20, 10, 20); // L, T, R, B
+mgfx::Rect inset = window.padded(10, 20, 10, 20); // L, T, R, B
 
 // Proportional splits
 mgfx::Rect left = content.fracHorizontal(0.3f);        // Left 30%
 mgfx::Rect right = content.fracHorizontal(0.7f, true); // Right 70%
-mgfx::Rect top = content.fracVertical(0.5f);           // Top 50%
+mgfx::Rect top = content.fracVertical(0.5f, true);     // Top 50%
 
 // Grid subdivision
-mgfx::Rect cell = content.subHorizontal(4, 2);  // 4 columns, get column 2
-mgfx::Rect cell = content.subVertical(3, 0);    // 3 rows, get row 0
+mgfx::Rect column = content.subHorizontal(4, 2); // Column 2 of 4
+mgfx::Rect row = content.subVertical(3, 0);      // Row 0 of 3
 mgfx::Rect cell = content.gridCell(3, 4, 1, 2); // 3x4 grid, row 1, col 2
 
 // Edge extraction
@@ -70,9 +94,9 @@ mgfx::Rect footer = content.fromBottom(40);     // Bottom 40px
 mgfx::Rect sidebar = content.fromLeft(200);     // Left 200px
 
 // Transforms
-mgfx::Rect moved = rect.translated(10, 20);
-mgfx::Rect scaled = rect.scaled(0.5f, 0.5f);
-mgfx::Rect centered = small.centeredIn(large);
+mgfx::Rect moved = content.translated(10, 20);
+mgfx::Rect scaled = content.scaled(0.5f, 0.5f);
+mgfx::Rect centered = scaled.centeredIn(content);
 ```
 
 ## Widget Hierarchy
@@ -222,44 +246,50 @@ knob->style().fgColor = 0xFF2ECC71;
 
 ### Bitmap Controls
 
-Use filmstrip images for custom graphics:
+Include `<mgfx/mgfx_controls_bitmap.h>` and `"include/core/SkImage.h"` for this 128-frame vertical filmstrip.
 
 ```cpp
 auto* knob = root->createChild<mgfx::BitmapKnob>(bounds, paramIndex);
-knob->setImage(resources.loadScaledImage("res://img/knob.png", displayScale));
-knob->setNumFrames(128);  // Frames in vertical filmstrip
+auto img = resources.loadScaledImage("res://images/knob.png", displayScale);
+if (img) knob->setScaledBitmap(img.skImage(), 128, img.scale());
 ```
 
 ## Parameter Binding
 
 ### IParameter Interface
 
-Abstract interface for host parameters:
+Implement all the following methods from [IParameter](../include/mgfx/mgfx_param.h). The header also provides optional overrides with default implementations.
 
 ```cpp
 class IParameter {
 public:
+    virtual ~IParameter() = default;
     virtual int index() const = 0;
     virtual std::string_view name() const = 0;
+    virtual std::string_view label() const = 0;
 
     // Normalized [0,1]
     virtual double normalizedValue() const = 0;
     virtual void setNormalizedValue(double value) = 0;
+    virtual double normalizedDefault() const = 0;
 
     // Display value (with units)
     virtual double displayValue() const = 0;
+    virtual void setDisplayValue(double value) = 0;
     virtual std::string displayString() const = 0;
+    virtual std::string displayString(double normalizedValue) const = 0;
 
     // Range
     virtual double minValue() const = 0;
     virtual double maxValue() const = 0;
     virtual double defaultValue() const = 0;
+    virtual int numSteps() const = 0;
 };
 ```
 
 ### ParameterWidget
 
-Base class for parameter-bound controls:
+Use `setValue` for an edit that should notify the host and `setValueFromHost` for an incoming update. The helper `sendValueToHost` is protected. The public interface includes these methods.
 
 ```cpp
 class ParameterWidget : public Widget {
@@ -271,9 +301,9 @@ public:
     void setValue(double v, int valIdx = 0);
 
     // Host communication
-    void beginEdit();   // Call before changing value
-    void endEdit();     // Call after changing value
-    void sendValueToHost(int valIdx = 0);
+    void beginEdit(int valIdx = 0);
+    void endEdit(int valIdx = 0);
+    void setValueFromHost(double v, int valIdx = 0);
 };
 ```
 
@@ -305,7 +335,8 @@ widget->startAnimation(
         .duration(300)  // ms
         .easing(mgfx::anim::easeOutQuad)
         .onUpdate([widget](double v) {
-            widget->style().fgColor = mgfx::anim::lerpColor(0xFF000000, 0xFFFFFFFF, v);
+            auto shade = mgfx::anim::lerp<uint32_t>(0, 255, v);
+            widget->style().fgColor = 0xFF000000u | (shade * 0x010101u);
             widget->setDirty();
         })
         .onComplete([]() { printf("Done!\n"); })
@@ -316,33 +347,35 @@ widget->startAnimation(
 
 ## Audio Thread Communication
 
-Lock-free sender classes for audio→UI data:
+Include `<mgfx/mgfx_sender.h>`. Create each sender once before playback and use it with one producer and one consumer. The following fragments show the calls for stereo, deinterleaved input.
 
 ### PeakSender
 
 ```cpp
 mgfx::PeakSender<2> peakSender;  // Stereo
 
-// Audio thread
-void processBlock(float** inputs, int nFrames) {
-    peakSender.process(inputs, nFrames, kMeterTag, 2);
-}
+// Audio callback
+peakSender.processBlock(inputs, nFrames, kMeterTag, 2);
 
-// UI thread (each frame)
-peakSender.transmit(*widgetContext);
+// Widget owner thread, with a meter tagged kMeterTag
+peakSender.transmit(*widgetContext, [](mgfx::Widget* widget, const auto& data) {
+    // Convert data.peaks[0] to dB and update the tagged meter here.
+});
 ```
 
 ### SpectrumSender
 
 ```cpp
 mgfx::SpectrumSender<1024, 2> spectrumSender;
-spectrumSender.setWindowType(SpectrumSender::WindowType::BlackmanHarris);
+spectrumSender.setWindowType(mgfx::WindowType::BlackmanHarris);
 
-// Audio thread
-spectrumSender.process(inputs, nFrames, kSpectrumTag, 2);
+// Audio callback
+spectrumSender.processBlock(inputs, nFrames, kSpectrumTag, 2);
 
-// UI thread
-spectrumSender.transmit(*widgetContext);
+// Widget owner thread, consuming each frame directly
+spectrumSender.process([&](const auto& data) {
+    // Convert data.magnitudes[0] to dB before calling setSpectrum().
+});
 ```
 
 ## Custom Widgets
@@ -414,27 +447,12 @@ struct Modifiers {
 
 ### Converting MGFX Events
 
-```cpp
-window->setEventCallback([&](const mgfx::Event& event) {
-    switch (event.type) {
-        case mgfx::Event::Type::MouseButtonDown: {
-            mgfx::Modifiers mods;
-            mods.shift = (event.key.mod & mgfx::KeyMod::Shift) != mgfx::KeyMod::None;
-            mods.ctrl = (event.key.mod & mgfx::KeyMod::Ctrl) != mgfx::KeyMod::None;
-            mods.alt = (event.key.mod & mgfx::KeyMod::Alt) != mgfx::KeyMod::None;
-            mods.gui = (event.key.mod & mgfx::KeyMod::Gui) != mgfx::KeyMod::None;
-
-            widgetCtx->dispatchMouseDown(
-                event.button.x, event.button.y,
-                static_cast<mgfx::MouseButton>(1 << (event.button.button - 1)),
-                mods
-            );
-            break;
-        }
-        // ... handle other events
-    }
-});
-```
+See the [quick start](#quick-start) for left-button dragging. `Event`
+stores its payload in a union. Read `event.key.mod` only on key events,
+save the modifiers for later mouse events and reset them on focus loss.
+Read button coordinates from `event.button` and movement coordinates
+from `event.motion`. For controls that accept text or wheel input, forward
+those event types separately.
 
 ## Files Reference
 

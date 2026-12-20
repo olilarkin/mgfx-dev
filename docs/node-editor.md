@@ -134,7 +134,7 @@ Widget that renders and manages interaction with a NodeGraph.
 NodeCanvas* canvas = parent->createChild<NodeCanvas>(bounds);
 
 // Access graph
-canvas->graph().addNode(...);
+auto nodeId = canvas->graph().addNode(std::make_unique<NumberNode>());
 
 // View control
 canvas->setZoom(1.5f);
@@ -143,13 +143,15 @@ canvas->fitToContent();
 canvas->centerOnNode(nodeId);
 
 // Selection
-canvas->selectNode(id);
+canvas->selectNode(nodeId);
 canvas->selectAll();
 canvas->clearSelection();
 canvas->deleteSelected();
 
 // Context menu
-canvas->setContextMenuCallback([](float graphX, float graphY, nodes::NodeId nodeUnderCursor) {
+canvas->setContextMenuCallback([](float graphX, float graphY,
+                                  mgfx::nodes::NodeId nodeUnderCursor,
+                                  mgfx::nodes::LinkId linkUnderCursor) {
     // Show popup menu at graph position
     // nodeUnderCursor is kInvalidNodeId if right-clicked on empty space
 });
@@ -202,24 +204,24 @@ Returns smaller/larger of two inputs.
 
 | Key | Action |
 |-----|--------|
-| Arrow keys | Move selected nodes by grid step |
+| Arrow keys | Move selected nodes. Hold Ctrl for larger steps. |
 | Shift + Arrows | Navigate to adjacent node |
 | Delete / Backspace | Delete selected nodes |
-| Ctrl+A | Select all nodes |
+| Ctrl/Cmd+A | Select all nodes |
 | Home | Fit view to show all nodes |
-| +/- | Zoom in/out |
-| Space (hold) | Pan mode (drag to pan) |
+| Escape | Cancel the current interaction or clear selection |
+| Space | Enter pan mode. Currently the flag clears only when the canvas loses focus. |
 
 ## Mouse Controls
 
 | Action | Effect |
 |--------|--------|
-| Left drag on title bar | Move node |
+| Left drag on the node body or title bar | Move node |
 | Left drag on slot | Create connection |
 | Left click on background | Clear selection |
 | Left click on node | Select node |
 | Shift + click | Add to selection |
-| Middle drag / Space+drag | Pan view |
+| Middle drag or left drag in pan mode | Pan view |
 | Scroll wheel | Zoom in/out |
 | Right click | Context menu |
 | Box select | Select multiple nodes |
@@ -276,20 +278,51 @@ graph.deserialize(buffer.str(), [](const std::string& type) {
 });
 ```
 
-JSON format:
+The quick start produces the following JSON. Both nodes and their link
+survive a save and reload. **The number value does not.** `serialize()`
+omits node-specific state, so the example's `42` becomes `0` after
+deserialization. Save those values separately and reapply them after loading.
+
 ```json
 {
   "nodes": [
     {
       "id": 0,
       "type": "basic/number",
-      "pos": [100, 100],
-      "size": [140, 70],
-      "properties": { "value": 42.0 }
+      "title": "Number",
+      "x": 100,
+      "y": 100,
+      "width": 140,
+      "height": 70,
+      "bgColor": 4281685301,
+      "titleBgColor": 4282729797,
+      "collapsed": false,
+      "inputs": [
+      ],
+      "outputs": [
+        {"name": "Value", "dataType": "number", "color": 4287168392}
+      ]
+    },
+    {
+      "id": 1,
+      "type": "basic/watch",
+      "title": "Watch",
+      "x": 300,
+      "y": 100,
+      "width": 140,
+      "height": 70,
+      "bgColor": 4281677141,
+      "titleBgColor": 4282729797,
+      "collapsed": false,
+      "inputs": [
+        {"name": "Value", "dataType": "*", "color": 4289374975}
+      ],
+      "outputs": [
+      ]
     }
   ],
   "links": [
-    [0, 0, 0, 1, 0]
+    {"id": 0, "srcNode": 0, "srcSlot": 0, "dstNode": 1, "dstSlot": 0, "color": 4287168392}
   ]
 }
 ```
@@ -319,7 +352,8 @@ public:
         }
     }
 
-    void drawContent(Canvas2D& canvas, float x, float y, float w, float h) override {
+    void drawContent(Canvas2D& canvas, float x, float y, float w, float h,
+                     const NodeEditorStyle& style) override {
         char buf[32];
         snprintf(buf, sizeof(buf), "x%.2f", mGain);
         canvas.setFillStyle(0xFFFFFFFF);

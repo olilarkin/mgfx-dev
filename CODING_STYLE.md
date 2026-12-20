@@ -372,7 +372,7 @@ Window* window_;                        // Non-owning reference
 The `.clang-format` file in the repository root enforces most of these conventions automatically. Run:
 
 ```bash
-clang-format -i src/*.cpp src/*.h
+find src include/mgfx -type f \( -name '*.cpp' -o -name '*.h' -o -name '*.mm' \) -exec clang-format -i {} +
 ```
 
 Or configure your IDE to format on save.

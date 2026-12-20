@@ -17,11 +17,11 @@ function(mgfx_add_labsound)
         return()
     endif()
     set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-    # LabSound main (b5de2522) plus sample-accurate buffer source start and stop
-    set(lab fd654de5c552cf4b00795cf31ed8b1ecea1bb0a9)
+    # LabSound main (b5de2522) plus https://github.com/LabSound/LabSound/pull/226
+    set(lab 31ed0360849df4eda56f62235bccb4c02bc8c88f)
     set(ny e687b0ed3e68e2cfd82fb9d4caa652dbdce2b762)
     mgfx_audio_unpack(https://codeload.github.com/olilarkin/LabSound/tar.gz/${lab}
-        adf9b179498d555364e6a57aba37ac6136a91ba1a72fb628d50daf63f57e77f9 LabSound-${lab})
+        65ce6bdc928698a8258bd94db2c5868028e47c0b8063cb1db38097ec06c5900f LabSound-${lab})
     mgfx_audio_unpack(https://codeload.github.com/LabSound/libnyquist/tar.gz/${ny}
         faf74f33715dc653c2bf3a384ae02776a73d311989f910a05e7b558331632c70 libnyquist-${ny})
     # Build the pinned sources directly. Upstream requires a default hardware

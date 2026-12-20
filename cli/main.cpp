@@ -22,6 +22,9 @@
 #include <csignal>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
@@ -135,9 +138,16 @@ int run(const fs::path& runtime, Args args, const char* flag = nullptr) {
     for (auto& arg : args) argv.push_back(arg.data());
     argv.push_back(nullptr);
     SignalScope signals;
+    [[maybe_unused]] auto parent = getpid();
     auto pid = fork();
     if (pid < 0) throw std::runtime_error("Cannot fork");
     if (!pid) {
+#ifdef __linux__
+        // End with the CLI even when it is killed outright (SIGKILL cannot be
+        // forwarded): a headless runtime left behind would run on unseen.
+        prctl(PR_SET_PDEATHSIG, SIGTERM);
+        if (getppid() != parent) _exit(128 + SIGTERM);
+#endif
         signals.restore();
         execv(runtime.c_str(), argv.data());
         _exit(127);

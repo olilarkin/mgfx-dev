@@ -76,25 +76,25 @@ void JellyGlassKnob::updateAnimation() {
 
 bool JellyGlassKnob::onMouseDown(float x, float y, mgfx::MouseButton btn, mgfx::Modifiers mods) {
     pressTarget_ = 1.0f;
-    setDirty();
+    setDirty(false);
     return KnobBase::onMouseDown(x, y, btn, mods);
 }
 
 bool JellyGlassKnob::onMouseUp(float x, float y, mgfx::MouseButton btn, mgfx::Modifiers mods) {
     pressTarget_ = 0.0f;
-    setDirty();
+    setDirty(false);
     return KnobBase::onMouseUp(x, y, btn, mods);
 }
 
 void JellyGlassKnob::onMouseEnter() {
     hoverTarget_ = 1.0f;
-    setDirty();
+    setDirty(false);
     KnobBase::onMouseEnter();
 }
 
 void JellyGlassKnob::onMouseLeave() {
     hoverTarget_ = 0.0f;
-    setDirty();
+    setDirty(false);
     KnobBase::onMouseLeave();
 }
 
@@ -305,25 +305,25 @@ void JellyGlassSlider::updateAnimation() {
 
 bool JellyGlassSlider::onMouseDown(float x, float y, mgfx::MouseButton btn, mgfx::Modifiers mods) {
     pressTarget_ = 1.0f;
-    setDirty();
+    setDirty(false);
     return SliderBase::onMouseDown(x, y, btn, mods);
 }
 
 bool JellyGlassSlider::onMouseUp(float x, float y, mgfx::MouseButton btn, mgfx::Modifiers mods) {
     pressTarget_ = 0.0f;
-    setDirty();
+    setDirty(false);
     return SliderBase::onMouseUp(x, y, btn, mods);
 }
 
 void JellyGlassSlider::onMouseEnter() {
     hoverTarget_ = 1.0f;
-    setDirty();
+    setDirty(false);
     SliderBase::onMouseEnter();
 }
 
 void JellyGlassSlider::onMouseLeave() {
     hoverTarget_ = 0.0f;
-    setDirty();
+    setDirty(false);
     SliderBase::onMouseLeave();
 }
 
@@ -510,25 +510,25 @@ void JellyGlassSwitch::updateAnimation() {
 
 bool JellyGlassSwitch::onMouseDown(float x, float y, mgfx::MouseButton btn, mgfx::Modifiers mods) {
     pressTarget_ = 1.0f;
-    setDirty();
+    setDirty(false);
     return SwitchBase::onMouseDown(x, y, btn, mods);
 }
 
 bool JellyGlassSwitch::onMouseUp(float x, float y, mgfx::MouseButton btn, mgfx::Modifiers mods) {
     pressTarget_ = 0.0f;
-    setDirty();
+    setDirty(false);
     return SwitchBase::onMouseUp(x, y, btn, mods);
 }
 
 void JellyGlassSwitch::onMouseEnter() {
     hoverTarget_ = 1.0f;
-    setDirty();
+    setDirty(false);
     SwitchBase::onMouseEnter();
 }
 
 void JellyGlassSwitch::onMouseLeave() {
     hoverTarget_ = 0.0f;
-    setDirty();
+    setDirty(false);
     SwitchBase::onMouseLeave();
 }
 
@@ -700,38 +700,38 @@ void JellyGlassButton::updateAnimation() {
 
     // Keep animating while values are changing
     if (pressAmount_ != pressTarget_ || hoverAmount_ != hoverTarget_) {
-        setDirty();
+        setDirty(false);
     }
 }
 
 bool JellyGlassButton::onMouseDown(float x, float y, mgfx::MouseButton btn, mgfx::Modifiers mods) {
     pressTarget_ = 1.0f;
-    setDirty();
+    setDirty(false);
     return ButtonBase::onMouseDown(x, y, btn, mods);
 }
 
 bool JellyGlassButton::onMouseUp(float x, float y, mgfx::MouseButton btn, mgfx::Modifiers mods) {
     pressTarget_ = 0.0f;
-    setDirty();
+    setDirty(false);
     return ButtonBase::onMouseUp(x, y, btn, mods);
 }
 
 void JellyGlassButton::onMouseEnter() {
     hoverTarget_ = 1.0f;
-    setDirty();
+    setDirty(false);
     ButtonBase::onMouseEnter();
 }
 
 void JellyGlassButton::onMouseLeave() {
     hoverTarget_ = 0.0f;
-    setDirty();
+    setDirty(false);
     ButtonBase::onMouseLeave();
 }
 
 bool JellyGlassButton::onKeyDown(mgfx::WidgetKey key, mgfx::Modifiers mods) {
     if (key == mgfx::WidgetKey::Space || key == mgfx::WidgetKey::Enter) {
         pressTarget_ = 1.0f;
-        setDirty();
+        setDirty(false);
     }
     return ButtonBase::onKeyDown(key, mods);
 }
@@ -739,7 +739,7 @@ bool JellyGlassButton::onKeyDown(mgfx::WidgetKey key, mgfx::Modifiers mods) {
 bool JellyGlassButton::onKeyUp(mgfx::WidgetKey key, mgfx::Modifiers mods) {
     if (key == mgfx::WidgetKey::Space || key == mgfx::WidgetKey::Enter) {
         pressTarget_ = 0.0f;
-        setDirty();
+        setDirty(false);
     }
     return ButtonBase::onKeyUp(key, mods);
 }

@@ -8,18 +8,10 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
-#include <span>
+#include "windows_resource.h"
 #include <stdexcept>
 
-namespace {
-std::span<const char> resource(const wchar_t* name) {
-    auto info = FindResourceW(nullptr, name, MAKEINTRESOURCEW(10)); // RT_RCDATA
-    auto handle = info ? LoadResource(nullptr, info) : nullptr;
-    auto data = handle ? static_cast<const char*>(LockResource(handle)) : nullptr;
-    if (!data) throw std::runtime_error("Missing embedded Windows resource");
-    return {data, SizeofResource(nullptr, info)};
-}
-} // namespace
+using mgfx_cli::resource;
 
 #ifdef MGFX_CLI_ICU
 // The Windows Skia archive puts SkLoadICU in a separate object. Supply

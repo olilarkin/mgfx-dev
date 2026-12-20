@@ -32,6 +32,14 @@ inline fs::path checkedPath(const std::string& name) {
     return path;
 }
 
+// A macOS saver is a directory. Replacing it must never remove an input.
+inline bool overlapsOutput(const fs::path& output, const fs::path& input) {
+    if (!fs::exists(output)) return false;
+    if (!fs::is_directory(output)) return fs::equivalent(output, input);
+    auto relative = fs::canonical(input).lexically_relative(fs::canonical(output));
+    return !relative.empty() && *relative.begin() != "..";
+}
+
 struct ModuleError : std::runtime_error {
     std::string stack;
     ModuleError(const std::string& message, std::string trace)

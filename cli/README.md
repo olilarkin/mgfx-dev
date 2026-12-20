@@ -270,6 +270,65 @@ WebGL pixel readback from a script and a compiled app.
 It needs a graphics adapter and compares headless captures from source,
 a bundle and an independently launched executable.
 
+### UPX compression on Windows
+
+Add `--upx` to produce a smaller, directly runnable `.exe` or `.scr`.
+Set `MGFX_UPX` to the path of a trusted `upx.exe`, place it beside
+`mgfx.exe`, or put it on PATH. Only the build machine needs UPX.
+
+```powershell
+mgfx compile sketch.js --upx -o Sketch.exe
+mgfx compile sketch.js --screensaver --upx -o Ribbons.scr
+```
+
+MGFX compresses the native launcher with `--lzma -9`, checks it with
+`upx -t`, then appends the project and replaces the destination. Assets
+retain their original size. If compression or verification fails, the
+command fails and leaves any existing output intact. Compression is opt-in
+and cannot be combined with `--bundle-only`. Set `MGFX_UPX` when running
+the CLI integration tests to exercise both packed formats.
+
+### Screen savers
+
+Run the same command on either platform to build a native screen saver.
+
+```sh
+mgfx compile examples/screensaver/sketch/main.js --screensaver -o Ribbons
+```
+
+The CLI writes `Ribbons.saver` on macOS and `Ribbons.scr` on Windows.
+Without `-o`, it uses the entry filename without its extension. Specifying
+the native extension also selects screen saver mode, for example
+`mgfx compile examples/typescript/sketch.ts -o Spiral.saver --backend gpu`
+on macOS or `-o Spiral.scr` on Windows.
+
+Use the usual `--root` and `--include`
+options for assets. Static JavaScript imports and TypeScript work as in
+other compiled apps. The default `--backend auto` tries GPU rendering and
+falls back to raster if the surface is unavailable. Use `gpu` or `raster`
+to select one explicitly. Screen savers require the native runtime, so
+`--bundle-only` cannot be combined with this output.
+
+Check `features.screensaver` in `mgfx capabilities --json` for availability.
+Screen savers leave ImGui disabled, so parameter panels and ImGui render
+callbacks stay off even when the CLI supports them in regular apps.
+
+**macOS** — Export runs the sketch to generate both thumbnail sizes. Use
+trusted sketches in a graphical session. The CLI embeds the host, copies
+the project into the bundle, and signs it ad hoc for local use. Copy the
+whole `.saver` to `~/Library/Screen Savers/` and select it in System Settings.
+Distribution requires separate signing and notarization.
+
+**Windows** — Copy just the unsigned `.scr` to its destination. The default CLI includes
+ICU text data and the runtime. The saver extracts project files into a
+temporary folder and removes them on normal exit. As with other compiled
+apps, signing after packaging would move the bundle footer.
+Press a key or move the mouse to exit full screen. Right-click the file
+and choose **Install** to use it in Windows. Windows supplies the preview
+parent with `/p HWND` and opens settings with `/c`. See the
+[screen saver example](../examples/screensaver/README.md) for the CMake
+template, p5 modes and macOS builds.
+
 ## Reproducible frames
 
 ```sh

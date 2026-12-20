@@ -64,10 +64,24 @@ if(APPLE)
   # executable, so embed them in the binary, where installed and extracted copies keep them.
   set(plist "${CMAKE_CURRENT_SOURCE_DIR}/cli/Info.plist")
   target_link_options(mgfx_cli PRIVATE "LINKER:-sectcreate,__TEXT,__info_plist,${plist}")
-  set_property(TARGET mgfx_cli APPEND PROPERTY LINK_DEPENDS "${plist}")
+  # Compress the native template since compiled apps also copy the CLI.
+  set(saver_dir "${CMAKE_CURRENT_SOURCE_DIR}/examples/screensaver")
+  set(saver_zip "${generated}/saver-$<CONFIG>.zip")
+  add_custom_command(OUTPUT "${saver_zip}"
+    COMMAND ${CMAKE_COMMAND} -E rm -f "${saver_zip}"
+    COMMAND /usr/bin/zip -qj "${saver_zip}" "$<TARGET_FILE:mgfx_saver_host>"
+      "$<TARGET_FILE:screensaver_thumbnail>" "${saver_dir}/Info.plist" "${saver_dir}/package.sh"
+    DEPENDS mgfx_saver_host screensaver_thumbnail "${saver_dir}/Info.plist" "${saver_dir}/package.sh"
+    VERBATIM)
+  target_compile_definitions(mgfx_cli PRIVATE MGFX_SAVER_HOST="$<TARGET_FILE_NAME:mgfx_saver_host>")
+  target_sources(mgfx_cli PRIVATE cli/saver_mac.cpp "${saver_zip}")
+  target_link_options(mgfx_cli PRIVATE "LINKER:-sectcreate,__DATA_CONST,__mgfx_saver,${saver_zip}")
+  set_property(TARGET mgfx_cli APPEND PROPERTY LINK_DEPENDS "${plist}" "${saver_zip}")
 endif()
 
 if(WIN32)
+  target_sources(mgfx_cli PRIVATE examples/screensaver/Saver.cpp)
+  target_link_libraries(mgfx_cli PRIVATE shell32 user32 gdi32)
   target_link_options(mgfx_cli PRIVATE "LINKER:/STACK:8388608")
   enable_language(RC)
   set(resources "")
@@ -133,4 +147,15 @@ if(MGFX_BUILD_TESTS AND TARGET qjs AND MGFX_ENABLE_SVG)
   add_test(NAME mgfx_cli_bundle COMMAND ${CMAKE_COMMAND} "-DCLI=$<TARGET_FILE:mgfx_cli>"
     "-DWEBGL=${MGFX_ENABLE_WEBGL}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.cmake")
+endif()
+
+if((WIN32 OR APPLE) AND MGFX_BUILD_TESTS AND TARGET qjs)
+  if(NOT TARGET screensaver_test)
+    add_executable(screensaver_test examples/screensaver/Test.cpp)
+    target_compile_features(screensaver_test PRIVATE cxx_std_20)
+    target_link_libraries(screensaver_test PRIVATE user32 gdi32)
+  endif()
+  add_test(NAME mgfx_cli_screensaver COMMAND ${CMAKE_COMMAND}
+    "-DCLI=$<TARGET_FILE:mgfx_cli>" "-DPREVIEW=$<TARGET_FILE:screensaver_test>"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_screensaver.cmake")
 endif()

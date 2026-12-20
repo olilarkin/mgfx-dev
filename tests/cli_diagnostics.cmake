@@ -10,7 +10,7 @@ unset(ENV{WAYLAND_DISPLAY})
 
 function(check expected)
   execute_process(COMMAND "${CLI}" ${ARGN} WORKING_DIRECTORY "${work}" RESULT_VARIABLE status
-    OUTPUT_VARIABLE stdout ERROR_VARIABLE stderr TIMEOUT 20
+    OUTPUT_VARIABLE stdout ERROR_VARIABLE stderr TIMEOUT 20 ENCODING UTF-8
     OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_STRIP_TRAILING_WHITESPACE)
   if(NOT "${status}" STREQUAL "${expected}")
     message(FATAL_ERROR "${ARGN} exited ${status}\n${stdout}\n${stderr}")

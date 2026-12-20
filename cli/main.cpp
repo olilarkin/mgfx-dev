@@ -8,8 +8,10 @@
 #include "mgfx_types.h"
 #include "discovery.h"
 #include "raster.h"
+#include "tool.h"
 #include "typescript.h"
 #include <algorithm>
+#include <cctype>
 #include <optional>
 #include <iostream>
 #include <utility>
@@ -18,12 +20,25 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <process.h>
+
+int mgfxScreenSaver(const fs::path& self, int skip);
+
+// The launcher is a byte-for-byte copy of this CLI. Keep its CRT entry point
+// but ask Windows to launch the saver without creating a console window.
+void bundle::useGuiSubsystem(std::ostream& out) {
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(GetModuleHandleW(nullptr));
+    out.seekp(dos->e_lfanew + offsetof(IMAGE_NT_HEADERS, OptionalHeader.Subsystem));
+    const WORD subsystem = IMAGE_SUBSYSTEM_WINDOWS_GUI;
+    out.write(reinterpret_cast<const char*>(&subsystem), sizeof(subsystem));
+}
 #else
 #include <csignal>
 #include <sys/wait.h>
 #include <unistd.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
+void writeMacSaver(const fs::path& output, const std::string& entry,
+                   const Files& files, const std::string& backend);
 #endif
 #endif
 
@@ -60,6 +75,37 @@ fs::path executablePath() {
 }
 
 #ifdef _WIN32
+void packWithUpx(const fs::path& staged) {
+    constexpr auto missing = "--upx needs upx.exe beside mgfx.exe, on PATH, or specified by MGFX_UPX";
+    auto tool = executablePath().parent_path() / "upx.exe";
+    if (const char* overridePath = SDL_getenv("MGFX_UPX"); overridePath && *overridePath) {
+        std::string_view value(overridePath);
+        tool = fs::absolute(fs::path(std::u8string(value.begin(), value.end())));
+    } else if (!fs::is_regular_file(tool)) {
+        // Search PATH explicitly so a sketch folder cannot implicitly supply the tool.
+        std::wstring paths(32768, L'\0'), found(32768, L'\0');
+        auto length = GetEnvironmentVariableW(L"PATH", paths.data(), static_cast<DWORD>(paths.size()));
+        if (!length || length >= paths.size()) throw std::runtime_error(missing);
+        length = SearchPathW(paths.c_str(), L"upx.exe", nullptr, static_cast<DWORD>(found.size()),
+                             found.data(), nullptr);
+        if (!length || length >= found.size()) throw std::runtime_error(missing);
+        tool = found.substr(0, length);
+    }
+    const auto exe = tool.u8string(), file = staged.u8string();
+    const auto* command = reinterpret_cast<const char*>(exe.c_str());
+    const auto* target = reinterpret_cast<const char*>(file.c_str());
+    const char* pack[] = {command, "--lzma", "-9", target, nullptr};
+    const char* test[] = {command, "-t", target, nullptr};
+    const auto original = fs::file_size(staged);
+    for (auto args : {pack, test}) {
+        auto result = mgfx_cli::runTool(args, missing);
+        if (result.status != 0)
+            throw std::runtime_error(std::string("UPX ") + args[1] + " failed: " + result.output);
+    }
+    if (!fs::file_size(staged) || fs::file_size(staged) >= original)
+        throw std::runtime_error("UPX did not produce a smaller launcher");
+}
+
 // The Windows CRT joins spawn arguments into a command line. Escape embedded
 // quotes and double trailing backslashes before the closing quote.
 std::wstring quote(const std::wstring& value) {
@@ -165,7 +211,8 @@ void help() {
   mgfx render <entry.js|app.bundle> -o image.png [--seed N] [--time seconds | --frames N]
               [--fps N] [--width N] [--height N] [--events file]
   mgfx run <entry.js|app.bundle> [options]
-  mgfx compile <entry.js> [--include path]... [--root dir] [-o output] [--bundle-only]
+  mgfx compile <entry.js> [--include path]... [--root dir] [-o output] [--bundle-only | --upx]
+  mgfx compile <entry.js> --screensaver [-o output] [--backend auto|gpu|raster] (macOS, Windows)
   mgfx --version
 
 Run options include --watch (-w), --quiet (-q), --title, --width, --height,
@@ -178,13 +225,17 @@ Add --diagnostics=json for JSON Lines on stderr.
 
 Compile packages the entry and included files relative to --root (default cwd).
 --out, --output and -o set the destination. --bundle-only omits the native runtime.
+An output ending in .saver (macOS) or .scr (Windows) also selects --screensaver.
+--upx compresses Windows .exe and .scr launchers with UPX (MGFX_UPX, beside mgfx.exe or on PATH).
 )";
 }
 
 void compile(const fs::path& self, const Args& args, std::string& entryFile) {
     fs::path root = fs::current_path(), output, input;
     std::vector<fs::path> includes;
-    bool dataOnly = false, quiet = false;
+    bool dataOnly = false, quiet = false, saver = false;
+    bool upx = false;
+    std::string backend;
     for (size_t i = 0; i < args.size(); ++i) {
         const auto& arg = args[i];
         auto value = [&]() -> const std::string& {
@@ -196,12 +247,46 @@ void compile(const fs::path& self, const Args& args, std::string& entryFile) {
         else if (arg == "--include") includes.emplace_back(value());
         else if (arg == "--root") root = value();
         else if (arg == "--bundle-only") dataOnly = true;
+        else if (arg == "--screensaver") saver = true;
+        else if (arg == "--upx") upx = true;
+        else if (arg == "--backend") backend = value();
         else if (arg == "-q" || arg == "--quiet") quiet = true;
         else if (arg.starts_with('-') || !input.empty()) throw std::runtime_error("Unexpected argument: " + arg);
         else input = arg;
     }
     if (input.empty()) throw std::runtime_error("Expected a JavaScript entry file");
     entryFile = input.string();
+    void (*packLauncher)(const fs::path&) = nullptr;
+    if (upx) {
+        if (dataOnly) throw std::runtime_error("--upx cannot be combined with --bundle-only");
+#ifdef _WIN32
+        packLauncher = packWithUpx;
+#else
+        throw std::runtime_error("--upx requires the Windows CLI");
+#endif
+    }
+    auto ext = output.extension().string();
+    for (auto& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    const bool scr = ext == ".scr";
+    const bool macSaver = ext == ".saver";
+    saver = saver || scr || macSaver;
+    if (saver) {
+#ifndef _WIN32
+        if (scr) throw std::runtime_error("Compiling .scr screen savers requires the Windows CLI");
+#endif
+#ifndef __APPLE__
+        if (macSaver) throw std::runtime_error("Compiling .saver screen savers requires the macOS CLI");
+#endif
+#if !defined(_WIN32) && !defined(__APPLE__)
+        throw std::runtime_error("--screensaver requires the macOS or Windows CLI");
+#endif
+        if (dataOnly) throw std::runtime_error("--screensaver cannot be combined with --bundle-only");
+        if (backend.empty()) backend = "auto";
+        if (backend != "auto" && backend != "gpu" && backend != "raster")
+            throw std::runtime_error("Expected --backend auto, gpu or raster");
+    } else if (!backend.empty()) {
+        throw std::runtime_error("compile --backend requires a screen saver output");
+    }
     Project project{fs::canonical(root), fs::canonical(input), {}};
     auto entry = project.add(project.entry);
 #ifdef MGFX_CLI_QUICKJS
@@ -210,21 +295,27 @@ void compile(const fs::path& self, const Args& args, std::string& entryFile) {
     if (output.empty()) output = input.stem();
     if (dataOnly && !output.has_extension()) output += ".bundle";
 #ifdef _WIN32
-    if (!dataOnly && output.extension() != ".exe") output += ".exe";
+    if (saver && !scr) output += ".scr";
+    else if (!saver && !dataOnly && output.extension() != ".exe") output += ".exe";
+#elif defined(__APPLE__)
+    if (saver && !macSaver) output += ".saver";
 #endif
     output = fs::absolute(output).lexically_normal();
     for (const auto& path : includes) {
         if (fs::is_directory(path)) {
-            for (const auto& item : fs::recursive_directory_iterator(path))
-                if (item.is_regular_file() && fs::absolute(item.path()).lexically_normal() != output)
-                    project.add(item.path());
+            for (auto it = fs::recursive_directory_iterator(path); it != fs::recursive_directory_iterator{}; ++it) {
+                if (fs::absolute(it->path()).lexically_normal() == output)
+                    it.disable_recursion_pending();
+                else if (it->is_regular_file())
+                    project.add(it->path());
+            }
         } else project.add(path);
     }
     std::optional<bundle::TempDirectory> temp;
     if (input.extension() == ".ts") {
         temp.emplace(fs::temp_directory_path());
         auto js = temp->path / (input.filename().string() + ".js");
-        if (fs::exists(output) && fs::equivalent(output, project.entry))
+        if (overlapsOutput(output, project.entry))
             throw std::runtime_error("Output overlaps TypeScript entry");
         mgfx_cli::transpile(input, js, project.root, output);
         project.files.erase("project/" + entry);
@@ -233,7 +324,14 @@ void compile(const fs::path& self, const Args& args, std::string& entryFile) {
             !project.files.emplace("project/" + entry + ".map", js.string() + ".map").second)
             throw std::runtime_error("Included files collide with TypeScript output");
     }
-    bundle::write(output, dataOnly ? fs::path{} : self, entry, project.files);
+#ifdef __APPLE__
+    if (saver) {
+        writeMacSaver(output, entry, project.files, backend);
+        if (!quiet) std::cout << "Wrote " << output << "\n";
+        return;
+    }
+#endif
+    bundle::write(output, dataOnly ? fs::path{} : self, entry, project.files, backend, packLauncher);
     if (!quiet) std::cout << "Wrote " << output << " (" << fs::file_size(output) << " bytes)\n";
 }
 
@@ -346,6 +444,22 @@ int main(int argc, char** argv) {
     try {
         // A standalone executable has a payload too. Detect its child first.
         std::string_view flag = argc > 1 ? argv[1] : "";
+#ifdef _WIN32
+        const auto self = executablePath();
+        if (bundle::hasFooter(self, bundle::saverMagic)) {
+#ifdef MGFX_CLI_EMBED_DLLS
+            // The parent owns any extracted ANGLE/video DLLs until the child exits.
+            constexpr auto saverFlag = "--mgfx-saver";
+            if (flag != saverFlag)
+                return run(self, Args(argv + 1, argv + argc), saverFlag);
+            if (argc < 3) return 1;
+            setDllDirectory(argv[2]);
+            return mgfxScreenSaver(self, 2);
+#else
+            return mgfxScreenSaver(self, 0);
+#endif
+        }
+#endif
 #ifdef MGFX_CLI_EMBED_MPV
         if (flag == toolsFlag) {
             if (argc < 3) return 1;

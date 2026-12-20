@@ -143,6 +143,17 @@ struct GPU {
         backing = p;
         window->setSizePixels(std::max(1, int(s.width)), std::max(1, int(s.height)),
                               std::max(1, int(round(p.width))), std::max(1, int(round(p.height))));
+        // AppKit owns the event loop. Embedded runFrame() doesn't pump SDL.
+        // Initial sizing precedes JS creation. Later listeners must see the
+        // updated logical dimensions, including when reading canvas.width.
+        if (js) {
+            mgfx::Event event{};
+            event.type = mgfx::Event::Type::WindowResized;
+            event.windowID = window->id();
+            event.window.data1 = window->width();
+            event.window.data2 = window->height();
+            js->dispatchEvent(event);
+        }
     }
     void tick(NSView* view) {
         if (failed)

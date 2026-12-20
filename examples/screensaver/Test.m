@@ -2,6 +2,8 @@
 @interface ScreenSaverView (Snapshot)
 - (NSData*)mgfxSnapshot;
 - (BOOL)mgfxRaster;
+- (BOOL)mgfxObserveResize;
+- (NSString*)mgfxResizeLog;
 @end
 static NSData* capture(ScreenSaverView* v) {
     if (![v mgfxRaster])
@@ -51,9 +53,17 @@ int main(int argc, char** argv) {
                 return 2;
             if (!preview && argc > 2)
                 [second writeToFile:@(argv[2]) atomically:YES];
+            BOOL gpu = ![v mgfxRaster];
+            if (gpu && ![v mgfxObserveResize])
+                return 5;
             [v setFrameSize:NSMakeSize(400, 600)];
             [v animateOneFrame];
+            // GPU capture ticks again at the same size. Expect just one event.
             NSData* portrait = capture(v);
+            if (gpu && ![[v mgfxResizeLog] isEqualToString:@"[[400,600,400,600]]"]) {
+                NSLog(@"Unexpected GPU resize events: %@", [v mgfxResizeLog]);
+                return 6;
+            }
             [v stopAnimation];
             [v startAnimation];
             [NSThread sleepForTimeInterval:.12];

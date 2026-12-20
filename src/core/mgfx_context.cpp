@@ -132,7 +132,7 @@ static std::mutex g_webgpuInitMutex;
 // (MGFX_ALLOW_REMOTE_DESKTOP=1 bypasses the check, e.g. for automated testing
 // over RDP where a D3D12 adapter is still available)
 static bool isRemoteDesktopSession() {
-    if (std::getenv("MGFX_ALLOW_REMOTE_DESKTOP")) {
+    if (GetEnvironmentVariableW(L"MGFX_ALLOW_REMOTE_DESKTOP", nullptr, 0) != 0) {
         return false;
     }
     return GetSystemMetrics(SM_REMOTESESSION) != 0;

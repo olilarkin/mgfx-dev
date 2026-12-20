@@ -180,8 +180,13 @@ struct GPU {
         window->setEventCallback([this](const mgfx::Event& event) {
 #if !defined(_WIN32) && !defined(__APPLE__)
             // Only a Linux saver's own window delivers these. Hosts own the others.
-            if (event.type == mgfx::Event::Type::WindowCloseRequested ||
-                (dismiss && dismiss(event))) {
+            if (event.type == mgfx::Event::Type::WindowCloseRequested) {
+                // runFrame() retires this window before returning to tick().
+                closed = true;
+                js.reset();
+                return;
+            }
+            if (dismiss && dismiss(event)) {
                 closed = true;
                 return;
             }
@@ -267,7 +272,7 @@ struct GPU {
         if (!lastRender)
             lastRender = saverTime();
         context->runFrame();
-        if (saverTime() - lastRender > 2.0)
+        if (!closed && saverTime() - lastRender > 2.0)
             throw NoSurface("No drawable for two seconds");
     }
 };

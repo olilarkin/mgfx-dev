@@ -56,16 +56,16 @@ VectorMeter::VectorMeter(const Rect& bounds)
 
 void VectorMeter::setValue(double v)
 {
-    if (v >= mClipThreshold) {
-        mClipping = true;
+    if (v >= clipThreshold()) {
+        mClipping.store(true, std::memory_order_relaxed);
     }
     MeterBase::setValue(v);
 }
 
 void VectorMeter::setValueFromAudio(double v)
 {
-    if (v >= mClipThreshold) {
-        mClipping = true;
+    if (v >= clipThreshold()) {
+        mClipping.store(true, std::memory_order_relaxed);
     }
     MeterBase::setValueFromAudio(v);
 }
@@ -112,7 +112,7 @@ void VectorMeter::draw(Canvas2D& canvas)
     }
 
     // Draw clip indicator
-    if (mClipping) {
+    if (isClipping()) {
         float indicatorSize = vertical ? r.width() : r.height();
         indicatorSize = std::min(indicatorSize, 10.f);
 

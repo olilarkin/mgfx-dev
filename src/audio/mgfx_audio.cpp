@@ -1,6 +1,6 @@
 // MGFX Audio Data Bridge Implementation
 //
-// Double-buffered shared memory for lock-free audio data sharing.
+// Triple-buffered shared memory for lock-free audio data sharing.
 
 #include "mgfx_audio.h"
 
@@ -32,18 +32,19 @@ constexpr size_t CACHE_LINE_SIZE = 64;  // Typical cache line size for alignment
 struct AudioDataBridge::Impl {
     AudioBridgeConfig config;
 
-    // Double buffers (cache-line aligned for performance)
-    void* buffers[2] = {nullptr, nullptr};
+    // The producer and consumer each own a buffer. Only the middle buffer
+    // changes hands. Its dirty bit and index must move in one atomic exchange.
+    static constexpr int ready = 4;
+    void* buffers[3]{};
     size_t bufferSize = 0;
+    std::atomic<int> middle{1};
 
-    // Atomic index: 0 or 1, indicates which buffer readers should see
-    std::atomic<int> readIndex{0};
+    int writer = 2;
+    uint32_t sequence = 0;
 
-    // Frame counter for change detection
-    std::atomic<uint32_t> frameCounter{0};
-
-    // Last frame counter seen by hasNewData()
+    int reader = 0;
     uint32_t lastSeenFrame = 0;
+    bool polling = false;
 
 #ifdef MGFX_HAS_JS
     // JS binding state
@@ -65,23 +66,20 @@ struct AudioDataBridge::Impl {
         bufferSize = headerSize + fftDataSize + waveformDataSize + customDataSize;
         bufferSize = (bufferSize + CACHE_LINE_SIZE - 1) & ~(CACHE_LINE_SIZE - 1);
 
-        // Allocate double buffers
-        buffers[0] = ALIGNED_ALLOC(CACHE_LINE_SIZE, bufferSize);
-        buffers[1] = ALIGNED_ALLOC(CACHE_LINE_SIZE, bufferSize);
-
-        // Zero initialize both buffers
-        std::memset(buffers[0], 0, bufferSize);
-        std::memset(buffers[1], 0, bufferSize);
-
-        // Initialize headers in both buffers
-        initHeader(static_cast<AudioDataHeader*>(buffers[0]));
-        initHeader(static_cast<AudioDataHeader*>(buffers[1]));
+        for (auto& buffer : buffers) {
+            buffer = ALIGNED_ALLOC(CACHE_LINE_SIZE, bufferSize);
+            if (!buffer) {
+                for (auto* allocated : buffers) ALIGNED_FREE(allocated);
+                throw std::bad_alloc();
+            }
+            std::memset(buffer, 0, bufferSize);
+            initHeader(static_cast<AudioDataHeader*>(buffer));
+        }
     }
 
     ~Impl()
     {
-        if (buffers[0]) ALIGNED_FREE(buffers[0]);
-        if (buffers[1]) ALIGNED_FREE(buffers[1]);
+        for (auto* buffer : buffers) ALIGNED_FREE(buffer);
     }
 
     void initHeader(AudioDataHeader* header)
@@ -102,12 +100,24 @@ struct AudioDataBridge::Impl {
 
     void* getWriteBuffer()
     {
-        return buffers[1 - readIndex.load(std::memory_order_acquire)];
+        return buffers[writer];
     }
 
-    const void* getReadBuffer() const
+    void acquireLatest()
     {
-        return buffers[readIndex.load(std::memory_order_acquire)];
+        // Only this consumer clears ready. A concurrent publish can only
+        // replace the pending frame with a newer complete one.
+        if (middle.load(std::memory_order_acquire) & ready) {
+            reader = middle.exchange(reader, std::memory_order_acq_rel) & ~ready;
+        }
+    }
+
+    const void* getReadBuffer()
+    {
+        // Direct readers take the latest frame on each call. Polling readers
+        // keep all channels together until the next poll.
+        if (!polling) acquireLatest();
+        return buffers[reader];
     }
 
     float* getFFTPtr(void* buffer, size_t channel)
@@ -211,18 +221,10 @@ void AudioDataBridge::writeCustom(const float* data, size_t count, size_t offset
 
 void AudioDataBridge::swapBuffers()
 {
-    // Update frame counter in the write buffer
-    auto* wb = impl_->getWriteBuffer();
-    auto* header = static_cast<AudioDataHeader*>(wb);
-    uint32_t newCounter = impl_->frameCounter.fetch_add(1, std::memory_order_relaxed) + 1;
-    header->frameCounter = newCounter;
-
-    // Memory fence to ensure all writes are visible
-    std::atomic_thread_fence(std::memory_order_release);
-
-    // Swap: make the write buffer the new read buffer
-    int oldReadIndex = impl_->readIndex.load(std::memory_order_relaxed);
-    impl_->readIndex.store(1 - oldReadIndex, std::memory_order_release);
+    auto* header = static_cast<AudioDataHeader*>(impl_->getWriteBuffer());
+    header->frameCounter = ++impl_->sequence;
+    const int published = impl_->writer | Impl::ready;
+    impl_->writer = impl_->middle.exchange(published, std::memory_order_acq_rel) & ~Impl::ready;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -231,7 +233,7 @@ void AudioDataBridge::swapBuffers()
 
 bool AudioDataBridge::hasNewData()
 {
-    uint32_t current = impl_->frameCounter.load(std::memory_order_acquire);
+    uint32_t current = frameCounter();
     if (current != impl_->lastSeenFrame) {
         impl_->lastSeenFrame = current;
         return true;
@@ -306,7 +308,9 @@ size_t AudioDataBridge::customDataSize() const { return impl_->config.customData
 
 uint32_t AudioDataBridge::frameCounter() const
 {
-    return impl_->frameCounter.load(std::memory_order_acquire);
+    impl_->polling = true;
+    impl_->acquireLatest();
+    return static_cast<const AudioDataHeader*>(impl_->getReadBuffer())->frameCounter;
 }
 
 const void* AudioDataBridge::readBuffer() const

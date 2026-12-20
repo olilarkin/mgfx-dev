@@ -3,7 +3,7 @@
 // MGFX Audio Data Bridge
 //
 // Provides lock-free sharing of audio data between C++ audio threads and
-// consumers (C++ visualization, JavaScript, etc.) via double-buffering.
+// consumers (C++ visualization, JavaScript, etc.) via triple-buffering.
 //
 // Usage (C++ side - audio thread):
 //   mgfx::AudioDataBridge bridge({.fftSize = 1024, .waveformSize = 512});
@@ -62,17 +62,21 @@ struct AudioDataHeader {
     uint32_t customOffset;      ///< Byte offset to custom data
 };
 
-/// Double-buffered bridge for lock-free audio data sharing.
+/// Triple-buffered bridge for lock-free audio data sharing.
 ///
 /// Thread-safety:
 /// - write*() and swapBuffers() are lock-free and safe to call from audio thread
-/// - read*() and hasNewData() are safe to call from UI thread
+/// - Use one audio producer and one UI consumer (including JS).
 /// - bindToJS() must be called from UI thread before starting audio
-/// - Uses double-buffering: audio writes to back buffer, readers see front buffer
+/// - Poll hasNewData() or frameCounter() before each UI update. Either call selects
+///   the latest complete frame. All read methods, spans and pointers then use that
+///   frame until the next poll, even across any number of audio swaps.
+/// - Without polling, each read acquires the latest frame. Its view lasts until
+///   the next UI read or poll. Copy data to retain it beyond that point.
 class MGFX_API AudioDataBridge {
 public:
     /// Create a bridge with the specified configuration.
-    /// Allocates aligned memory for double-buffered audio data.
+    /// Allocates aligned memory for triple-buffered audio data.
     explicit AudioDataBridge(const AudioBridgeConfig& config = {});
     ~AudioDataBridge();
 
@@ -109,9 +113,9 @@ public:
     /// @note Call from audio thread. Lock-free.
     void writeCustom(const float* data, size_t count, size_t offset = 0);
 
-    /// Swap front and back buffers, making current writes visible to readers.
+    /// Publish the current frame and take a free buffer for the next block.
     /// Call once per audio block after all writes are complete.
-    /// @note Lock-free. Uses memory fence for visibility.
+    /// @note Lock-free. Write buffer pointers expire on publication.
     void swapBuffers();
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -164,7 +168,7 @@ public:
     size_t numChannels() const;
     size_t customDataSize() const;
 
-    /// Get the current frame counter (for change detection)
+    /// Select the latest complete frame and return its counter (UI thread).
     uint32_t frameCounter() const;
 
     // ─────────────────────────────────────────────────────────────────────────

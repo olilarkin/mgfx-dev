@@ -49,7 +49,7 @@ Audio Thread                    UI Thread
   │                               │
   │ writeFFT() / writeWaveform()  │
   │ swapBuffers()                 │
-  │ ──atomic──> [Double Buffer] ──> readFFT() / readWaveform()
+  │ ──atomic──> [Triple Buffer] ──> readFFT() / readWaveform()
   │                               │
   │ pushFrame()                   │
   │ ──atomic──> [Ring Buffer]  ──> getFrame()
@@ -87,7 +87,11 @@ BufferSender<BufferSize=512, MaxChannels=2, QueueSize=16>
 
 ### 2. AudioDataBridge (`mgfx_audio.h`)
 
-Double-buffered shared memory with atomic swap. Best for JS visualization scripts or continuous high-volume data.
+One audio producer and one UI consumer exchange preallocated buffers. The producer
+can publish repeatedly while the UI reads a complete frame. Poll `hasNewData()`
+or `frameCounter()` before each UI update. Either selects the latest frame and
+keeps all subsequent views stable until the next poll. If you never poll, each
+read selects the latest frame and the previous view expires.
 
 ```cpp
 // Setup
@@ -204,5 +208,5 @@ The callback uses atomic `shared_ptr` swap for lock-free registration. Pre-alloc
 | `include/mgfx/mgfx_sender.h` | `Sender<T>`, `PeakSender`, `SpectrumSender`, `BufferSender`, `SimpleFFT` |
 | `include/mgfx/mgfx_window_function.h` | `WindowType` enum and `computeWindow()` |
 | `include/mgfx/mgfx_spectral_history.h` | `SpectralHistory<NumBins, HistorySize>` ring buffer |
-| `include/mgfx/mgfx_audio.h`, `src/audio/mgfx_audio.cpp` | `AudioDataBridge` (double-buffered, optional JS bindings) |
+| `include/mgfx/mgfx_audio.h`, `src/audio/mgfx_audio.cpp` | `AudioDataBridge` (triple-buffered, optional JS bindings) |
 | `include/mgfx/mgfx_controls_meters.h`, `src/widgets/mgfx_controls_meters.cpp` | Meter and visualization widgets |

@@ -288,34 +288,41 @@ command fails and leaves any existing output intact. Compression is opt-in
 and cannot be combined with `--bundle-only`. Set `MGFX_UPX` when running
 the CLI integration tests to exercise both packed formats.
 
-### Windows screen savers
+### Screen savers
 
-The Windows CLI can package a sketch directly as a single `.scr` file.
-Use `--screensaver` or name the output with a `.scr` extension. For example,
-from the repository root in PowerShell, run
+Run the same command on either platform to build a native screen saver.
 
-```powershell
+```sh
 mgfx compile examples/screensaver/sketch/main.js --screensaver -o Ribbons
-mgfx compile examples/typescript/sketch.ts -o Spiral.scr --backend gpu
-& ".\Ribbons.scr" /s
 ```
 
-The first command writes `Ribbons.scr`. Without `-o`, `--screensaver` uses
-the entry's stem and adds `.scr`. Use the usual `--root` and `--include`
+The CLI writes `Ribbons.saver` on macOS and `Ribbons.scr` on Windows.
+Without `-o`, it uses the entry filename without its extension. Specifying
+the native extension also selects screen saver mode, for example
+`mgfx compile examples/typescript/sketch.ts -o Spiral.saver --backend gpu`
+on macOS or `-o Spiral.scr` on Windows.
+
+Use the usual `--root` and `--include`
 options for assets. Static JavaScript imports and TypeScript work as in
 other compiled apps. The default `--backend auto` tries GPU rendering and
 falls back to raster if the surface is unavailable. Use `gpu` or `raster`
 to select one explicitly. Screen savers require the native runtime, so
 `--bundle-only` cannot be combined with this output.
 
-Copy just the unsigned `.scr` to its destination. The default CLI includes
-ICU text data and the runtime. The saver extracts project files into a
-temporary folder and removes them on normal exit. As with other compiled
-apps, signing after packaging would move the bundle footer. Check
-`features.screensaver` in `mgfx capabilities --json` for availability.
-
+Check `features.screensaver` in `mgfx capabilities --json` for availability.
 Screen savers leave ImGui disabled, so parameter panels and ImGui render
 callbacks stay off even when the CLI supports them in regular apps.
+
+**macOS** — Export runs the sketch to generate both thumbnail sizes. Use
+trusted sketches in a graphical session. The CLI embeds the host, copies
+the project into the bundle, and signs it ad hoc for local use. Copy the
+whole `.saver` to `~/Library/Screen Savers/` and select it in System Settings.
+Distribution requires separate signing and notarization.
+
+**Windows** — Copy just the unsigned `.scr` to its destination. The default CLI includes
+ICU text data and the runtime. The saver extracts project files into a
+temporary folder and removes them on normal exit. As with other compiled
+apps, signing after packaging would move the bundle footer.
 Press a key or move the mouse to exit full screen. Right-click the file
 and choose **Install** to use it in Windows. Windows supplies the preview
 parent with `/p HWND` and opens settings with `/c`. See the

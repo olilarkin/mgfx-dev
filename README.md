@@ -37,8 +37,9 @@ For editor completion and type checking, run `mgfx types > mgfx.d.ts` or include
 
 ## macOS and Windows screen savers
 
-With the Windows CLI, run `mgfx compile examples/screensaver/sketch/main.js -o Ribbons.scr`
-to create a [standalone screen saver](cli/README.md#windows-screen-savers).
+Run `mgfx compile examples/screensaver/sketch/main.js --screensaver -o Ribbons`
+to create a [standalone screen saver](cli/README.md#screen-savers).
+The CLI writes `Ribbons.saver` on macOS and `Ribbons.scr` on Windows.
 
 Run `make screensaver` to build `MGFX Sketch.saver` on macOS or
 a self-contained `MGFX Sketch.scr` on Windows in `build/screensaver/`. Edit

@@ -208,7 +208,7 @@ class Tools(unittest.TestCase):
     @unittest.skipUnless(ENV.get("MGFX_ESBUILD") or shutil.which("esbuild"), "requires esbuild")
     def test_escher_loop(self):
         source = Path(__file__).resolve().parents[1] / "examples/typescript/escher.ts"
-        self.cli("compile", source, "--bundle-only", "-o", "stairs.bundle")
+        self.cli("compile", source, "--root", source.parent, "--bundle-only", "-o", "stairs.bundle")
 
         def frame(seconds):
             self.cli("render", "stairs.bundle", "--width", "320", "--height", "240",

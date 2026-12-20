@@ -57,19 +57,23 @@ add_executable(screensaver_thumbnail Thumbnail.m)
 target_compile_options(screensaver_thumbnail PRIVATE -fobjc-arc)
 target_link_libraries(screensaver_thumbnail PRIVATE "-framework AppKit" "-framework ScreenSaver")
 
-# Always restage assets so edits and deletions are reflected without relinking.
-add_custom_target(screensaver ALL
-    COMMAND /bin/bash "${CMAKE_CURRENT_SOURCE_DIR}/package.sh"
-        "$<TARGET_FILE:mgfx_saver_host>" "${MGFX_SAVER_SKETCH_DIR}" "${MGFX_SAVER_MODE}" "${CMAKE_BINARY_DIR}"
-    DEPENDS mgfx_saver_host screensaver_thumbnail
-    VERBATIM)
+if(MGFX_BUILD_SCREENSAVER)
+    # Always restage assets so edits and deletions are reflected without relinking.
+    add_custom_target(screensaver ALL
+        COMMAND /bin/bash "${CMAKE_CURRENT_SOURCE_DIR}/package.sh"
+            "$<TARGET_FILE:mgfx_saver_host>" "${MGFX_SAVER_SKETCH_DIR}" "${MGFX_SAVER_MODE}" "${CMAKE_BINARY_DIR}"
+        DEPENDS mgfx_saver_host screensaver_thumbnail
+        VERBATIM)
+endif()
 
 if(MGFX_BUILD_TESTS)
     target_compile_definitions(mgfx_saver_host PRIVATE MGFX_SAVER_TEST)
     add_executable(screensaver_test Test.m)
     target_compile_options(screensaver_test PRIVATE -fobjc-arc)
     target_link_libraries(screensaver_test PRIVATE "-framework AppKit" "-framework ScreenSaver")
-    add_dependencies(screensaver_test screensaver)
-    add_test(NAME screensaver COMMAND screensaver_test "${CMAKE_BINARY_DIR}/MGFX Sketch.saver")
-    set_tests_properties(screensaver PROPERTIES TIMEOUT 30)
+    if(TARGET screensaver)
+        add_dependencies(screensaver_test screensaver)
+        add_test(NAME screensaver COMMAND screensaver_test "${CMAKE_BINARY_DIR}/MGFX Sketch.saver")
+        set_tests_properties(screensaver PROPERTIES TIMEOUT 30)
+    endif()
 endif()

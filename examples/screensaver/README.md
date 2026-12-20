@@ -8,12 +8,12 @@ your system screen saver settings unchanged.
 Screen savers skip ImGui render callbacks and the parameter panel. The
 `make screensaver` target also omits ImGui from the standalone build.
 
-## Windows
+The [CLI packager](../../cli/README.md#screen-savers) exports JavaScript and
+TypeScript sketches without rebuilding the host. Run
+`mgfx compile examples/screensaver/sketch/main.js --screensaver -o Ribbons`
+for `Ribbons.saver` on macOS or `Ribbons.scr` on Windows.
 
-If you already have the Windows CLI, run
-`mgfx compile examples/screensaver/sketch/main.js -o Ribbons.scr`.
-The [CLI packager](../../cli/README.md#windows-screen-savers) supports
-JavaScript and TypeScript sketches without rebuilding the host.
+## Windows
 
 Use an x64 Visual Studio developer shell with Ninja and LLVM on PATH. If you
 don't have GNU Make, build directly with CMake from the repository root.

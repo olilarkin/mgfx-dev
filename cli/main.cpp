@@ -37,6 +37,8 @@ void bundle::useGuiSubsystem(std::ostream& out) {
 #include <unistd.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
+void writeMacSaver(const fs::path& output, const std::string& entry,
+                   const Files& files, const std::string& backend);
 #endif
 #endif
 
@@ -210,7 +212,7 @@ void help() {
               [--fps N] [--width N] [--height N] [--events file]
   mgfx run <entry.js|app.bundle> [options]
   mgfx compile <entry.js> [--include path]... [--root dir] [-o output] [--bundle-only | --upx]
-  mgfx compile <entry.js> --screensaver [-o output.scr] [--backend auto|gpu|raster] [--upx] (Windows)
+  mgfx compile <entry.js> --screensaver [-o output] [--backend auto|gpu|raster] (macOS, Windows)
   mgfx --version
 
 Run options include --watch (-w), --quiet (-q), --title, --width, --height,
@@ -223,7 +225,7 @@ Add --diagnostics=json for JSON Lines on stderr.
 
 Compile packages the entry and included files relative to --root (default cwd).
 --out, --output and -o set the destination. --bundle-only omits the native runtime.
-On Windows, an output ending in .scr also selects --screensaver.
+An output ending in .saver (macOS) or .scr (Windows) also selects --screensaver.
 --upx compresses Windows .exe and .scr launchers with UPX (MGFX_UPX, beside mgfx.exe or on PATH).
 )";
 }
@@ -266,17 +268,24 @@ void compile(const fs::path& self, const Args& args, std::string& entryFile) {
     auto ext = output.extension().string();
     for (auto& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     const bool scr = ext == ".scr";
-    saver = saver || scr;
+    const bool macSaver = ext == ".saver";
+    saver = saver || scr || macSaver;
     if (saver) {
 #ifndef _WIN32
-        throw std::runtime_error("Compiling .scr screen savers requires the Windows CLI");
+        if (scr) throw std::runtime_error("Compiling .scr screen savers requires the Windows CLI");
+#endif
+#ifndef __APPLE__
+        if (macSaver) throw std::runtime_error("Compiling .saver screen savers requires the macOS CLI");
+#endif
+#if !defined(_WIN32) && !defined(__APPLE__)
+        throw std::runtime_error("--screensaver requires the macOS or Windows CLI");
 #endif
         if (dataOnly) throw std::runtime_error("--screensaver cannot be combined with --bundle-only");
         if (backend.empty()) backend = "auto";
         if (backend != "auto" && backend != "gpu" && backend != "raster")
             throw std::runtime_error("Expected --backend auto, gpu or raster");
     } else if (!backend.empty()) {
-        throw std::runtime_error("compile --backend requires --screensaver or a .scr output");
+        throw std::runtime_error("compile --backend requires a screen saver output");
     }
     Project project{fs::canonical(root), fs::canonical(input), {}};
     auto entry = project.add(project.entry);
@@ -288,20 +297,25 @@ void compile(const fs::path& self, const Args& args, std::string& entryFile) {
 #ifdef _WIN32
     if (saver && !scr) output += ".scr";
     else if (!saver && !dataOnly && output.extension() != ".exe") output += ".exe";
+#elif defined(__APPLE__)
+    if (saver && !macSaver) output += ".saver";
 #endif
     output = fs::absolute(output).lexically_normal();
     for (const auto& path : includes) {
         if (fs::is_directory(path)) {
-            for (const auto& item : fs::recursive_directory_iterator(path))
-                if (item.is_regular_file() && fs::absolute(item.path()).lexically_normal() != output)
-                    project.add(item.path());
+            for (auto it = fs::recursive_directory_iterator(path); it != fs::recursive_directory_iterator{}; ++it) {
+                if (fs::absolute(it->path()).lexically_normal() == output)
+                    it.disable_recursion_pending();
+                else if (it->is_regular_file())
+                    project.add(it->path());
+            }
         } else project.add(path);
     }
     std::optional<bundle::TempDirectory> temp;
     if (input.extension() == ".ts") {
         temp.emplace(fs::temp_directory_path());
         auto js = temp->path / (input.filename().string() + ".js");
-        if (fs::exists(output) && fs::equivalent(output, project.entry))
+        if (overlapsOutput(output, project.entry))
             throw std::runtime_error("Output overlaps TypeScript entry");
         mgfx_cli::transpile(input, js, project.root, output);
         project.files.erase("project/" + entry);
@@ -310,6 +324,13 @@ void compile(const fs::path& self, const Args& args, std::string& entryFile) {
             !project.files.emplace("project/" + entry + ".map", js.string() + ".map").second)
             throw std::runtime_error("Included files collide with TypeScript output");
     }
+#ifdef __APPLE__
+    if (saver) {
+        writeMacSaver(output, entry, project.files, backend);
+        if (!quiet) std::cout << "Wrote " << output << "\n";
+        return;
+    }
+#endif
     bundle::write(output, dataOnly ? fs::path{} : self, entry, project.files, backend, packLauncher);
     if (!quiet) std::cout << "Wrote " << output << " (" << fs::file_size(output) << " bytes)\n";
 }

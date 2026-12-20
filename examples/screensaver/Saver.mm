@@ -75,14 +75,12 @@
         return;
     NSBundle* bundle = [NSBundle bundleForClass:[MGFXSketchSaverView class]];
     NSString* mode = [bundle objectForInfoDictionaryKey:@"MGFXMode"];
+    NSString* entry = [bundle objectForInfoDictionaryKey:@"MGFXEntry"] ?: @"main.js";
+    NSString* path = [[bundle.resourcePath stringByAppendingPathComponent:@"sketch"]
+        stringByAppendingPathComponent:entry];
     if (!_fallback && ![mode isEqualToString:@"raster"]) {
         try {
             if (!_gpu) {
-                NSString* path = [bundle pathForResource:@"main"
-                                                  ofType:@"js"
-                                             inDirectory:@"sketch"];
-                if (!path)
-                    throw std::runtime_error("Missing sketch/main.js");
                 _host = [[NSView alloc] initWithFrame:self.bounds];
                 _host.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
                 [self addSubview:_host];
@@ -114,13 +112,7 @@
     int h = std::max(1, int(round(s.height * scale)));
     try {
         if (!_sketch || w != _sketch->pixels.width() || h != _sketch->pixels.height()) {
-            NSString* entry =
-                [[NSBundle bundleForClass:[MGFXSketchSaverView class]] pathForResource:@"main"
-                                                                                ofType:@"js"
-                                                                           inDirectory:@"sketch"];
-            if (!entry)
-                throw std::runtime_error("Missing sketch/main.js");
-            _sketch = std::make_unique<RasterSketch>(w, h, entry.fileSystemRepresentation);
+            _sketch = std::make_unique<RasterSketch>(w, h, path.fileSystemRepresentation);
         }
         if (!_sketch->failed)
             _sketch->tick(independent);

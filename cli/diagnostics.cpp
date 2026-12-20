@@ -31,7 +31,7 @@ void printCapabilities(bool json) {
         {"sfx", MGFX_CLI_SFX}, {"videoPlayback", MGFX_CLI_VIDEO},
         {"webview", MGFX_CLI_WEBVIEW}, {"imgui", MGFX_CLI_IMGUI},
         {"animationExport", true},
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
         {"screensaver", true},
 #else
         {"screensaver", false},

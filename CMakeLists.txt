@@ -62,7 +62,7 @@ option(MGFX_ENABLE_TRACING "Enable Perfetto tracing for performance profiling" O
 option(MGFX_ENABLE_WEBVIEW "Enable WebView support (WKWebView on macOS, WebView2 on Windows, WebKitGTK on Linux)" ON)
 option(MGFX_ENABLE_RTSAN "Enable RealtimeSanitizer for audio thread safety checking" OFF)
 
-if(MGFX_BUILD_SCREENSAVER)
+if(MGFX_BUILD_SCREENSAVER OR (MGFX_BUILD_CLI AND CMAKE_SYSTEM_NAME STREQUAL "Darwin"))
   if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     enable_language(OBJCXX OBJC)
   elseif(NOT WIN32)
@@ -1119,7 +1119,7 @@ if(MGFX_BUILD_TESTS AND MGFX_ENABLE_VIDEO)
   endif()
 endif()
 
-if(MGFX_BUILD_SCREENSAVER)
+if(MGFX_BUILD_SCREENSAVER OR (MGFX_BUILD_CLI AND CMAKE_SYSTEM_NAME STREQUAL "Darwin"))
   add_subdirectory(examples/screensaver)
 endif()
 

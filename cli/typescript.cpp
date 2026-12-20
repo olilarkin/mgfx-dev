@@ -112,7 +112,7 @@ void transpile(const fs::path& input, const fs::path& output, const fs::path& ro
         if (!root.empty()) {
             // These sources are folded into the generated module and absent
             // from the file list used by bundle::write's overlap check.
-            if (fs::exists(package) && fs::equivalent(path, package))
+            if (overlapsOutput(package, path))
                 throw std::runtime_error("Output overlaps TypeScript dependency: " + path.string());
             auto underRoot = fs::canonical(path).lexically_relative(root);
             if (underRoot.empty() || *underRoot.begin() == "..")

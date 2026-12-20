@@ -120,7 +120,7 @@ struct ResourceManager::Impl {
     std::unordered_map<std::string, sk_sp<SkTypeface>> typefaceCache;
     std::unordered_map<std::string, CachedShader> shaderCache;
 #ifdef MGFX_HAS_SVG
-    std::unordered_map<std::string, sk_sp<SkSVGDOM>> svgCache;
+    std::unordered_map<std::string, sk_sp<SkData>> svgCache;
 #endif
 
     Impl(const std::string& base) : basePath(base) {
@@ -499,31 +499,24 @@ ScaledImage ResourceManager::loadScaledImage(std::string_view path, float displa
 SVGDocument ResourceManager::loadSVG(std::string_view path) {
     std::string pathStr(path);
 
-    // Check cache first (shared lock)
+    // Cache immutable input only. SkSVGDOM owns mutable viewport and rendering state.
+    sk_sp<SkData> data;
     {
-        std::shared_lock<std::shared_mutex> lock(impl_->cacheMutex);
+        std::shared_lock lock(impl_->cacheMutex);
         auto it = impl_->svgCache.find(pathStr);
-        if (it != impl_->svgCache.end()) {
-            return SVGDocument(it->second);  // Create wrapper around cached DOM
-        }
+        if (it != impl_->svgCache.end()) data = it->second;
     }
 
-    // Load data
-    sk_sp<SkData> data = impl_->loadData(path);
-    if (!data) {
-        return SVGDocument();
+    const bool cached = static_cast<bool>(data);
+    if (!cached) data = impl_->loadData(path);
+    if (!data) return {};
+
+    SkMemoryStream stream(data);
+    auto dom = SkSVGDOM::MakeFromStream(stream);
+    if (dom && !cached) {
+        std::unique_lock lock(impl_->cacheMutex);
+        impl_->svgCache.emplace(pathStr, std::move(data));
     }
-
-    // Parse SVG
-    SkMemoryStream stream(data->data(), data->size());
-    sk_sp<SkSVGDOM> dom = SkSVGDOM::MakeFromStream(stream);
-
-    // Cache result (exclusive lock)
-    if (dom) {
-        std::unique_lock<std::shared_mutex> lock(impl_->cacheMutex);
-        impl_->svgCache[pathStr] = dom;
-    }
-
     return SVGDocument(std::move(dom));
 }
 

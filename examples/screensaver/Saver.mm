@@ -228,6 +228,18 @@ struct RasterSketch {
     [self setNeedsDisplay:YES];
 }
 #ifdef MGFX_SAVER_TEST
+- (BOOL)mgfxObserveResize {
+    return _gpu && _gpu->js->executeScript(
+        "globalThis.__saverResizes = [];"
+        "canvas.addEventListener('resize', e => "
+        "__saverResizes.push([e.width, e.height, canvas.width, canvas.height]));");
+}
+- (NSString*)mgfxResizeLog {
+    std::string result;
+    if (!_gpu || !_gpu->js->evaluateString("JSON.stringify(__saverResizes)", result))
+        return nil;
+    return [NSString stringWithUTF8String:result.c_str()];
+}
 // Explicit test readback. Normal animation presents directly to Metal.
 - (BOOL)mgfxRaster {
     return _sketch && !_failed;

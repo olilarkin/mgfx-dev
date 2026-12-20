@@ -254,7 +254,7 @@ int main(int argc, char* argv[]) {
     };
 
     // Load default script
-    auto defaultScript = scriptsDir / "visualizer.js";
+    auto defaultScript = scriptsDir / "widgets_visualizer.js";
     if (std::filesystem::exists(defaultScript)) {
         loadScript(defaultScript);
     }

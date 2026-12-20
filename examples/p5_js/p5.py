@@ -29,6 +29,11 @@ PACKAGES = {
 }
 
 
+def launcher(exe):
+    """The command that runs a script: js_canvas_demo takes it directly, the CLI after `run`."""
+    return [exe, "run"] if Path(exe).stem == "mgfx" else [exe]
+
+
 def archive(name):
     url, digest = PACKAGES[name]
     path = CACHE / (name + ".tgz")
@@ -60,7 +65,7 @@ GROUPS = {
 
 def run_tests(exe, groups):
     for script, marker in [("smoke.js", b"P5 SMOKE PASS"), ("resize.js", b"P5 RESIZE PASS")]:
-        smoke = subprocess.run([exe, "--p5", "--headless", "--frames", "12", TESTS / script],
+        smoke = subprocess.run([*launcher(exe), "--p5", "--headless", "--frames", "12", TESTS / script],
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
         if smoke.returncode or marker not in smoke.stdout or b"[JS Error]" in smoke.stdout:
             raise RuntimeError(smoke.stdout.decode(errors="replace"))
@@ -102,7 +107,7 @@ def run_tests(exe, groups):
         try:
             with log.open("wb") as output:
                 result = subprocess.run(
-                    [exe, "--p5", "--no-hidpi", "--headless", "--frames", "2000", script],
+                    [*launcher(exe), "--p5", "--no-hidpi", "--headless", "--frames", "2000", script],
                     stdout=output, stderr=subprocess.STDOUT, timeout=60)
         except subprocess.TimeoutExpired:
             incomplete.append(group)
@@ -128,7 +133,7 @@ def run_tests(exe, groups):
 
 def test_sound(exe):
     def smoke(script, marker):
-        result = subprocess.run([exe, "--p5-sound", "--headless", "--frames", "100", script],
+        result = subprocess.run([*launcher(exe), "--p5-sound", "--headless", "--frames", "100", script],
                                 env=dict(os.environ, SDL_AUDIO_DRIVER="dummy"), timeout=30,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         print(result.stdout.decode(errors="replace"), flush=True)

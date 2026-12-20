@@ -2775,9 +2775,9 @@ void JsContext::Impl::registerImGuiBindings()
         int maxLen = getArg<int>(args, 2, 256);
 
         // Create buffer for editing
-        std::vector<char> buffer(maxLen + 1);
-        std::strncpy(buffer.data(), value.c_str(), maxLen);
-        buffer[maxLen] = '\0';
+        if (maxLen <= 0) return c.string("");
+        std::vector<char> buffer(static_cast<size_t>(maxLen) + 1);
+        value.copy(buffer.data(), maxLen);
 
         ImGui::InputText(label.c_str(), buffer.data(), maxLen);
         return c.string(buffer.data());

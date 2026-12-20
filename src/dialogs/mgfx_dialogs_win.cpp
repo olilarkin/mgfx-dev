@@ -111,8 +111,8 @@ bool setClipboardFilePath(const std::filesystem::path& path) {
     wchar_t* pathDest = reinterpret_cast<wchar_t*>(
         reinterpret_cast<char*>(df) + sizeof(DROPFILES)
     );
-    wcscpy(pathDest, widePath.c_str());
-    pathDest[widePath.size() + 1] = L'\0';  // Double null terminator
+    widePath.copy(pathDest, widePath.size());
+    pathDest[widePath.size()] = pathDest[widePath.size() + 1] = L'\0';
 
     GlobalUnlock(hglb);
 
@@ -251,7 +251,7 @@ std::optional<std::filesystem::path> DialogContext::promptForFile(
         } else {
             defaultDir = utf8_to_wide(defaultPath.parent_path().string());
             defaultFile = utf8_to_wide(defaultPath.filename().string());
-            wcsncpy(fileNameBuffer, defaultFile.c_str(), MAX_PATH - 1);
+            defaultFile.copy(fileNameBuffer, MAX_PATH - 1);
         }
     }
 
@@ -519,8 +519,8 @@ public:
             df->fNC = FALSE;
 
             wchar_t* pathDest = reinterpret_cast<wchar_t*>(data_ + sizeof(DROPFILES));
-            wcscpy(pathDest, filePath_.c_str());
-            pathDest[filePath_.size() + 1] = L'\0';  // Double null terminator
+            filePath_.copy(pathDest, filePath_.size());
+            pathDest[filePath_.size()] = pathDest[filePath_.size() + 1] = L'\0';
         }
     }
 

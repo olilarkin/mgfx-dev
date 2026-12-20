@@ -3,6 +3,7 @@
 #include <mgfx/mgfx_js.h>
 #include "tool.h"
 #include <choc/text/choc_JSON.h>
+#include <algorithm>
 #include <cstdlib>
 #include <limits>
 #include <optional>
@@ -41,6 +42,34 @@ bool delta(std::string_view& text, int& field) {
     }
     return false;
 }
+
+#ifdef _WIN32
+// CreateProcess only adds .exe to a bare name, but npm puts esbuild.cmd on PATH.
+// Prefer the executable behind it: SDL garbles spaces in batch file arguments,
+// and npm's Node wrapper appends a stack trace to esbuild's errors.
+std::string findNpmEsbuild() {
+    const char* value = SDL_getenv("PATH");
+    std::string_view paths = value ? value : "";
+    while (!paths.empty()) {
+        auto entry = paths.substr(0, paths.find(';'));
+        paths.remove_prefix(std::min(entry.size() + 1, paths.size()));
+        if (entry.empty()) continue;
+        std::error_code error;
+        const fs::path dir(std::u8string(entry.begin(), entry.end()));
+        if (!fs::exists(dir / "esbuild.cmd", error)) continue;
+        // Global install, flattened global install, then a project's node_modules/.bin.
+        for (auto modules : {"node_modules/esbuild/node_modules", "node_modules", ".."})
+            for (auto package : {"win32-x64", "win32-arm64", "win32-ia32"}) {
+                auto exe = dir / modules / "@esbuild" / package / "esbuild.exe";
+                if (!fs::exists(exe, error)) continue;
+                auto text = exe.make_preferred().u8string();
+                return {text.begin(), text.end()};
+            }
+        break;
+    }
+    return "esbuild.cmd";
+}
+#endif
 }
 
 bool mapLocation(std::string& file, int& line, int& column) {
@@ -84,7 +113,23 @@ void transpile(const fs::path& input, const fs::path& output, const fs::path& ro
     const char* args[] = {tool && *tool ? tool : "esbuild", src.c_str(), "--bundle", "--platform=neutral",
         "--format=iife", "--target=es2022", "--sourcemap=external", "--sources-content=false",
         "--log-level=error", "--color=false", dest.c_str(), nullptr};
-    auto [status, errors] = runTool(args, "TypeScript needs esbuild on PATH or MGFX_ESBUILD");
+    constexpr auto missing = "TypeScript needs esbuild on PATH or MGFX_ESBUILD";
+    auto run = [&] {
+#ifdef _WIN32
+        if (!(tool && *tool)) {
+            try {
+                return runTool(args, missing);
+            } catch (const std::runtime_error&) {
+                // No esbuild.exe on PATH: try an npm installation.
+            }
+            auto npmTool = findNpmEsbuild();
+            args[0] = npmTool.c_str();
+            return runTool(args, missing);
+        }
+#endif
+        return runTool(args, missing);
+    };
+    auto [status, errors] = run();
     if (status != 0) {
         // esbuild uses a separate indented line for the first source location.
         auto start = errors.find("\n    ");

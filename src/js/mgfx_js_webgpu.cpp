@@ -801,42 +801,63 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             return obj;
         });
 
-    // _encoder_beginRenderPassMRT(encoderNative, colorAttachmentsJson, view0, view1, ...) -> GPURenderPassEncoder
+    // _encoder_beginRenderPassMRT(encoderNative, passJson, view0, view1, ...) -> GPURenderPassEncoder
     // encoderNative is a GPUCommandEncoder object with private data
-    // View objects passed as additional args (arg2 onwards), JSON uses "viewIndex" to reference them
+    // View objects passed as additional args (arg2 onwards), JSON uses "viewIndex",
+    // "resolveIndex" and the depth attachment's "viewIndex" to reference them.
+    // passJson is {"colorAttachments": [...], "depthStencilAttachment": {...}} or,
+    // without depth, just the colorAttachments array.
     // Returns GPURenderPassEncoder object with private data
     registerFunc(jsContext, "_encoder_beginRenderPassMRT",
         [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             auto* encInfo = args.size() > 0 ? args[0].getPrivateData<GPUCommandEncoderInfo>() : nullptr;
-            auto attachmentsJson = getArgStr(args, 1, "[]");
+            auto passJson = getArgStr(args, 1, "[]");
 
             if (!encInfo || !encInfo->encoder) {
                 log::error("beginRenderPassMRT: encoder not found");
                 return c.null();
             }
 
-            auto attachmentsValue = choc::json::parse(attachmentsJson);
+            auto passValue = choc::json::parse(passJson);
+            choc::value::ValueView attachmentsValue = passValue.isObject() && passValue.hasObjectMember("colorAttachments")
+                ? passValue["colorAttachments"] : passValue.getView();
             if (!attachmentsValue.isArray() || attachmentsValue.size() == 0) {
                 log::error("beginRenderPassMRT: colorAttachments must be non-empty array");
                 return c.null();
             }
 
+            // viewIndex maps to args[2 + viewIndex]; a negative index means none
+            auto viewAt = [&](int64_t viewIndex) -> WGPUTextureView {
+                if (viewIndex < 0 || 2 + size_t(viewIndex) >= args.size()) return nullptr;
+                return resolveTextureView(args[2 + size_t(viewIndex)].getPrivateData<GPUTextureViewInfo>(), registry);
+            };
+
             std::vector<WGPURenderPassColorAttachment> colorAttachments;
             for (uint32_t i = 0; i < attachmentsValue.size(); ++i) {
                 auto att = attachmentsValue[i];
                 WGPURenderPassColorAttachment colorAttachment{};
+                colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
 
-                // Get view from additional args (viewIndex maps to args[2 + viewIndex])
-                int viewIndex = static_cast<int>(att["viewIndex"].getWithDefault<int64_t>(i));  // default to index i
-                size_t argIndex = 2 + viewIndex;
-                if (argIndex < args.size()) {
-                    auto* viewInfo = args[argIndex].getPrivateData<GPUTextureViewInfo>();
-                    colorAttachment.view = resolveTextureView(viewInfo, registry);
+                // A null entry leaves this color target unused
+                if (att.isVoid() || (att.isObject() && att.hasObjectMember("unused"))) {
+                    colorAttachments.push_back(colorAttachment);
+                    continue;
                 }
 
+                colorAttachment.view = viewAt(att["viewIndex"].getWithDefault<int64_t>(i));  // default to index i
                 if (!colorAttachment.view) {
                     log::error("beginRenderPassMRT: view not found for attachment {}", i);
                     return c.null();
+                }
+
+                // MSAA resolve target
+                int64_t resolveIndex = att["resolveIndex"].getWithDefault<int64_t>(-1);
+                if (resolveIndex >= 0) {
+                    colorAttachment.resolveTarget = viewAt(resolveIndex);
+                    if (!colorAttachment.resolveTarget) {
+                        log::error("beginRenderPassMRT: resolve target not found for attachment {}", i);
+                        return c.null();
+                    }
                 }
 
                 // Clear value
@@ -849,7 +870,6 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
 
                 colorAttachment.loadOp = stringToLoadOp(att["loadOp"].toString());
                 colorAttachment.storeOp = stringToStoreOp(att["storeOp"].toString());
-                colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
 
                 colorAttachments.push_back(colorAttachment);
             }
@@ -857,6 +877,26 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             WGPURenderPassDescriptor passDesc{};
             passDesc.colorAttachmentCount = colorAttachments.size();
             passDesc.colorAttachments = colorAttachments.data();
+
+            // Depth/stencil attachment, with the same defaults as the single-target path
+            WGPURenderPassDepthStencilAttachment depthAttachment{};
+            if (passValue.isObject() && passValue.hasObjectMember("depthStencilAttachment")) {
+                auto depth = passValue["depthStencilAttachment"];
+                depthAttachment.view = viewAt(depth["viewIndex"].getWithDefault<int64_t>(-1));
+                if (!depthAttachment.view) {
+                    log::error("beginRenderPassMRT: depth view not found");
+                    return c.null();
+                }
+                depthAttachment.depthLoadOp = stringToLoadOp(depth["depthLoadOp"].getWithDefault<std::string>("undefined"));
+                depthAttachment.depthStoreOp = stringToStoreOp(depth["depthStoreOp"].getWithDefault<std::string>("undefined"));
+                depthAttachment.depthClearValue = static_cast<float>(depth["depthClearValue"].getWithDefault<double>(1.0));
+                depthAttachment.depthReadOnly = depth["depthReadOnly"].getWithDefault<bool>(false);
+                depthAttachment.stencilLoadOp = stringToLoadOp(depth["stencilLoadOp"].getWithDefault<std::string>("undefined"));
+                depthAttachment.stencilStoreOp = stringToStoreOp(depth["stencilStoreOp"].getWithDefault<std::string>("undefined"));
+                depthAttachment.stencilClearValue = static_cast<uint32_t>(depth["stencilClearValue"].getWithDefault<int64_t>(0));
+                depthAttachment.stencilReadOnly = depth["stencilReadOnly"].getWithDefault<bool>(false);
+                passDesc.depthStencilAttachment = &depthAttachment;
+            }
 
             WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(encInfo->encoder, &passDesc);
             if (!pass) return c.null();
@@ -2995,18 +3035,39 @@ class GPUCommandEncoder {
         if (!this._native) return null;
         // Check for multiple render targets
         if (descriptor.colorAttachments.length > 1) {
-            // Collect views as separate args and build JSON with viewIndex
-            const views = descriptor.colorAttachments.map(att => att.view._native);
-            const attachments = descriptor.colorAttachments.map((att, i) => {
-                const cv = att.clearValue || { r: 0, g: 0, b: 0, a: 1 };
+            // Pass views, resolve targets and the depth view as separate args;
+            // the JSON refers to them by index
+            const views = [];
+            const addView = v => (views.push(v._native), views.length - 1);
+            const colorAttachments = descriptor.colorAttachments.map(att => {
+                if (!att) return { unused: true };
+                const cv = att.clearValue;
+                const c = Array.isArray(cv) ? {r: cv[0], g: cv[1], b: cv[2], a: cv[3]}
+                    : cv || { r: 0, g: 0, b: 0, a: 1 };
                 return {
-                    viewIndex: i,
-                    clearR: cv.r, clearG: cv.g, clearB: cv.b, clearA: cv.a,
+                    viewIndex: addView(att.view),
+                    resolveIndex: att.resolveTarget ? addView(att.resolveTarget) : -1,
+                    clearR: c.r, clearG: c.g, clearB: c.b, clearA: c.a,
                     loadOp: att.loadOp || 'clear',
                     storeOp: att.storeOp || 'store'
                 };
             });
-            const passNative = _encoder_beginRenderPassMRT(this._native, JSON.stringify(attachments), ...views);
+            const pass = { colorAttachments };
+            const depthAtt = descriptor.depthStencilAttachment;
+            if (depthAtt) {
+                pass.depthStencilAttachment = {
+                    viewIndex: addView(depthAtt.view),
+                    depthClearValue: depthAtt.depthClearValue ?? 1.0,
+                    depthLoadOp: depthAtt.depthLoadOp ?? 'undefined',
+                    depthStoreOp: depthAtt.depthStoreOp ?? 'undefined',
+                    depthReadOnly: !!depthAtt.depthReadOnly,
+                    stencilLoadOp: depthAtt.stencilLoadOp || 'undefined',
+                    stencilStoreOp: depthAtt.stencilStoreOp || 'undefined',
+                    stencilClearValue: depthAtt.stencilClearValue ?? 0,
+                    stencilReadOnly: !!depthAtt.stencilReadOnly
+                };
+            }
+            const passNative = _encoder_beginRenderPassMRT(this._native, JSON.stringify(pass), ...views);
             return new GPURenderPassEncoder(passNative);
         }
 

@@ -1,0 +1,51 @@
+#import <ScreenSaver/ScreenSaver.h>
+@interface ScreenSaverView (Snapshot)
+- (NSData *)mgfxSnapshot;
+- (BOOL)mgfxRaster;
+@end
+static NSData *capture(ScreenSaverView *v) {
+    if (![v mgfxRaster]) return [v mgfxSnapshot];
+    NSRect r = v.bounds;
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+        pixelsWide:r.size.width pixelsHigh:r.size.height bitsPerSample:8 samplesPerPixel:4
+        hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:32];
+    [NSGraphicsContext saveGraphicsState];
+    NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+    [v drawRect:r];
+    [NSGraphicsContext restoreGraphicsState];
+    return [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+}
+int main(int argc, char **argv) {
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        NSBundle *bundle = [NSBundle bundleWithPath:@(argv[1])];
+        Class cls = bundle.principalClass;
+        if (![cls isSubclassOfClass:ScreenSaverView.class]) return 1;
+        for (int preview=1; preview>=0; --preview) {
+            ScreenSaverView *v = [[cls alloc] initWithFrame:preview ? NSMakeRect(0,0,320,180) :
+                NSMakeRect(0,0,1280,720) isPreview:preview];
+            __attribute__((objc_precise_lifetime)) NSWindow *host =
+                [[NSWindow alloc] initWithContentRect:v.bounds styleMask:NSWindowStyleMaskBorderless
+                backing:NSBackingStoreBuffered defer:NO];
+            [host.contentView addSubview:v];
+            [v startAnimation];
+            NSData *first = capture(v);
+            [NSThread sleepForTimeInterval:.12];
+            [v animateOneFrame];
+            NSData *second = capture(v);
+            if (!first || !second || [first isEqual:second]) return 2;
+            if (!preview && argc>2) [second writeToFile:@(argv[2]) atomically:YES];
+            [v setFrameSize:NSMakeSize(400,600)];
+            [v animateOneFrame];
+            NSData *portrait = capture(v);
+            [v stopAnimation];
+            [v startAnimation];
+            [NSThread sleepForTimeInterval:.12];
+            [v animateOneFrame];
+            NSData *restarted = capture(v);
+            if (!portrait || !restarted || [portrait isEqual:restarted]) return 3;
+            [v stopAnimation];
+            NSLog(@"PASS preview=%d",preview);
+        }
+    }
+}

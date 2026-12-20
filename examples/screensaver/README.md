@@ -69,3 +69,8 @@ ctest --test-dir build/screensaver -R '^screensaver$' --output-on-failure
 To test GPU drawing on a Metal Mac, repeat with `-DMGFX_SAVER_MODE=gpu`.
 The mode and sketch directory persist in the CMake cache. Restore auto mode
 with `cmake -B build/screensaver -DMGFX_SAVER_MODE=auto` and rebuild.
+
+## Mycelium
+
+The [Mycelium screen saver](mycelium/README.md) is a separate build with
+a WebGPU slime mold simulation, a native CPU fallback and stall diagnostics.

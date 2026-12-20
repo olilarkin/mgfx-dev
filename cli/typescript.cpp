@@ -1,8 +1,7 @@
 #include "typescript.h"
 #include "bundle.h"
 #include <mgfx/mgfx_js.h>
-#include <SDL3/SDL_process.h>
-#include <SDL3/SDL_stdinc.h>
+#include "tool.h"
 #include <choc/text/choc_JSON.h>
 #include <cstdlib>
 #include <limits>
@@ -85,18 +84,7 @@ void transpile(const fs::path& input, const fs::path& output, const fs::path& ro
     const char* args[] = {tool && *tool ? tool : "esbuild", src.c_str(), "--bundle", "--platform=neutral",
         "--format=iife", "--target=es2022", "--sourcemap=external", "--sources-content=false",
         "--log-level=error", "--color=false", dest.c_str(), nullptr};
-    auto props = SDL_CreateProperties();
-    SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, args);
-    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
-    SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN, true);
-    auto process = SDL_CreateProcessWithProperties(props);
-    SDL_DestroyProperties(props);
-    if (!process) throw std::runtime_error("TypeScript needs esbuild on PATH or MGFX_ESBUILD");
-    int status = -1;
-    auto buffer = static_cast<char*>(SDL_ReadProcess(process, nullptr, &status));
-    SDL_DestroyProcess(process);
-    std::string errors = buffer ? buffer : "";
-    SDL_free(buffer);
+    auto [status, errors] = runTool(args, "TypeScript needs esbuild on PATH or MGFX_ESBUILD");
     if (status != 0) {
         // esbuild uses a separate indented line for the first source location.
         auto start = errors.find("\n    ");

@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```bash
 # Using Makefile (recommended - includes FetchContent caching)
-make screensaver # Build the macOS JavaScript screen saver in build/screensaver
+make screensaver # Build the macOS or Windows JavaScript screen saver in build/screensaver
 make release    # Configure and build release
 make debug      # Configure and build debug (build debug builds when trying to debug crashes)
 make swiftui    # Build and open the SwiftUI glass app (macOS 26+; SWIFTUI_ARGS=--debug|--logs|--verify)

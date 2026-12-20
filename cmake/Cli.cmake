@@ -79,6 +79,8 @@ if(APPLE)
 endif()
 
 if(WIN32)
+  target_sources(mgfx_cli PRIVATE examples/screensaver/Saver.cpp)
+  target_link_libraries(mgfx_cli PRIVATE shell32 user32 gdi32)
   target_link_options(mgfx_cli PRIVATE "LINKER:/STACK:8388608")
   enable_language(RC)
   set(resources "")
@@ -144,4 +146,15 @@ if(MGFX_BUILD_TESTS AND TARGET qjs AND MGFX_ENABLE_SVG)
   add_test(NAME mgfx_cli_bundle COMMAND ${CMAKE_COMMAND} "-DCLI=$<TARGET_FILE:mgfx_cli>"
     "-DWEBGL=${MGFX_ENABLE_WEBGL}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.cmake")
+endif()
+
+if(WIN32 AND MGFX_BUILD_TESTS AND TARGET qjs)
+  if(NOT TARGET screensaver_test)
+    add_executable(screensaver_test examples/screensaver/Test.cpp)
+    target_compile_features(screensaver_test PRIVATE cxx_std_20)
+    target_link_libraries(screensaver_test PRIVATE user32 gdi32)
+  endif()
+  add_test(NAME mgfx_cli_screensaver COMMAND ${CMAKE_COMMAND}
+    "-DCLI=$<TARGET_FILE:mgfx_cli>" "-DPREVIEW=$<TARGET_FILE:screensaver_test>"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_screensaver.cmake")
 endif()

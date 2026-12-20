@@ -1,14 +1,49 @@
-# A JavaScript screen saver for macOS
+# A JavaScript screen saver for macOS and Windows
 
 From the repository root with submodules initialized, run `make screensaver`.
-This builds **build/screensaver/MGFX Sketch.saver** with JavaScriptCore and
-a statically linked MGFX. The [example](sketch/main.js) draws animated ribbons.
-The saver runs in the macOS host without a separate CLI process.
+The [example](sketch/main.js) draws animated ribbons. Both platforms link MGFX
+statically and run the sketch in the saver process. Building and testing leave
+your system screen saver settings unchanged.
+
+Screen savers skip ImGui render callbacks and the parameter panel. The
+`make screensaver` target also omits ImGui from the standalone build.
+
+## Windows
+
+If you already have the Windows CLI, run
+`mgfx compile examples/screensaver/sketch/main.js -o Ribbons.scr`.
+The [CLI packager](../../cli/README.md#windows-screen-savers) supports
+JavaScript and TypeScript sketches without rebuilding the host.
+
+Use an x64 Visual Studio developer shell with Ninja and LLVM on PATH. If you
+don't have GNU Make, build directly with CMake from the repository root.
+
+```powershell
+cmake -B build/screensaver -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release -DMGFX_STATIC=ON -DMGFX_BUILD_EXAMPLES=OFF -DMGFX_BUILD_SCREENSAVER=ON -DMGFX_ENABLE_IMGUI=OFF
+cmake --build build/screensaver --target screensaver
+& ".\build\screensaver\MGFX Sketch.scr" /s
+```
+
+The QuickJS host spans the virtual desktop. Press a key, click or move the
+mouse to exit. Windows uses `/p HWND` for the embedded preview and `/c` for
+settings. The example has no runtime options.
+
+To install, copy **MGFX Sketch.scr** to a permanent folder, right-click it
+and choose **Install**. The default build needs only this file. It embeds
+the sketch and ICU text data as Windows resources and reads both from memory.
+Sketches with additional assets unpack their files to a private temporary
+directory for relative file access and remove it on normal exit. Optional
+[WebGL and video builds](../../Documentation/README.md#distributing-a-windows-app)
+can require extra DLLs. Only use sketches and assets you trust.
+
+## macOS
+
+The Make target builds **build/screensaver/MGFX Sketch.saver** with JavaScriptCore.
 
 To try it, use Finder’s Go to Folder to open `~/Library/Screen Savers/`,
 copy the bundle there and select **MGFX Sketch** in System Settings.
 The build signs the bundle ad hoc for local use. Distribution requires
-separate signing and notarization. Building and testing do not install it.
+separate signing and notarization.
 
 ## Use your own sketch
 
@@ -20,15 +55,15 @@ cmake -S . -B build/screensaver -DMGFX_SAVER_SKETCH_DIR="$HOME/Art/My Sketch"
 cmake --build build/screensaver --target screensaver
 ```
 
-Rerun the second command after edits, close any active preview and replace
-the installed bundle. The target stages a fresh copy each time, so deleted
+Close any active preview, rerun the second command after edits and replace
+the installed files. The target stages a fresh copy each time, so deleted
 assets disappear. It excludes hidden files and node_modules and rejects
 symlinks. Only package trusted code and files intended for distribution.
 
 - **JavaScript** works directly for a standalone main.js. Use
   `requestAnimationFrame` and read canvas.width and canvas.height each frame.
-- **TypeScript and imports** use esbuild at packaging time. Install it with
-  `brew install esbuild` or set `MGFX_ESBUILD` to the executable. main.ts takes
+- **TypeScript and imports** use esbuild at packaging time. Put esbuild on
+  PATH or set `MGFX_ESBUILD` to the executable. main.ts takes
   precedence. Set `MGFX_SAVER_BUNDLE=1` in the build environment to force
   bundling of JS when automatic import detection misses a module. Wrap
   top-level await in an async function. Assets resolve from the sketch folder.
@@ -38,13 +73,13 @@ symlinks. Only package trusted code and files intended for distribution.
 ## Rendering
 
 Set `-DMGFX_SAVER_MODE=auto`, `gpu`, `raster`, `p5` or `p5-sound` when configuring.
-The default auto mode embeds MGFX in a ScreenSaverView. If a GPU surface is
+The default auto mode embeds MGFX in a ScreenSaverView or HWND. If a GPU surface is
 unavailable it restarts the script on Skia raster. GPU-only sketches need
 their own fallback or strict gpu mode. The p5 modes require GPU support.
 The usual MGFX feature switches apply, for example `make screensaver WEBGL=1`.
 
 Each view owns its JS state. The target is 60 fps full-screen and 30 fps in
-previews. An active full-screen view supplies backup ticks if host callbacks
+previews. On macOS an active full-screen view supplies backup ticks if host callbacks
 stop. The raster backend restarts on resize and caps rendering at about two
 megapixels. For independent full-frame drawings such as runtime shaders,
 add a line containing only `// MGFXSaver: independent-frames` to the entry
@@ -52,20 +87,24 @@ file to opt into parallel CPU drawing. This requires redrawing the entire
 frame without reading pixels or relying on preserved canvas state.
 
 Keep sketches autonomous. macOS can dismiss the saver on input and restrict
-filesystem or device access. Errors appear under MGFXSaver in Console.
+filesystem or device access. Look for MGFXSaver in macOS Console or the
+Windows debugger output.
 
-## Test the bundle
+## Test the saver
 
-The smoke test expects a moving sketch. It loads the bundle in an AppKit
-process, checks preview and regular frames, resizes, stops and restarts.
-Raster mode also exercises recovery from missing host callbacks.
+The smoke test expects a moving sketch. On Windows it copies just the `.scr`
+into an empty directory, runs it there and opens a small preview
+twice on an interactive desktop, checks for changing pixels before and after
+resize, and verifies that the process exits when the parent closes. On macOS
+it checks preview and regular frames, resize, stop and restart in AppKit.
+Raster mode on macOS also exercises recovery from missing host callbacks.
 
 ```sh
 make screensaver SCREENSAVER_ARGS="-DMGFX_BUILD_TESTS=ON -DMGFX_SAVER_MODE=raster"
 cmake --build build/screensaver --target screensaver_test
-ctest --test-dir build/screensaver -R '^screensaver$' --output-on-failure
+ctest --test-dir build/screensaver -R screensaver --output-on-failure
 ```
 
-To test GPU drawing on a Metal Mac, repeat with `-DMGFX_SAVER_MODE=gpu`.
+To test GPU drawing, repeat with `-DMGFX_SAVER_MODE=gpu`.
 The mode and sketch directory persist in the CMake cache. Restore auto mode
 with `cmake -B build/screensaver -DMGFX_SAVER_MODE=auto` and rebuild.

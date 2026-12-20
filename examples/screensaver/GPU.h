@@ -1,6 +1,14 @@
 #pragma once
+#ifdef _WIN32
+#include <windows.h>
+#include "windows_resource.h"
+#else
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
+#endif
+#include <algorithm>
+#include <chrono>
+#include <string_view>
 #include <mgfx/mgfx_context.h>
 #include <mgfx/mgfx_js.h>
 #include <mgfx/mgfx_canvas.h>
@@ -11,7 +19,27 @@
 #include <fstream>
 
 namespace {
+double saverTime() {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+#ifdef _WIN32
+using SaverView = HWND;
+void logError(const std::string& message, const std::string& stack = {}) {
+    OutputDebugStringA(("MGFXSaver: " + message + "\n" + stack + "\n").c_str());
+}
+#else
+using SaverView = NSView*;
+void logError(const std::string& message, const std::string& stack) {
+    NSLog(@"MGFXSaver: %s\n%s", message.c_str(), stack.c_str());
+}
+#endif
 bool loadEntry(mgfx::JsContext& js, const std::filesystem::path& entry) {
+#ifdef _WIN32
+    if (FindResourceW(nullptr, L"SKETCH", RT_RCDATA)) {
+        auto source = mgfx_cli::resource(L"SKETCH");
+        return js.executeScript(std::string(source.data(), source.size()), "main.js");
+    }
+#endif
     if (mgfx::JsContext::defaultEngineType() != mgfx::JsEngineType::JavaScriptCore)
         return js.loadModule(entry);
     std::ifstream in(entry);
@@ -30,19 +58,30 @@ struct GPU {
     std::unique_ptr<mgfx::JsContext> js;
     double start = 0;
     bool failed = false;
+#ifdef _WIN32
+    int width = 0, height = 0;
+#else
     NSSize size{}, backing{};
+#endif
     double lastRender = 0;
 
-    GPU(NSView* view, std::filesystem::path entry, NSString* mode)
+    GPU(SaverView view, std::filesystem::path entry, std::string_view mode)
         : resources(entry.parent_path().string()) {
         mgfx::Config config;
+#ifdef _WIN32
+        RECT rect{};
+        GetClientRect(view, &rect);
+        config.nativeView = view;
+        config.width = rect.right;
+        config.height = rect.bottom;
+#else
         config.nativeView = (__bridge void*)view;
         config.width = std::max(1, int(view.bounds.size.width));
         config.height = std::max(1, int(view.bounds.size.height));
-#ifdef MGFX_HAS_IMGUI
-        config.enableImGui = true;
 #endif
-        context = mgfx::Context::Create(mgfx::ContextOptions{.pluginMode = true});
+        mgfx::ContextOptions options{};
+        options.pluginMode = true;
+        context = mgfx::Context::Create(options);
         if (!context || !context->adapter())
             throw NoSurface("No GPU context");
         WGPUAdapterInfo info{};
@@ -56,10 +95,12 @@ struct GPU {
         if (!window)
             throw NoSurface("No embedded GPU surface");
         id = window->id();
+#ifndef _WIN32
         for (NSView* child in view.subviews) {
             child.frame = view.bounds;
             child.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
         }
+#endif
         resize(view, window);
         js = std::make_unique<mgfx::JsContext>(context.get(), window);
         js->setBasePath(entry.parent_path());
@@ -68,12 +109,12 @@ struct GPU {
         mgfx::registerWidgetBindings(*js, *widgets);
         js->setErrorCallback([this](auto& message, auto& stack) {
             failed = true;
-            NSLog(@"MGFXSaver: %s\n%s", message.c_str(), stack.c_str());
+            logError(message, stack);
         });
         window->setSkiaRenderCallback([this, window](SkCanvas* surface) {
             if (failed)
                 return;
-            lastRender = CACurrentMediaTime();
+            lastRender = saverTime();
             SkAutoCanvasRestore restore(surface, true);
             float scale = window->effectiveScale();
             surface->scale(scale, scale);
@@ -83,7 +124,7 @@ struct GPU {
                 js->setCurrentCanvas(&canvas);
             js->processTimers();
             if (!failed)
-                js->processAnimationFrame((CACurrentMediaTime() - start) * 1000);
+                js->processAnimationFrame((saverTime() - start) * 1000);
             if (!gpu) {
                 if (!failed)
                     widgets->drawAll(canvas);
@@ -101,19 +142,13 @@ struct GPU {
             js->callOverlayRender();
             js->setOverlayCanvas(nullptr);
         });
-#ifdef MGFX_HAS_IMGUI
-        window->setImGuiCallback([this] {
-            if (!failed)
-                js->callImGuiRender();
-        });
-#endif
         window->setEventCallback([this](const mgfx::Event& event) {
             if (!failed)
                 js->dispatchEvent(event);
         });
-        start = CACurrentMediaTime();
-        if ([mode hasPrefix:@"p5"]) {
-            if (!loadP5(entry, [mode isEqualToString:@"p5-sound"]))
+        start = saverTime();
+        if (mode.starts_with("p5")) {
+            if (!loadP5(entry, mode == "p5-sound"))
                 failed = true;
         } else if (!loadEntry(*js, entry))
             failed = true;
@@ -135,7 +170,16 @@ struct GPU {
                run("main.js", "__installP5Resize();\n(function(window,self){\n",
                    "\n__startP5(name=>eval(name)); }).call(globalThis,globalThis,globalThis);");
     }
-    void resize(NSView* view, mgfx::Window* window) {
+    void resize(SaverView view, mgfx::Window* window) {
+#ifdef _WIN32
+        RECT rect{};
+        GetClientRect(view, &rect);
+        if (width == rect.right && height == rect.bottom)
+            return;
+        width = rect.right;
+        height = rect.bottom;
+        window->setSizePixels(width, height, width, height);
+#else
         NSSize s = view.bounds.size, p = [view convertSizeToBacking:s];
         if (NSEqualSizes(size, s) && NSEqualSizes(backing, p))
             return;
@@ -143,8 +187,9 @@ struct GPU {
         backing = p;
         window->setSizePixels(std::max(1, int(s.width)), std::max(1, int(s.height)),
                               std::max(1, int(round(p.width))), std::max(1, int(round(p.height))));
+#endif
     }
-    void tick(NSView* view) {
+    void tick(SaverView view) {
         if (failed)
             return;
         auto* window = context->windowById(id);
@@ -156,9 +201,9 @@ struct GPU {
         window->invalidate();
         // Surface acquisition can time out without invoking the render callback.
         if (!lastRender)
-            lastRender = CACurrentMediaTime();
+            lastRender = saverTime();
         context->runFrame();
-        if (CACurrentMediaTime() - lastRender > 2.0)
+        if (saverTime() - lastRender > 2.0)
             throw NoSurface("No drawable for two seconds");
     }
 };

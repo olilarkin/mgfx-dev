@@ -1,103 +1,7 @@
 #import <ScreenSaver/ScreenSaver.h>
 #import <QuartzCore/QuartzCore.h>
-#include <mgfx/mgfx_js.h>
-#include <mgfx/mgfx_resources.h>
-#include <mgfx/mgfx_canvas.h>
-#include <mgfx/mgfx_widget_context.h>
-#include <include/core/SkBitmap.h>
-#include <include/core/SkCanvas.h>
+#include "RasterSketch.h"
 #include <cmath>
-#include <include/core/SkPictureRecorder.h>
-#include <include/core/SkPicture.h>
-#include "GPU.h"
-#include <algorithm>
-
-namespace {
-struct RasterSketch {
-    SkBitmap pixels;
-    std::unique_ptr<SkCanvas> surface;
-    std::unique_ptr<mgfx::Canvas2D> canvas;
-    mgfx::ResourceManager resources;
-    mgfx::WidgetContext widgets{nullptr};
-    bool failed = false;
-    double start = 0;
-    mgfx::JsContext js{nullptr};  // Destroy before the objects referenced by the bindings.
-
-    RasterSketch(int w, int h, std::filesystem::path entry)
-        : resources(entry.parent_path().string()) {
-        if (!pixels.tryAllocN32Pixels(w, h))
-            throw std::bad_alloc();
-        pixels.eraseColor(SK_ColorBLACK);
-        surface = std::make_unique<SkCanvas>(pixels);
-        canvas = std::make_unique<mgfx::Canvas2D>(surface.get());
-        js.setErrorCallback([this](auto& message, auto& stack) {
-            failed = true;
-            NSLog(@"MGFXSaver: %s\n%s", message.c_str(), stack.c_str());
-        });
-        js.setBasePath(entry.parent_path());
-        js.setResourceManager(&resources);
-        js.setCurrentCanvas(canvas.get());
-        js.setVirtualTime(0);
-        widgets.root()->setBounds({0, 0, float(w), float(h)});
-        mgfx::registerWidgetBindings(js, widgets);
-        if (!js.executeScript(R"JS({
-            delete navigator.gpu;
-            Object.defineProperty(window, 'devicePixelRatio', {value:1});
-            canvas.getContext = type => type === '2d' ? ctx : null;
-            const element = document.querySelector('canvas');
-            element.width = canvas.width;
-            element.height = canvas.height;
-            element.getContext = canvas.getContext;
-            globalThis.performance = {now: () => _performance_now(), timeOrigin: Date.now()};
-        })JS") ||
-            !loadEntry(js, entry))
-            failed = true;
-        start = CACurrentMediaTime();
-    }
-    // Only opt-in sketches that redraw the whole frame without pixel reads.
-    // Run JS once, then replay immutable Skia commands into disjoint rows.
-    void drawParallel(double ms) {
-        const int w = pixels.width(), h = pixels.height();
-        SkPictureRecorder recorder;
-        {
-            mgfx::Canvas2D frame(recorder.beginRecording(w, h));
-            js.setCurrentCanvas(&frame);
-            js.processAnimationFrame(ms);
-            js.setCurrentCanvas(canvas.get());
-        }
-        auto picture = recorder.finishRecordingAsPicture();
-        const int count = std::min(16, h);
-        dispatch_apply(count, DISPATCH_APPLY_AUTO, ^(size_t i) {
-          int top = h * i / count, bottom = h * (i + 1) / count;
-          auto info = pixels.info().makeWH(w, bottom - top);
-          auto tile = SkCanvas::MakeRasterDirect(info, pixels.getAddr(0, top), pixels.rowBytes());
-          if (tile) {
-              tile->translate(0, -top);
-              picture->playback(tile.get());
-          }
-        });
-    }
-    void tick(bool independent) {
-        double ms = (CACurrentMediaTime() - start) * 1000;
-        js.setVirtualTime(ms);
-        js.processTimers();
-        if (failed)
-            return;
-        if (independent && pixels.width() * pixels.height() > 90000)
-            drawParallel(ms);
-        else
-            js.processAnimationFrame(ms);
-        if (failed)
-            return;
-        SkCanvas ui(pixels);
-        mgfx::Canvas2D overlay(&ui);
-        widgets.drawAll(overlay);
-        js.setOverlayCanvas(&overlay);
-        js.callOverlayRender();
-        js.setOverlayCanvas(nullptr);
-    }
-};
-}  // namespace
 
 @interface MGFXSketchSaverView : ScreenSaverView
 @end
@@ -182,7 +86,7 @@ struct RasterSketch {
                 _host = [[NSView alloc] initWithFrame:self.bounds];
                 _host.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
                 [self addSubview:_host];
-                _gpu = std::make_unique<GPU>(_host, path.fileSystemRepresentation, mode);
+                _gpu = std::make_unique<GPU>(_host, path.fileSystemRepresentation, mode.UTF8String);
             }
             _gpu->tick(_host);
             _failed = _gpu->failed;

@@ -31,6 +31,11 @@ void printCapabilities(bool json) {
         {"sfx", MGFX_CLI_SFX}, {"videoPlayback", MGFX_CLI_VIDEO},
         {"webview", MGFX_CLI_WEBVIEW}, {"imgui", MGFX_CLI_IMGUI},
         {"animationExport", true},
+#ifdef _WIN32
+        {"screensaver", true},
+#else
+        {"screensaver", false},
+#endif
         {"visualTests", true},
         {"typescriptTranspilation", true},
         {"parameters", true},

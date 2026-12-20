@@ -816,9 +816,15 @@ struct Window::Impl {
             postProcessRenderedToSwapchain = true;
         }
 
-        // Overlay canvas - renders AFTER post-processing, BEFORE ImGui
-        // This is for HUD elements that should NOT be affected by post-processing effects
-        if ((overlayRenderCallback || !layers.empty()) && graphiteRecorder) {
+#endif
+
+        // Overlay canvas - renders AFTER post-processing and the window's own WebGPU
+        // drawing, BEFORE ImGui. This is for HUD elements that should NOT be affected
+        // by post-processing effects, and for layers (Linux WebViews draw as one).
+        bool overlayDrawn = false;
+#ifdef MGFX_HAS_GRAPHITE
+        auto drawOverlay = [&]() {
+            if (!(overlayRenderCallback || !layers.empty()) || !graphiteRecorder) return false;
             MGFX_TRACE_SCOPE("mgfx.skia", "OverlayRender");
 
             // Create SkSurface wrapping the swapchain texture
@@ -827,20 +833,64 @@ struct Window::Impl {
                 static_cast<int>(textureWidth), static_cast<int>(textureHeight),
                 surfaceFormat
             );
+            if (!overlaySurface) return false;
 
-            if (overlaySurface) {
-                SkCanvas* overlayCanvas = overlaySurface->getCanvas();
-                if (overlayRenderCallback) overlayRenderCallback(overlayCanvas);
-                // Copy: a layer may add or remove layers while drawing
-                auto layersNow = layers;
-                for (auto& layer : layersNow) {
-                    if (layer.draw) layer.draw(overlayCanvas);
-                }
-                graphiteRecorder->snapAndSubmit(syncGraphiteToCpu);
-                overlaySurface.reset();
+            SkCanvas* overlayCanvas = overlaySurface->getCanvas();
+            if (overlayRenderCallback) overlayRenderCallback(overlayCanvas);
+            // Copy: a layer may add or remove layers while drawing
+            auto layersNow = layers;
+            for (auto& layer : layersNow) {
+                if (layer.draw) layer.draw(overlayCanvas);
             }
-        }
+            graphiteRecorder->snapAndSubmit(syncGraphiteToCpu);
+            overlaySurface.reset();
+            return true;
+        };
+        // With WebGPU drawing of its own the window draws the overlay after that
+        // drawing, and ImGui in a pass of its own after the overlay (below)
+        const bool userWebGPU = static_cast<bool>(renderCallback) || static_cast<bool>(rawWgpuRenderCallback);
+        const bool overlayAfterWebGPU = userWebGPU && (overlayRenderCallback || !layers.empty()) && graphiteRecorder;
+        if (!overlayAfterWebGPU) overlayDrawn = drawOverlay();
+#else
+        constexpr bool overlayAfterWebGPU = false;
 #endif
+
+        auto beginSwapchainPass = [&](WGPUCommandEncoder encoder, WGPUTextureView targetView, bool load) {
+            WGPURenderPassColorAttachment colorAttachment = {};
+            colorAttachment.view = targetView;
+            colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+            colorAttachment.loadOp = load ? WGPULoadOp_Load : WGPULoadOp_Clear;
+            colorAttachment.storeOp = WGPUStoreOp_Store;
+            colorAttachment.clearValue = {0.05, 0.05, 0.05, 1.0};
+
+            WGPURenderPassDescriptor renderPassDesc = {};
+            renderPassDesc.colorAttachmentCount = 1;
+            renderPassDesc.colorAttachments = &colorAttachment;
+            return wgpuCommandEncoderBeginRenderPass(encoder, &renderPassDesc);
+        };
+        auto renderImGui = [&]([[maybe_unused]] WGPURenderPassEncoder renderPass) {
+#ifdef MGFX_HAS_IMGUI
+            // ImGui overlay on top (skip for clean screenshot capture)
+            if (imguiEnabled && !skipImGuiForScreenshot) {
+                MGFX_TRACE_SCOPE("mgfx.imgui", "ImGui::RenderDrawData");
+                ImGui::SetCurrentContext(imguiContext);
+                ImGui_ImplWGPU_RenderDrawData(ImGui::GetDrawData(), renderPass);
+            }
+#endif
+        };
+        auto submit = [&](WGPUCommandEncoder encoder) {
+            MGFX_TRACE_SCOPE("mgfx.gpu", "queueSubmit");
+            WGPUCommandBufferDescriptor cmdBufferDesc = {};
+            WGPUCommandBuffer cmdBuffer = wgpuCommandEncoderFinish(encoder, &cmdBufferDesc);
+            wgpuQueueSubmit(context->queue(), 1, &cmdBuffer);
+            wgpuCommandBufferRelease(cmdBuffer);
+        };
+        WGPUTextureViewDescriptor viewDesc = {};
+        viewDesc.format = surfaceFormat;
+        viewDesc.dimension = WGPUTextureViewDimension_2D;
+        viewDesc.mipLevelCount = 1;
+        viewDesc.arrayLayerCount = 1;
+        WGPUCommandEncoderDescriptor encoderDesc = {};
 
         // Raw WebGPU rendering path (and ImGui overlay)
         bool needsWebGPUPass = static_cast<bool>(renderCallback) || static_cast<bool>(rawWgpuRenderCallback);
@@ -850,16 +900,7 @@ struct Window::Impl {
 
         if (needsWebGPUPass) {
             MGFX_TRACE_SCOPE("mgfx.gpu", "WebGPURenderPass");
-            // Create texture view
-            WGPUTextureViewDescriptor viewDesc = {};
-            viewDesc.format = surfaceFormat;
-            viewDesc.dimension = WGPUTextureViewDimension_2D;
-            viewDesc.mipLevelCount = 1;
-            viewDesc.arrayLayerCount = 1;
             WGPUTextureView targetView = wgpuTextureCreateView(surfaceTexture.texture, &viewDesc);
-
-            // Create command encoder
-            WGPUCommandEncoderDescriptor encoderDesc = {};
             WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(context->device(), &encoderDesc);
 
             // Call raw WebGPU callback first (it creates its own render pass for stencil support)
@@ -871,30 +912,19 @@ struct Window::Impl {
             // Begin render pass for regular callback and/or ImGui
             bool needsRenderPass = static_cast<bool>(renderCallback);
 #ifdef MGFX_HAS_IMGUI
-            needsRenderPass = needsRenderPass || imguiEnabled;
+            needsRenderPass = needsRenderPass || (imguiEnabled && !overlayAfterWebGPU);
 #endif
-            WGPURenderPassEncoder renderPass = nullptr;
             if (needsRenderPass) {
-                WGPURenderPassColorAttachment colorAttachment = {};
-                colorAttachment.view = targetView;
-                colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
 #ifdef MGFX_HAS_GRAPHITE
-                // If Skia/post-process already rendered, or raw callback ran, load the content
+                // If Skia/post-process/overlay already rendered, or raw callback ran, load the content
                 bool contentAlreadyPresent = (skiaRenderCallback && graphiteRecorder) ||
                                              postProcessRenderedToSwapchain ||
+                                             overlayDrawn ||
                                              rawWgpuRenderCallback;
-                colorAttachment.loadOp = contentAlreadyPresent ? WGPULoadOp_Load : WGPULoadOp_Clear;
 #else
-                colorAttachment.loadOp = rawWgpuRenderCallback ? WGPULoadOp_Load : WGPULoadOp_Clear;
+                bool contentAlreadyPresent = static_cast<bool>(rawWgpuRenderCallback);
 #endif
-                colorAttachment.storeOp = WGPUStoreOp_Store;
-                colorAttachment.clearValue = {0.05, 0.05, 0.05, 1.0};
-
-                WGPURenderPassDescriptor renderPassDesc = {};
-                renderPassDesc.colorAttachmentCount = 1;
-                renderPassDesc.colorAttachments = &colorAttachment;
-
-                renderPass = wgpuCommandEncoderBeginRenderPass(encoder, &renderPassDesc);
+                WGPURenderPassEncoder renderPass = beginSwapchainPass(encoder, targetView, contentAlreadyPresent);
 
                 // Call user's render callback
                 if (renderCallback) {
@@ -902,32 +932,38 @@ struct Window::Impl {
                     renderCallback(renderPass);
                 }
 
-#ifdef MGFX_HAS_IMGUI
-                // ImGui overlay on top (skip for clean screenshot capture)
-                if (imguiEnabled && !skipImGuiForScreenshot) {
-                    MGFX_TRACE_SCOPE("mgfx.imgui", "ImGui::RenderDrawData");
-                    ImGui::SetCurrentContext(imguiContext);
-                    ImGui_ImplWGPU_RenderDrawData(ImGui::GetDrawData(), renderPass);
-                }
-#endif
+                if (!overlayAfterWebGPU) renderImGui(renderPass);
 
                 wgpuRenderPassEncoderEnd(renderPass);
                 wgpuRenderPassEncoderRelease(renderPass);
             }
 
-            // Submit
-            {
-                MGFX_TRACE_SCOPE("mgfx.gpu", "queueSubmit");
-                WGPUCommandBufferDescriptor cmdBufferDesc = {};
-                WGPUCommandBuffer cmdBuffer = wgpuCommandEncoderFinish(encoder, &cmdBufferDesc);
-                wgpuQueueSubmit(context->queue(), 1, &cmdBuffer);
-                wgpuCommandBufferRelease(cmdBuffer);
-            }
+            submit(encoder);
 
             // Cleanup frame resources
             wgpuCommandEncoderRelease(encoder);
             wgpuTextureViewRelease(targetView);
         }
+
+#ifdef MGFX_HAS_GRAPHITE
+        if (overlayAfterWebGPU) {
+            // The queue orders the overlay after the submission above
+            drawOverlay();
+#ifdef MGFX_HAS_IMGUI
+            if (imguiEnabled && !skipImGuiForScreenshot) {
+                WGPUTextureView targetView = wgpuTextureCreateView(surfaceTexture.texture, &viewDesc);
+                WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(context->device(), &encoderDesc);
+                WGPURenderPassEncoder renderPass = beginSwapchainPass(encoder, targetView, true);
+                renderImGui(renderPass);
+                wgpuRenderPassEncoderEnd(renderPass);
+                wgpuRenderPassEncoderRelease(renderPass);
+                submit(encoder);
+                wgpuCommandEncoderRelease(encoder);
+                wgpuTextureViewRelease(targetView);
+            }
+#endif
+        }
+#endif
 
         // Call post-render callback (for screenshots) before present
         if (postRenderCallback) {

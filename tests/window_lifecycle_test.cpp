@@ -2,6 +2,8 @@
 #include <mgfx/mgfx_framecapture.h>
 #ifdef MGFX_HAS_JS
 #include <mgfx/mgfx_js.h>
+#include <mgfx/mgfx_postprocess_effects.h>
+#include <mgfx/mgfx_window.h>
 #endif
 
 #include <SDL3/SDL.h>
@@ -43,6 +45,21 @@ void testScriptWindows(mgfx::Context& ctx) {
     check(primary != nullptr, "create JS primary");
     {
         mgfx::JsContext js(&ctx, primary);
+        check(js.executeScript(R"(
+            if (!postprocess.addEffect('bloom', {threshold: 0.25, blurPasses: 6}))
+                throw Error('failed to add bloom');
+        )"), "add bloom with initial parameters");
+        auto* pipeline = primary->postProcessPipeline();
+        check(pipeline != nullptr, "attach post-processing pipeline");
+        auto* bloom = dynamic_cast<mgfx::BloomPostEffect*>(pipeline->getEffect("bloom"));
+        check(bloom && bloom->threshold == 0.25f && bloom->blurPasses == 6, "initial parameters");
+        check(js.executeScript(R"(
+            postprocess.setEffectParam('bloom', 'threshold', 0.5);
+            postprocess.setEffectParam('bloom', 'blurPasses', 2);
+        )"), "change bloom parameters");
+        check(bloom->threshold == 0.5f && bloom->blurPasses == 2, "updated parameters");
+        check(js.executeScript("postprocess.clearEffects()"), "clear bloom");
+
         const char* create = "var child = mgfx.createWindow({hidden:true,width:96,height:96});";
         check(js.executeScript(create) && ctx.windowCount() == 2, "create JS child");
         pushEvent(SDL_EVENT_WINDOW_CLOSE_REQUESTED, ctx.windows().back()->id());

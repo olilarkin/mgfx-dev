@@ -11,6 +11,8 @@
 #include "mgfx_controls_meters.h"
 #include "mgfx_controls_svg.h"
 #include <SDL3/SDL.h>
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 
 #include "include/core/SkCanvas.h"
@@ -1976,7 +1978,7 @@ void JsContext::Impl::registerPostProcessBindings()
         return c.boolean(false);
     });
 
-    // Add effect by name with optional parameters
+    // Add the effect before the JS wrapper applies its options.
     registerFunc(ctx, "_postprocess_addEffect", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         auto name = getArgStr(args, 0, "");
         if (name.empty()) return c.boolean(false);
@@ -2005,13 +2007,8 @@ void JsContext::Impl::registerPostProcessBindings()
         auto effect = createEffect(name);
         if (!effect) return c.boolean(false);
 
-        // Apply initial parameters if provided
-        // Note: jsengine doesn't support object iteration, so params must be set individually
-        // via _postprocess_setParam after adding the effect
-        (void)args; // Suppress unused warning
-
         postProcessPipeline->addEffect(std::move(effect));
-        return c.boolean(true);
+        return c.boolean(postProcessPipeline->getEffect(name) != nullptr);
     });
 
     // Remove effect by name
@@ -2031,7 +2028,7 @@ void JsContext::Impl::registerPostProcessBindings()
         return c.undefined();
     });
 
-    // Set effect parameter (float)
+    // Shared by initial options and subsequent parameter changes.
     registerFunc(ctx, "_postprocess_setEffectParam", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         auto effectName = getArgStr(args, 0, "");
         auto paramName = getArgStr(args, 1, "");
@@ -2039,7 +2036,11 @@ void JsContext::Impl::registerPostProcessBindings()
 
         if (!effectName.empty() && !paramName.empty() && postProcessPipeline) {
             auto* effect = postProcessPipeline->getEffect(effectName);
-            if (effect) {
+            if (!effect || !std::isfinite(value)) return c.undefined();
+            if (effectName == "bloom" && paramName == "blurPasses") {
+                // Clamp before converting so even very large JS numbers are safe.
+                effect->setInt(paramName, static_cast<int>(std::clamp(value, 1.0, 10.0)));
+            } else {
                 effect->setFloat(paramName, static_cast<float>(value));
             }
         }
@@ -4221,10 +4222,15 @@ const postprocess = {
      * - bloom: threshold (0-1), intensity, blurPasses (int)
      */
     addEffect(name, params = {}) {
-        if (typeof _postprocess_addEffect === 'function') {
-            return _postprocess_addEffect(name, params);
+        if (typeof _postprocess_addEffect !== 'function' || !_postprocess_addEffect(name)) {
+            return false;
         }
-        return false;
+        for (const [key, value] of Object.entries(params ?? {})) {
+            if (typeof value === 'number' || typeof value === 'boolean') {
+                _postprocess_setEffectParam(name, key, Number(value));
+            }
+        }
+        return true;
     },
 
     /**

@@ -359,7 +359,7 @@ mgfx docs RuntimeShader --json
 
 `init` creates a new directory with the sketch, local `mgfx.d.ts` and
 a matching editor config. Choose `canvas2d` (default) or `shader` for JavaScript,
-`spiral` or `koi` for TypeScript. Existing directories are refused.
+`spiral`, `koi` or [`escher`](../examples/typescript/escher.ts) for TypeScript. Existing directories are refused.
 `examples NAME` prints runnable source. `docs` lists top-level symbols
 in the embedded declarations. Pass an exact name for the full declaration,
 including overloads. For example, `mgfx docs CanvasRenderingContext2D`

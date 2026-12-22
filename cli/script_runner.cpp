@@ -3,7 +3,7 @@
 
 #include <mgfx/mgfx.h>
 #include <mgfx/mgfx_log.h>
-#include "../common/example_app.h"
+#include "example_app.h"
 
 #ifdef MGFX_HAS_JS
 #include <mgfx/mgfx_js.h>

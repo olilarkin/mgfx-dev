@@ -45,7 +45,7 @@ else
         [[ "$entry" == *.js && -f "$sketch/p5.min.js" ]] || fail "p5 requires main.js and p5.min.js"
         [[ "$mode" != p5-sound || -f "$sketch/p5.sound.js" ]] || fail "Missing p5.sound.js"
         mkdir "$resources/p5"
-        cp -X "$here"/../js_canvas/scripts/p5/{host,sound}.js "$resources/p5/"
+        cp -X "$here"/../p5/{host,sound}.js "$resources/p5/"
     elif [[ "$entry" == *.ts || "${MGFX_SAVER_BUNDLE:-0}" == 1 ]] || grep -Eq '(^|[;[:space:]])(import|export)([[:space:]({*]|$)' "$entry"; then
         tool=${MGFX_ESBUILD:-esbuild}
         command -v "$tool" >/dev/null || fail "Install esbuild or set MGFX_ESBUILD to its executable"

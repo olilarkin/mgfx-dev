@@ -293,7 +293,7 @@ the CLI integration tests to exercise both packed formats.
 Run the same command on macOS, Windows or Linux to build a native screen saver.
 
 ```sh
-mgfx compile examples/screensaver/sketch/main.js --screensaver -o Ribbons
+mgfx compile cli/screensaver/sketch/main.js --screensaver -o Ribbons
 ```
 
 The CLI writes `Ribbons.saver` on macOS, `Ribbons.scr` on Windows and an
@@ -327,7 +327,7 @@ apps, signing after packaging would move the bundle footer.
 Press a key or move the mouse to exit full screen. Right-click the file
 and choose **Install** to use it in Windows. Windows supplies the preview
 parent with `/p HWND` and opens settings with `/c`. See the
-[screen saver example](../examples/screensaver/README.md) for the CMake
+[screen saver example](screensaver/README.md) for the CMake
 template, p5 modes and macOS builds.
 
 **Linux** — The saver is a single executable that behaves like an

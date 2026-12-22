@@ -1,5 +1,5 @@
 # Stages the demo project for wasm/index.html: copies the js_canvas_demo scripts
-# and their assets into <OUTPUT_DIR>/project and writes project/manifest.json,
+# and their assets, or wasm/starter in a source tree without examples, into <OUTPUT_DIR>/project and writes project/manifest.json,
 # which lists every file (the page copies them into the runtime's filesystem)
 # and the scripts to offer.
 #
@@ -7,9 +7,15 @@
 
 set(PROJECT_DIR "${OUTPUT_DIR}/project")
 file(REMOVE_RECURSE "${PROJECT_DIR}")
-file(COPY "${SOURCE_DIR}/examples/js_canvas/scripts" DESTINATION "${PROJECT_DIR}")
-file(COPY "${SOURCE_DIR}/examples/js_canvas/fonts" DESTINATION "${PROJECT_DIR}")
-file(COPY "${SOURCE_DIR}/examples/webgpu_js_demo/" DESTINATION "${PROJECT_DIR}/scripts/webgpu")
+if(EXISTS "${SOURCE_DIR}/examples/js_canvas/scripts")
+  file(COPY "${SOURCE_DIR}/examples/js_canvas/scripts" DESTINATION "${PROJECT_DIR}")
+  file(COPY "${SOURCE_DIR}/examples/js_canvas/fonts" DESTINATION "${PROJECT_DIR}")
+  file(COPY "${SOURCE_DIR}/examples/webgpu_js_demo/" DESTINATION "${PROJECT_DIR}/scripts/webgpu")
+  set(DEFAULT_SCRIPT "scripts/audiopluginui.js")
+else()
+  file(COPY "${SOURCE_DIR}/wasm/starter/" DESTINATION "${PROJECT_DIR}")
+  set(DEFAULT_SCRIPT "scripts/main.js")
+endif()
 
 file(GLOB_RECURSE FILES RELATIVE "${PROJECT_DIR}" "${PROJECT_DIR}/*")
 list(FILTER FILES EXCLUDE REGEX "(^|/)\\.[^/]*$")   # .DS_Store and friends
@@ -39,7 +45,7 @@ json_array(FILES_JSON ${FILES})
 json_array(SCRIPTS_JSON ${SCRIPTS})
 file(WRITE "${PROJECT_DIR}/manifest.json"
 "{
-  \"default\": \"scripts/audiopluginui.js\",
+  \"default\": \"${DEFAULT_SCRIPT}\",
   \"scripts\": [
 ${SCRIPTS_JSON}  ],
   \"files\": [

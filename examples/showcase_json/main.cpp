@@ -2,7 +2,7 @@
 // Loads slide configuration from JSON, supporting shaders, JavaScript, markdown, and images
 
 #include "showcase_player.h"
-#include "../common/example_app.h"
+#include "example_app.h"
 
 #include <mgfx/mgfx.h>
 #include <mgfx/mgfx_graphite.h>

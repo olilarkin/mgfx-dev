@@ -8,9 +8,9 @@ your system screen saver settings unchanged.
 Screen savers skip ImGui render callbacks and the parameter panel. The
 `make screensaver` target also omits ImGui from the standalone build.
 
-The [CLI packager](../../cli/README.md#screen-savers) exports JavaScript and
+The [CLI packager](../README.md#screen-savers) exports JavaScript and
 TypeScript sketches without rebuilding the host. Run
-`mgfx compile examples/screensaver/sketch/main.js --screensaver -o Ribbons`
+`mgfx compile cli/screensaver/sketch/main.js --screensaver -o Ribbons`
 for `Ribbons.saver` on macOS or `Ribbons.scr` on Windows. On Linux the
 CLI writes an XScreenSaver-style executable, `Ribbons`; this CMake template
 doesn't build Linux savers.
@@ -52,7 +52,7 @@ separate signing and notarization.
 
 ## Use your own sketch
 
-Edit `examples/screensaver/sketch/main.js` or point CMake at a dedicated
+Edit `cli/screensaver/sketch/main.js` or point CMake at a dedicated
 folder with an entry file and its assets. After the initial Make build:
 
 ```sh

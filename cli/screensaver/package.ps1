@@ -40,7 +40,7 @@ try {
         if ($Mode -eq 'p5-sound' -and !(Test-Path -LiteralPath "$dest\p5.sound.js")) { throw 'Missing p5.sound.js' }
         [void][IO.Directory]::CreateDirectory("$temp\p5")
         foreach ($script in 'host.js','sound.js') {
-            Copy-Item -LiteralPath "$PSScriptRoot\..\js_canvas\scripts\p5\$script" -Destination "$temp\p5"
+            Copy-Item -LiteralPath "$PSScriptRoot\..\p5\$script" -Destination "$temp\p5"
         }
     } elseif ($ts -or $env:MGFX_SAVER_BUNDLE -eq '1' -or $code -cmatch '(?m)(^|[;\s])(import|export)([\s({*]|$)') {
         $tool = if ($env:MGFX_ESBUILD) { $env:MGFX_ESBUILD } else { 'esbuild' }

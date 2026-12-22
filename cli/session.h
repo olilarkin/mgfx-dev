@@ -3,7 +3,7 @@
 #include "typescript.h"
 #include "diagnostics.h"
 #include "example_app.h"
-#include "../examples/js_canvas/widget_input.h"
+#include "widget_input.h"
 #include <mgfx/mgfx_js.h>
 #include <include/core/SkBitmap.h>
 #include <include/core/SkCanvas.h>

@@ -9,7 +9,7 @@
  */
 
 #include <mgfx/mgfx.h>
-#include "../common/example_app.h"
+#include "example_app.h"
 #include <iostream>
 #include <fstream>
 #include <sstream>

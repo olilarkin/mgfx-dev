@@ -37,16 +37,16 @@ For editor completion and type checking, run `mgfx types > mgfx.d.ts` or include
 
 ## macOS, Windows and Linux screen savers
 
-Run `mgfx compile examples/screensaver/sketch/main.js --screensaver -o Ribbons`
+Run `mgfx compile cli/screensaver/sketch/main.js --screensaver -o Ribbons`
 to create a [standalone screen saver](cli/README.md#screen-savers).
 The CLI writes `Ribbons.saver` on macOS, `Ribbons.scr` on Windows and a
 `Ribbons` executable for XScreenSaver or a Wayland idle daemon on Linux.
 
 Run `make screensaver` to build `MGFX Sketch.saver` on macOS or
 a self-contained `MGFX Sketch.scr` on Windows in `build/screensaver/`. Edit
-[sketch/main.js](examples/screensaver/sketch/main.js) and run
+[sketch/main.js](cli/screensaver/sketch/main.js) and run
 `cmake --build build/screensaver --target screensaver` to repackage it.
-The [screen saver template](examples/screensaver/README.md) covers installation,
+The [screen saver template](cli/screensaver/README.md) covers installation,
 TypeScript, rendering modes and testing without changing system settings.
 
 ## Feature Overview

@@ -756,8 +756,8 @@ if(EMSCRIPTEN)
   # under /mgfx/fonts and become getFontManager()'s families. The first one,
   # by file name, is the default family.
   set(MGFX_WEB_FONTS
-      "${CMAKE_CURRENT_SOURCE_DIR}/examples/js_canvas/fonts/Roboto/Roboto-Regular.ttf"
-      "${CMAKE_CURRENT_SOURCE_DIR}/examples/js_canvas/fonts/Roboto/Roboto-Bold.ttf"
+      "${CMAKE_CURRENT_SOURCE_DIR}/resources/fonts/Roboto/Roboto-Regular.ttf"
+      "${CMAKE_CURRENT_SOURCE_DIR}/resources/fonts/Roboto/Roboto-Bold.ttf"
       CACHE STRING "Font files embedded as the default fonts of web builds")
   # These are embedded under /mgfx/fonts/fallback. They are families too, but
   # never the default one: text layout looks in them for a character that the
@@ -1113,7 +1113,7 @@ if(MGFX_BUILD_TESTS AND SKIA_USE_GRAPHITE AND NOT EMSCRIPTEN AND NOT IOS)
     target_link_libraries(canvas_font_test PRIVATE mgfx)
     target_compile_features(canvas_font_test PRIVATE cxx_std_20)
     target_compile_definitions(canvas_font_test PRIVATE
-      MGFX_TEST_FONT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples/paragraph/fonts")
+      MGFX_TEST_FONT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources/fonts/Roboto")
     target_treat_all_warnings_as_errors(canvas_font_test)
     add_test(NAME canvas_font COMMAND canvas_font_test)
   endif()
@@ -1175,7 +1175,7 @@ if(MGFX_BUILD_TESTS AND MGFX_ENABLE_VIDEO)
 endif()
 
 if(MGFX_BUILD_SCREENSAVER OR (MGFX_BUILD_CLI AND CMAKE_SYSTEM_NAME STREQUAL "Darwin"))
-  add_subdirectory(examples/screensaver)
+  add_subdirectory(cli/screensaver)
 endif()
 
 # Native SwiftUI app; independently selectable from the SDL example executables.
@@ -1185,20 +1185,20 @@ endif()
 
 if(MGFX_BUILD_EXAMPLES OR MGFX_BUILD_CLI)
 
-# Example common library (CLI args, screenshots, utilities)
+# Shared by the CLI and the examples (CLI args, screenshots, utilities)
 add_library(example_common STATIC
-    examples/common/example_app.cpp
-    examples/common/example_app.h
-    examples/common/skia_utils.h
+    app/example_app.cpp
+    app/example_app.h
+    app/skia_utils.h
 )
-target_include_directories(example_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/examples/common)
+target_include_directories(example_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/app)
 target_link_libraries(example_common PUBLIC mgfx)
 if(WIN32)
   # An INTERFACE source is compiled into every executable that links
   # example_common, so each example exe gets the icon (a resource in the
   # static library itself would be dropped by the linker).
   target_sources(example_common INTERFACE
-      ${CMAKE_CURRENT_SOURCE_DIR}/examples/common/app_icon.rc)
+      ${CMAKE_CURRENT_SOURCE_DIR}/app/app_icon.rc)
 endif()
 if(EMSCRIPTEN)
   # The examples keep their state in main() and call Context::run(), which can
@@ -1837,7 +1837,7 @@ endif()
 # JavaScript Canvas example (only when JS is enabled)
 if(MGFX_ENABLE_JS)
   add_executable(js_canvas_demo
-      examples/js_canvas/main.cpp
+      cli/script_runner.cpp
   )
   target_link_libraries(js_canvas_demo PRIVATE mgfx example_common)
   if(MSVC)
@@ -1869,8 +1869,8 @@ if(MGFX_ENABLE_JS)
   set_property(TARGET js_canvas_demo APPEND PROPERTY LINK_DEPENDS
     ${P5_SKETCHES}
     "${CMAKE_CURRENT_SOURCE_DIR}/examples/js_canvas/scripts/midi.js"
-    "${CMAKE_SOURCE_DIR}/examples/js_canvas/scripts/p5/host.js"
-    "${CMAKE_SOURCE_DIR}/examples/js_canvas/scripts/p5/sound.js")
+    "${CMAKE_SOURCE_DIR}/cli/p5/host.js"
+    "${CMAKE_SOURCE_DIR}/cli/p5/sound.js")
   # Camera and microphone permissions need a macOS app bundle.
   if(APPLE AND (MGFX_ENABLE_CAMERA OR MGFX_ENABLE_LABSOUND))
     set_target_properties(js_canvas_demo PROPERTIES
@@ -1903,6 +1903,9 @@ if(MGFX_ENABLE_JS)
         ${CMAKE_SOURCE_DIR}/examples/js_canvas/scripts
         $<TARGET_FILE_DIR:js_canvas_demo>/../Resources/js_canvas_scripts
       COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_SOURCE_DIR}/cli/p5
+        $<TARGET_FILE_DIR:js_canvas_demo>/../Resources/js_canvas_scripts/p5
+      COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${P5_SKETCH_DIR}
         $<TARGET_FILE_DIR:js_canvas_demo>/../Resources/js_canvas_scripts/p5/sketches
       COMMAND ${CMAKE_COMMAND} -E copy_directory
@@ -1917,6 +1920,8 @@ if(MGFX_ENABLE_JS)
     configure_emscripten_target(js_canvas_demo)
     mgfx_web_embed(js_canvas_demo
       ${CMAKE_SOURCE_DIR}/examples/js_canvas/scripts /js_canvas_scripts)
+    mgfx_web_embed(js_canvas_demo
+      ${CMAKE_SOURCE_DIR}/cli/p5 /js_canvas_scripts/p5)
     mgfx_web_embed(js_canvas_demo ${P5_SKETCH_DIR} /js_canvas_scripts/p5/sketches)
     mgfx_web_embed(js_canvas_demo
       ${CMAKE_SOURCE_DIR}/examples/webgpu_js_demo /js_canvas_scripts/webgpu)
@@ -1925,6 +1930,9 @@ if(MGFX_ENABLE_JS)
       COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${CMAKE_SOURCE_DIR}/examples/js_canvas/scripts
         $<TARGET_FILE_DIR:js_canvas_demo>/js_canvas_scripts
+      COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_SOURCE_DIR}/cli/p5
+        $<TARGET_FILE_DIR:js_canvas_demo>/js_canvas_scripts/p5
       COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${P5_SKETCH_DIR}
         $<TARGET_FILE_DIR:js_canvas_demo>/js_canvas_scripts/p5/sketches
@@ -2315,7 +2323,7 @@ endif() # MGFX_BUILD_EXAMPLES
 
 # MGFX browser runtime (Emscripten only): mgfx.js + mgfx.wasm, which run MGFX
 # JavaScript UIs in a web page. Built into <build>/web together with a host
-# page (wasm/index.html) and the js_canvas_demo scripts as a demo project:
+# page (wasm/index.html) and a demo project (wasm/stage_project.cmake):
 #   python3 -m http.server -d build/web-release/web   # then open localhost:8000
 if(EMSCRIPTEN AND MGFX_ENABLE_JS)
   add_executable(mgfx_web

@@ -3,7 +3,8 @@ name: Native build
 # Builds the library, every example and js_canvas_demo (the script runner) on
 # macOS, Windows and Linux, and in a second job the mgfx CLI (cli/README.md).
 # Each platform's binaries are uploaded as workflow artifacts; pushing a v* tag
-# also attaches them to a GitHub release.
+# also attaches them to a GitHub release. The published sources have no examples:
+# there, the first job only builds the library.
 
 on:
   pull_request:
@@ -190,6 +191,7 @@ jobs:
       # Use Windows bsdtar for ZIP support. Git Bash's GNU tar cannot write ZIP.
       # On Unix, a tarball preserves executable bits through artifact uploads.
       - name: Package binaries
+        if: hashFiles('examples/CMakeLists.txt') != ''
         shell: bash
         run: |
           mkdir -p dist
@@ -205,6 +207,7 @@ jobs:
       # Run from an extracted copy with the build tree moved away, so a
       # library found only through a build-tree path fails here.
       - name: Check the packaged binaries start
+        if: hashFiles('examples/CMakeLists.txt') != ''
         shell: bash
         run: |
           mv build/ci build/ci-moved
@@ -220,6 +223,7 @@ jobs:
           mv build/ci-moved build/ci
 
       - uses: actions/upload-artifact@v5
+        if: hashFiles('examples/CMakeLists.txt') != ''
         with:
           name: ${{ env.PACKAGE }}
           path: dist/${{ env.PACKAGE }}.${{ env.ARCHIVE_EXT }}
@@ -441,6 +445,8 @@ jobs:
           python3 tests/cli_tools.py "$cli"
           if [ "$RUNNER_OS" = Linux ]; then
             npx --yes --package typescript@5.9.3 tsc -p tests/types
+          fi
+          if [ "$RUNNER_OS" = Linux ] && [ -d examples ]; then
             npx --yes --package typescript@5.9.3 tsc -p examples/js_canvas/jsconfig.json
             npx --yes --package typescript@5.9.3 tsc -p examples/typescript
             "$cli" run build/typescript/sketch.js --backend raster --frames 2 --screenshot "$work/sketch.png"

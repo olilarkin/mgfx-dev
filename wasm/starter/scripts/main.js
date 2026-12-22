@@ -3,8 +3,8 @@ let targetX = canvas.width / 2, targetY = canvas.height / 2;
 let x = targetX, y = targetY;
 
 addEventListener('mousemove', (event) => {
-  targetX = event.x;
-  targetY = event.y;
+  targetX = event.clientX;
+  targetY = event.clientY;
 });
 
 function draw(ms) {

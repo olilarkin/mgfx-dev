@@ -594,6 +594,11 @@ struct Context::Impl {
         if (sdlInitialized) return;
         const bool pluginMode = options.pluginMode;
 
+#if defined(__APPLE__) && !TARGET_OS_IPHONE && defined(SDL_HINT_MAC_REGISTER_APP_DELEGATE)
+        // The host owns NSApplication, including its delegate and URL handlers.
+        SDL_SetHint(SDL_HINT_MAC_REGISTER_APP_DELEGATE, pluginMode ? "0" : "1");
+#endif
+
         if (pluginMode) {
             // Prevent SDL from installing signal handlers that conflict with the host
             SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");

@@ -216,28 +216,37 @@ void runMGFX() {
 
 ## Plugin Mode (Embedding in a Host App)
 
-For embedding MGFX into an existing app (e.g., an audio plugin):
+The macOS slice can be linked into several audio plugins loaded by the same
+host. Each binary registers its own MGFX and SDL Cocoa classes at runtime.
+No plugin-specific prefix or separate framework build is needed. Rebuild
+plugins that still link an older archive to pick up this change.
+
+Pass the host's view when creating the context on the main thread.
 
 ```cpp
 #include <mgfx/mgfx.h>
 #include <mgfx/mgfx_context.h>
 #include <mgfx/mgfx_window.h>
 
-// Attach to an existing native view
 mgfx::Config config;
 config.title = "Plugin UI";
 config.width = 600;
 config.height = 400;
+config.nativeView = (__bridge void*)parentNSView;
 
-mgfx::Context ctx(config);
-auto* win = ctx.mainWindow();
-win->attachToNativeParent(parentNSView);  // NSView* on macOS
+auto ctx = mgfx::Context::Create(config);
+if (!ctx || !ctx->windowCount()) return;
+ctx->start();
 
-// Non-blocking mode for plugin integration
-ctx.start();
-// ... later ...
-ctx.stop();
+// Keep the context alive until the editor closes.
+ctx->stop();
+ctx.reset();
 ```
+
+Close the editor and finish pending callbacks before releasing the plugin.
+The runtime keeps registered classes for the life of the process. Their method
+implementations live in the plugin binary, which must remain loaded while any
+of its objects can receive messages.
 
 ## Troubleshooting
 

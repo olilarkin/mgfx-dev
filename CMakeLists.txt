@@ -111,6 +111,11 @@ else()
   set(WEBGPU_LINK_TYPE "SHARED" CACHE STRING "" FORCE)
 endif()
 
+# Each plug-in linking the same archive needs its own Cocoa classes.
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+  set(SDL_COCOA_DYNAMIC_CLASSES ${MGFX_STATIC} CACHE BOOL "" FORCE)
+endif()
+
 # Dependencies
 add_subdirectory(modules/SDL)
 if(CMAKE_C_COMPILER_LAUNCHER MATCHES "ccache")
@@ -412,11 +417,14 @@ endif()
 # macOS-only platform cursor support (iOS/visionOS have no cursor)
 if(APPLE AND NOT IOS AND NOT VISIONOS)
   list(APPEND MGFX_SOURCES src/core/mgfx_window_mac.mm)
+  set_source_files_properties(src/core/mgfx_window_mac.mm src/dialogs/mgfx_dialogs_mac.mm
+    src/webview/mgfx_webview_mac.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 endif()
 
 # macOS modal timer for rendering during menu tracking
 if(APPLE)
   list(APPEND MGFX_SOURCES src/core/mgfx_modal_timer_mac.mm)
+  set_source_files_properties(src/core/mgfx_modal_timer_mac.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 endif()
 
 # SVG support (optional, requires libsvg.a from Skia GPU build)
@@ -1096,7 +1104,7 @@ if(MGFX_BUILD_TESTS AND SKIA_USE_GRAPHITE AND NOT EMSCRIPTEN AND NOT IOS)
     add_test(NAME canvas_font COMMAND canvas_font_test)
   endif()
   # Static builds only: the test replaces CGWarpMouseCursorPosition() at link time
-  if(APPLE AND MGFX_STATIC)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND MGFX_STATIC)
     add_executable(embedded_mouse_test tests/embedded_mouse_test.mm)
     set_source_files_properties(tests/embedded_mouse_test.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
     target_link_libraries(embedded_mouse_test PRIVATE mgfx "-framework Cocoa")
@@ -1104,6 +1112,24 @@ if(MGFX_BUILD_TESTS AND SKIA_USE_GRAPHITE AND NOT EMSCRIPTEN AND NOT IOS)
     target_treat_all_warnings_as_errors(embedded_mouse_test)
     add_test(NAME embedded_mouse COMMAND embedded_mouse_test)
     set_tests_properties(embedded_mouse PROPERTIES TIMEOUT 60)
+
+    foreach(plugin objc_plugin_a objc_plugin_b)
+      add_library(${plugin} MODULE tests/objc_plugin.mm)
+      target_link_libraries(${plugin} PRIVATE mgfx)
+      # Also catch private classes in archive members the test doesn't call.
+      target_link_options(${plugin} PRIVATE -ObjC)
+      target_treat_all_warnings_as_errors(${plugin})
+    endforeach()
+    add_executable(objc_plugin_test tests/objc_plugin_test.mm)
+    target_compile_options(objc_plugin_test PRIVATE -fobjc-arc)
+    target_compile_features(objc_plugin_test PRIVATE cxx_std_20)
+    target_link_libraries(objc_plugin_test PRIVATE "-framework Cocoa")
+    target_treat_all_warnings_as_errors(objc_plugin_test)
+    add_dependencies(objc_plugin_test objc_plugin_a objc_plugin_b)
+    add_test(NAME objc_plugins COMMAND objc_plugin_test
+      $<TARGET_FILE:objc_plugin_a> $<TARGET_FILE:objc_plugin_b>)
+    set_tests_properties(objc_plugins PROPERTIES TIMEOUT 60
+      FAIL_REGULAR_EXPRESSION "is implemented in both")
   endif()
 endif()
 

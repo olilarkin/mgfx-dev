@@ -5,18 +5,14 @@
 #import <AppKit/AppKit.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <QuartzCore/CATransaction.h>
-#import <objc/runtime.h>
+#import "mgfx_objc.h"
 #include <SDL3/SDL.h>
 
 // AppKit captures the resized view before SDL reports the new pixel size.
 // Changing the Metal layer's gravity alone can still leave a cropped drawable
 // in that snapshot. Let a plain, autoresizing layer scale the last frame while
 // presentation is paused. No readback or additional drawable is needed.
-@interface MGFXFullscreenPreview : CALayer
-@end
-
-@implementation MGFXFullscreenPreview
-- (void)transitionChanged:(NSNotification*)note {
+static void transitionChanged(CALayer* self, SEL, NSNotification* note) {
     NSWindow* window = note.object;
     CALayer* layer = window.contentView.layer;
     [CATransaction begin];
@@ -34,7 +30,13 @@
     }
     [CATransaction commit];
 }
-@end
+
+static Class previewClass() {
+    static Class cls = MGFXCreateClass([CALayer class], "MGFXFullscreenPreview", ^(MGFXClassBuilder* c) {
+        mgfx::objc::addMethod(c, sel_registerName("transitionChanged:"), transitionChanged);
+    });
+    return cls;
+}
 
 namespace mgfx {
 void platformPrepareFullscreenTransitions(SDL_Window* window) {
@@ -44,14 +46,15 @@ void platformPrepareFullscreenTransitions(SDL_Window* window) {
     if (!native) return; // Embedded views belong to the host.
 
     // Scope the preview and its notification registrations to this window.
-    MGFXFullscreenPreview* preview = [MGFXFullscreenPreview layer];
+    CALayer* preview = [previewClass() layer];
+    if (!preview) return;
     static char previewKey;
     objc_setAssociatedObject(native, &previewKey, preview, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     for (NSString* name in @[NSWindowWillEnterFullScreenNotification, NSWindowWillExitFullScreenNotification,
                              NSWindowDidEnterFullScreenNotification, NSWindowDidExitFullScreenNotification,
                              @"NSWindowDidFailToEnterFullScreenNotification",
                              @"NSWindowDidFailToExitFullScreenNotification"]) {
-        [[NSNotificationCenter defaultCenter] addObserver:preview selector:@selector(transitionChanged:)
+        [[NSNotificationCenter defaultCenter] addObserver:preview selector:sel_registerName("transitionChanged:")
                                                     name:name object:native];
     }
 }

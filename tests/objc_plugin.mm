@@ -5,6 +5,7 @@
 
 namespace {
 std::unique_ptr<mgfx::Context> context;
+int keyDowns = 0;
 #ifdef MGFX_HAS_WEBVIEW
 std::unique_ptr<mgfx::WebView> web;
 bool received = false;
@@ -19,6 +20,10 @@ extern "C" bool openEditor(void* parent) {
     config.nativeView = parent;
     context = mgfx::Context::Create(config);
     if (!context || !context->isValid() || context->windowCount() != 1) return false;
+    keyDowns = 0;
+    context->windows().front()->setEventCallback([](const mgfx::Event& e) {
+        if (e.type == mgfx::Event::Type::KeyDown) ++keyDowns;
+    });
 #ifdef MGFX_HAS_WEBVIEW
     web = std::make_unique<mgfx::WebView>();
     if (!web->open(parent, 0, 0, 120, 80)) return false;
@@ -49,4 +54,9 @@ extern "C" void closeEditor() {
 
 extern "C" bool hasFocus() {
     return SDL_GetKeyboardFocus() == context->windows()[0]->sdlWindow();
+}
+
+extern "C" int pollEditor() {
+    context->pollEvents();
+    return keyDowns;
 }

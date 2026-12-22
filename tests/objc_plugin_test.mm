@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <dlfcn.h>
+#include <initializer_list>
 
 namespace {
 
@@ -19,6 +20,7 @@ struct Plugin {
     void (*close)();
     bool (*focused)();
     bool (*ready)();
+    int (*poll)();
     NSView* parent;
 
     explicit Plugin(const char* path) {
@@ -31,7 +33,8 @@ struct Plugin {
         close = reinterpret_cast<decltype(close)>(dlsym(module, "closeEditor"));
         focused = reinterpret_cast<decltype(focused)>(dlsym(module, "hasFocus"));
         ready = reinterpret_cast<decltype(ready)>(dlsym(module, "editorReady"));
-        check(open && close && focused && ready, "find plug-in entry points");
+        poll = reinterpret_cast<decltype(poll)>(dlsym(module, "pollEditor"));
+        check(open && close && focused && ready && poll, "find plug-in entry points");
         parent = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 240, 160)];
     }
 };
@@ -76,9 +79,32 @@ int main(int argc, char** argv) {
             check(first != second && objc_lookUpClass(class_getName(first)) == first &&
                   objc_lookUpClass(class_getName(second)) == second, "independent class registrations");
         }
+        check(class_getSuperclass(left.firstObject.class) != class_getSuperclass(right.firstObject.class),
+              "each embedded view inherits from its module's own SDL class");
         [left.firstObject becomeFirstResponder];
         [right.firstObject resignFirstResponder];
         check(a.focused() && !b.focused(), "independent SDL focus");
+
+        // A has SDL focus in its own module. A queued key for B must stay in
+        // AppKit until the host delivers it, even when A polls first.
+        [right.firstObject becomeFirstResponder];
+        for (NSEventType type : {NSEventTypeKeyDown, NSEventTypeKeyUp}) {
+            NSEvent* key = [NSEvent keyEventWithType:type location:NSZeroPoint modifierFlags:0
+                                            timestamp:NSProcessInfo.processInfo.systemUptime
+                                         windowNumber:host.windowNumber context:nil characters:@"x"
+                          charactersIgnoringModifiers:@"x" isARepeat:NO keyCode:7];
+            [NSApp postEvent:key atStart:YES];
+            check(a.poll() == 0 && b.poll() == (type == NSEventTypeKeyDown ? 0 : 1),
+                  "plugins leave native events for the host");
+            NSEvent* next = [NSApp nextEventMatchingMask:NSEventMaskKeyDown | NSEventMaskKeyUp
+                                               untilDate:[NSDate distantPast]
+                                                  inMode:NSDefaultRunLoopMode dequeue:YES];
+            check(next && next.type == type && next.keyCode == key.keyCode &&
+                  next.windowNumber == host.windowNumber, "the host can still dequeue its key");
+            if (type == NSEventTypeKeyDown) [right.firstObject keyDown:next];
+            else [right.firstObject keyUp:next];
+        }
+        check(a.poll() == 0 && b.poll() == 1, "only the destination handles the key once");
         a.close();
         [right.firstObject becomeFirstResponder];
         check(b.focused(), "second editor still handles events");

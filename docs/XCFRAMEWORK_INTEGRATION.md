@@ -221,7 +221,9 @@ host. Each binary registers its own MGFX and SDL Cocoa classes at runtime.
 No plugin-specific prefix or separate framework build is needed. Rebuild
 plugins that still link an older archive to pick up this change.
 
-Pass the host's view when creating the context on the main thread.
+Create a context for each editor on the main thread and pass its host view.
+Let AppKit dispatch input normally. Each editor's UI timer can poll in any
+order, even when multiple instances share a plugin binary.
 
 ```cpp
 #include <mgfx/mgfx.h>
@@ -238,7 +240,10 @@ auto ctx = mgfx::Context::Create(config);
 if (!ctx || !ctx->windowCount()) return;
 ctx->start();
 
-// Keep the context alive until the editor closes.
+// On each host UI timer tick while the editor is open
+ctx->pollEvents();
+
+// On close, cancel the timer before releasing the editor and its parent view.
 ctx->stop();
 ctx.reset();
 ```

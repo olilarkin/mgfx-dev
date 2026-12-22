@@ -454,9 +454,11 @@ std::unique_ptr<mgfx::Context> attachEditor(void* parentView) {
 }
 ```
 
-Keep the returned context alive for the lifetime of the editor. Call
-`ctx->pollEvents()` from the host UI thread and `ctx->stop()` before
-destroying the parent view.
+For independently rendered editors, call `attachEditor` once per parent view.
+Let the host dispatch native input and call each context's `pollEvents()`
+regularly on the host UI thread, in any order. Each editor receives its own
+callbacks when polled. Stop polling, call `ctx->stop()` and release the
+context before destroying its parent view.
 
 ## License
 

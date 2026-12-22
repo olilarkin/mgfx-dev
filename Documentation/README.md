@@ -36,6 +36,23 @@ ctx->windows().front()->setRenderCallback([](WGPURenderPassEncoder e) { /* rende
 ctx->start();  // Vsync-driven thread (non-blocking)
 ```
 
+For independent rendering and teardown, create one context per editor.
+Keep the host's native event loop running and call each context's
+`pollEvents()` regularly from a host UI timer. Editors sharing SDL can poll
+in either order. Window events wait for the owning context's next poll.
+Global events such as theme changes reach each context once. Windows in
+one context share a render worker and redraw together.
+
+On Apple platforms and Windows, embedded polling leaves native messages
+for the host. Ship the matching SDL library built with MGFX when using
+shared libraries on these platforms. On X11, SDL reads its own display
+connection to receive input for the wrapped window.
+
+To resize a surface from the host, pause its render worker with `stop()`,
+update the view and call `Window::setSizePixels()`, then call `start()`.
+When closing an editor, cancel its timer and stop and release the context
+before releasing its parent view.
+
 ### Multiple macOS plugins in one host
 
 With `MGFX_STATIC=ON`, two plugins can link the same MGFX archive. MGFX and
@@ -47,9 +64,14 @@ application delegate and URL handlers alone.
 Static macOS builds enable `SDL_COCOA_DYNAMIC_CLASSES` in the SDL embedding
 fork. Building the archive requires Python 3.7 or newer. Plugins linking a
 prebuilt XCFramework need no extra build step or custom prefix.
-With `MGFX_BUILD_TESTS=ON`, build `objc_plugin_test` and run
-`ctest --test-dir <build> -R objc_plugins --output-on-failure` in a macOS
-desktop session. The test loads two modules linked from the same archives.
+With `MGFX_BUILD_TESTS=ON`, run the embedding tests in a macOS desktop
+session after building. The tests cover independent poll order, keyboard
+focus across host windows, resizing, closing and reopening editors.
+Static builds also load two plugin modules linked from the same archives.
+
+```sh
+ctest --test-dir <build> -R 'embedded_events|embedded_editors|objc_plugins' --output-on-failure
+```
 
 ### Window lifetime
 

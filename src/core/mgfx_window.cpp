@@ -50,6 +50,11 @@
 
 namespace mgfx {
 
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+void platformAttachEmbeddedFocus(SDL_Window* window);
+void platformDetachEmbeddedFocus(SDL_Window* window);
+#endif
+
 struct Window::Impl {
     Context* context;
     Config config;
@@ -293,6 +298,9 @@ struct Window::Impl {
         }
 
         windowId = SDL_GetWindowID(window);
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+        if (config.nativeView) platformAttachEmbeddedFocus(window);
+#endif
 
         // Handle initial position
         if (isPopupChild) {
@@ -558,6 +566,9 @@ struct Window::Impl {
 #ifdef MGFX_HAS_GRAPHITE
         if (surface) wgpuSurfaceRelease(surface);
         surface = nullptr;
+#endif
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+        if (window && config.nativeView) platformDetachEmbeddedFocus(window);
 #endif
         if (window) SDL_DestroyWindow(window);
         window = nullptr;

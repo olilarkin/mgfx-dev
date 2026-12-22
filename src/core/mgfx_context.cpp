@@ -3,11 +3,14 @@
 #include "mgfx_theme.h"
 #include "mgfx_trace.h"
 
-#define SDL_MAIN_HANDLED
-#include <SDL3/SDL.h>
-#include <cmath>
 #define SDL_MAIN_HANDLED // declarations only — the host app owns main()
+#include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#include "mgfx_sdl_event_batch.h"
+#if defined(__APPLE__) || defined(_WIN32)
+extern "C" void MGFX_MaintainSDLEvents();
+#endif
+#include <cmath>
 #ifdef __APPLE__
 #include <TargetConditionals.h>
 #endif
@@ -497,6 +500,13 @@ struct Context::Impl {
         return true;
     }
 
+    // SDL has one queue per linked copy. Only the UI thread registers, polls
+    // and unregisters contexts. Impl addresses survive a move of Context.
+    inline static thread_local Impl* firstContext = nullptr;
+    Impl* nextContext = nullptr;
+    detail::SDLEventBatch pendingEvents;
+    std::atomic<bool> dispatchingEvents{false};
+
     // Callbacks
     GlobalEventCallback globalEventCallback;
 
@@ -528,7 +538,7 @@ struct Context::Impl {
     // Per-context theme override (when set, takes priority over global theme during rendering)
     std::optional<theme::Colors> themeOverride;
 
-    // Embedded mode flag - when true, skip SDL event polling (host app handles events)
+    // In embedded mode the host drives native dispatch and calls pollEvents().
     std::atomic<bool> isEmbedded{false};
 
 #ifdef __APPLE__
@@ -552,6 +562,7 @@ struct Context::Impl {
     // AppKit's zoom animation (after the final setFrame: step) that only compete
     // for drawables with the frames that matter.
     std::chrono::steady_clock::time_point lastResizeRender{};
+#endif
 
     struct ScopedBusy {
         std::atomic<bool>& flag;
@@ -561,7 +572,6 @@ struct Context::Impl {
         ScopedBusy(const ScopedBusy&) = delete;
         ScopedBusy& operator=(const ScopedBusy&) = delete;
     };
-#endif
 
     explicit Impl(const ContextOptions& options = {}) : isEmbedded(options.pluginMode) {
 #if defined(MGFX_HAS_GRAPHITE) && !defined(__EMSCRIPTEN__)
@@ -638,6 +648,8 @@ struct Context::Impl {
         // Register event watcher for live resize handling
         SDL_AddEventWatch(&Impl::eventWatcherCallback, this);
         sdlInitialized = true;
+        nextContext = firstContext;
+        firstContext = this;
     }
 
     // Main thread only (joystick init attaches to the calling thread's run loop
@@ -825,7 +837,13 @@ struct Context::Impl {
 #endif
 
     void cleanup() {
-        if (sdlInitialized) SDL_RemoveEventWatch(&Impl::eventWatcherCallback, this);
+        if (sdlInitialized) {
+            SDL_RemoveEventWatch(&Impl::eventWatcherCallback, this);
+            // Remove before native teardown can call back into another editor.
+            auto** link = &firstContext;
+            while (*link && *link != this) link = &(*link)->nextContext;
+            if (*link) *link = nextContext;
+        }
         draining = true;
         windowPtrs.clear();
         windowMap.clear();
@@ -940,10 +958,67 @@ struct Context::Impl {
         return SDL_PollEvent(event);
     }
 
+    // Called synchronously under SDL's queue lock. Only copy data here.
+    // A host polling editor A must never invoke callbacks belonging to B.
+    static bool SDLCALL routeEvent(void*, SDL_Event* event) {
+        if (event->type >= SDL_EVENT_USER || event->type == SDL_EVENT_POLL_SENTINEL) {
+            return true;  // Leave application-defined events and poll markers alone.
+        }
+        SDL_Window* native = SDL_GetWindowFromEvent(event);
+        // Keyboard and mouse input with no live destination (e.g. during
+        // a focus change) must never become a broadcast to every editor.
+        if (!native && ((event->type >= SDL_EVENT_KEY_DOWN && event->type <= SDL_EVENT_TEXT_INPUT) ||
+                        event->type == SDL_EVENT_TEXT_EDITING_CANDIDATES ||
+                        (event->type >= SDL_EVENT_MOUSE_MOTION && event->type <= SDL_EVENT_MOUSE_WHEEL))) {
+            return false;
+        }
+        const auto id = native ? SDL_GetWindowID(native) : 0;
+        for (Impl* ctx = firstContext; ctx; ctx = ctx->nextContext) {
+            if (id && !ctx->findWindow(id)) continue;
+            // Match SDL's queue limit even for an editor whose timer was suspended.
+            if (ctx->pendingEvents.events.size() < 65535) ctx->pendingEvents.add(*event);
+            if (id) return false;
+        }
+        // Leave events for live, non-MGFX windows in SDL. Events for retired
+        // IDs are rejected at dispatch, just as in the standalone loop.
+        return id != 0;
+    }
+
+    void collectEvents([[maybe_unused]] bool allowLiveRender) {
+#if defined(__APPLE__) || defined(_WIN32)
+        if (isEmbedded) {
+            MGFX_MaintainSDLEvents();
+        } else
+#endif
+        {
+            // On X11, SDL owns a separate display connection, including for
+            // wrapped XIDs. The host cannot dispatch events on that connection.
+#ifdef _WIN32
+            PumpRenderScope scope(canRenderInPump, allowLiveRender && !threaded && SDL_IsMainThread());
+#endif
+            SDL_PumpEvents();
+        }
+        SDL_FilterEvents(routeEvent, nullptr);
+    }
+
     void processEvents(bool allowLiveRender = false) {
         MGFX_TRACE_SCOPE("mgfx.events", "processEvents");
+        // Keep the ordinary standalone loop's native polling and resize timing.
+        // If editors share SDL, first take a finite snapshot in queue order.
+        const bool routed = std::this_thread::get_id() == ownerThread &&
+            (isEmbedded || firstContext != this || nextContext || !pendingEvents.events.empty());
+        std::optional<ScopedBusy> dispatch;
+        detail::SDLEventBatch batch;
+        if (routed) {
+            if (dispatchingEvents) return;
+            dispatch.emplace(dispatchingEvents);
+            collectEvents(allowLiveRender);
+            std::swap(batch, pendingEvents);
+        }
+        size_t index = 0;
         SDL_Event sdlEvent;
-        while (pollEvent(&sdlEvent, allowLiveRender)) {
+        while (routed ? index < batch.events.size() : pollEvent(&sdlEvent, allowLiveRender)) {
+            if (routed) sdlEvent = batch.events[index++];
 #ifdef __APPLE__
             // Dispatching runs user callbacks; don't let a nested resize render
             // interrupt them (the pump itself, inside SDL_PollEvent, stays unguarded)
@@ -2270,7 +2345,10 @@ void Context::runFrame() {
 }
 
 void Context::pollEvents() {
-    // Call from main thread in plugin mode to poll SDL events
+    if (std::this_thread::get_id() != impl_->ownerThread) {
+        log::error("MGFX: Poll events on the context owner thread");
+        return;
+    }
     impl_->initDeferredSubsystems();
     impl_->processEvents();
     impl_->processPendingDestructions();

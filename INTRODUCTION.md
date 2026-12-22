@@ -355,7 +355,7 @@ JavaScript scripting with hot-reload enables fast iteration:
 ### Prerequisites
 
 - C++20 compiler (Clang 15+, GCC 12+, MSVC 2022+)
-- CMake 3.20+
+- CMake 3.25+
 - Ninja (recommended)
 - Git (for submodule dependencies)
 
@@ -363,35 +363,39 @@ JavaScript scripting with hot-reload enables fast iteration:
 
 ```bash
 # Clone with submodules
-git clone --recursive https://github.com/olilarkin/mgfx.git
+git clone --recursive https://github.com/iPlug3/mgfx.git
 cd mgfx
 
 # Build (first build fetches Skia, may take a few minutes)
 make release
-
-# Run an example
-./build/release/canvas_demo
 ```
+
+The [README](README.md#usage) shows how to use it from your own CMake project.
 
 ### Hello World
 
 ```cpp
 #include <mgfx/mgfx.h>
+#include <mgfx/mgfx_canvas.h>
+#include "include/core/SkCanvas.h"
 
 int main() {
-    mgfx::Context ctx({.title = "Hello MGFX", .width = 800, .height = 600});
-    auto* window = ctx.windows()[0];
+    auto ctx = mgfx::Context::Create({.title = "Hello MGFX", .width = 800, .height = 600});
+    if (!ctx) return 1;
+    auto* window = ctx->windows().front();
 
-    window->setSkiaRenderCallback([](SkCanvas* canvas) {
-        mgfx::Canvas2D ctx(canvas);
-        ctx.setFillStyle("#1a1a2e");
-        ctx.fillRect(0, 0, 800, 600);
-        ctx.setFont("bold 48px sans-serif");
-        ctx.setFillStyle("#ffffff");
-        ctx.fillText("Hello, MGFX!", 280, 320);
+    window->setSkiaRenderCallback([window](SkCanvas* canvas) {
+        // Draw in logical coordinates on HiDPI displays
+        canvas->scale(window->effectiveScale(), window->effectiveScale());
+        mgfx::Canvas2D c(canvas);
+        c.setFillStyle("#1a1a2e");
+        c.fillRect(0, 0, 800, 600);
+        c.setFont("bold 48px sans-serif");
+        c.setFillStyle("#ffffff");
+        c.fillText("Hello, MGFX!", 280, 320);
     });
 
-    ctx.run();
+    ctx->run();
 }
 ```
 

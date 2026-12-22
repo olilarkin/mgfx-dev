@@ -130,4 +130,4 @@ codesign -dv MyApp.app
 ls -la MyApp.app/Contents/
 ```
 
-See [docs/MACOS_APP_BUNDLES.md](docs/MACOS_APP_BUNDLES.md) for complete documentation.
+The development repository has more in `docs/MACOS_APP_BUNDLES.md`.

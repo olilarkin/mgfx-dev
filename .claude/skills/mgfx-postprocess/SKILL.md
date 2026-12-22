@@ -141,4 +141,4 @@ Run the post-processing demo with ImGui controls:
 
 The demo provides sliders to adjust all effect parameters in real-time.
 
-See [docs/POST_PROCESSING.md](docs/POST_PROCESSING.md) for full documentation.
+The development repository has more in `docs/POST_PROCESSING.md`.

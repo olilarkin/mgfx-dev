@@ -3,13 +3,6 @@
 A multi-window WebGPU graphics framework using SDL3 for window management, designed for plugins and standalone apps.
 
 [Run the web examples](https://olilarkin.github.io/mgfx/) in a browser with WebGPU and JSPI.
-The [Web examples workflow](.github/workflows/web-examples.yml) publishes the public site
-from `main` using GitHub Pages with GitHub Actions as its source.
-
-Run `make web-serve-examples` to preview locally. To stage the same files as CI, run
-`make web-release` followed by
-`cmake --install build/web-release --component web-examples --prefix "$PWD/build/site"`.
-Each example registered with `configure_emscripten_target` is included automatically.
 
 ## JavaScript CLI
 
@@ -19,9 +12,10 @@ executables or portable project bundles. It is an opt-in desktop build.
 ```sh
 make cli
 build/cli/mgfx capabilities --json
-build/cli/mgfx run examples/js_canvas/scripts/breakout.js --watch
-build/cli/mgfx run examples/js_canvas/scripts/breakout.js --backend raster --screenshot preview.png
-build/cli/mgfx compile examples/js_canvas/scripts/breakout.js -o dist/breakout
+build/cli/mgfx init my-sketch
+build/cli/mgfx run my-sketch/sketch.js --watch
+build/cli/mgfx run my-sketch/sketch.js --backend raster --screenshot preview.png
+build/cli/mgfx compile my-sketch/sketch.js -o my-sketch/app
 ```
 
 The [raster backend](cli/README.md#render-canvas2d-without-a-display) renders
@@ -30,9 +24,9 @@ For automation, [query the build and collect diagnostics](cli/README.md#automati
 with `mgfx capabilities --json` and `--diagnostics=json` on `run` or `compile`.
 
 For editor completion and type checking, run `mgfx types > mgfx.d.ts` or include
-[the runtime declarations](types/mgfx.d.ts) directly. See the
-[TypeScript setup](cli/README.md#typescript-and-javascript-editors) and
-[interactive sketch](examples/typescript/sketch.ts).
+[the runtime declarations](types/mgfx.d.ts) directly. `mgfx init my-sketch --ts`
+starts a TypeScript project. See the
+[TypeScript setup](cli/README.md#typescript-and-javascript-editors).
 
 ## macOS, Windows and Linux screen savers
 
@@ -135,9 +129,9 @@ TypeScript, rendering modes and testing without changing system settings.
 - **HiDPI fonts** - Automatic font rebuilding on scale changes
 
 ### JavaScript Scripting (Optional)
-- **[p5.js on native MGFX](examples/p5_js/README.md)** - Run global and instance-mode 2D sketches with `js_canvas_demo --p5 sketch.js`
-- **[Three.js on native WebGPU](examples/three_js/README.md)** - Run ES modules with the npm build of Three.js, including an animated example with OrbitControls
-- **[TypeGPU on native WebGPU](examples/typegpu/README.md)** - Compile TypeScript shaders and run eight upstream examples, including boids, confetti and ray marching
+- **p5.js on native MGFX** - Run global and instance-mode 2D sketches with `mgfx run --p5 sketch.js`
+- **Three.js on native WebGPU** - Run ES modules with the npm build of Three.js, including addons such as OrbitControls
+- **TypeGPU on native WebGPU** - Compile and run shaders written in TypeScript
 - **QuickJS integration** - Enable with `MGFX_ENABLE_JS=ON`
 - **ES modules** - Modern JavaScript module loading
 - **Canvas2D bindings** - Full Canvas API accessible from JavaScript
@@ -156,7 +150,7 @@ TypeScript, rendering modes and testing without changing system settings.
 
 ## Requirements
 
-- C++17 compiler
+- C++20 compiler
 - CMake 3.25+
 - Ninja (optional, recommended)
 - ccache (optional, for faster rebuilds)
@@ -199,24 +193,7 @@ brew install ninja ccache
 
 `mgfx::BeatClock` and JavaScript's `mgfx.clock` run locally at 120 BPM by
 default. Network synchronization requires a native Link build and an explicit
-runtime opt-in. The [Tidal example](examples/js_canvas/scripts/midi.js) works
-with or without MIDI hardware.
-
-```sh
-make release ABLETON_LINK=1 MIDI=1
-./build/release/js_canvas_demo examples/js_canvas/scripts/midi.js
-```
-
-Press **L** to join or leave a Link session. The four markers show the current
-beat in a four-beat cycle. **−/+** changes tempo for the session. **P** toggles
-transport and **Y** enables or disables sharing start/stop changes. Link's beat
-timeline keeps advancing while stopped. Tidal uses the phase for motion and
-the transport for the brightness pulse.
-
-**Flashing lights** — press **T** to toggle a beat-synced strobe. It starts
-off and switches off when the window loses focus. The first beat of each
-four-beat cycle gets a stronger burst. Above 150 BPM the effect skips beats.
-With start/stop sync enabled, the strobe waits for playback.
+runtime opt-in.
 
 ```js
 // After the user enables Link in your UI
@@ -317,17 +294,7 @@ SysEx and MIDI 2.0 UMP are unsupported.
 
 ### Web MIDI in JavaScript
 
-Build with `make release MIDI=1`, then run the [Tidal visual instrument](examples/js_canvas/scripts/midi.js).
-
-```sh
-./build/release/js_canvas_demo examples/js_canvas/scripts/midi.js
-```
-
-Play a chord to replace the preview. Velocity sets ribbon brightness, CC 1
-changes the waves and pitch bend moves them vertically. The computer keys
-`A S D F G H J K` play C4 through C5. Space brings back the preview.
-Press `R` to retry an unavailable MIDI input.
-The keyboard also works in builds without MIDI.
+Build with `-DMGFX_ENABLE_MIDI=ON` (`make release MIDI=1`).
 
 ```js
 if (navigator.requestMIDIAccess) {
@@ -358,40 +325,6 @@ messages. Timing depends on the frame rate. Reloading closes the ports.
 Requests with `{sysex: true}` reject. When MIDI is off,
 `navigator.requestMIDIAccess` is absent.
 
-## Examples
-
-```bash
-./build/triangle_demo      # WebGPU triangle with drag-to-move, scroll-to-zoom
-./build/skia_demo          # Skia 2D graphics demo
-./build/event_viewer       # Event testing/debugging
-./build/dialogs_test       # Native dialog testing
-./build/multiwindow_demo   # Multi-window support demo
-```
-
-### Audiovisual demos
-
-Some pieces use rapid flashes and high-contrast patterns. Start at a moderate volume.
-
-With a native release build configured for Graphite and AudioPlayer, build all four pieces together.
-
-```sh
-cmake --build build/release --target infinite_demo rotor_demo signal_demo vortex_demo
-```
-
-Run a binary from `build/release`. Space pauses playback, F toggles fullscreen and Esc exits.
-
-| Demo | What to look for |
-| --- | --- |
-| [infinite_demo](examples/infinite/) | A ball climbs a Penrose triangle as a Shepard tone rises. |
-| [rotor_demo](examples/rotor/) | Synthesized percussion drives a machine of moving metal panels. |
-| [signal_demo](examples/signal/) | Press 1–4 to switch between four studies in sound and motion. |
-| [vortex_demo](examples/vortex/) | A stereo score twists two spirals in a 32-second loop. |
-
-Two JavaScript demos use the [MGFX CLI](cli/README.md) with LabSound enabled.
-
-- Run [AV Sync](examples/js_canvas/scripts/av_sync.js) with `./build/cli/mgfx run examples/js_canvas/scripts/av_sync.js` to see how a looping audio buffer drives the visuals.
-- [Prism](examples/prism/) combines Three.js and a synthesized score. It also requires WebGL. Follow the Windows export instructions to build the executable or render the film.
-
 ## Usage
 
 ### CMake integration
@@ -399,8 +332,13 @@ Two JavaScript demos use the [MGFX CLI](cli/README.md) with LabSound enabled.
 When embedding the checkout in a host project, link the `mgfx` target.
 
 ```cmake
+cmake_minimum_required(VERSION 3.25)
+project(my_app LANGUAGES C CXX)
+
 set(MGFX_BUILD_EXAMPLES OFF CACHE BOOL "")
 add_subdirectory(mgfx)
+
+add_executable(my_app main.cpp)
 target_link_libraries(my_app PRIVATE mgfx)
 ```
 
@@ -415,22 +353,37 @@ Optional headers depend on the enabled features.
 
 ### Standalone App
 
+A complete `main.cpp` for the project above:
+
 ```cpp
 #include <mgfx/mgfx.h>
+#include <mgfx/mgfx_canvas.h>
+#include "include/core/SkCanvas.h"
 
 int main() {
-    auto ctx = mgfx::Context::Create();
+    auto ctx = mgfx::Context::Create({.title = "Hello MGFX", .width = 800, .height = 600});
     if (!ctx) return 1;
 
-    auto* win = ctx->createWindow({.title = "My App", .width = 800, .height = 600});
-    if (!win) return 1;
-    win->setRenderCallback([](WGPURenderPassEncoder) { /* render */ });
-    win->setEventCallback([](const mgfx::Event&) { /* handle events */ });
+    auto* window = ctx->windows().front();
+    window->setSkiaRenderCallback([window](SkCanvas* skCanvas) {
+        // Draw in logical coordinates on HiDPI displays
+        skCanvas->scale(window->effectiveScale(), window->effectiveScale());
+        mgfx::Canvas2D canvas(skCanvas);
+        canvas.setFillStyle("#1a1a2e");
+        canvas.fillRect(0, 0, window->width(), window->height());
+        canvas.setFillStyle("#ffffff");
+        canvas.setFont("bold 48px sans-serif");
+        canvas.fillText("Hello, MGFX!", 60, 120);
+    });
+    window->setEventCallback([](const mgfx::Event&) { /* handle events */ });
 
     ctx->run();  // Blocking event loop
     return 0;
 }
 ```
+
+For WebGPU rendering, use `setRenderCallback()`, which passes a
+`WGPURenderPassEncoder`. `createWindow()` opens more windows.
 
 ### Plugin Integration
 

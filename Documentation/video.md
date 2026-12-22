@@ -122,8 +122,7 @@ decode errors. Call `update()` each frame even when paused. The player
 retains the last frame between updates and at EOF. Use `sk_ref_sp(player.frame())`
 to keep a snapshot across updates. Open with `autoplay=false` to preview a
 frame or set volume before starting playback. Set volume and looping after
-each open. Seek, position and duration use seconds. See
-[video_demo](../examples/video) for aspect-preserving drawing.
+each open. Seek, position and duration use seconds.
 
 ## Backend choice
 

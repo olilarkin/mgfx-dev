@@ -90,10 +90,9 @@ mgfx run dist/sketch.js --backend raster --screenshot preview.png
 
 `mgfx run` and `mgfx compile` take JavaScript. Point them at the emitted
 `.js` file. Keep assets relative to that file and use `.js` extensions for
-local imports. For an example in this repository, run
-`tsc -p examples/typescript` then `mgfx run build/typescript/sketch.js`.
+local imports.
 
-For existing JavaScript, use [jsconfig.json](../examples/js_canvas/jsconfig.json)
+For existing JavaScript, use the `jsconfig.json` that `mgfx init` writes
 as a template. Include your `mgfx.d.ts` and sketches, enable `checkJs` and
 `noEmit`, and set `moduleDetection` to `"force"` to keep sketches independent.
 The editor infers event fields from the event name and offers completions
@@ -105,8 +104,7 @@ The declarations cover the native host across builds. Check
 WebGL contexts are opaque, and third-party libraries such as p5.js provide
 their own types.
 
-When changing bindings, update the declarations and run
-`tsc -p tests/types` and `tsc -p examples/js_canvas/jsconfig.json`.
+When changing bindings, update the declarations and run `tsc -p tests/types`.
 
 ## Automation
 
@@ -183,12 +181,13 @@ a transparent Skia bitmap, without creating an SDL window or a WebGPU device.
 It works with source, bundles and compiled apps. The default `--backend gpu`
 still uses an SDL window, hidden if you pass `--headless`.
 
-From the repository root, render the example once and then move its paddle.
+This sketch draws a square at the mouse. Render it once and then move the mouse.
 
 ```sh
-mgfx run examples/js_canvas/scripts/breakout.js --backend raster --screenshot start.png
+echo "addEventListener('mousemove', e => ctx.fillRect(e.clientX - 20, e.clientY - 20, 40, 40));" > square.js
+mgfx run square.js --backend raster --screenshot start.png
 echo '2 mousemove 600 580' > input.txt
-mgfx run examples/js_canvas/scripts/breakout.js --backend raster --frames 2 --events input.txt --screenshot moved.png
+mgfx run square.js --backend raster --frames 2 --events input.txt --screenshot moved.png
 ```
 
 - The bitmap is fixed at 800 × 600 physical pixels by default. Set `--width`
@@ -299,7 +298,7 @@ mgfx compile cli/screensaver/sketch/main.js --screensaver -o Ribbons
 The CLI writes `Ribbons.saver` on macOS, `Ribbons.scr` on Windows and an
 executable named `Ribbons` on Linux. Without `-o`, it uses the entry filename without its extension. Specifying
 the native extension also selects screen saver mode, for example
-`mgfx compile examples/typescript/sketch.ts -o Spiral.saver --backend gpu`
+`mgfx compile sketch.ts -o Spiral.saver --backend gpu`
 on macOS or `-o Spiral.scr` on Windows. Linux has no saver extension, so
 `--screensaver` is always needed there.
 
@@ -415,7 +414,7 @@ current preset and `reset()` restores defaults.
 Use `--params input.json` with `run`, `render` or `test`. A JSON object such
 as `{"speed": 2}` supplies initial values, including during setup. Unknown
 names and out-of-range values fail. `--save-params output.json` writes the
-final values. Try these options with `examples/typescript/sketch.ts`.
+final values.
 
 ### Persistent raster session
 

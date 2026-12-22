@@ -1,0 +1,88 @@
+# MGFX examples
+
+These are in the development repository only: `scripts/publish-release.py` leaves
+them out of the published sources. `make release` builds them into
+`build/release`, and [AGENTS.md](../AGENTS.md) lists them all.
+
+```bash
+./build/release/triangle_demo      # WebGPU triangle with drag-to-move, scroll-to-zoom
+./build/release/skia_demo          # Skia 2D graphics demo
+./build/release/event_viewer       # Event testing/debugging
+./build/release/dialogs_test       # Native dialog testing
+./build/release/multiwindow_demo   # Multi-window support demo
+```
+
+## Web examples
+
+The [Web examples workflow](../.github/workflows/web-examples.yml) publishes the public site
+from `main` using GitHub Pages with GitHub Actions as its source.
+
+Run `make web-serve-examples` to preview locally. To stage the same files as CI, run
+`make web-release` followed by
+`cmake --install build/web-release --component web-examples --prefix "$PWD/build/site"`.
+Each example registered with `configure_emscripten_target` is included automatically.
+
+## JavaScript and TypeScript
+
+- [Sketches](js_canvas/scripts/) for `js_canvas_demo` or `mgfx run`, such as `js_canvas/scripts/breakout.js`
+- [TypeScript sketches](typescript/README.md), including [one with parameters](typescript/sketch.ts). Try it with `--params`.
+- [p5.js on native MGFX](p5_js/README.md)
+- [Three.js on native WebGPU](three_js/README.md), including an animated example with OrbitControls
+- [TypeGPU on native WebGPU](typegpu/README.md), with eight upstream examples
+
+After changing the runtime declarations, run `tsc -p examples/js_canvas/jsconfig.json`
+and `tsc -p examples/typescript` as well as `tsc -p tests/types`.
+
+## Tidal: MIDI and Ableton Link
+
+[Tidal](js_canvas/scripts/midi.js) works with or without MIDI hardware.
+
+```sh
+make release ABLETON_LINK=1 MIDI=1
+./build/release/js_canvas_demo examples/js_canvas/scripts/midi.js
+```
+
+Play a chord to replace the preview. Velocity sets ribbon brightness, CC 1
+changes the waves and pitch bend moves them vertically. The computer keys
+`A S D F G H J K` play C4 through C5. Space brings back the preview.
+Press `R` to retry an unavailable MIDI input.
+The keyboard also works in builds without MIDI.
+
+Press **L** to join or leave a Link session. The four markers show the current
+beat in a four-beat cycle. **−/+** changes tempo for the session. **P** toggles
+transport and **Y** enables or disables sharing start/stop changes. Link's beat
+timeline keeps advancing while stopped. Tidal uses the phase for motion and
+the transport for the brightness pulse.
+
+**Flashing lights** — press **T** to toggle a beat-synced strobe. It starts
+off and switches off when the window loses focus. The first beat of each
+four-beat cycle gets a stronger burst. Above 150 BPM the effect skips beats.
+With start/stop sync enabled, the strobe waits for playback.
+
+## Audiovisual demos
+
+Some pieces use rapid flashes and high-contrast patterns. Start at a moderate volume.
+
+With a native release build configured for Graphite and AudioPlayer, build all four pieces together.
+
+```sh
+cmake --build build/release --target infinite_demo rotor_demo signal_demo vortex_demo
+```
+
+Run a binary from `build/release`. Space pauses playback, F toggles fullscreen and Esc exits.
+
+| Demo | What to look for |
+| --- | --- |
+| [infinite_demo](infinite/) | A ball climbs a Penrose triangle as a Shepard tone rises. |
+| [rotor_demo](rotor/) | Synthesized percussion drives a machine of moving metal panels. |
+| [signal_demo](signal/) | Press 1–4 to switch between four studies in sound and motion. |
+| [vortex_demo](vortex/) | A stereo score twists two spirals in a 32-second loop. |
+
+Two JavaScript demos use the [MGFX CLI](../cli/README.md) with LabSound enabled.
+
+- Run [AV Sync](js_canvas/scripts/av_sync.js) with `./build/cli/mgfx run examples/js_canvas/scripts/av_sync.js` to see how a looping audio buffer drives the visuals.
+- [Prism](prism/) combines Three.js and a synthesized score. It also requires WebGL. Follow the Windows export instructions to build the executable or render the film.
+
+## Video
+
+[video_demo](video) plays a movie and draws it with its aspect ratio preserved.

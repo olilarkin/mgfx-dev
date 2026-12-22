@@ -36,6 +36,21 @@ ctx->windows().front()->setRenderCallback([](WGPURenderPassEncoder e) { /* rende
 ctx->start();  // Vsync-driven thread (non-blocking)
 ```
 
+### Multiple macOS plugins in one host
+
+With `MGFX_STATIC=ON`, two plugins can link the same MGFX archive. MGFX and
+its bundled SDL register their private Cocoa classes on first use with a unique
+name per loaded binary. Reopening an editor reuses that binary's classes.
+Set `nativeView` before creating the context so SDL leaves the host's
+application delegate and URL handlers alone.
+
+Static macOS builds enable `SDL_COCOA_DYNAMIC_CLASSES` in the SDL embedding
+fork. Building the archive requires Python 3.7 or newer. Plugins linking a
+prebuilt XCFramework need no extra build step or custom prefix.
+With `MGFX_BUILD_TESTS=ON`, build `objc_plugin_test` and run
+`ctest --test-dir <build> -R objc_plugins --output-on-failure` in a macOS
+desktop session. The test loads two modules linked from the same archives.
+
 ### Window lifetime
 
 Create a context and its windows on the platform UI thread. The context owns

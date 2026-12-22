@@ -54,36 +54,16 @@ jobs:
       PACKAGE: mgfx-examples-${{ matrix.platform }}-${{ matrix.arch }}
       ARCHIVE_EXT: ${{ matrix.platform == 'win' && 'zip' || 'tar.gz' }}
       SAVE_CACHES: ${{ github.ref == 'refs/heads/main' }}
-      # Pull requests from forks get no secrets, so no private jsengine:
-      # they build everything that does not need JavaScript.
-      MGFX_JS: ${{ secrets.JSENGINE_DEPLOY_KEY != '' && 'ON' || 'OFF' }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
 
-      # The repository token cannot read the private jsengine submodule.
-      - name: Read pinned jsengine revision
-        id: engine
-        shell: bash
-        run: echo "revision=$(git rev-parse HEAD:modules/jsengine)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v6
-        if: env.MGFX_JS == 'ON'
-        with:
-          repository: olilarkin/jsengine
-          ref: ${{ steps.engine.outputs.revision }}
-          path: modules/jsengine
-          ssh-key: ${{ secrets.JSENGINE_DEPLOY_KEY }}
-          persist-credentials: false
-      - name: Fetch public submodules over HTTPS
+      - name: Fetch submodules over HTTPS
         shell: bash
         run: |
-          git -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1 -- modules ':(exclude)modules/jsengine'
-          if [ "$MGFX_JS" = ON ]; then
-            git -C modules/jsengine -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1
-          else
-            echo "::warning::No jsengine deploy key (a fork's pull request?): building without JavaScript"
-          fi
+          git -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1 -- modules
+          git -C modules/jsengine -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1
 
       - name: Install build tools (macOS)
         if: runner.os == 'macOS'
@@ -154,7 +134,7 @@ jobs:
           cmake -S . -B build/ci -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DFETCHCONTENT_BASE_DIR="$DEPS_CACHE" \
-            -DBUILD_TESTING=OFF -DJSENGINE_BUILD_TESTS=OFF -DMGFX_ENABLE_JS="$MGFX_JS" \
+            -DBUILD_TESTING=OFF -DJSENGINE_BUILD_TESTS=OFF \
             -DMGFX_FETCH_SPONZA=OFF "${extra[@]}"
           cmake --build build/ci
 
@@ -168,7 +148,7 @@ jobs:
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ ^
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache ^
             -DFETCHCONTENT_BASE_DIR="%DEPS_CACHE%" ^
-            -DMGFX_STATIC=ON -DBUILD_TESTING=OFF -DJSENGINE_BUILD_TESTS=OFF -DMGFX_ENABLE_JS=%MGFX_JS% ^
+            -DMGFX_STATIC=ON -DBUILD_TESTING=OFF -DJSENGINE_BUILD_TESTS=OFF ^
             -DMGFX_FETCH_SPONZA=OFF || exit /b 1
           cmake --build build/ci
 
@@ -230,7 +210,7 @@ jobs:
           mv build/ci build/ci-moved
           mkdir relocated
           (cd relocated && cmake -E tar xf "../dist/$PACKAGE.$ARCHIVE_EXT")
-          for name in triangle_demo $([ "$MGFX_JS" = ON ] && echo js_canvas_demo); do
+          for name in triangle_demo js_canvas_demo; do
             exe=relocated/$name
             [ "$RUNNER_OS" = Windows ] && exe=$exe.exe
             test -x "$exe"
@@ -248,12 +228,9 @@ jobs:
           if-no-files-found: error
 
   # The mgfx CLI is configured on its own (MGFX_BUILD_CLI: static MGFX,
-  # camera, ANGLE WebGL and LabSound) with video playback, Link and MIDI. It
-  # needs JavaScript, so a fork's pull request, which cannot read the private
-  # jsengine, skips it.
+  # camera, ANGLE WebGL and LabSound) with video playback, Link and MIDI.
   cli:
     name: cli (${{ matrix.name }})
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     permissions:
@@ -292,21 +269,10 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Read pinned jsengine revision
-        id: engine
-        shell: bash
-        run: echo "revision=$(git rev-parse HEAD:modules/jsengine)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v6
-        with:
-          repository: olilarkin/jsengine
-          ref: ${{ steps.engine.outputs.revision }}
-          path: modules/jsengine
-          ssh-key: ${{ secrets.JSENGINE_DEPLOY_KEY }}
-          persist-credentials: false
-      - name: Fetch public submodules over HTTPS
+      - name: Fetch submodules over HTTPS
         shell: bash
         run: |
-          git -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1 -- modules ':(exclude)modules/jsengine'
+          git -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1 -- modules
           git -C modules/jsengine -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1
 
       - name: Install build tools (macOS)

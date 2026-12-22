@@ -320,4 +320,5 @@ needs it) to an empty folder and run it from there.
 
 ## License
 
-TBC - GPLv3 for now
+MGFX is licensed under the GNU Affero General Public License, version 3
+(AGPL-3.0). Third-party code and assets keep their own licenses.

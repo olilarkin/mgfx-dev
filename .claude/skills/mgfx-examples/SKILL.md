@@ -8,7 +8,7 @@ description: Scaffold new MGFX example applications. Use when asked to "create a
 ## Checklist
 
 1. Create `examples/{name}/` directory with `main.cpp`, `{name}_demo.h`, `{name}_demo.cpp`
-2. Add CMake target in `CMakeLists.txt` (after existing example targets, ~line 680+)
+2. Add CMake target in `examples/CMakeLists.txt` (after the existing targets; paths are relative to `examples/`)
 3. Update `CLAUDE.md` examples list (add entry to the `# Run examples` section)
 4. Build and test with `make release && ./build/release/{name}_demo`
 
@@ -195,14 +195,14 @@ window->setEventCallback([&](const mgfx::Event& event) {
 
 ## CMake Registration
 
-### Basic target (add after existing examples in CMakeLists.txt)
+### Basic target (add after existing examples in examples/CMakeLists.txt)
 
 ```cmake
 # {Description} example
 add_executable({name}_demo
-    examples/{name}/main.cpp
-    examples/{name}/{name}_demo.cpp
-    examples/{name}/{name}_demo.h
+    {name}/main.cpp
+    {name}/{name}_demo.cpp
+    {name}/{name}_demo.h
 )
 target_link_libraries({name}_demo PRIVATE mgfx example_common)
 set_target_properties({name}_demo PROPERTIES CXX_STANDARD 20)
@@ -220,9 +220,9 @@ Wrap the entire block when the example depends on an optional feature:
 # {Description} example (only when {feature} is enabled)
 if({GUARD_VARIABLE})
   add_executable({name}_demo
-      examples/{name}/main.cpp
-      examples/{name}/{name}_demo.cpp
-      examples/{name}/{name}_demo.h
+      {name}/main.cpp
+      {name}/{name}_demo.cpp
+      {name}/{name}_demo.h
   )
   target_link_libraries({name}_demo PRIVATE mgfx example_common)
   set_target_properties({name}_demo PROPERTIES CXX_STANDARD 20)
@@ -250,7 +250,7 @@ If the example needs bundled assets (images, SVGs, shaders, etc.):
 
 ```cmake
 mgfx_embed_resources(TARGET {name}_demo
-    BASE_DIR examples/{name}/resources
+    BASE_DIR {name}/resources
     RESOURCES
         img/texture.png
         shaders/effect.sksl

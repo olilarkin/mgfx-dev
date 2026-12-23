@@ -1,3 +1,8 @@
+---
+name: mgfx-webview
+description: Embed web content in MGFX windows with WebView. Use for HTML panels, WKWebView, positioned or transparent SubViews, or messaging between JavaScript and C++.
+---
+
 # mgfx-webview Skill
 
 Use this skill when the user asks about WebView, embedded web content, HTML panels, WKWebView, or JavaScript↔C++ communication.
@@ -26,8 +31,8 @@ SubViews allow embedding WebViews at specific positions within a window, with tr
 #include "mgfx_subview.h"
 #include "mgfx_webview_subview.h"
 
-mgfx::Context ctx;
-auto* win = ctx.createWindow({.title = "Embedded WebView", .width = 800, .height = 600});
+auto ctx = mgfx::Context::Create();
+auto* win = ctx->createWindow({.title = "Embedded WebView", .width = 800, .height = 600});
 
 // Skia renders background
 win->setSkiaRenderCallback([](SkCanvas* canvas) {
@@ -64,7 +69,7 @@ win->addSubView(std::move(webViewPtr), mgfx::SubViewConfig{
     .transparent = true
 });
 
-ctx.run();
+ctx->run();
 ```
 
 ### SubViewConfig Options
@@ -164,12 +169,16 @@ webView.setReadyCallback([&]() {
 });
 
 // Get native handle and open (on Linux, pass the SDL_Window* itself)
-#ifdef __linux__
+#if defined(__linux__)
 void* nativeHandle = window->sdlWindow();
 #else
+#if defined(_WIN32)
+const char* property = SDL_PROP_WINDOW_WIN32_HWND_POINTER;
+#else
+const char* property = SDL_PROP_WINDOW_COCOA_WINDOW_POINTER;
+#endif
 void* nativeHandle = SDL_GetPointerProperty(
-    SDL_GetWindowProperties(window->sdlWindow()),
-    SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr);
+    SDL_GetWindowProperties(window->sdlWindow()), property, nullptr);
 #endif
 
 webView.open(nativeHandle, 0, 0, window->width(), window->height(),
@@ -182,8 +191,9 @@ webView.open(nativeHandle, 0, 0, window->width(), window->height(),
 |--------|------|---------|-------------|
 | `opaque` | bool | true | false = transparent background |
 | `enableDevTools` | bool | false | Allow right-click → Inspect |
-| `customUrlScheme` | string | "app" | URL scheme for local files |
-| `webRoot` | string | "" | Root directory for local files |
+| `customUrlScheme` | string | "mgfx" | URL scheme for local files |
+| `webRoot` | string | "" | Root directory for local files (absolute, or relative to the executable) |
+| `backgroundColor` | uint32_t | 0xFFFFFF | Color shown before the content loads (RGB) |
 
 ## JavaScript ↔ C++ Communication
 
@@ -259,38 +269,18 @@ webView.setNavigationCallback([](const std::string& url) {
 });
 
 // Keyboard events (when not in INPUT/TEXTAREA)
-webView.setKeyCallback([](const WebViewKeyEvent& event) {
+webView.setKeyCallback([](const mgfx::WebViewKeyEvent& event) {
     if (event.keyCode == 27) { /* Escape pressed */ }
 });
 
 // Download handling
-webView.setDownloadCallback([](const WebViewDownloadRequest& req) {
+webView.setDownloadCallback([](const mgfx::WebViewDownloadRequest& req) {
     return "/tmp/" + req.suggestedFilename;  // Return save path
 });
 
-webView.setDownloadProgressCallback([](const WebViewDownloadProgress& prog) {
+webView.setDownloadProgressCallback([](const mgfx::WebViewDownloadProgress& prog) {
     if (prog.complete) { /* Download finished */ }
 });
-```
-
-## Examples
-
-### webview_demo
-
-Full-window WebView with JS↔C++ communication:
-
-```bash
-./build/release/webview_demo
-./build/release/webview_demo --inline  # Use inline HTML
-```
-
-### webview_subview_demo
-
-Positioned WebView over animated Skia background:
-
-```bash
-./build/release/webview_subview_demo              # Opaque panel
-./build/release/webview_subview_demo --transparent # See-through panel
 ```
 
 ## Handling Window Resize
@@ -328,4 +318,3 @@ A GTK widget can't be placed inside an SDL window (on Wayland not at all), so on
 - WebKit paints in software (an offscreen window has no GL context): fine for UI panels and editors, slow for WebGL or large animated pages. Opaque views are copied straight from WebKit; transparent ones go through `webkit_web_view_get_snapshot()`, because WebKitGTK loses content when it repaints part of a transparent page.
 - Clipboard: Ctrl+C/X/V (and Ctrl/Shift+Insert, Shift+Delete), `navigator.clipboard` and `document.execCommand('copy'/'cut')` go through SDL's clipboard. WebKitGTK's own clipboard doesn't work from an offscreen window, so middle-click paste is disabled.
 - Not available: the context menu and `<select>` drop-down lists (GTK menus can't open from an offscreen window), IME composition (text arrives as committed text). Developer tools open in their own window with F12 or Ctrl+Shift+I when `enableDevTools` is set.
-

@@ -1,4 +1,5 @@
 #include "mgfx_postprocess_effects.h"
+#include <algorithm>
 #include <cstring>
 #include <cmath>
 
@@ -1414,6 +1415,7 @@ void BloomPostEffect::process(WGPUTextureView input, WGPUTextureView output,
 void BloomPostEffect::setFloat(const std::string& name, float value) {
     if (name == "threshold") threshold = value;
     else if (name == "intensity") intensity = value;
+    else if (name == "blurPasses") setInt(name, static_cast<int>(std::lround(std::clamp(value, 1.0f, 10.0f))));
 }
 
 void BloomPostEffect::setInt(const std::string& name, int value) {

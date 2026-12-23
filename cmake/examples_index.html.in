@@ -10,6 +10,7 @@
     body { margin: 0; padding: 32px; background: #1a1a1a; color: #ddd;
            font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     h1 { margin: 0 0 4px; font-size: 22px; font-weight: 600; color: #fff; }
+    h2 { margin: 32px 0 4px; font-size: 18px; font-weight: 600; color: #fff; }
     p { margin: 0 0 24px; color: #999; }
     ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px;
          grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
@@ -20,9 +21,22 @@
 </head>
 <body>
   <h1>MGFX examples</h1>
-  <p>The C++ examples, compiled to WebAssembly. They need a browser with WebGPU and JSPI.
-     The JavaScript runtime is <a href="web/index.html" style="display:inline;padding:0;background:none">here</a>.</p>
+  <p>The C++ examples, compiled to WebAssembly. They need a browser with WebGPU and JSPI.</p>
   <ul>
 @MGFX_WEB_INDEX_LINKS@  </ul>
+  <h2>JavaScript sketches</h2>
+  <p>Scripts for the <a href="web/index.html" style="display:inline;padding:0;background:none">MGFX browser runtime</a>, which needs WebGPU only.</p>
+  <ul id="sketches"></ul>
+  <script type="module">
+    const { scripts } = await (await fetch('web/project/manifest.json', { cache: 'no-cache' })).json();
+    document.getElementById('sketches').append(...scripts.map((path) => {
+      const name = path.replace(/^scripts\//, '');
+      const link = Object.assign(document.createElement('a'), {
+        href: `web/index.html?script=${name}`, textContent: name.replace(/\.js$/, '') });
+      const item = document.createElement('li');
+      item.append(link);
+      return item;
+    }));
+  </script>
 </body>
 </html>

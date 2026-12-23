@@ -12,21 +12,6 @@
 #include "mgfx_webview.h"
 #include <unordered_map>
 
-// Forward declare Objective-C types to avoid importing headers
-#ifdef __OBJC__
-@class WKWebView;
-@class MGFXWebViewDelegate;
-@class MGFXScriptMessageHandler;
-@class MGFXURLSchemeHandler;
-@class MGFXDownloadDelegate;
-#else
-typedef void WKWebView;
-typedef void MGFXWebViewDelegate;
-typedef void MGFXScriptMessageHandler;
-typedef void MGFXURLSchemeHandler;
-typedef void MGFXDownloadDelegate;
-#endif
-
 namespace mgfx {
 
 /// macOS implementation of WebView using WKWebView

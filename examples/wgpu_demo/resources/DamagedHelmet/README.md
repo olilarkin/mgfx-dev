@@ -1,9 +1,5 @@
 # Damaged Helmet
 
-## Screenshot
-
-![screenshot](screenshot/screenshot.png)
-
 ## License Information
 
 Battle Damaged Sci-fi Helmet - PBR by [theblueturtle_](https://sketchfab.com/theblueturtle_), published under a Creative Commons Attribution-NonCommercial license

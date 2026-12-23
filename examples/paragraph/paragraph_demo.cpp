@@ -1,9 +1,7 @@
 #include "paragraph_demo.h"
 #include <mgfx/mgfx_theme.h>
 
-#ifdef MGFX_HAS_GRAPHITE
 #include <mgfx/mgfx_canvas.h>
-#endif
 
 #ifdef MGFX_HAS_SKPARAGRAPH
 #include <mgfx/mgfx_paragraph.h>
@@ -46,11 +44,9 @@ inline void refreshThemeColors() { Colors = ThemeColors::fromTheme(); }
 ParagraphDemo::ParagraphDemo(mgfx::Context& ctx, mgfx::ResourceManager& resources, bool installCallbacks)
     : window_(ctx.windows()[0]), resources_(resources) {
     if (installCallbacks) {
-#ifdef MGFX_HAS_GRAPHITE
         window_->setSkiaRenderCallback([this](SkCanvas* canvas) {
             onRender(canvas);
         });
-#endif
         window_->setEventCallback([this](const mgfx::Event& event) {
             onEvent(event);
         });
@@ -114,7 +110,6 @@ void ParagraphDemo::onRender(SkCanvas* skCanvas) {
         scaleInitialized_ = true;
     }
 
-#ifdef MGFX_HAS_GRAPHITE
     mgfx::Canvas2D ctx(skCanvas);
 
     // Get logical dimensions (already scaled for HiDPI)
@@ -173,12 +168,6 @@ void ParagraphDemo::onRender(SkCanvas* skCanvas) {
 
     ctx.restore();
 
-#else
-    // No Graphite support
-    SkPaint paint;
-    paint.setColor(SK_ColorWHITE);
-    skCanvas->drawString("Skia Graphite not available", 40, 40, SkFont(), paint);
-#endif
 }
 
 #ifdef MGFX_HAS_SKPARAGRAPH

@@ -1,3 +1,8 @@
+---
+name: mgfx-video
+description: Record MGFX apps to video offline by piping frames to ffmpeg. Use for exporting animations, the --video option, codec and quality choices, frame rates, or Retina scaling of recordings.
+---
+
 # mgfx-video Skill
 
 Use this skill when the user asks about recording video, video output, animation capture, or offline rendering.
@@ -14,16 +19,19 @@ Record high-quality videos offline by capturing framebuffers and piping them to 
 
 ```bash
 # Record 5 seconds at 60fps (300 frames)
-./build/release/shader_demo --video /tmp/output.mp4 --frames 300
+mgfx run sketch.js --video /tmp/output.mp4 --frames 300
 
 # Record at custom frame rate
-./build/release/canvas_demo --video /tmp/anim.mp4 --fps 30 --frames 150
+mgfx run sketch.js --video /tmp/anim.mp4 --fps 30 --frames 150
 
 # Output includes VIDEO:/path/to/file.mp4 for parsing
 # Parse with: grep "^VIDEO:" | sed 's/VIDEO://'
 ```
 
 **CLI options for video recording:**
+
+These are options of `mgfx run`. In a C++ app, set the matching fields of `mgfx::RunOptions`
+(see Programmatic Video Recording below).
 
 | Option | Description |
 |--------|-------------|
@@ -45,24 +53,25 @@ Record high-quality videos offline by capturing framebuffers and piping them to 
 
 ```bash
 # High quality H.264 video
-./build/release/lygia_demo --video /tmp/demo.mp4 --frames 600
+mgfx run sketch.js --video /tmp/demo.mp4 --frames 600
 
 # WebM for web compatibility
-./build/release/shader_demo --video /tmp/demo.webm --fps 30 --frames 300
+mgfx run sketch.js --video /tmp/demo.webm --fps 30 --frames 300
 
 # Custom codec and bitrate
-./build/release/canvas_demo --video /tmp/demo.mp4 --codec libx265 --bitrate 5000 --frames 300
+mgfx run sketch.js --video /tmp/demo.mp4 --codec libx265 --bitrate 5000 --frames 300
 
 # Specific window size for video
-./build/release/triangle_demo --video /tmp/demo.mp4 -w 1920 --height 1080 --frames 600
+mgfx run sketch.js --video /tmp/demo.mp4 --width 1920 --height 1080 --frames 600
 ```
 
 **Notes:**
 - Videos are recorded at the window's framebuffer resolution (respects HiDPI/Retina)
 - ImGui is automatically disabled during recording for clean output
 - Recording stops when `--frames` count is reached or app exits
-- Uses CRF 18 for H.264/H.265 quality (visually lossless) when bitrate is not specified
-- ffmpeg stderr is suppressed in release builds (visible in debug builds)
+- Uses CRF 18 for H.264/H.265 (visually lossless) and CRF 30 for VP9 when bitrate is not specified
+- ffmpeg's own messages are hidden. The log shows the ffmpeg command, so run it by hand to see an error
+- Script time is video time, so animations play at the right speed however long a frame takes to render
 
 ## How Offline Rendering Works
 
@@ -116,11 +125,11 @@ Record at frame rates higher than your display's refresh rate:
 
 ```bash
 # 120fps for smooth slow-motion or high-refresh displays
-./build/release/js_canvas_demo scripts/kaleidoscope.js \
+mgfx run sketch.js \
     --video /tmp/smooth.mp4 --fps 120 --frames 600
 
 # 240fps for extreme slow-motion (plays back at 4x slow-mo on 60fps display)
-./build/release/shader_demo \
+mgfx run sketch.js \
     --video /tmp/slowmo.mp4 --fps 240 --frames 1200
 ```
 
@@ -146,10 +155,10 @@ Videos are recorded at the **framebuffer resolution**, which respects HiDPI/Reti
 
 ```bash
 # Force specific window size (framebuffer will be 2x on Retina)
-./build/release/shader_demo --video /tmp/hd.mp4 -w 1920 --height 1080 --frames 300
+mgfx run sketch.js --video /tmp/hd.mp4 --width 1920 --height 1080 --frames 300
 
 # For exact 1080p on Retina, use half the logical size
-./build/release/shader_demo --video /tmp/1080p.mp4 -w 960 --height 540 --frames 300
+mgfx run sketch.js --video /tmp/1080p.mp4 --width 960 --height 540 --frames 300
 ```
 
 ### HiDPI/Retina Playback Size
@@ -160,7 +169,7 @@ On Retina displays, videos are recorded at **framebuffer resolution** (2× the w
 
 ```bash
 # Record with automatic Retina scaling
-./build/release/lygia_demo --video /tmp/demo.mp4 --video-scale 2 --frames 300
+mgfx run sketch.js --video /tmp/demo.mp4 --video-scale 2 --frames 300
 ```
 
 This captures the full 1600×1200 Retina framebuffer and downscales to 800×600 using high-quality Lanczos filtering during encoding. The result is a crisp video that plays at the correct size - sharper than recording at native 800×600 because it's supersampled from 2× resolution.
@@ -174,7 +183,7 @@ This captures the full 1600×1200 Retina framebuffer and downscales to 800×600 
 
 ```bash
 # Use half the window size (300×300 window → 600×600 framebuffer → 600×600 video)
-./build/release/js_canvas_demo script.js --video /tmp/out.mp4 -w 300 --height 300 --frames 300
+mgfx run sketch.js --video /tmp/out.mp4 --width 300 --height 300 --frames 300
 ```
 
 Downside: Window is small during recording, no supersampling benefit.
@@ -215,7 +224,7 @@ For procedural/computer-generated graphics (sharp edges, solid colors, UI elemen
 
 ```bash
 # H.264 with full 4:4:4 chroma - preserves sharp color edges
-./build/release/js_canvas_demo script.js --video /tmp/output.mp4 --pix-fmt yuv444p --frames 300
+mgfx run sketch.js --video /tmp/output.mp4 --pix-fmt yuv444p --frames 300
 ```
 
 **Comparison:**
@@ -233,11 +242,11 @@ For natural video (camera footage), `yuv420p` is fine. For procedural graphics, 
 
 For the best balance of quality and file size on macOS, use **HEVC 10-bit**. The 10-bit color depth eliminates gradient banding while maintaining small file sizes.
 
-**Two-step process** (required until video recorder adds `hvc1` tag support):
+**Two steps:**
 
 ```bash
 # Step 1: Record with HEVC 10-bit
-./build/release/showcase_demo --video /tmp/output.mov --codec libx265 --pix-fmt yuv420p10le --frames 300
+mgfx run sketch.js --video /tmp/output.mov --codec libx265 --pix-fmt yuv420p10le --frames 300
 
 # Step 2: Add hvc1 tag for QuickTime compatibility (instant, just remuxes)
 ffmpeg -i /tmp/output.mov -c:v copy -tag:v hvc1 /tmp/output_qt.mov
@@ -254,7 +263,7 @@ The default CRF 18 produces high bitrates (~40 Mbps at 4K) for "visually lossles
 
 ```bash
 # 8 Mbps - good balance of quality and size for 4K
-./build/release/showcase_demo --video /tmp/output.mov --codec libx265 --pix-fmt yuv420p10le --bitrate 8000 --frames 300
+mgfx run sketch.js --video /tmp/output.mov --codec libx265 --pix-fmt yuv420p10le --bitrate 8000 --frames 300
 
 # Then add hvc1 tag as above
 ffmpeg -i /tmp/output.mov -c:v copy -tag:v hvc1 /tmp/output_qt.mov
@@ -276,7 +285,7 @@ For maximum quality or when you need alpha channel support, use **ProRes**:
 
 ```bash
 # ProRes 4:4:4 - best quality, QuickTime compatible
-./build/release/showcase_demo --video /tmp/output.mov --codec prores_ks --pix-fmt yuva444p10le --frames 300
+mgfx run sketch.js --video /tmp/output.mov --codec prores_ks --pix-fmt yuva444p10le --frames 300
 ```
 
 **ProRes benefits:**
@@ -311,43 +320,41 @@ For maximum quality or when you need alpha channel support, use **ProRes**:
 
 ## Integration with Animation Time
 
-For time-based animations, the shader/script receives incrementing time values each frame. At 120fps, you get twice as many time samples as 60fps, resulting in smoother motion:
+During `mgfx run --video`, `requestAnimationFrame` timestamps, `performance.now()`, `Date` and timers
+advance by exactly 1/fps per frame, starting at 0 (`Date` starts at the current date). Time-based
+animations need no changes:
 
 ```javascript
-// In JS canvas scripts, requestAnimationFrame is called each frame
-// Time advances based on frame count, not wall-clock time
-function draw(time) {
-    // time increases each frame regardless of actual render speed
-    const angle = time * 0.001;
+function draw(ms) {
+    const angle = ms * 0.001;   // the same motion at any --fps
     // ...
+    requestAnimationFrame(draw);
 }
+requestAnimationFrame(draw);
 ```
+
+- Audio, `mgfx.clock`, cameras and `VideoPlayer` keep running in real time, so visuals that follow them
+  don't line up with the recording. The video has no audio track.
+- For Canvas 2D sketches, `mgfx render sketch.js --duration 5 --fps 60 -o clip.mp4` also makes
+  `Math.random()` repeatable and needs no display.
+- C++ apps read their own clock. While recording, compute the time from a frame count:
+  `time = frame / fps`.
 
 ## Programmatic Video Recording
 
-Use the `VideoRecorder` class directly for custom recording logic:
+`Context::run()` records when `RunOptions` has a video path:
 
 ```cpp
-#include "example_app.h"
+mgfx::RunOptions options;
+options.maxFrames = 300;
+options.videoPath = "output.mp4";
+options.videoFPS = 60;
+options.videoCodec = "libx264";       // optional
+options.videoBitrate = 8000;          // kbps, optional
+options.videoPixelFormat = "yuv420p"; // optional
+options.videoScale = 2;               // half size, for Retina displays
 
-mgfx::VideoRecorder recorder;
-mgfx::VideoRecorder::Settings settings;
-settings.outputPath = "/tmp/custom.mp4";
-settings.width = 1920;
-settings.height = 1080;
-settings.fps = 60;
-settings.codec = "libx264";
-
-recorder.start(settings);
-
-// In your render loop:
-window->setPostRenderCallback([&](WGPUTexture texture, int w, int h) {
-    // Capture and write frame...
-    recorder.writeFrame(pixels, w, h, rowBytes);
-});
-
-// When done:
-recorder.stop();
+ctx->run(options);
 ```
 
 ## Troubleshooting
@@ -357,12 +364,12 @@ recorder.stop();
 - Check it's in PATH: `ffmpeg -version`
 
 **Video plays too fast/slow**
-- The `--fps` flag must match your intended playback rate
-- Duration = frames ÷ fps
+- In a C++ app, the animation probably uses a real clock: use a frame counter (see above)
+- The `--fps` flag must match your intended playback rate. Duration = frames ÷ fps
 
 **Choppy video**
 - This shouldn't happen with offline rendering (every frame is captured)
-- Check if ffmpeg is the bottleneck (try `--codec libx264 --preset ultrafast`)
+- In a C++ app, a real clock is uneven from frame to frame: take the time from a frame counter (see above)
 
 **Large file sizes**
 - Use `--bitrate` to limit bitrate: `--bitrate 2000` (2 Mbps)

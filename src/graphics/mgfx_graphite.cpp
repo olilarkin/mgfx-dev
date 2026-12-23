@@ -1,7 +1,6 @@
 #include "mgfx_graphite.h"
 #include "mgfx_log.h"
 
-#ifdef SK_GRAPHITE
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColorSpace.h"
@@ -232,5 +231,3 @@ skgpu::graphite::Context* GraphiteContext::context() const {
 }
 
 } // namespace mgfx
-
-#endif // SK_GRAPHITE

@@ -10,15 +10,15 @@ the MGFX public API, `webgpu/webgpu.h` and `dawn/dawn_version.h`.
 
 | Slice | Architectures |
 |-------|---------------|
-| macOS | arm64 |
+| macOS | arm64, x86_64 |
 | iOS | arm64 |
-| iOS Simulator | arm64 |
+| iOS Simulator | arm64, x86_64 |
 | visionOS | arm64 |
 | visionOS Simulator | arm64 |
 
-The [packaging script](../scripts/build-xcframework.sh) thins universal
-archives to arm64 before merging, including macOS and iOS Simulator inputs.
-The [link check](../scripts/check-xcframework.sh) tests arm64 only.
+The [packaging script](../scripts/build-xcframework.sh) merges each
+architecture separately. Pass `--arm64` for a macOS slice without x86_64.
+The [link check](../scripts/check-xcframework.sh) covers every architecture.
 
 ## Building
 
@@ -27,7 +27,7 @@ and install Xcode with the SDKs for the requested platforms.
 
 ```bash
 make xcframework                                            # All slices, then a link check of each one
-make xcframework XCFRAMEWORK_ARGS="--macos-only --arm64"    # Some slices, without the check
+make xcframework XCFRAMEWORK_ARGS="--macos-only --arm64"    # Build and check just macOS arm64
 ```
 
 The output is `build/MGFX.xcframework`. `XCFRAMEWORK_ARGS` takes the options listed at the top of `scripts/build-xcframework.sh`.
@@ -64,7 +64,7 @@ Headers are organized as:
 
 ```
 MGFX.xcframework/
-  macos-arm64/
+  macos-arm64_x86_64/
     libmgfx.a
     Headers/
       mgfx/         # MGFX public API headers
@@ -145,26 +145,16 @@ WebGPU is available as:
 
 ## Compile Definitions
 
-Compile consumers as C++20. Match the public definitions of each slice in
-the target's preprocessor macros. These are common to the default builds.
+Compile consumers as C++20.
 
-```
-MGFX_HAS_GRAPHITE=1
-MGFX_HAS_SVG=1
-MGFX_HAS_SKPARAGRAPH=1
-MGFX_HAS_JS=1
-MGFX_HAS_MARKDOWN=1
-MGFX_HAS_SFX=1
-```
+Each slice includes a generated `mgfx/mgfx_features.h` with the public definitions
+from its CMake target. The packaged headers include it automatically. Remove manual
+`MGFX_HAS_*` overrides so the application uses the same `mgfx::Config` layout as the
+library. The default macOS build includes ImGui. The mobile toolchains disable it.
+Camera support is off by default.
 
-For the default **macOS** slice also define `MGFX_HAS_IMGUI=1` and
-`MGFX_HAS_WEBVIEW=1`. Leave both undefined on iOS and visionOS, including
-simulators. `MGFX_HAS_IMGUI` changes the layout of `mgfx::Config`.
-
-Camera capture defaults to off. Leave `MGFX_HAS_CAMERA` undefined unless
-you built that slice with camera support. For custom builds, check the
-public definitions on the `mgfx` target for each SDK. Defining an
-`#ifdef`-guarded macro to zero still enables the guarded declarations.
+`make xcframework` compiles and links a consumer for each requested architecture.
+Use `scripts/check-xcframework.sh --partial` to check a platform subset separately.
 
 ## Using Skia Types
 

@@ -161,11 +161,10 @@ ios-simulator-release: ## Build for the iOS simulator
 
 # MGFX.xcframework for macOS, iOS and visionOS, in build/
 # Pass script options with XCFRAMEWORK_ARGS, e.g. make xcframework XCFRAMEWORK_ARGS="--macos-only --arm64"
-# The check needs every slice, so builds that leave some out skip it
 .PHONY: xcframework
 xcframework: ## Build MGFX.xcframework and check that each slice links
 	./scripts/build-xcframework.sh $(XCFRAMEWORK_ARGS)
-	$(if $(filter --macos-only --ios-only --visionos-only --no-visionos,$(XCFRAMEWORK_ARGS)),,./scripts/check-xcframework.sh)
+	./scripts/check-xcframework.sh $(if $(filter --macos-only --ios-only --visionos-only --no-visionos,$(XCFRAMEWORK_ARGS)),--partial)
 
 # Clean targets
 .PHONY: clean clean-web clean-ios clean-all

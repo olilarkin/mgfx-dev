@@ -64,8 +64,9 @@ public:
     void stop();            // Joins on the host. A render callback only requests stop.
     bool isRunning() const;
 
-    // Event polling (call from main thread in plugin mode)
-    void pollEvents();      // Poll and dispatch SDL events
+    // Call regularly on the host UI thread for each embedded context.
+    // Dispatches this context's events. Other editors wait for their own poll.
+    void pollEvents();
 
     // Wakes an idle render thread, even with no windows. Callbacks run before
     // rendering, outside the queue lock. Nested posts run in the next batch.
@@ -97,10 +98,8 @@ public:
     WGPUDevice device() const;
     WGPUQueue queue() const;
 
-#ifdef MGFX_HAS_GRAPHITE
     // Skia Graphite API
     class GraphiteContext* graphiteContext() const;
-#endif
 
 private:
     friend class Window;

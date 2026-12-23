@@ -126,7 +126,7 @@ enum class MessageBoxType {
 
 ### Macros
 
-- **SCREAMING_SNAKE_CASE**: `MGFX_API`, `MGFX_HAS_GRAPHITE`, `MGFX_ENABLE_IMGUI`
+- **SCREAMING_SNAKE_CASE**: `MGFX_API`, `MGFX_HAS_IMGUI`, `MGFX_ENABLE_IMGUI`
 
 ### Template Parameters
 
@@ -303,13 +303,12 @@ static WGPUStringView toStringView(const char* str) {
 
 ### Feature Macros
 
-- `MGFX_HAS_GRAPHITE` - Skia Graphite backend available
 - `MGFX_HAS_IMGUI` - Dear ImGui integration enabled
 - `MGFX_HAS_SVG` - SVG support enabled
 
 ```cpp
-#ifdef MGFX_HAS_GRAPHITE
-    void setSkiaRenderCallback(SkiaRenderCallback callback);
+#ifdef MGFX_HAS_IMGUI
+    void setImGuiCallback(ImGuiCallback callback);
 #endif
 ```
 
@@ -372,7 +371,7 @@ Window* window_;                        // Non-owning reference
 The `.clang-format` file in the repository root enforces most of these conventions automatically. Run:
 
 ```bash
-clang-format -i src/*.cpp src/*.h
+find src include/mgfx -type f \( -name '*.cpp' -o -name '*.h' -o -name '*.mm' \) -exec clang-format -i {} +
 ```
 
 Or configure your IDE to format on save.

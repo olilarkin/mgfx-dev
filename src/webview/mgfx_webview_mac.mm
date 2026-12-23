@@ -4,6 +4,7 @@
  */
 
 #import "mgfx_webview_mac.h"
+#import "core/mgfx_objc.h"
 
 #ifdef MGFX_HAS_WEBVIEW
 #if defined(__APPLE__)
@@ -107,35 +108,32 @@ window.mgfx = (function() {
 });
 )JS";
 
-} // anonymous namespace
+using mgfx::objc::addMethod;
+using mgfx::objc::callSuper;
 
-// =============================================================================
-// MGFXWebView - Custom WKWebView subclass
-// =============================================================================
+// Association keys are private to this image, including when the system
+// dynamically subclasses an instance for key-value observation.
+char interactionDisabledKey, ownerKey, webRootKey, originalURLKey, destinationPathKey;
 
-@interface MGFXWebView : WKWebView
-@property (nonatomic, assign) BOOL interactionEnabled;
-@end
-
-@implementation MGFXWebView
-
-- (instancetype)initWithFrame:(NSRect)frame configuration:(WKWebViewConfiguration*)configuration {
-    self = [super initWithFrame:frame configuration:configuration];
-    if (self) {
-        _interactionEnabled = YES;
-    }
-    return self;
+void setOwner(id target, mgfx::WebView::Impl* impl) {
+    NSValue* value = impl ? [NSValue valueWithPointer:impl] : nil;
+    objc_setAssociatedObject(target, &ownerKey, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-- (NSView*)hitTest:(NSPoint)point {
-    if (!_interactionEnabled) {
+mgfx::WebView::Impl* owner(id target) {
+    NSValue* value = objc_getAssociatedObject(target, &ownerKey);
+    return static_cast<mgfx::WebView::Impl*>(value.pointerValue);
+}
+
+NSView* hitTest(WKWebView* self, SEL cmd, NSPoint point) {
+    if (objc_getAssociatedObject(self, &interactionDisabledKey)) {
         return nil;
     }
-    return [super hitTest:point];
+    return callSuper<NSView*>([WKWebView class], self, cmd, point);
 }
 
 // Pass through system keyboard shortcuts (Cmd+Q, Cmd+W, etc.)
-- (BOOL)performKeyEquivalent:(NSEvent*)event {
+BOOL performKeyEquivalent(WKWebView* self, SEL cmd, NSEvent* event) {
     if (event.modifierFlags & NSEventModifierFlagCommand) {
         NSString* chars = event.charactersIgnoringModifiers;
         if ([chars isEqualToString:@"q"] || [chars isEqualToString:@"w"] ||
@@ -144,11 +142,11 @@ window.mgfx = (function() {
             return NO;
         }
     }
-    return [super performKeyEquivalent:event];
+    return callSuper<BOOL>([WKWebView class], self, cmd, event);
 }
 
 // Filter context menu to remove items like "Reload", "Back", etc.
-- (void)willOpenMenu:(NSMenu*)menu withEvent:(NSEvent*)event {
+void willOpenMenu(WKWebView* self, SEL cmd, NSMenu* menu, NSEvent* event) {
     NSArray* itemsToRemove = @[
         @"WKMenuItemIdentifierReload",
         @"WKMenuItemIdentifierGoBack",
@@ -166,24 +164,21 @@ window.mgfx = (function() {
         }
     }
 
-    [super willOpenMenu:menu withEvent:event];
+    callSuper<void>([WKWebView class], self, cmd, menu, event);
 }
 
-@end
+Class webViewClass() {
+    static Class cls = MGFXCreateClass([WKWebView class], "MGFXWebView", ^(MGFXClassBuilder* c) {
+        addMethod(c, @selector(hitTest:), hitTest);
+        addMethod(c, @selector(performKeyEquivalent:), performKeyEquivalent);
+        addMethod(c, @selector(willOpenMenu:withEvent:), willOpenMenu);
+    });
+    return cls;
+}
 
-// =============================================================================
-// MGFXScriptMessageHandler - Handles JS -> C++ messages
-// =============================================================================
-
-@interface MGFXScriptMessageHandler : NSObject <WKScriptMessageHandler>
-@property (nonatomic, assign) mgfx::WebView::Impl* impl;
-@end
-
-@implementation MGFXScriptMessageHandler
-
-- (void)userContentController:(WKUserContentController*)userContentController
-      didReceiveScriptMessage:(WKScriptMessage*)message {
-    if (!_impl) return;
+void receiveMessage(id self, SEL, WKUserContentController*, WKScriptMessage* message) {
+    auto* impl = owner(self);
+    if (!impl) return;
 
     NSString* body = message.body;
     if (![body isKindOfClass:[NSString class]]) {
@@ -194,7 +189,7 @@ window.mgfx = (function() {
     std::string bodyStr = body ? [body UTF8String] : "";
 
     if ([message.name isEqualToString:@"mgfxMessage"]) {
-        _impl->onMessage(bodyStr);
+        impl->onMessage(bodyStr);
     } else if ([message.name isEqualToString:@"mgfxInvoke"]) {
         // Parse the invoke request
         NSData* data = [body dataUsingEncoding:NSUTF8StringEncoding];
@@ -204,7 +199,7 @@ window.mgfx = (function() {
             NSString* method = json[@"method"];
             NSData* argsData = [NSJSONSerialization dataWithJSONObject:json[@"args"] ?: @{} options:0 error:nil];
             NSString* args = [[NSString alloc] initWithData:argsData encoding:NSUTF8StringEncoding];
-            _impl->onInvoke(requestId, method ? [method UTF8String] : "", args ? [args UTF8String] : "{}");
+            impl->onInvoke(requestId, method ? [method UTF8String] : "", args ? [args UTF8String] : "{}");
         }
     } else if ([message.name isEqualToString:@"mgfxKey"]) {
         NSData* data = [body dataUsingEncoding:NSUTF8StringEncoding];
@@ -217,24 +212,21 @@ window.mgfx = (function() {
             event.ctrl = [json[@"ctrl"] boolValue];
             event.alt = [json[@"alt"] boolValue];
             event.meta = [json[@"meta"] boolValue];
-            _impl->onKeyEvent(event);
+            impl->onKeyEvent(event);
         }
     }
 }
 
-@end
+Class messageHandlerClass() {
+    static Class cls = MGFXCreateClass([NSObject class], "MGFXScriptMessageHandler", ^(MGFXClassBuilder* c) {
+        class_addProtocol(c->cls, @protocol(WKScriptMessageHandler));
+        addMethod(c, @selector(userContentController:didReceiveScriptMessage:), receiveMessage);
+    });
+    return cls;
+}
 
-// =============================================================================
-// MGFXURLSchemeHandler - Custom URL scheme handler for local files
-// =============================================================================
-
-@interface MGFXURLSchemeHandler : NSObject <WKURLSchemeHandler>
-@property (nonatomic, copy) NSString* webRoot;
-@end
-
-@implementation MGFXURLSchemeHandler
-
-- (void)webView:(WKWebView*)webView startURLSchemeTask:(id<WKURLSchemeTask>)urlSchemeTask {
+void startSchemeTask(id self, SEL, WKWebView*, id<WKURLSchemeTask> urlSchemeTask) {
+    NSString* webRoot = objc_getAssociatedObject(self, &webRootKey);
     @autoreleasepool {
         NSURL* requestURL = urlSchemeTask.request.URL;
 
@@ -250,8 +242,8 @@ window.mgfx = (function() {
         }
 
         NSString* filePath;
-        if (_webRoot.length > 0) {
-            filePath = [_webRoot stringByAppendingPathComponent:path];
+        if (webRoot.length > 0) {
+            filePath = [webRoot stringByAppendingPathComponent:path];
         } else {
             filePath = path;
         }
@@ -283,125 +275,120 @@ window.mgfx = (function() {
     }
 }
 
-- (void)webView:(WKWebView*)webView stopURLSchemeTask:(id<WKURLSchemeTask>)urlSchemeTask {
-    // Nothing to clean up
+void stopSchemeTask(id, SEL, WKWebView*, id<WKURLSchemeTask>) {}
+
+Class schemeHandlerClass() {
+    static Class cls = MGFXCreateClass([NSObject class], "MGFXURLSchemeHandler", ^(MGFXClassBuilder* c) {
+        class_addProtocol(c->cls, @protocol(WKURLSchemeHandler));
+        addMethod(c, @selector(webView:startURLSchemeTask:), startSchemeTask);
+        addMethod(c, @selector(webView:stopURLSchemeTask:), stopSchemeTask);
+    });
+    return cls;
 }
 
-@end
-
-// =============================================================================
-// MGFXDownloadDelegate - Handles WKDownload progress and completion (macOS 11.3+)
-// =============================================================================
-
 API_AVAILABLE(macos(11.3))
-@interface MGFXDownloadDelegate : NSObject <WKDownloadDelegate>
-@property (nonatomic, assign) mgfx::WebView::Impl* impl;
-@property (nonatomic, copy) NSString* destinationPath;
-@property (nonatomic, copy) NSString* originalURL;
-@property (nonatomic, assign) NSMutableSet* parentSet;  // For removing self when done
-@end
-
-API_AVAILABLE(macos(11.3))
-@implementation MGFXDownloadDelegate
-
-- (void)download:(WKDownload*)download
-    decideDestinationUsingResponse:(NSURLResponse*)response
-                 suggestedFilename:(NSString*)suggestedFilename
-                 completionHandler:(void (^)(NSURL* _Nullable destination))completionHandler {
-    if (!_impl) {
+void decideDestination(id self, SEL, WKDownload*, NSURLResponse* response,
+                       NSString* suggestedFilename, void (^completionHandler)(NSURL*)) {
+    auto* impl = owner(self);
+    NSString* originalURL = objc_getAssociatedObject(self, &originalURLKey);
+    if (!impl) {
         completionHandler(nil);
         return;
     }
 
     // Build download request info
     mgfx::WebViewDownloadRequest request;
-    request.url = _originalURL ? [_originalURL UTF8String] : "";
+    request.url = originalURL ? [originalURL UTF8String] : "";
     request.suggestedFilename = suggestedFilename ? [suggestedFilename UTF8String] : "";
     request.mimeType = response.MIMEType ? [response.MIMEType UTF8String] : "";
     request.expectedSize = response.expectedContentLength;
 
     // Ask the app where to save
-    std::string destPath = _impl->onDownloadRequest(request);
+    std::string destPath = impl->onDownloadRequest(request);
     if (destPath.empty()) {
         completionHandler(nil);
         return;
     }
 
-    // Use property accessor to ensure copy semantics
-    self.destinationPath = [NSString stringWithUTF8String:destPath.c_str()];
+    NSString* destinationPath = [NSString stringWithUTF8String:destPath.c_str()];
+    objc_setAssociatedObject(self, &destinationPathKey, destinationPath, OBJC_ASSOCIATION_COPY_NONATOMIC);
 
     // Remove existing file if present
-    [[NSFileManager defaultManager] removeItemAtPath:_destinationPath error:nil];
+    [[NSFileManager defaultManager] removeItemAtPath:destinationPath error:nil];
 
-    NSURL* destURL = [NSURL fileURLWithPath:_destinationPath];
+    NSURL* destURL = [NSURL fileURLWithPath:destinationPath];
     completionHandler(destURL);
 }
 
-- (void)download:(WKDownload*)download didReceiveData:(int64_t)length {
-    if (!_impl) return;
+API_AVAILABLE(macos(11.3))
+void reportProgress(id self, WKDownload* download, int64_t length, bool complete, NSError* error) {
+    auto* impl = owner(self);
+    if (!impl) return;
 
+    NSString* originalURL = objc_getAssociatedObject(self, &originalURLKey);
+    NSString* destinationPath = objc_getAssociatedObject(self, &destinationPathKey);
     mgfx::WebViewDownloadProgress progress;
-    progress.url = _originalURL ? [_originalURL UTF8String] : "";
-    progress.destinationPath = _destinationPath ? [_destinationPath UTF8String] : "";
+    progress.url = originalURL ? originalURL.UTF8String : "";
+    progress.destinationPath = destinationPath ? destinationPath.UTF8String : "";
     NSProgress* p = download.progress;
     progress.bytesReceived = p ? p.completedUnitCount : length;
     progress.totalBytes = (p && p.totalUnitCount > 0) ? p.totalUnitCount : -1;
-    progress.complete = false;
-
-    _impl->onDownloadProgress(progress);
-}
-
-- (void)downloadDidFinish:(WKDownload*)download {
-    if (_impl) {
-        mgfx::WebViewDownloadProgress progress;
-        progress.url = _originalURL ? [_originalURL UTF8String] : "";
-        progress.destinationPath = _destinationPath ? [_destinationPath UTF8String] : "";
-        NSProgress* p = download.progress;
-        progress.bytesReceived = p ? p.completedUnitCount : 0;
-        progress.totalBytes = p ? p.totalUnitCount : -1;
-        progress.complete = true;
-        _impl->onDownloadProgress(progress);
+    progress.complete = complete;
+    if (error) progress.error = error.localizedDescription ? error.localizedDescription.UTF8String : "Download failed";
+    if (complete) {
+        NSMutableSet* active = (__bridge NSMutableSet*)impl->activeDownloadsSet();
+        [active removeObject:self];
     }
-    // Remove self from parent set (releases strong reference)
-    [_parentSet removeObject:self];
+    impl->onDownloadProgress(progress);
 }
 
-- (void)download:(WKDownload*)download didFailWithError:(NSError*)error resumeData:(NSData*)resumeData {
-    if (_impl) {
-        mgfx::WebViewDownloadProgress progress;
-        progress.url = _originalURL ? [_originalURL UTF8String] : "";
-        progress.destinationPath = _destinationPath ? [_destinationPath UTF8String] : "";
-        progress.complete = true;
-        progress.error = error.localizedDescription ? [error.localizedDescription UTF8String] : "Download failed";
-        _impl->onDownloadProgress(progress);
+API_AVAILABLE(macos(11.3))
+Class downloadDelegateClass() {
+    static Class cls = MGFXCreateClass([NSObject class], "MGFXDownloadDelegate", ^(MGFXClassBuilder* c) {
+        class_addProtocol(c->cls, @protocol(WKDownloadDelegate));
+        addMethod(c, @selector(download:decideDestinationUsingResponse:suggestedFilename:completionHandler:),
+                  decideDestination);
+        addMethod(c, sel_registerName("download:didReceiveData:"),
+                  +[](id self, SEL, WKDownload* download, int64_t length) {
+                      reportProgress(self, download, length, false, nil);
+                  });
+        addMethod(c, @selector(downloadDidFinish:), +[](id self, SEL, WKDownload* download) {
+            reportProgress(self, download, 0, true, nil);
+        });
+        addMethod(c, @selector(download:didFailWithError:resumeData:),
+                  +[](id self, SEL, WKDownload* download, NSError* error, NSData*) {
+                      reportProgress(self, download, 0, true, error);
+                  });
+    });
+    return cls;
+}
+
+API_AVAILABLE(macos(11.3))
+void beginDownload(id self, WKDownload* download, NSURL* url) {
+    auto* impl = owner(self);
+    NSMutableSet* active = impl ? (__bridge NSMutableSet*)impl->activeDownloadsSet() : nil;
+    if (!active) {
+        [download cancel:nil];
+        return;
     }
-    // Remove self from parent set (releases strong reference)
-    [_parentSet removeObject:self];
-}
-
-@end
-
-// =============================================================================
-// MGFXWebViewDelegate - Navigation and UI delegate
-// =============================================================================
-
-@interface MGFXWebViewDelegate : NSObject <WKNavigationDelegate, WKUIDelegate>
-@property (nonatomic, assign) mgfx::WebView::Impl* impl;
-@end
-
-@implementation MGFXWebViewDelegate
-
-// MARK: - WKNavigationDelegate
-
-- (void)webView:(WKWebView*)webView didFinishNavigation:(WKNavigation*)navigation {
-    if (_impl) {
-        _impl->onContentLoaded();
+    id delegate = [[downloadDelegateClass() alloc] init];
+    if (!delegate) {
+        [download cancel:nil];
+        return;
     }
+    setOwner(delegate, impl);
+    objc_setAssociatedObject(delegate, &originalURLKey, url.absoluteString, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    [active addObject:delegate]; // WKDownload.delegate is weak.
+    download.delegate = delegate;
 }
 
-- (void)webView:(WKWebView*)webView
-    decidePolicyForNavigationAction:(WKNavigationAction*)navigationAction
-                    decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
+void didFinishNavigation(id self, SEL, WKWebView*, WKNavigation*) {
+    if (auto* impl = owner(self)) impl->onContentLoaded();
+}
+
+void decideAction(id self, SEL, WKWebView*, WKNavigationAction* navigationAction,
+                  void (^decisionHandler)(WKNavigationActionPolicy)) {
+    auto* impl = owner(self);
     // Check if this is a download link (e.g., <a download="...">)
     if (@available(macOS 11.3, *)) {
         if (navigationAction.shouldPerformDownload) {
@@ -413,7 +400,7 @@ API_AVAILABLE(macos(11.3))
     NSURL* url = navigationAction.request.URL;
     std::string urlStr = url.absoluteString ? [url.absoluteString UTF8String] : "";
 
-    if (_impl && !_impl->shouldAllowNavigation(urlStr)) {
+    if (impl && !impl->shouldAllowNavigation(urlStr)) {
         decisionHandler(WKNavigationActionPolicyCancel);
         return;
     }
@@ -422,9 +409,8 @@ API_AVAILABLE(macos(11.3))
 }
 
 // Detect downloads and initiate them (macOS 11.3+)
-- (void)webView:(WKWebView*)webView
-    decidePolicyForNavigationResponse:(WKNavigationResponse*)navigationResponse
-                      decisionHandler:(void (^)(WKNavigationResponsePolicy))decisionHandler {
+void decideResponse(id, SEL, WKWebView*, WKNavigationResponse* navigationResponse,
+                    void (^decisionHandler)(WKNavigationResponsePolicy)) {
     // Check if this should be a download
     if (!navigationResponse.canShowMIMEType) {
         // Can't display this content - treat as download
@@ -454,65 +440,8 @@ API_AVAILABLE(macos(11.3))
     decisionHandler(WKNavigationResponsePolicyAllow);
 }
 
-// Handle download initiation (macOS 11.3+)
-- (void)webView:(WKWebView*)webView navigationResponse:(WKNavigationResponse*)navigationResponse
-    didBecomeDownload:(WKDownload*)download {
-    if (!_impl) {
-        [download cancel:nil];
-        return;
-    }
-
-    // Get the active downloads set from impl
-    NSMutableSet* activeDownloads = (__bridge NSMutableSet*)_impl->activeDownloadsSet();
-    if (!activeDownloads) {
-        [download cancel:nil];
-        return;
-    }
-
-    // Create and configure download delegate
-    MGFXDownloadDelegate* downloadDelegate = [[MGFXDownloadDelegate alloc] init];
-    downloadDelegate.impl = _impl;
-    downloadDelegate.originalURL = navigationResponse.response.URL.absoluteString;
-    downloadDelegate.parentSet = activeDownloads;
-
-    // Store strong reference to prevent deallocation (WKDownload.delegate is weak)
-    [activeDownloads addObject:downloadDelegate];
-    download.delegate = downloadDelegate;
-}
-
-// Handle download from navigation action (e.g., download attribute on links) (macOS 11.3+)
-- (void)webView:(WKWebView*)webView navigationAction:(WKNavigationAction*)navigationAction
-    didBecomeDownload:(WKDownload*)download {
-    if (!_impl) {
-        [download cancel:nil];
-        return;
-    }
-
-    // Get the active downloads set from impl
-    NSMutableSet* activeDownloads = (__bridge NSMutableSet*)_impl->activeDownloadsSet();
-    if (!activeDownloads) {
-        [download cancel:nil];
-        return;
-    }
-
-    // Create and configure download delegate
-    MGFXDownloadDelegate* downloadDelegate = [[MGFXDownloadDelegate alloc] init];
-    downloadDelegate.impl = _impl;
-    downloadDelegate.originalURL = navigationAction.request.URL.absoluteString;
-    downloadDelegate.parentSet = activeDownloads;
-
-    // Store strong reference to prevent deallocation
-    [activeDownloads addObject:downloadDelegate];
-
-    download.delegate = downloadDelegate;
-}
-
-// MARK: - WKUIDelegate
-
-- (WKWebView*)webView:(WKWebView*)webView
-    createWebViewWithConfiguration:(WKWebViewConfiguration*)configuration
-               forNavigationAction:(WKNavigationAction*)navigationAction
-                    windowFeatures:(WKWindowFeatures*)windowFeatures {
+WKWebView* createWebView(id, SEL, WKWebView*, WKWebViewConfiguration*,
+                         WKNavigationAction* navigationAction, WKWindowFeatures*) {
     // Open links targeting new windows in the default browser
     NSURL* url = navigationAction.request.URL;
     if (url) {
@@ -525,10 +454,8 @@ API_AVAILABLE(macos(11.3))
 // Note: Uses NSOpenPanel directly rather than MGFX dialogs because WKWebView's
 // completion handler has strict lifetime requirements that don't work well with
 // the C++ lambda → std::function → ObjC block conversion chain in MGFX dialogs.
-- (void)webView:(WKWebView*)webView
-    runOpenPanelWithParameters:(WKOpenPanelParameters*)parameters
-              initiatedByFrame:(WKFrameInfo*)frame
-             completionHandler:(void (^)(NSArray<NSURL*>* _Nullable URLs))completionHandler {
+void runOpenPanel(id, SEL, WKWebView* webView, WKOpenPanelParameters* parameters,
+                  WKFrameInfo*, void (^completionHandler)(NSArray<NSURL*>*)) {
     NSWindow* window = webView.window;
     if (!window) {
         completionHandler(nil);
@@ -550,7 +477,31 @@ API_AVAILABLE(macos(11.3))
     }];
 }
 
-@end
+Class webViewDelegateClass() {
+    static Class cls = MGFXCreateClass([NSObject class], "MGFXWebViewDelegate", ^(MGFXClassBuilder* c) {
+        class_addProtocol(c->cls, @protocol(WKNavigationDelegate));
+        class_addProtocol(c->cls, @protocol(WKUIDelegate));
+        addMethod(c, @selector(webView:didFinishNavigation:), didFinishNavigation);
+        addMethod(c, @selector(webView:decidePolicyForNavigationAction:decisionHandler:), decideAction);
+        addMethod(c, @selector(webView:decidePolicyForNavigationResponse:decisionHandler:), decideResponse);
+        if (@available(macOS 11.3, *)) {
+            addMethod(c, @selector(webView:navigationResponse:didBecomeDownload:),
+                      +[](id self, SEL, WKWebView*, WKNavigationResponse* response, WKDownload* download) {
+                          beginDownload(self, download, response.response.URL);
+                      });
+            addMethod(c, @selector(webView:navigationAction:didBecomeDownload:),
+                      +[](id self, SEL, WKWebView*, WKNavigationAction* action, WKDownload* download) {
+                          beginDownload(self, download, action.request.URL);
+                      });
+        }
+        addMethod(c, @selector(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:),
+                  createWebView);
+        addMethod(c, @selector(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:), runOpenPanel);
+    });
+    return cls;
+}
+
+} // anonymous namespace
 
 // =============================================================================
 // WebView::Impl - Implementation
@@ -586,13 +537,16 @@ bool WebView::Impl::open(void* parentView, float x, float y, float w, float h, f
             return false;
         }
 
+        if (!webViewClass() || !webViewDelegateClass() || !messageHandlerClass() ||
+            (!config_.customUrlScheme.empty() && !schemeHandlerClass())) return false;
+
         // Create configuration
         WKWebViewConfiguration* config = [[WKWebViewConfiguration alloc] init];
         WKUserContentController* controller = [[WKUserContentController alloc] init];
 
         // Create and register message handler
-        MGFXScriptMessageHandler* msgHandler = [[MGFXScriptMessageHandler alloc] init];
-        msgHandler.impl = this;
+        id msgHandler = [[messageHandlerClass() alloc] init];
+        setOwner(msgHandler, this);
         messageHandler_ = (void*)CFBridgingRetain(msgHandler);
 
         [controller addScriptMessageHandler:msgHandler name:@"mgfxMessage"];
@@ -609,7 +563,7 @@ bool WebView::Impl::open(void* parentView, float x, float y, float w, float h, f
 
         // Register custom URL scheme handler
         if (!config_.customUrlScheme.empty()) {
-            MGFXURLSchemeHandler* schemeHandler = [[MGFXURLSchemeHandler alloc] init];
+            id schemeHandler = [[schemeHandlerClass() alloc] init];
 
             // Resolve webRoot to absolute path relative to executable
             std::string webRoot = config_.webRoot;
@@ -622,7 +576,8 @@ bool WebView::Impl::open(void* parentView, float x, float y, float w, float h, f
                     [NSString stringWithUTF8String:webRoot.c_str()]];
                 webRoot = [resolvedRoot UTF8String];
             }
-            schemeHandler.webRoot = [NSString stringWithUTF8String:webRoot.c_str()];
+            objc_setAssociatedObject(schemeHandler, &webRootKey, [NSString stringWithUTF8String:webRoot.c_str()],
+                                     OBJC_ASSOCIATION_COPY_NONATOMIC);
             schemeHandler_ = (void*)CFBridgingRetain(schemeHandler);
 
             NSString* scheme = [NSString stringWithUTF8String:config_.customUrlScheme.c_str()];
@@ -640,7 +595,7 @@ bool WebView::Impl::open(void* parentView, float x, float y, float w, float h, f
 
         // Create WebView
         NSRect frame = NSMakeRect(x, parent.bounds.size.height - y - h, w, h);
-        MGFXWebView* webView = [[MGFXWebView alloc] initWithFrame:frame configuration:config];
+        WKWebView* webView = [[webViewClass() alloc] initWithFrame:frame configuration:config];
         webView_ = (void*)CFBridgingRetain(webView);
 
         // Transparency - requires layer setup before drawsBackground
@@ -664,8 +619,8 @@ bool WebView::Impl::open(void* parentView, float x, float y, float w, float h, f
         (void)scale;
 
         // Create and set delegates
-        MGFXWebViewDelegate* delegate = [[MGFXWebViewDelegate alloc] init];
-        delegate.impl = this;
+        id delegate = [[webViewDelegateClass() alloc] init];
+        setOwner(delegate, this);
         delegate_ = (void*)CFBridgingRetain(delegate);
 
         webView.navigationDelegate = delegate;
@@ -692,7 +647,7 @@ bool WebView::Impl::open(void* parentView, float x, float y, float w, float h, f
 void WebView::Impl::close() {
     @autoreleasepool {
         if (webView_) {
-            MGFXWebView* webView = (MGFXWebView*)CFBridgingRelease(webView_);
+            WKWebView* webView = CFBridgingRelease(webView_);
             [webView removeFromSuperview];
             webView.navigationDelegate = nil;
             webView.UIDelegate = nil;
@@ -707,14 +662,14 @@ void WebView::Impl::close() {
         }
 
         if (delegate_) {
-            MGFXWebViewDelegate* delegate = (MGFXWebViewDelegate*)CFBridgingRelease(delegate_);
-            delegate.impl = nullptr;
+            id delegate = CFBridgingRelease(delegate_);
+            setOwner(delegate, nullptr);
             delegate_ = nullptr;
         }
 
         if (messageHandler_) {
-            MGFXScriptMessageHandler* handler = (MGFXScriptMessageHandler*)CFBridgingRelease(messageHandler_);
-            handler.impl = nullptr;
+            id handler = CFBridgingRelease(messageHandler_);
+            setOwner(handler, nullptr);
             messageHandler_ = nullptr;
         }
 
@@ -724,7 +679,8 @@ void WebView::Impl::close() {
         }
 
         if (activeDownloads_) {
-            CFBridgingRelease(activeDownloads_);
+            NSMutableSet* active = CFBridgingRelease(activeDownloads_);
+            for (id delegate in active) setOwner(delegate, nullptr);
             activeDownloads_ = nullptr;
         }
     }
@@ -732,14 +688,14 @@ void WebView::Impl::close() {
 
 void WebView::Impl::hide(bool hidden) {
     if (webView_) {
-        MGFXWebView* webView = (__bridge MGFXWebView*)webView_;
+        WKWebView* webView = (__bridge WKWebView*)webView_;
         webView.hidden = hidden;
     }
 }
 
 void WebView::Impl::setBounds(float x, float y, float w, float h, float /*scale*/) {
     if (webView_) {
-        MGFXWebView* webView = (__bridge MGFXWebView*)webView_;
+        WKWebView* webView = (__bridge WKWebView*)webView_;
         NSView* parent = webView.superview;
         if (parent) {
             NSRect frame = NSMakeRect(x, parent.bounds.size.height - y - h, w, h);
@@ -750,7 +706,7 @@ void WebView::Impl::setBounds(float x, float y, float w, float h, float /*scale*
 
 void WebView::Impl::loadHTML(const std::string& html) {
     if (webView_) {
-        MGFXWebView* webView = (__bridge MGFXWebView*)webView_;
+        WKWebView* webView = (__bridge WKWebView*)webView_;
         NSString* htmlStr = [NSString stringWithUTF8String:html.c_str()];
         [webView loadHTMLString:htmlStr baseURL:nil];
     }
@@ -758,7 +714,7 @@ void WebView::Impl::loadHTML(const std::string& html) {
 
 void WebView::Impl::loadURL(const std::string& url) {
     if (webView_) {
-        MGFXWebView* webView = (__bridge MGFXWebView*)webView_;
+        WKWebView* webView = (__bridge WKWebView*)webView_;
         NSString* urlStr = [NSString stringWithUTF8String:url.c_str()];
         NSURL* nsurl = [NSURL URLWithString:urlStr];
         if (nsurl) {
@@ -788,14 +744,14 @@ void WebView::Impl::loadFile(const std::string& relativePath) {
 
 void WebView::Impl::reload() {
     if (webView_) {
-        MGFXWebView* webView = (__bridge MGFXWebView*)webView_;
+        WKWebView* webView = (__bridge WKWebView*)webView_;
         [webView reload];
     }
 }
 
 void WebView::Impl::evaluateJS(const std::string& script, JsResultCallback callback) {
     if (webView_) {
-        MGFXWebView* webView = (__bridge MGFXWebView*)webView_;
+        WKWebView* webView = (__bridge WKWebView*)webView_;
         NSString* scriptStr = [NSString stringWithUTF8String:script.c_str()];
 
         // Copy callback for block
@@ -835,15 +791,16 @@ void* WebView::Impl::nativeHandle() const {
 
 void WebView::Impl::setInteractionEnabled(bool enabled) {
     if (webView_) {
-        MGFXWebView* webView = (__bridge MGFXWebView*)webView_;
-        webView.interactionEnabled = enabled;
+        WKWebView* webView = (__bridge WKWebView*)webView_;
+        objc_setAssociatedObject(webView, &interactionDisabledKey, enabled ? nil : @YES,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
 }
 
 bool WebView::Impl::isInteractionEnabled() const {
     if (webView_) {
-        MGFXWebView* webView = (__bridge MGFXWebView*)webView_;
-        return webView.interactionEnabled;
+        WKWebView* webView = (__bridge WKWebView*)webView_;
+        return !objc_getAssociatedObject(webView, &interactionDisabledKey);
     }
     return true;
 }

@@ -349,7 +349,6 @@ void JsContext::Impl::registerBindings()
     registerSfxBindings();
 #endif
 
-#ifdef MGFX_HAS_GRAPHITE
     // Post-processing bindings
     registerPostProcessBindings();
 
@@ -361,7 +360,6 @@ void JsContext::Impl::registerBindings()
 
     // Offscreen 3D texture bindings (WebGPU 3D -> Canvas 2D)
     registerOffscreen3DBindings();
-#endif
 
 #ifdef MGFX_HAS_IMGUI
     // ImGui bindings for JavaScript
@@ -780,11 +778,9 @@ JsContext::~JsContext()
 {
     // Clear window's post-process pipeline before destroying impl
     // (otherwise window holds a dangling pointer after impl is destroyed)
-#ifdef MGFX_HAS_GRAPHITE
     if (impl_ && impl_->window) {
         impl_->window->setPostProcessPipeline(nullptr);
     }
-#endif
 }
 
 JsContext::JsContext(JsContext&&) noexcept = default;
@@ -882,9 +878,7 @@ void JsContext::reload()
     // Reset window state before destroying impl
     if (win) {
         win->setAspectRatio(0, 0);  // Clear aspect ratio constraint
-#ifdef MGFX_HAS_GRAPHITE
         win->setPostProcessPipeline(nullptr);
-#endif
     }
 
     // Recreate context

@@ -414,7 +414,7 @@ struct AudioGraph {
         const double id = args[1].toNumber();
         const auto key = args[2].toString();
         const auto value = static_cast<float>(args[3].toNumber());
-        const auto time = static_cast<float>(args[4].toNumber());
+        const double time = args[4].toNumber();  // float seconds are frames out within the hour
         const auto extra = static_cast<float>(args[5].toNumber());
         if (!std::isfinite(value) || !std::isfinite(time) || !std::isfinite(extra) || time < 0)
             return c.undefined();
@@ -498,7 +498,7 @@ struct AudioGraph {
                 filter->setType(static_cast<lab::FilterType>(static_cast<int>(value)));
             } else return c.undefined();
         } else if (op == "start" || op == "stop") {
-            if (time > 1e9f) return c.undefined();
+            if (time > 1e9) return c.undefined();
             if (auto osc = std::dynamic_pointer_cast<lab::OscillatorNode>(n)) {
                 if (op == "start") osc->start(time);
                 else osc->stop(time);
@@ -552,12 +552,13 @@ struct AudioGraph {
             auto p = n->param(key.c_str());
             if (!p) return c.undefined();
             if (op == "read") return c.number(p->value());
+            const auto paramTime = static_cast<float>(time);  // LabSound's timelines use floats
             if (op == "write") p->setValue(value);
-            else if (op == "set") p->setValueAtTime(value, time);
-            else if (op == "linear") p->linearRampToValueAtTime(value, time);
-            else if (op == "exponential" && value > 0) p->exponentialRampToValueAtTime(value, time);
-            else if (op == "target" && extra > 0) p->setTargetAtTime(value, time, extra);
-            else if (op == "cancel") p->cancelScheduledValues(time);
+            else if (op == "set") p->setValueAtTime(value, paramTime);
+            else if (op == "linear") p->linearRampToValueAtTime(value, paramTime);
+            else if (op == "exponential" && value > 0) p->exponentialRampToValueAtTime(value, paramTime);
+            else if (op == "target" && extra > 0) p->setTargetAtTime(value, paramTime, extra);
+            else if (op == "cancel") p->cancelScheduledValues(paramTime);
             else return c.undefined();
         }
         return c.number(1);

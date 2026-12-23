@@ -687,7 +687,6 @@ void JsContext::Impl::registerCameraBindings()
 }
 #endif
 
-#ifdef MGFX_HAS_GRAPHITE
 void JsContext::Impl::registerFrameCaptureBindings()
 {
     auto& ctx = *jsContext;
@@ -916,7 +915,6 @@ void JsContext::Impl::registerFrameCaptureBindings()
     });
 }
 
-#endif
 
 const char js_detail::imagesScript[] = R"JS(// Image class (HTMLImageElement-like)
 class Image {
@@ -1021,7 +1019,7 @@ class FrameCapture {
     constructor(windowId = 0) {
         // Check if frame capture support is available
         if (typeof _framecapture_create !== 'function') {
-            throw new Error('FrameCapture not available. Ensure SKIA_USE_GRAPHITE=ON');
+            throw new Error('FrameCapture not available');
         }
         this._native = _framecapture_create(windowId);
         if (!this._native) {

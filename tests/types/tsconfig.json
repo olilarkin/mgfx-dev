@@ -1,5 +1,11 @@
 {
-  "extends": "../../examples/typescript/tsconfig.json",
-  "compilerOptions": { "noEmit": true },
-  "include": ["../../types/mgfx.d.ts", "bindings.ts"]
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "lib": ["ES2022"],
+    "types": [],
+    "strict": true,
+    "noEmit": true
+  },
+  "include": ["../../types/mgfx.d.ts", "bindings.ts", "../sketches/*.ts"]
 }

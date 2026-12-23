@@ -345,9 +345,7 @@ WGPUTextureView resolveTextureView(GPUTextureViewInfo* info, WebGPURegistry& reg
     if (!info) return nullptr;
     // nullptr view means surface texture view
     if (info->view) return info->view;
-#ifdef MGFX_HAS_GRAPHITE
     if (registry.canvasTarget) return registry.canvasTarget->sceneTextureView();
-#endif
     return registry.currentSurfaceTextureView;
 }
 
@@ -356,16 +354,13 @@ WGPUTextureView resolveTextureView(GPUTextureViewInfo* info, WebGPURegistry& reg
 void WebGPURegistry::cleanup()
 {
     releaseSurfaceTextureView(*this);
-#ifdef MGFX_HAS_GRAPHITE
     canvasTarget.reset();
-#endif
 }
 
 // A document canvas retains its pixels between frames, including when the
 // application renders just once. Present it at the SDL surface resolution.
 void WebGPURegistry::finishFrame(Window* window)
 {
-#ifdef MGFX_HAS_GRAPHITE
     if (window && canvasTarget) {
         updateCurrentSurfaceTexture(*this, window->surface());
         if (!currentSurfaceTexture) return;
@@ -392,9 +387,6 @@ void WebGPURegistry::finishFrame(Window* window)
         wgpuCommandBufferRelease(commands);
         wgpuCommandEncoderRelease(encoder);
     }
-#else
-    (void)window;
-#endif
     releaseSurfaceTextureView(*this);
 }
 
@@ -1034,7 +1026,6 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
     // _gpuContext_getCurrentTexture(width, height, retain) -> surface marker
     registerFunc(jsContext, "_gpuContext_getCurrentTexture",
         [window, &registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-#ifdef MGFX_HAS_GRAPHITE
             if (window) {
                 int width = getArg<int>(args, 0, 0);
                 int height = getArg<int>(args, 1, 0);
@@ -1051,9 +1042,6 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
                     target.reset();
                 }
             }
-#else
-            (void)args;
-#endif
             // Update current surface texture
             if (window) {
                 updateCurrentSurfaceTexture(registry, window->surface());
@@ -1070,14 +1058,12 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
 
             WGPUTexture texture = nullptr;
             if (textureId == 0) {
-#ifdef MGFX_HAS_GRAPHITE
                 if (registry.canvasTarget) {
                     auto* info = new GPUTextureViewInfo();
                     auto obj = c.newInstance(gpuTextureViewClassId);
                     obj.setPrivateData(info);
                     return obj;
                 }
-#endif
                 texture = registry.currentSurfaceTexture;
             }
             // TODO: Add support for user-created textures
@@ -2499,10 +2485,8 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             auto texture = [&](size_t i) {
                 WGPUTexelCopyTextureInfo info{};
                 if (args[i].isNumber()) {
-#ifdef MGFX_HAS_GRAPHITE
                     if (registry.canvasTarget) info.texture = registry.canvasTarget->sceneTexture();
                     else
-#endif
                     info.texture = registry.currentSurfaceTexture;
                 } else if (auto* tex = args[i].getPrivateData<GPUTextureInfo>()) {
                     info.texture = tex->texture;

@@ -8,8 +8,8 @@ description: Scaffold new MGFX example applications. Use when asked to "create a
 ## Checklist
 
 1. Create `examples/{name}/` directory with `main.cpp`, `{name}_demo.h`, `{name}_demo.cpp`
-2. Add CMake target in `CMakeLists.txt` (after existing example targets, ~line 680+)
-3. Update `CLAUDE.md` examples list (add entry to the `# Run examples` section)
+2. Add CMake target in `examples/CMakeLists.txt` (next to similar targets, before the web index block at the end; paths are relative to `examples/`)
+3. Update `AGENTS.md` examples list (add entry to the `# Run examples` section)
 4. Build and test with `make release && ./build/release/{name}_demo`
 
 ## Naming Conventions
@@ -28,7 +28,7 @@ Choose the right render callback and includes based on what the example does:
 
 | Category | Render Callback | Key Includes | CMake Guard |
 |----------|----------------|--------------|-------------|
-| Skia 2D | `setSkiaRenderCallback([](SkCanvas*)` | `SkCanvas.h`, `SkPaint.h` | `SKIA_USE_GRAPHITE` (optional) |
+| Skia 2D | `setSkiaRenderCallback([](SkCanvas*)` | `SkCanvas.h`, `SkPaint.h` | None |
 | WebGPU | `setRenderCallback([](WGPURenderPassEncoder)` | `<webgpu/webgpu.h>` | None |
 | Canvas API | `setSkiaRenderCallback` + `mgfx::Canvas` | `mgfx_canvas.h` | None |
 | JavaScript | Single `main.cpp` only | `mgfx_js.h` | `MGFX_ENABLE_JS` |
@@ -120,9 +120,7 @@ private:
 #include "include/core/SkPaint.h"
 
 {ClassName}::{ClassName}(mgfx::Context& ctx) : window_(ctx.windows()[0]) {
-#ifdef MGFX_HAS_GRAPHITE
     window_->setSkiaRenderCallback([this](SkCanvas* canvas) { onRender(canvas); });
-#endif
     window_->setEventCallback([this](const mgfx::Event& event) { onEvent(event); });
 }
 
@@ -195,14 +193,14 @@ window->setEventCallback([&](const mgfx::Event& event) {
 
 ## CMake Registration
 
-### Basic target (add after existing examples in CMakeLists.txt)
+### Basic target (add before the `if(EMSCRIPTEN)` index block at the end of examples/CMakeLists.txt)
 
 ```cmake
 # {Description} example
 add_executable({name}_demo
-    examples/{name}/main.cpp
-    examples/{name}/{name}_demo.cpp
-    examples/{name}/{name}_demo.h
+    {name}/main.cpp
+    {name}/{name}_demo.cpp
+    {name}/{name}_demo.h
 )
 target_link_libraries({name}_demo PRIVATE mgfx example_common)
 set_target_properties({name}_demo PROPERTIES CXX_STANDARD 20)
@@ -210,7 +208,11 @@ target_treat_all_warnings_as_errors({name}_demo)
 target_copy_webgpu_binaries({name}_demo)
 target_copy_sdl3_binaries({name}_demo)
 target_copy_mgfx_binaries({name}_demo)
+configure_emscripten_target({name}_demo)
 ```
+
+`configure_emscripten_target()` gives the example a web page. Leave it out for features that only exist on
+native platforms (webviews, popup and transparent windows).
 
 ### With feature guard
 
@@ -220,9 +222,9 @@ Wrap the entire block when the example depends on an optional feature:
 # {Description} example (only when {feature} is enabled)
 if({GUARD_VARIABLE})
   add_executable({name}_demo
-      examples/{name}/main.cpp
-      examples/{name}/{name}_demo.cpp
-      examples/{name}/{name}_demo.h
+      {name}/main.cpp
+      {name}/{name}_demo.cpp
+      {name}/{name}_demo.h
   )
   target_link_libraries({name}_demo PRIVATE mgfx example_common)
   set_target_properties({name}_demo PROPERTIES CXX_STANDARD 20)
@@ -230,6 +232,7 @@ if({GUARD_VARIABLE})
   target_copy_webgpu_binaries({name}_demo)
   target_copy_sdl3_binaries({name}_demo)
   target_copy_mgfx_binaries({name}_demo)
+  configure_emscripten_target({name}_demo)
 endif()
 ```
 
@@ -237,7 +240,7 @@ endif()
 
 | Feature | Guard Variable |
 |---------|---------------|
-| Skia Graphite | `SKIA_USE_GRAPHITE` |
+| Skia Graphite | None (always available) |
 | JavaScript | `MGFX_ENABLE_JS` |
 | Camera | `MGFX_ENABLE_CAMERA` |
 | Paragraph/rich text | `MGFX_ENABLE_SKPARAGRAPH` |
@@ -250,7 +253,7 @@ If the example needs bundled assets (images, SVGs, shaders, etc.):
 
 ```cmake
 mgfx_embed_resources(TARGET {name}_demo
-    BASE_DIR examples/{name}/resources
+    BASE_DIR {name}/resources
     RESOURCES
         img/texture.png
         shaders/effect.sksl
@@ -276,12 +279,12 @@ Use these as templates when creating similar examples:
 | Widgets | `widget_demo` | `examples/widgets/` |
 | Rich text | `paragraph_demo` | `examples/paragraph/` |
 
-## CLAUDE.md Update
+## AGENTS.md Update
 
-After adding the CMake target, add a line to the examples list in `CLAUDE.md`:
+After adding the CMake target, add a line to the examples list in `AGENTS.md`:
 
 ```
 ./build/release/{name}_demo       # {Short description}
 ```
 
-Keep the list alphabetically sorted by binary name within its section.
+The list is not sorted: put the line next to similar examples.

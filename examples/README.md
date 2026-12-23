@@ -78,7 +78,7 @@ Run a binary from `build/release`. Space pauses playback, F toggles fullscreen a
 | [signal_demo](signal/) | Press 1–4 to switch between four studies in sound and motion. |
 | [vortex_demo](vortex/) | A stereo score twists two spirals in a 32-second loop. |
 
-Two JavaScript demos use the [MGFX CLI](../cli/README.md) with LabSound enabled.
+Two JavaScript demos use the [MGFX CLI](../tools/cli/README.md) with LabSound enabled.
 
 - Run [AV Sync](js_canvas/scripts/av_sync.js) with `./build/cli/mgfx run examples/js_canvas/scripts/av_sync.js` to see how a looping audio buffer drives the visuals.
 - [Prism](prism/) combines Three.js and a synthesized score. It also requires WebGL. Follow the Windows export instructions to build the executable or render the film.

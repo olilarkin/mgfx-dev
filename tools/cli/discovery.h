@@ -2,7 +2,7 @@
 
 #include "mgfx_types.h"
 #include "diagnostics.h"
-#include "../src/js/mgfx_json.h"
+#include "../../src/js/mgfx_json.h"
 #include <algorithm>
 #include <filesystem>
 #include <fstream>

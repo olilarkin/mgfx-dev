@@ -1,7 +1,7 @@
 name: Native build
 
 # Builds the library, every example and js_canvas_demo (the script runner) on
-# macOS, Windows and Linux, and in a second job the mgfx CLI (cli/README.md).
+# macOS, Windows and Linux, and in a second job the mgfx CLI (tools/cli/README.md).
 # Each platform's binaries are uploaded as workflow artifacts; pushing a v* tag
 # also attaches them to a GitHub release. The published sources have no examples:
 # there, the first job only builds the library.

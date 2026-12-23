@@ -10,7 +10,7 @@ Screen savers skip ImGui render callbacks and the parameter panel. The
 
 The [CLI packager](../README.md#screen-savers) exports JavaScript and
 TypeScript sketches without rebuilding the host. Run
-`mgfx compile cli/screensaver/sketch/main.js --screensaver -o Ribbons`
+`mgfx compile tools/cli/screensaver/sketch/main.js --screensaver -o Ribbons`
 for `Ribbons.saver` on macOS or `Ribbons.scr` on Windows. On Linux the
 CLI writes an XScreenSaver-style executable, `Ribbons`; this CMake template
 doesn't build Linux savers.
@@ -35,7 +35,7 @@ and choose **Install**. The default build needs only this file. It embeds
 the sketch and ICU text data as Windows resources and reads both from memory.
 Sketches with additional assets unpack their files to a private temporary
 directory for relative file access and remove it on normal exit. Optional
-[WebGL and video builds](../../Documentation/README.md#distributing-a-windows-app)
+[WebGL and video builds](../../../Documentation/README.md#distributing-a-windows-app)
 can require extra DLLs. Only use sketches and assets you trust.
 
 ## macOS
@@ -52,7 +52,7 @@ separate signing and notarization.
 
 ## Use your own sketch
 
-Edit `cli/screensaver/sketch/main.js` or point CMake at a dedicated
+Edit `tools/cli/screensaver/sketch/main.js` or point CMake at a dedicated
 folder with an entry file and its assets. After the initial Make build:
 
 ```sh

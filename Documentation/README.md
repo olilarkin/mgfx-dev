@@ -215,7 +215,7 @@ The MGFX API is organized into the following modules:
 
 - [MIDI and Ableton Link](midi-and-link.md)
 - [Video playback](video.md)
-- [JavaScript and TypeScript CLI](../cli/README.md)
+- [JavaScript and TypeScript CLI](../tools/cli/README.md)
 - @ref widgets.md "Widget System Guide"
 - @ref widget_controls.md "Widget Controls Reference"
 - @ref resources.md "Resource Management"
@@ -247,7 +247,7 @@ The MGFX API is organized into the following modules:
 ### JavaScript and TypeScript
 - **Scripting** - QuickJS, ES modules, Canvas2D, WebGPU, input events and live reload
 - **Libraries** - Run p5.js sketches with `mgfx run --p5 sketch.js` or use Three.js and TypeGPU with WebGPU
-- **Packaging** - Build native executables, portable bundles and screen savers with the [CLI](../cli/README.md#package)
+- **Packaging** - Build native executables, portable bundles and screen savers with the [CLI](../tools/cli/README.md#package)
 
 ### Event System
 - **Unified Event type** - Consistent handling across all input types
@@ -291,8 +291,8 @@ Optional headers depend on the enabled features.
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `MGFX_BUILD_CLI` | OFF | Build the [JavaScript CLI](../cli/README.md) with static linking. |
-| `MGFX_BUILD_SCREENSAVER` | OFF | Build the [macOS and Windows screen saver template](../cli/screensaver/README.md) with static linking, JavaScript and Graphite. |
+| `MGFX_BUILD_CLI` | OFF | Build the [JavaScript CLI](../tools/cli/README.md) with static linking. |
+| `MGFX_BUILD_SCREENSAVER` | OFF | Build the [macOS and Windows screen saver template](../tools/cli/screensaver/README.md) with static linking, JavaScript and Graphite. |
 | `MGFX_STATIC` | OFF | Static linking: self-contained apps and plugins (see below) |
 | `MGFX_ENABLE_IMGUI` | ON | Enable Dear ImGui integration |
 | `SKIA_USE_GRAPHITE` | ON | Use Skia Graphite GPU backend with Dawn |
@@ -353,7 +353,7 @@ static by default (`/MT`), so users don't need the Visual C++ Redistributable.
 (`KERNEL32`, `USER32`, `GDI32`, `ole32`, `SHELL32`, `SETUPAPI` and so on).
 Dawn loads Direct3D 12 at run time from the system as well.
 
-The [MGFX CLI](../cli/README.md) embeds ICU data and delay-loads the two
+The [MGFX CLI](../tools/cli/README.md) embeds ICU data and delay-loads the two
 embedded ANGLE DLLs on first WebGL use. For other Windows apps, ship these
 files next to the exe as needed:
 

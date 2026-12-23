@@ -1,5 +1,5 @@
 // Windows icon for the example executables (explorer, taskbar, title bar).
 // SDL uses the first icon resource of the exe for its window class.
 // app_icon.ico is made from icon.png at the repository root:
-//   python -c "from PIL import Image; Image.open('icon.png').save('app/app_icon.ico', sizes=[(s,s) for s in (16,20,24,32,40,48,64,128,256)])"
+//   python -c "from PIL import Image; Image.open('icon.png').save('tools/common/app_icon.ico', sizes=[(s,s) for s in (16,20,24,32,40,48,64,128,256)])"
 IDI_APP_ICON ICON "app_icon.ico"

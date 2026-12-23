@@ -51,7 +51,7 @@ embeds the DLL in the executable. Other builds use the supplied installation.
 
 ### JavaScript and TypeScript
 
-The [CI CLI](../cli/README.md) exposes the native player as `VideoPlayer`.
+The [CI CLI](../tools/cli/README.md) exposes the native player as `VideoPlayer`.
 Paths are relative to the script directory. Include movies explicitly with
 `mgfx compile main.js --include movie.mp4` when packaging a sketch.
 

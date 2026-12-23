@@ -3,9 +3,9 @@
 # everything in it. A line that matches nothing stops the release.
 
 # Working notes and documentation that is not ready to publish
-docs
+old_docs
 research
-Documentation/doxygen_warnings.txt
+docs/doxygen_warnings.txt
 
 # Examples, and what only they use
 examples

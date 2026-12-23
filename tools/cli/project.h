@@ -10,7 +10,7 @@
 
 #ifdef MGFX_CLI_QUICKJS
 #include <quickjs.h>
-#include "../src/js/mgfx_js_modules.h"
+#include "../../src/js/mgfx_js_modules.h"
 #endif
 
 namespace fs = std::filesystem;

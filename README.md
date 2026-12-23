@@ -6,7 +6,7 @@ It uses SDL3 for windows and input, Skia Graphite for 2D drawing,
 and WebGPU for 3D graphics and compute.
 
 You can also write JavaScript and TypeScript sketches and package them as
-native apps with the [MGFX CLI](cli/README.md), including support for 
+native apps with the [MGFX CLI](tools/cli/README.md), including support for 
 three.js and p5.js.
 
 [Run a sketch](#javascript-cli) · [Build a C++ app](#cmake-integration) · [Embed a plugin editor](Documentation/README.md#plugin-integration) · [Agent skills](#skills-for-coding-agents) · [Guides](#guides)
@@ -26,7 +26,7 @@ to build MGFX as part of your app.
 
 | Target | macOS and Linux | Windows | Output |
 | --- | --- | --- | --- |
-| JavaScript CLI | `make cli` | [CMake commands](cli/README.md) | `build/cli/mgfx` (`mgfx.exe` on Windows) |
+| JavaScript CLI | `make cli` | [CMake commands](tools/cli/README.md) | `build/cli/mgfx` (`mgfx.exe` on Windows) |
 | C++ library | `make release` | `.\build.bat release` | `build/release/` |
 
 ## Usage
@@ -41,7 +41,7 @@ build/cli/mgfx run my-sketch/sketch.js --watch
 ```
 
 Edit `my-sketch/sketch.js` and save to see your changes. Press **Esc** to quit.
-To [package the sketch](cli/README.md#package) as a native executable, run
+To [package the sketch](tools/cli/README.md#package) as a native executable, run
 `build/cli/mgfx compile my-sketch/sketch.js -o my-sketch/app`.
 
 ### CMake integration
@@ -104,9 +104,9 @@ npx skills add iPlug3/mgfx --skill mgfx-cli   # only the CLI skill
 ## Guides
 
 - **C++** · [Framework overview](Documentation/README.md#features) · [Build options](Documentation/README.md#build-options) · [Plugin integration](Documentation/README.md#plugin-integration)
-- **Scripting** · [TypeScript setup](cli/README.md#typescript-and-javascript-editors) · [API declarations](types/mgfx.d.ts) · [Rendering without a display](cli/README.md#render-canvas2d-without-a-display) · [Automation](cli/README.md#automation)
+- **Scripting** · [TypeScript setup](tools/cli/README.md#typescript-and-javascript-editors) · [API declarations](types/mgfx.d.ts) · [Rendering without a display](tools/cli/README.md#render-canvas2d-without-a-display) · [Automation](tools/cli/README.md#automation)
 - **Audio and video** · [MIDI and Ableton Link](Documentation/midi-and-link.md) · [Movie playback](Documentation/video.md)
-- **Distribution** · [Screen savers](cli/README.md#screen-savers) · [Screen saver template](cli/screensaver/README.md) · [Windows apps](Documentation/README.md#distributing-a-windows-app)
+- **Distribution** · [Screen savers](tools/cli/README.md#screen-savers) · [Screen saver template](tools/cli/screensaver/README.md) · [Windows apps](Documentation/README.md#distributing-a-windows-app)
 
 ## License
 

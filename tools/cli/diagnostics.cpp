@@ -1,6 +1,6 @@
 #include "diagnostics.h"
 #include "typescript.h"
-#include "../src/js/mgfx_json.h"
+#include "../../src/js/mgfx_json.h"
 #include <mgfx/mgfx_js.h>
 #include <mgfx/mgfx_log.h>
 

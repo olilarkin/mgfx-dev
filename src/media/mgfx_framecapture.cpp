@@ -1,7 +1,7 @@
 // MGFX Frame Capture Implementation
 //
 // GPU-accelerated frame capture using WebGPU staging buffers.
-// Extracted from app/example_app.cpp to make it available
+// Extracted from tools/common/example_app.cpp to make it available
 // as a core library API.
 
 #include "mgfx_framecapture.h"

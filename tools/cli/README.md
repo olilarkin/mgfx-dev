@@ -14,8 +14,8 @@ Copy just `mgfx` (Windows `mgfx.exe`) anywhere on PATH. The CLI links in
 MGFX, SDL3, the JavaScript host and the p5 adapters. It starts a second
 copy of itself to run a script.
 
-The macOS, Windows and Linux CI packages also enable [video playback](../Documentation/video.md),
-[Ableton Link and MIDI](../Documentation/midi-and-link.md). On Ubuntu 24.04
+The macOS, Windows and Linux CI packages also enable [video playback](../../Documentation/video.md),
+[Ableton Link and MIDI](../../Documentation/midi-and-link.md). On Ubuntu 24.04
 install `libmpv2` for the Linux CLI and apps it compiles. macOS uses AVFoundation.
 Check the installed build with `mgfx capabilities --json`. Its `features` object
 should report `videoPlayback`, `abletonLink` and `midi` as true. Network sync
@@ -50,7 +50,7 @@ when reusing a build configured without them.
 ## TypeScript and JavaScript editors
 
 Run `mgfx types > mgfx.d.ts` in your sketch directory. The CLI writes its
-embedded copy of [mgfx.d.ts](../types/mgfx.d.ts) to stdout. Refresh it after
+embedded copy of [mgfx.d.ts](../../types/mgfx.d.ts) to stdout. Refresh it after
 upgrading the CLI. The declarations describe globals, so there is nothing to
 import. No Node installation is needed to export the file or run JavaScript.
 
@@ -169,7 +169,7 @@ Scripts use the same APIs as js_canvas_demo, without its launcher or script
 picker. Ctrl+R or Cmd+R reloads manually. `--watch` (`-w`) watches the entry
 file. `--quiet` (`-q`) suppresses stdout. Use the long options `--width` and
 `--quality`. On macOS the runtime carries an embedded Info.plist
-(`cli/Info.plist`) with the camera and microphone usage descriptions, so
+(`tools/cli/Info.plist`) with the camera and microphone usage descriptions, so
 installed and packaged copies can ask for those permissions. Video recording needs ffmpeg; script time then advances by one video frame per
 rendered frame, so animations keep their speed. For p5 sketches, pass `--p5` or
 `--p5-sound` and supply the corresponding p5.js libraries beside the sketch.
@@ -293,7 +293,7 @@ the CLI integration tests to exercise both packed formats.
 Run the same command on macOS, Windows or Linux to build a native screen saver.
 
 ```sh
-mgfx compile cli/screensaver/sketch/main.js --screensaver -o Ribbons
+mgfx compile tools/cli/screensaver/sketch/main.js --screensaver -o Ribbons
 ```
 
 The CLI writes `Ribbons.saver` on macOS, `Ribbons.scr` on Windows and an

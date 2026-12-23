@@ -639,7 +639,7 @@ endif()
 # JavaScript Canvas example (only when JS is enabled)
 if(MGFX_ENABLE_JS)
   add_executable(js_canvas_demo
-      ${PROJECT_SOURCE_DIR}/cli/script_runner.cpp
+      ${PROJECT_SOURCE_DIR}/tools/cli/script_runner.cpp
   )
   target_link_libraries(js_canvas_demo PRIVATE mgfx example_common)
   if(MSVC)
@@ -671,8 +671,8 @@ if(MGFX_ENABLE_JS)
   set_property(TARGET js_canvas_demo APPEND PROPERTY LINK_DEPENDS
     ${P5_SKETCHES}
     "${CMAKE_CURRENT_SOURCE_DIR}/js_canvas/scripts/midi.js"
-    "${PROJECT_SOURCE_DIR}/cli/p5/host.js"
-    "${PROJECT_SOURCE_DIR}/cli/p5/sound.js")
+    "${PROJECT_SOURCE_DIR}/tools/cli/p5/host.js"
+    "${PROJECT_SOURCE_DIR}/tools/cli/p5/sound.js")
   # Camera and microphone permissions need a macOS app bundle.
   if(APPLE AND (MGFX_ENABLE_CAMERA OR MGFX_ENABLE_LABSOUND))
     set_target_properties(js_canvas_demo PROPERTIES
@@ -705,7 +705,7 @@ if(MGFX_ENABLE_JS)
         ${CMAKE_CURRENT_SOURCE_DIR}/js_canvas/scripts
         $<TARGET_FILE_DIR:js_canvas_demo>/../Resources/js_canvas_scripts
       COMMAND ${CMAKE_COMMAND} -E copy_directory
-        ${PROJECT_SOURCE_DIR}/cli/p5
+        ${PROJECT_SOURCE_DIR}/tools/cli/p5
         $<TARGET_FILE_DIR:js_canvas_demo>/../Resources/js_canvas_scripts/p5
       COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${P5_SKETCH_DIR}
@@ -723,7 +723,7 @@ if(MGFX_ENABLE_JS)
     mgfx_web_embed(js_canvas_demo
       ${CMAKE_CURRENT_SOURCE_DIR}/js_canvas/scripts /js_canvas_scripts)
     mgfx_web_embed(js_canvas_demo
-      ${PROJECT_SOURCE_DIR}/cli/p5 /js_canvas_scripts/p5)
+      ${PROJECT_SOURCE_DIR}/tools/cli/p5 /js_canvas_scripts/p5)
     mgfx_web_embed(js_canvas_demo ${P5_SKETCH_DIR} /js_canvas_scripts/p5/sketches)
     mgfx_web_embed(js_canvas_demo
       ${CMAKE_CURRENT_SOURCE_DIR}/webgpu_js_demo /js_canvas_scripts/webgpu)
@@ -733,7 +733,7 @@ if(MGFX_ENABLE_JS)
         ${CMAKE_CURRENT_SOURCE_DIR}/js_canvas/scripts
         $<TARGET_FILE_DIR:js_canvas_demo>/js_canvas_scripts
       COMMAND ${CMAKE_COMMAND} -E copy_directory
-        ${PROJECT_SOURCE_DIR}/cli/p5
+        ${PROJECT_SOURCE_DIR}/tools/cli/p5
         $<TARGET_FILE_DIR:js_canvas_demo>/js_canvas_scripts/p5
       COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${P5_SKETCH_DIR}

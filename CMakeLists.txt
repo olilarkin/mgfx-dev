@@ -1173,25 +1173,25 @@ if(MGFX_BUILD_TESTS AND MGFX_ENABLE_VIDEO)
 endif()
 
 if(MGFX_BUILD_SCREENSAVER OR (MGFX_BUILD_CLI AND CMAKE_SYSTEM_NAME STREQUAL "Darwin"))
-  add_subdirectory(cli/screensaver)
+  add_subdirectory(tools/cli/screensaver)
 endif()
 
 if(MGFX_BUILD_EXAMPLES OR MGFX_BUILD_CLI)
 
 # Shared by the CLI and the examples (CLI args, screenshots, utilities)
 add_library(example_common STATIC
-    app/example_app.cpp
-    app/example_app.h
-    app/skia_utils.h
+    tools/common/example_app.cpp
+    tools/common/example_app.h
+    tools/common/skia_utils.h
 )
-target_include_directories(example_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/app)
+target_include_directories(example_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/tools/common)
 target_link_libraries(example_common PUBLIC mgfx)
 if(WIN32)
   # An INTERFACE source is compiled into every executable that links
   # example_common, so each example exe gets the icon (a resource in the
   # static library itself would be dropped by the linker).
   target_sources(example_common INTERFACE
-      ${CMAKE_CURRENT_SOURCE_DIR}/app/app_icon.rc)
+      ${CMAKE_CURRENT_SOURCE_DIR}/tools/common/app_icon.rc)
 endif()
 if(EMSCRIPTEN)
   # The examples keep their state in main() and call Context::run(), which can

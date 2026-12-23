@@ -120,7 +120,7 @@ void drawLauncherUI(SkCanvas* canvas, float width, float height, bool isDragOver
 #endif
 
 #ifdef MGFX_CLI_SINGLE
-// The mgfx CLI's launcher (cli/main.cpp) is the program's main and calls this
+// The mgfx CLI's launcher (tools/cli/main.cpp) is the program's main and calls this
 // in the process it starts for the runtime.
 int mgfxRuntimeMain(int argc, char* argv[]) {
 #else

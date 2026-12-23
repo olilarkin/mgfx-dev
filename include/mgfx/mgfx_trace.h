@@ -39,6 +39,8 @@ PERFETTO_DEFINE_CATEGORIES(
         .SetDescription("GPU operations (WebGPU/Dawn)"),
     perfetto::Category("mgfx.skia")
         .SetDescription("Skia Graphite rendering"),
+    perfetto::Category("mgfx.postprocess")
+        .SetDescription("Post-processing effects"),
     perfetto::Category("mgfx.imgui")
         .SetDescription("Dear ImGui rendering"),
     perfetto::Category("mgfx.updates")

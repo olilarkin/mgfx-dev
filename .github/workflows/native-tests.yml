@@ -31,7 +31,7 @@ jobs:
           persist-credentials: false
       - name: Fetch native dependencies only
         run: |
-          git -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1 -- modules/SDL modules/choc modules/sdl3webgpu modules/glm modules/signalsmith-linear modules/stb modules/cgltf
+          git -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1 -- modules/SDL modules/choc modules/sdl3webgpu
       - name: Install build tools
         run: choco install ccache -y --no-progress
       - name: Resolve dependency cache path

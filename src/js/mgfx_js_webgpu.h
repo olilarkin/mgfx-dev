@@ -12,9 +12,7 @@
  */
 
 #include <webgpu/webgpu.h>
-#ifdef MGFX_HAS_GRAPHITE
 #include "mgfx_postprocess.h"
-#endif
 #include <map>
 #include <string>
 #include <jsengine/jsengine.h>
@@ -125,9 +123,7 @@ struct WebGPURegistry {
     // Flag to track if WebGPU context was configured (indicates WebGPU JS mode)
     bool contextConfigured = false;
 
-#ifdef MGFX_HAS_GRAPHITE
     std::unique_ptr<PostProcessPipeline> canvasTarget;
-#endif
     void finishFrame(Window* window);
     ~WebGPURegistry() { cleanup(); }
 

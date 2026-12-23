@@ -20,31 +20,36 @@ When `MGFX_ENABLE_TRACING=OFF` (default), all trace macros compile to nothing - 
 
 ## Basic Trace Capture
 
-Run any MGFX example with `--trace`:
+Record a session around `run()`:
 
-```bash
-./build/release/EXAMPLE_NAME --trace OUTPUT.pftrace --frames N
+```cpp
+#include <mgfx/mgfx_trace.h>
+
+{
+    mgfx::trace::ScopedSession session("trace.pftrace");
+    ctx->run({.maxFrames = 100});
+}  // saved here
 ```
 
-### Parameters
+An example app in an MGFX checkout that calls `args.startTracing()` before `run()` and
+`args.stopTracing()` after it (such as `skia_demo` or `postprocess_demo`) takes these options:
+
+```bash
+./build/release/skia_demo --trace trace.pftrace --frames 100
+```
 
 | Option | Description |
 |--------|-------------|
 | `-t, --trace <path>` | Output trace file (.pftrace) |
 | `-f, --frames <n>` | Run for N frames then exit |
 
-## Quick Examples
+An `mgfx` command built with tracing takes the same options:
 
 ```bash
-# Capture 100 frames of shader_demo
-./build/release/shader_demo --trace /tmp/trace.pftrace --frames 100
-
-# Capture skia_demo performance
-./build/release/skia_demo --trace /tmp/skia.pftrace --frames 50
-
-# Capture widget rendering
-./build/release/widget_demo --trace /tmp/widgets.pftrace --frames 100
+mgfx run sketch.js --trace trace.pftrace --frames 100
 ```
+
+Without tracing in the build, `--trace` prints a warning and writes no file.
 
 ## Viewing Traces
 
@@ -61,6 +66,7 @@ Run any MGFX example with `--trace`:
 | `mgfx.events` | Event processing |
 | `mgfx.gpu` | WebGPU/Dawn operations |
 | `mgfx.skia` | Skia Graphite rendering |
+| `mgfx.postprocess` | Post-processing effects |
 | `mgfx.imgui` | ImGui overlay |
 | `mgfx.updates` | Cross-thread update queue |
 
@@ -80,50 +86,27 @@ Check `mgfx.events` for slow event handling that might cause input lag.
 
 ## Adding Custom Trace Points
 
-In your own code, use the trace macros:
+In your own code, use the trace macros. Perfetto rejects categories it doesn't know when it compiles. Use a built-in category, as here, or add
+your own to `PERFETTO_DEFINE_CATEGORIES` in `mgfx_trace.h`.
 
 ```cpp
 #include "mgfx_trace.h"
 
 void myExpensiveFunction() {
-    MGFX_TRACE_SCOPE("myapp.render", "myExpensiveFunction");
+    MGFX_TRACE_SCOPE("mgfx.render", "myExpensiveFunction");
     // ... code being profiled ...
 }
 
 // Point-in-time marker
-MGFX_TRACE_INSTANT("myapp", "checkpoint");
+MGFX_TRACE_INSTANT("mgfx.frame", "checkpoint");
 
 // Track numeric values over time
-MGFX_TRACE_COUNTER("myapp", "objectCount", count);
-```
-
-## Example Integration
-
-```cpp
-#include "example_app.h"
-
-int main(int argc, char* argv[]) {
-    mgfx::ArgParser args("my_demo", "Demo");
-    if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
-
-    args.startTracing();  // Start if --trace was specified
-
-    mgfx::Config config;
-    config.title = "My Demo";
-    args.applyToConfig(config);
-
-    mgfx::Context ctx(config);
-    // ... setup ...
-    ctx.run(args.toRunOptions());
-
-    args.stopTracing();  // Save trace file
-    return 0;
-}
+MGFX_TRACE_COUNTER("mgfx.frame", "objectCount", count);
 ```
 
 ## Tips
 
-- Use `--frames 100` or more for meaningful traces
+- Record 100 frames or more for meaningful traces
 - Smaller frame counts may not show patterns
 - Compare traces before/after optimizations
 - Look at the flame graph view for hierarchical timing

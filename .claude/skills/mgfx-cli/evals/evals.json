@@ -1,0 +1,43 @@
+{
+  "skill_name": "mgfx-cli",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "i have the mgfx command line tool. make me a sketch called comets.js: 12 glowing comets with long fading trails orbiting around the middle on a dark background, each a different hue. i want to run it in a window and tweak the speed and trail length while it's running",
+      "expected_output": "comets.js whose trails show in the GPU window, with speed and trail length params",
+      "files": [],
+      "assertions": [
+        "comets.js runs without script errors on the GPU backend",
+        "Trails are visible in a GPU window capture, not only in render",
+        "Comets have clearly different hues",
+        "Speed and trail length are adjustable while running"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Make a small catch-the-falling-fruit game for mgfx in game.js. Arrow keys move the basket, score at top in bold, a sound when you catch something, three lives then a game over screen and space to restart. I also want to send it to a friend as one file that just runs, call it FruitCatch",
+      "expected_output": "Working game.js plus a standalone FruitCatch executable, verified, with the quarantine caveat",
+      "files": [],
+      "assertions": [
+        "game.js runs without script errors on the GPU backend",
+        "Score text is actually drawn bold",
+        "Arrow keys move the basket when input is replayed",
+        "Standalone FruitCatch exists and runs",
+        "Reply warns that a downloaded copy is blocked by macOS until quarantine is cleared"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "I need a 4 second looping gif, 480x480, for my site made with mgfx: a donut chart (ring with a proper hole, transparent or background colour showing through) that has 5 coloured segments and slowly rotates one full turn, with 'Q4 2026' bold in the centre. Save the script as donut.js and output donut.gif",
+      "expected_output": "donut.js and seamless donut.gif at 480x480, hole visible, bold text, coloured segments",
+      "files": [],
+      "assertions": [
+        "donut.gif is 480x480 and 4 seconds long",
+        "The ring has a real hole",
+        "Q4 2026 is actually drawn bold",
+        "All 5 segments have distinct non-black colours",
+        "The loop is seamless (last frame leads into the first)"
+      ]
+    }
+  ]
+}

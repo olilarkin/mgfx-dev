@@ -4,7 +4,6 @@
 
 #include "mgfx_log.h"
 
-#ifdef MGFX_HAS_GRAPHITE
 #include "mgfx_graphite.h"
 
 #include "include/core/SkColorSpace.h"
@@ -13,7 +12,6 @@
 #include "include/gpu/graphite/Image.h"
 #include "include/gpu/graphite/Recorder.h"
 #include "include/gpu/graphite/dawn/DawnGraphiteTypes.h"
-#endif
 
 #import <CoreVideo/CoreVideo.h>
 #include <TargetConditionals.h>
@@ -164,8 +162,6 @@ void IOSurfaceTexture::endAccess() {
     accessActive_ = false;
 }
 
-#ifdef MGFX_HAS_GRAPHITE
-
 sk_sp<SkImage> IOSurfaceTexture::makeImage(skgpu::graphite::Recorder* recorder) {
     if (!recorder || !wgpuTexture_) return nullptr;
     skgpu::graphite::BackendTexture bt =
@@ -184,8 +180,6 @@ sk_sp<SkImage> IOSurfaceTexture::makeImage(GraphiteRecorder* recorder) {
     if (!recorder) return nullptr;
     return makeImage(recorder->recorder());
 }
-
-#endif  // MGFX_HAS_GRAPHITE
 
 }  // namespace mgfx
 

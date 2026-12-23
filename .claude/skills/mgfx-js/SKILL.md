@@ -1,19 +1,29 @@
 ---
 name: mgfx-js
-description: Write JavaScript scripts for MGFX using the Canvas 2D API, multi-window support, camera capture, and animation. Scripts run in js_canvas_demo with hot-reload support.
+description: JavaScript API reference for MGFX scripts, covering Canvas 2D, animation, input, game controllers, multiple windows, ImGui panels, overlays, camera and frame capture. Use when writing or debugging a script for `mgfx run`, for an app that embeds mgfx::JsContext, or for the MGFX browser runtime. For the mgfx commands themselves (init, render, test, compile), use mgfx-cli if it is installed.
 ---
 
 # MGFX JavaScript Scripting
 
-Write JavaScript scripts that run in `js_canvas_demo` with HTML5-like Canvas 2D API, multi-window support, and camera capture.
+MGFX scripts have an HTML5-like Canvas 2D API, multi-window support and camera capture. There is
+no browser or Node around them, and the API is a subset of a browser's.
 
 ## Running Scripts
 
 ```bash
-./build/release/js_canvas_demo path/to/script.js
+mgfx run path/to/script.js --watch    # reloads when the file is saved
+mgfx run path/to/script.js --headless --frames 10 --screenshot out.png    # check it without a window
 ```
 
-Press `Cmd+R` (Mac) or `Ctrl+R` to hot-reload the script during development.
+Press `Cmd+R` (Mac) or `Ctrl+R` to reload by hand. In an MGFX checkout, `make cli` builds the
+executable as `build/cli/mgfx`.
+
+The same scripts run in C++ apps through `mgfx::JsContext` (`mgfx/mgfx_js.h`, with
+`MGFX_ENABLE_JS=ON`) and in the browser runtime (`make web-serve`).
+
+`mgfx types > mgfx.d.ts` writes the declarations of every API in the installed version (in a
+checkout, `types/mgfx.d.ts`). Look names up there rather than guessing. Camera, WebGL, MIDI and
+some others depend on the build: see `mgfx capabilities --json`.
 
 ## Global Objects
 
@@ -53,7 +63,7 @@ ctx.fill();
 ctx.stroke();
 
 // Text
-ctx.font = '24px sans-serif';
+ctx.font = '24px sans-serif';  // or one installed family: '24px Menlo'. 'monospace' gives the default font
 ctx.fillText('Hello', x, y);
 ctx.strokeText('Hello', x, y);
 ctx.textAlign = 'center';  // 'left', 'right', 'center'
@@ -77,6 +87,9 @@ ctx.globalAlpha = 0.5;
 
 ## Animation Loop
 
+Draw and set `ctx` state inside `requestAnimationFrame`. The window is cleared and `ctx` is reset
+between frames, and anything drawn at the top level of the script is lost.
+
 ```javascript
 function draw() {
     const w = ctx.canvas.width;
@@ -95,7 +108,7 @@ function draw() {
     requestAnimationFrame(draw);
 }
 
-draw();
+requestAnimationFrame(draw);
 ```
 
 ## Event Handling (Main Window)
@@ -117,7 +130,7 @@ canvas.addEventListener('keydown', (e) => {
 
 ## Game Controllers
 
-The browser's Gamepad API, so browser game code runs unchanged (`examples/js_canvas/scripts/gamepad.js`):
+The browser's Gamepad API, so browser game code runs unchanged:
 
 ```javascript
 window.addEventListener('gamepadconnected', (e) => console.log(e.gamepad.id, e.gamepad.index));
@@ -275,7 +288,7 @@ function draw(t) {
 // Overlay rendering - NOT affected by post-processing
 setOverlayRender(function() {
     // HUD stays crisp even with CRT distortion
-    overlayCtx.font = '24px monospace';
+    overlayCtx.font = '24px sans-serif';
     overlayCtx.fillStyle = '#fff';
     overlayCtx.fillText('SCORE: ' + score, 20, 40);
     overlayCtx.fillText('LIVES: ' + lives, 20, 70);
@@ -453,83 +466,50 @@ camera.close();
 camera.destroy();
 ```
 
-**Note:** Camera requires macOS app bundle with `NSCameraUsageDescription` in Info.plist.
+`updateFrame()` is true whenever there is a frame to draw, new or not.
+
+**Note:** `CameraCapture` needs a build with `MGFX_ENABLE_CAMERA=ON` (`features.camera` in
+`mgfx capabilities --json`). On macOS, `mgfx run` can ask for camera permission itself. Your own
+C++ app needs `NSCameraUsageDescription` in its Info.plist (see the **mgfx-camera** skill).
 
 ## Frame Capture (Screenshots)
 
-Capture the rendered frame programmatically:
+To save one image of a sketch, `mgfx run --screenshot` is simpler (see the **mgfx-screenshot**
+skill). Use `FrameCapture` when the script decides when to capture:
 
 ```javascript
-// Create capture object
+// Create it once, at the top level of the script, and reuse it
 const capture = new FrameCapture();
+let frame = 0;
 
-// Save to file (async - happens next frame)
-capture.saveToFile('/tmp/screenshot.png');
-capture.saveToFile('/tmp/screenshot.jpg', 90);  // JPEG with quality
-
-// Check capture state
-capture.isPending;   // true while waiting for frame
-capture.isReady;     // true when data available
-capture.width;       // captured frame width
-capture.height;      // captured frame height
-
-// Get as data URL (when isReady)
-const dataUrl = capture.getDataURL('image/png');
-const jpegUrl = capture.getDataURL('image/jpeg', 0.9);  // quality 0-1
-
-// Clear state after reading
-capture.clearReady();
-
-// Cleanup
-capture.destroy();
-```
-
-### Promise-based API
-
-```javascript
-const capture = new FrameCapture();
-
-// Capture and get data URL
-const frame = await capture.captureFrame({
-    mimeType: 'image/png',  // or 'image/jpeg'
-    quality: 0.92,          // for JPEG
-    region: { x: 0, y: 0, w: 100, h: 100 }  // optional
-});
-console.log(`Captured ${frame.width}x${frame.height}`);
-console.log(frame.dataURL);  // data:image/png;base64,...
-
-// Save to file and wait for completion
-await capture.saveToFileAsync('/tmp/screenshot.png');
-```
-
-### Capture with Region
-
-```javascript
-// Capture specific region
-capture.request({ x: 100, y: 100, w: 200, h: 150 });
-capture.saveToFile('/tmp/region.png', 90, { x: 100, y: 100, w: 200, h: 150 });
-```
-
-### Important Timing Note
-
-**Always use `requestAnimationFrame` when drawing content to capture.** Drawing in script load happens before the canvas is connected to the rendering surface.
-
-```javascript
-// CORRECT - draw in animation frame
 function draw() {
     ctx.fillStyle = '#2288CC';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    // Now capture
-    const capture = new FrameCapture();
-    capture.saveToFile('/tmp/screenshot.png');
+    if (++frame === 10) {
+        capture.saveToFile('screenshot.png');  // written once this frame is rendered
+    }
+    requestAnimationFrame(draw);
 }
 requestAnimationFrame(draw);
-
-// WRONG - drawing at script load time won't be captured
-ctx.fillRect(0, 0, 100, 100);  // This happens before render
-capture.saveToFile('/tmp/screenshot.png');  // Captures empty frame
 ```
+
+- `saveToFile(path, quality?, region?)`: PNG or JPEG by extension, quality 1-100 for JPEG. A region
+  `{ x, y, w, h }` is in logical pixels, so the image is twice that size on a Retina display.
+- Use one `FrameCapture` for each capture in progress.
+- ImGui panels are not in the image.
+
+To get the pixels as a data URL:
+
+```javascript
+const { width, height, dataURL } = await capture.captureFrame({
+    mimeType: 'image/jpeg',  // or 'image/png'
+    quality: 0.9,            // 0-1 here
+});
+```
+
+For polling there are `request()`, `isPending`, `isReady`, `width`, `height`, `getDataURL()` and
+`clearReady()`, which must be called before the next capture.
 
 ## Math Utilities
 
@@ -544,21 +524,6 @@ Math.abs(n)
 Math.min(a, b)
 Math.max(a, b)
 ```
-
-## Example Scripts
-
-Located in `examples/js_canvas/scripts/`:
-
-| Script | Description |
-|--------|-------------|
-| `alpaca_tunnel.js` | Psychedelic tunnel shooter: bloom/chromatic effects, trails, overlay HUD, sound |
-| `crt_space_invaders.js` | Space Invaders with CRT effects and overlay HUD |
-| `imgui_demo.js` | ImGui widgets controlling canvas rendering |
-| `multiwindow_demo.js` | Multi-window with per-window keyboard events |
-| `camera_demo.js` | Webcam capture and display |
-| `gamepad.js` | Game controllers via `navigator.getGamepads()`, rumble, light bar |
-| `particles.js` | Particle system animation |
-| `clock.js` | Analog clock |
 
 ## Quick Start Template
 
@@ -599,5 +564,5 @@ canvas.addEventListener('keydown', (e) => {
 
 // Start
 console.log('Script loaded');
-draw();
+requestAnimationFrame(draw);
 ```

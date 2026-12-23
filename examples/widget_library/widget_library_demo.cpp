@@ -20,7 +20,6 @@ WidgetLibraryDemo::WidgetLibraryDemo(mgfx::Context& ctx)
 {
     resources_ = std::make_unique<mgfx::ResourceManager>("examples/widget_library/resources");
 
-#ifdef MGFX_HAS_GRAPHITE
     widgetContext_ = std::make_unique<mgfx::WidgetContext>(window_);
     loadResources();
     createWidgets();
@@ -29,7 +28,6 @@ WidgetLibraryDemo::WidgetLibraryDemo(mgfx::Context& ctx)
         onRender(canvas);
     };
     window_->setSkiaRenderCallback(skiaCallback_);
-#endif
 
     window_->setEventCallback([this](const mgfx::Event& event) {
         onEvent(event);

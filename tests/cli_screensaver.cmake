@@ -87,9 +87,27 @@ endif()
 check(0 "${PREVIEW}" "${work}/ribbons${ext}")
 if(APPLE)
   # The legacy macOS host can switch GPU sketches without unloading the first bundle.
-  file(COPY "${CMAKE_CURRENT_LIST_DIR}/../examples/js_canvas/scripts/kaleidoscope.js" DESTINATION "${work}")
-  check(0 "${CLI}" compile kaleidoscope.js --screensaver)
-  check(0 "${PREVIEW}" --switch "${work}/dist/Moving stripes${upper}" "${work}/kaleidoscope.saver")
+  file(WRITE "${work}/waves.js" [=[
+const shader = new RuntimeShader(`
+    uniform float2 iResolution;
+    uniform float iTime;
+    half4 main(float2 p) {
+        float2 uv = p / iResolution;
+        float3 c = 0.5 + 0.5 * cos(iTime * 3.0 + uv.xyx * 12.0 + float3(0, 2, 4));
+        return half4(half3(c), 1);
+    }
+`);
+if (!shader.isValid) throw Error('shader did not compile');
+function frame(ms) {
+    shader.setUniform('iResolution', canvas.width, canvas.height);
+    shader.setUniform('iTime', ms / 1000);
+    shader.drawFullscreen();
+    requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+]=])
+  check(0 "${CLI}" compile waves.js --screensaver)
+  check(0 "${PREVIEW}" --switch "${work}/dist/Moving stripes${upper}" "${work}/waves.saver")
 else()
   check(0 "${PREVIEW}" "${work}/dist/Moving stripes${upper}")
 endif()

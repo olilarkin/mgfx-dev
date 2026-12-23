@@ -39,6 +39,10 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      # Published sources have no examples, so the tests must not need them.
+      - name: Remove the examples
+        shell: bash
+        run: rm -rf examples
       - name: Fetch native dependencies only
         run: |
           git -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1 -- modules/SDL modules/choc modules/sdl3webgpu

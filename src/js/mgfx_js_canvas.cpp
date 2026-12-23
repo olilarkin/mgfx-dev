@@ -11,6 +11,7 @@
 #include "mgfx_controls_meters.h"
 #include "mgfx_controls_svg.h"
 #include <SDL3/SDL.h>
+#include <cmath>
 #include <cstring>
 
 #include "include/core/SkCanvas.h"
@@ -2003,7 +2004,7 @@ void JsContext::Impl::registerPostProcessBindings()
         if (!effect) return c.boolean(false);
 
         postProcessPipeline->addEffect(std::move(effect));
-        return c.boolean(true);
+        return c.boolean(postProcessPipeline->getEffect(name) != nullptr);
     });
 
     // Remove effect by name
@@ -2023,7 +2024,7 @@ void JsContext::Impl::registerPostProcessBindings()
         return c.undefined();
     });
 
-    // Set effect parameter (float)
+    // Shared by initial options and subsequent parameter changes.
     registerFunc(ctx, "_postprocess_setEffectParam", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         auto effectName = getArgStr(args, 0, "");
         auto paramName = getArgStr(args, 1, "");
@@ -2031,7 +2032,7 @@ void JsContext::Impl::registerPostProcessBindings()
 
         if (!effectName.empty() && !paramName.empty() && postProcessPipeline) {
             auto* effect = postProcessPipeline->getEffect(effectName);
-            if (effect) {
+            if (effect && std::isfinite(value)) {
                 effect->setFloat(paramName, static_cast<float>(value));
             }
         }

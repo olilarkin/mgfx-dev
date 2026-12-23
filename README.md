@@ -46,12 +46,41 @@ To [package the sketch](tools/cli/README.md#package) as a native executable, run
 
 ### CMake integration
 
-Put the `mgfx` folder and the [sample main.cpp](docs/README.md#quick-example)
-in your project directory. Save this as `CMakeLists.txt` in the same directory.
+Create a repository for your app and add MGFX as a submodule. The second
+`submodule` command fetches MGFX's own dependencies.
+
+```sh
+git init my_app
+cd my_app
+git submodule add https://github.com/olilarkin/mgfx.git
+git submodule update --init --recursive
+```
+
+Your repository records the MGFX commit it uses. Clone your app elsewhere with
+`git clone --recurse-submodules`.
+
+Next to the `mgfx` folder, add the two files described below.
+
+```
+my_app/
+├── CMakeLists.txt
+├── main.cpp
+└── mgfx/
+```
+
+1. Copy the [quick example](docs/README.md#quick-example) into `main.cpp`.
+2. Save this as `CMakeLists.txt`. Use the one in `my_app`, and leave
+   `mgfx/CMakeLists.txt` unchanged.
 
 ```cmake
 cmake_minimum_required(VERSION 3.25)
 project(my_app LANGUAGES C CXX)
+
+# On Windows, link MGFX into the app and use the same MSVC runtime
+if(WIN32)
+  set(MGFX_STATIC ON CACHE BOOL "")
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
 
 set(MGFX_BUILD_EXAMPLES OFF CACHE BOOL "")
 add_subdirectory(mgfx)
@@ -60,12 +89,36 @@ add_executable(my_app main.cpp)
 target_link_libraries(my_app PRIVATE mgfx)
 ```
 
-Build the app from your project directory.
+Build from `my_app`. On Windows, use the **x64 Native Tools Command Prompt
+for VS**. The first configure downloads Skia and Dawn.
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target my_app
 ```
+
+Run `./build/my_app` on macOS and Linux or `build\my_app.exe` on Windows.
+A window opens with the text "Hello, MGFX!".
+
+#### Using FetchContent instead
+
+CMake can download MGFX for you. Skip the submodule commands and replace the
+`MGFX_BUILD_EXAMPLES` and `add_subdirectory(mgfx)` lines with this. Set `GIT_TAG`
+to the [release](https://github.com/olilarkin/mgfx/tags) you want, and any
+[build options](docs/README.md#build-options) before `FetchContent_MakeAvailable`.
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(mgfx
+  GIT_REPOSITORY https://github.com/olilarkin/mgfx.git
+  GIT_TAG v0.1.0)
+set(MGFX_BUILD_EXAMPLES OFF CACHE BOOL "")
+FetchContent_MakeAvailable(mgfx)
+```
+
+The source goes in `build/_deps/mgfx-src`. Each new build folder downloads
+MGFX, Skia and Dawn again unless you set `FETCHCONTENT_BASE_DIR` to a shared
+folder.
 
 ## Skills for coding agents
 

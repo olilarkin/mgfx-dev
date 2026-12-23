@@ -1976,7 +1976,7 @@ void JsContext::Impl::registerPostProcessBindings()
         return c.boolean(false);
     });
 
-    // Add effect by name with optional parameters
+    // Add effect by name. The JS wrapper sets the parameters.
     registerFunc(ctx, "_postprocess_addEffect", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         auto name = getArgStr(args, 0, "");
         if (name.empty()) return c.boolean(false);
@@ -2004,11 +2004,6 @@ void JsContext::Impl::registerPostProcessBindings()
 
         auto effect = createEffect(name);
         if (!effect) return c.boolean(false);
-
-        // Apply initial parameters if provided
-        // Note: jsengine doesn't support object iteration, so params must be set individually
-        // via _postprocess_setParam after adding the effect
-        (void)args; // Suppress unused warning
 
         postProcessPipeline->addEffect(std::move(effect));
         return c.boolean(true);
@@ -4222,7 +4217,10 @@ const postprocess = {
      */
     addEffect(name, params = {}) {
         if (typeof _postprocess_addEffect === 'function') {
-            return _postprocess_addEffect(name, params);
+            if (!_postprocess_addEffect(name)) return false;
+            for (const [param, value] of Object.entries(params ?? {}))
+                this.setEffectParam(name, param, value);
+            return true;
         }
         return false;
     },
@@ -4254,7 +4252,7 @@ const postprocess = {
      */
     setEffectParam(effectName, paramName, value) {
         if (typeof _postprocess_setEffectParam === 'function') {
-            _postprocess_setEffectParam(effectName, paramName, value);
+            _postprocess_setEffectParam(effectName, paramName, Number(value));
         }
     },
 

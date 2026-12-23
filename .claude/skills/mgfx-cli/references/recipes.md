@@ -187,7 +187,7 @@ postprocess.setEffectParam("bloom", "intensity", 2);   // safe to call per frame
 
 | Effect | Parameters |
 |---|---|
-| `bloom` | threshold, intensity |
+| `bloom` | threshold, intensity, blurPasses |
 | `vignette` | intensity, radius, softness |
 | `chromatic` | amount, angle |
 | `colorgrade` | saturation, contrast, brightness, gamma, temperature |
@@ -206,8 +206,7 @@ setOverlayRender(() => {
 });
 ```
 
-Check these with `mgfx run --headless --screenshot`, and export them with `mgfx run --video`
-(take the time from a frame counter: see [cli.md](cli.md#run)).
+Check these with `mgfx run --headless --screenshot`, and export them with `mgfx run --video`.
 
 ## Game input
 

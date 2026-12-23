@@ -68,7 +68,7 @@ Adds glow to bright areas of the image.
 |-----------|------|---------|-------------|
 | threshold | float | 0.8 | Brightness threshold for bloom |
 | intensity | float | 1.0 | Bloom intensity multiplier |
-| blurPasses | int | 3 | Number of blur passes, 1-10 (more = smoother). C++ only, with `setInt()`: setting it from JavaScript has no effect |
+| blurPasses | int | 3 | Number of blur passes, 1-10 (more = smoother) |
 
 ### vignette
 Darkens the edges of the screen.

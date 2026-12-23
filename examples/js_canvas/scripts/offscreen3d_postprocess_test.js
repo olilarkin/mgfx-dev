@@ -14,7 +14,7 @@ if (!offscreen) {
 
 // Enable post-processing with correct API
 postprocess.addEffect('vignette', { intensity: 0.5 });
-postprocess.addEffect('chromatic', { intensity: 0.003 });
+postprocess.addEffect('chromatic', { amount: 0.003 });
 postprocess.enabled = true;
 
 // Get WebGPU device

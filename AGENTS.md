@@ -155,7 +155,6 @@ For JavaScript scripting documentation, see the **mgfx-js** skill.
 
 - `MGFX_STATIC` - Link MGFX statically (default OFF). See [Windows runtime and asset requirements](docs/README.md#distributing-a-windows-app).
 - `MGFX_ENABLE_IMGUI` - Enable Dear ImGui integration (default: ON)
-- `SKIA_USE_GRAPHITE` - Use Skia Graphite GPU backend with Dawn (default: ON)
 - `MGFX_ENABLE_SVG` - Enable SVG support (default: ON)
 - `MGFX_ENABLE_SKPARAGRAPH` - Enable SkParagraph rich text layout (default: ON)
 - `MGFX_ENABLE_JS` - Enable JavaScript support via QuickJS (default: ON)
@@ -169,7 +168,7 @@ For JavaScript scripting documentation, see the **mgfx-js** skill.
 
 - Treats all warnings as errors (`-Wall -Wextra -pedantic` or `/W4`)
 - C++20 required
-- Skia and Dawn are fetched via CMake on first build (when SKIA_USE_GRAPHITE=ON)
+- Skia and Dawn are fetched via CMake on first build
 
 ## Skia Text Rendering
 

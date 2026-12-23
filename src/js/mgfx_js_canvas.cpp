@@ -20,7 +20,6 @@
 #include "include/core/SkRect.h"
 #include "include/core/SkShader.h"
 #include "include/core/SkSurface.h"
-#ifdef MGFX_HAS_GRAPHITE
 #include "mgfx_postprocess_effects.h"
 #include "mgfx_graphite.h"
 #include "include/gpu/graphite/BackendTexture.h"
@@ -28,7 +27,6 @@
 #include "include/gpu/graphite/Recorder.h"
 #include "include/gpu/graphite/dawn/DawnGraphiteTypes.h"
 #include "include/core/SkColorSpace.h"
-#endif
 #ifdef MGFX_HAS_IMGUI
 #include <imgui.h>
 #endif
@@ -1916,7 +1914,6 @@ void JsContext::Impl::registerClayBindings()
 }
 #endif
 
-#ifdef MGFX_HAS_GRAPHITE
 // Helper to create a new FrameCapture JS object with private data
 jsengine::Value JsContext::Impl::createFrameCaptureObject(jsengine::Context& c, FrameCaptureInfo* info) {
     auto obj = c.newInstance(frameCaptureClass);
@@ -2679,7 +2676,6 @@ void JsContext::Impl::registerOffscreen3DBindings()
             return c.undefined();
         });
 }
-#endif
 
 #ifdef MGFX_HAS_IMGUI
 void JsContext::Impl::registerImGuiBindings()

@@ -86,7 +86,6 @@ void platformDetachEmbeddedFocus(SDL_Window* window) {
 
 } // namespace mgfx
 
-#ifdef MGFX_HAS_GRAPHITE
 #import <QuartzCore/CAMetalLayer.h>
 #import <QuartzCore/CATransaction.h>
 
@@ -141,7 +140,6 @@ void platformPrepareFullscreenTransitions(SDL_Window* window) {
     }
 }
 } // namespace mgfx
-#endif
 
 namespace mgfx {
 

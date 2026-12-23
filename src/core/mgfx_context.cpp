@@ -20,7 +20,6 @@ extern "C" void MGFX_MaintainSDLEvents();
 #include <imgui_impl_sdl3.h>
 #endif
 
-#ifdef MGFX_HAS_GRAPHITE
 #include "mgfx_graphite.h"
 #include "mgfx_video_recorder.h"
 #include "mgfx_fonts.h"
@@ -36,7 +35,6 @@ extern "C" void MGFX_MaintainSDLEvents();
 #include "include/core/SkStream.h"
 #include "include/encode/SkJpegEncoder.h"
 #include "include/encode/SkPngEncoder.h"
-#endif
 
 #include "mgfx_log.h"
 
@@ -97,7 +95,7 @@ EM_JS(WGPUDevice, mgfxImportPreinitializedDevice, (WGPUInstance instance), {
 
 namespace mgfx {
 
-#if defined(_WIN32) && defined(MGFX_HAS_GRAPHITE) && !defined(__EMSCRIPTEN__)
+#if defined(_WIN32) && !defined(__EMSCRIPTEN__)
 // See mgfx_types.h: lets the exe bind its Dawn proc table to this DLL's Dawn.
 MGFX_API const DawnProcTable* getDawnProcs() {
     return &dawn::native::GetProcs();
@@ -192,7 +190,6 @@ static void onDeviceError(WGPUDevice const*, WGPUErrorType type,
                static_cast<int>(type), std::string_view(message.data, message.length));
 }
 
-#ifdef MGFX_HAS_GRAPHITE
 // Screenshot helper functions
 namespace {
 
@@ -284,7 +281,6 @@ bool savePixelsToFile(const uint8_t* pixels, int width, int height,
 }
 
 } // anonymous namespace
-#endif // MGFX_HAS_GRAPHITE
 
 struct Context::Impl {
 #ifdef _WIN32
@@ -428,10 +424,8 @@ struct Context::Impl {
     WGPUDevice device = nullptr;
     WGPUQueue queue = nullptr;
 
-#ifdef MGFX_HAS_GRAPHITE
     // Skia Graphite context (shared across all windows)
     std::unique_ptr<GraphiteContext> graphiteContext;
-#endif
 
     // Windows
     std::vector<std::unique_ptr<Window>> windows;
@@ -574,7 +568,7 @@ struct Context::Impl {
     };
 
     explicit Impl(const ContextOptions& options = {}) : isEmbedded(options.pluginMode) {
-#if defined(MGFX_HAS_GRAPHITE) && !defined(__EMSCRIPTEN__)
+#ifndef __EMSCRIPTEN__
         // Bring up the GPU device on a worker while SDL initializes on this
         // thread: neither depends on the other, and SDL's video init dominates
         // (on macOS it is ~100ms of AppKit startup).
@@ -587,12 +581,10 @@ struct Context::Impl {
         initSDL(options);
         gpuInit.join();
         initGraphite();
-#elif defined(MGFX_HAS_GRAPHITE)
+#else
         initSDL(options);
         initWebGPU();
         initGraphite();
-#else
-        initSDL(options);
 #endif
     }
 
@@ -685,7 +677,6 @@ struct Context::Impl {
         }
 #endif
 
-#ifdef MGFX_HAS_GRAPHITE
 #ifndef __EMSCRIPTEN__
         // Initialize Dawn's proc table for native Dawn usage
         dawnProcSetProcs(&dawn::native::GetProcs());
@@ -722,10 +713,6 @@ struct Context::Impl {
         }
         queue = wgpuDeviceGetQueue(device);
         return;
-#endif
-#else
-        // Create instance
-        instance = wgpuCreateInstance(nullptr);
 #endif
         if (!instance) {
             log::error("MGFX: Could not create WebGPU instance");
@@ -822,7 +809,6 @@ struct Context::Impl {
         queue = wgpuDeviceGetQueue(device);
     }
 
-#ifdef MGFX_HAS_GRAPHITE
     void initGraphite() {
         if (!instance || !device || !queue) {
             log::error("MGFX: Cannot initialize Graphite - WebGPU not ready");
@@ -834,7 +820,6 @@ struct Context::Impl {
             log::error("MGFX: Failed to create Skia Graphite context");
         }
     }
-#endif
 
     void cleanup() {
         if (sdlInitialized) {
@@ -850,10 +835,8 @@ struct Context::Impl {
         // SDL destroys popup children with their parent. Retire children first.
         while (!windows.empty()) windows.pop_back();
 
-#ifdef MGFX_HAS_GRAPHITE
         // Release Graphite context before WebGPU resources
         graphiteContext.reset();
-#endif
 
         // Release WebGPU resources
         if (device) wgpuDeviceRelease(device);
@@ -1679,7 +1662,7 @@ struct Context::Impl {
                 }
             }
 
-#if defined(MGFX_HAS_IMGUI) && defined(MGFX_HAS_GRAPHITE)
+#ifdef MGFX_HAS_IMGUI
             // Rebuild ImGui fonts when display scale changes (for HiDPI support)
             if (event.type == Event::Type::WindowDisplayScaleChanged && targetWindow && targetWindow->imguiEnabled()) {
                 targetWindow->rebuildImGuiFonts();
@@ -1708,12 +1691,10 @@ struct Context::Impl {
             }
 #endif
 
-#ifdef MGFX_HAS_GRAPHITE
             // Layers (views MGFX draws itself) get first refusal
             if (shouldDispatch && targetWindow && targetWindow->dispatchEventToLayers(event)) {
                 shouldDispatch = false;
             }
-#endif
 
             // Dispatch to window callback
             if (shouldDispatch && targetWindow && targetWindow->hasEventCallback()) {
@@ -1953,7 +1934,6 @@ void Context::run(const RunOptions& options) {
 
     int frameCount = 0;
 
-#ifdef MGFX_HAS_GRAPHITE
     // Screenshot state
     bool screenshotPending = !options.screenshotPath.empty();
     bool screenshotTaken = false;
@@ -2138,7 +2118,6 @@ void Context::run(const RunOptions& options) {
             screenshotTaken = true;
         });
     }
-#endif // MGFX_HAS_GRAPHITE
 
 #ifdef __EMSCRIPTEN__
     g_emscriptenLoop.impl = impl_.get();
@@ -2231,7 +2210,6 @@ void Context::run(const RunOptions& options) {
             impl_->pwtWindow = nullptr;
         }
 
-#ifdef MGFX_HAS_GRAPHITE
         auto* win = captureId ? windowById(captureId) : nullptr;
         // Skip present (vsync) for offline video recording - render as fast as possible
         if (win && videoRecording && videoRecorder && videoRecorder->isRecording()) {
@@ -2253,7 +2231,6 @@ void Context::run(const RunOptions& options) {
             win->setSkipImGuiForScreenshot(skipImGui);
         }
 #endif
-#endif
 
         {
 #ifdef __APPLE__
@@ -2266,12 +2243,10 @@ void Context::run(const RunOptions& options) {
 #endif
 
         impl_->processPendingDestructions(true);
-#ifdef MGFX_HAS_GRAPHITE
         if (videoRecording && videoRecorder && !windowById(captureId)) {
             videoRecorder->stop();
             videoRecording = false;
         }
-#endif
         // Second frame: the first one is on screen by now (it was drawn before
         // the first event pump, which is what shows the window)
         if (frameCount == 1) {
@@ -2292,7 +2267,6 @@ void Context::run(const RunOptions& options) {
 #endif
 #endif
 
-#ifdef MGFX_HAS_GRAPHITE
     // Stop video recording if active
     if (videoRecorder && videoRecorder->isRecording()) {
         videoRecorder->stop();
@@ -2309,7 +2283,6 @@ void Context::run(const RunOptions& options) {
     if (stagingBuffer) {
         wgpuBufferRelease(stagingBuffer);
     }
-#endif
 }
 
 void Context::quit() {
@@ -2469,10 +2442,8 @@ const theme::Colors& Context::theme() const {
     return theme::current();
 }
 
-#ifdef MGFX_HAS_GRAPHITE
 GraphiteContext* Context::graphiteContext() const {
     return impl_->graphiteContext.get();
 }
-#endif
 
 } // namespace mgfx

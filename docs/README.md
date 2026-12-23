@@ -294,7 +294,6 @@ Optional headers depend on the enabled features.
 | `MGFX_BUILD_SCREENSAVER` | OFF | Build the [macOS and Windows screen saver template](../tools/cli/screensaver/README.md) with static linking, JavaScript and Graphite. |
 | `MGFX_STATIC` | OFF | Link MGFX statically. See the [Windows runtime requirements](#distributing-a-windows-app) below. |
 | `MGFX_ENABLE_IMGUI` | ON | Enable Dear ImGui integration |
-| `SKIA_USE_GRAPHITE` | ON | Use Skia Graphite GPU backend with Dawn |
 | `MGFX_ENABLE_JS` | ON | Enable JavaScript scripting via QuickJS |
 | `MGFX_ENABLE_WEBGL` | OFF | Enable experimental WebGL for scripts via ANGLE (macOS, Windows and Linux) |
 | `MGFX_ENABLE_VIDEO` | OFF | [Movie playback](video.md) on macOS, iOS, Windows and Linux: AVFoundation on Apple, libmpv elsewhere (`make release VIDEO=1`). |

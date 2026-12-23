@@ -98,10 +98,8 @@ public:
     WGPUDevice device() const;
     WGPUQueue queue() const;
 
-#ifdef MGFX_HAS_GRAPHITE
     // Skia Graphite API
     class GraphiteContext* graphiteContext() const;
-#endif
 
 private:
     friend class Window;

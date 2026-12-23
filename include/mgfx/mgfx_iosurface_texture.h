@@ -42,14 +42,12 @@
 
 #ifdef __APPLE__
 
-#ifdef MGFX_HAS_GRAPHITE
 class SkImage;
 template <typename T> class sk_sp;
 
 namespace skgpu::graphite {
 class Recorder;
 }
-#endif
 
 namespace mgfx {
 
@@ -99,13 +97,11 @@ public:
     // endAccess() without a matching beginAccess() is a no-op.
     void endAccess();
 
-#ifdef MGFX_HAS_GRAPHITE
     // Wraps the WGPU texture as an SkImage suitable for canvas->drawImage().
     // The image keeps a non-owning reference, valid until endAccess() runs.
     // Caller must beginAccess() before calling this.
     sk_sp<SkImage> makeImage(skgpu::graphite::Recorder* recorder);
     sk_sp<SkImage> makeImage(GraphiteRecorder* recorder);
-#endif
 
 private:
     IOSurfaceTexture(WGPUDevice device, int width, int height);

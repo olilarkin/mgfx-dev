@@ -8,7 +8,6 @@
 #include "mgfx_events.h"
 #include "mgfx_dialogs.h"
 
-#ifdef MGFX_HAS_GRAPHITE
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkPath.h"
@@ -20,7 +19,6 @@
 #include "include/gpu/graphite/Recorder.h"
 #include "mgfx_graphite.h"
 #include "mgfx_fonts.h"
-#endif
 
 #include <chrono>
 
@@ -568,7 +566,6 @@ static void renderDbScale(SkCanvas* canvas, const WaveformStyle& style,
 }
 
 void WaveformEditor::render(SkCanvas* canvas, float x, float y, float width, float height) {
-#ifdef MGFX_HAS_GRAPHITE
     if (!isLoaded() || width <= 0 || height <= 0) {
         // Draw loading state or empty background
         SkPaint bgPaint;
@@ -945,9 +942,6 @@ void WaveformEditor::render(SkCanvas* canvas, float x, float y, float width, flo
         playheadPaint.setStrokeWidth(2.0f);
         canvas->drawLine(waveX + playheadX, waveY, waveX + playheadX, waveY + waveH, playheadPaint);
     }
-#else
-    (void)canvas; (void)x; (void)y; (void)width; (void)height;
-#endif
 }
 
 bool WaveformEditor::handleEvent(const Event& event, float x, float y, float width, float height) {

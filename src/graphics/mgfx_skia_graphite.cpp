@@ -5,7 +5,6 @@
 #include "mgfx_skia_graphite.h"
 #include "mgfx_log.h"
 
-#ifdef MGFX_HAS_GRAPHITE
 
 #include "mgfx.h"
 #include <SDL3/SDL.h>
@@ -141,5 +140,3 @@ void GraphiteBackend::renderFrame(const SkiaRenderCallback& callback) {
 }
 
 } // namespace mgfx
-
-#endif // MGFX_HAS_GRAPHITE

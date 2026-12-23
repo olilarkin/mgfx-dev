@@ -21,9 +21,7 @@
 #include "include/encode/SkJpegEncoder.h"
 #include "include/encode/SkPngEncoder.h"
 
-#ifdef MGFX_HAS_GRAPHITE
 #include "include/core/SkCanvas.h"
-#endif
 
 namespace mgfx {
 
@@ -528,7 +526,7 @@ Screenshot::~Screenshot() {
 
 void Screenshot::capture(ScreenshotCallback callback) {
     pending_ = true;
-#if defined(MGFX_HAS_IMGUI) && defined(MGFX_HAS_GRAPHITE)
+#ifdef MGFX_HAS_IMGUI
     if (window_) window_->setSkipImGuiForScreenshot(true);
 #endif
     callback_ = std::move(callback);
@@ -548,7 +546,7 @@ void Screenshot::captureToFile(const std::string& path, int quality,
     } else {
         // No feedback - capture immediately
         pending_ = true;
-#if defined(MGFX_HAS_IMGUI) && defined(MGFX_HAS_GRAPHITE)
+#ifdef MGFX_HAS_IMGUI
         if (window_) window_->setSkipImGuiForScreenshot(true);
 #endif
     }
@@ -583,7 +581,7 @@ void Screenshot::captureTexture(WGPUTexture texture, int width, int height) {
             callback_(nullptr, width, height, false);
         }
         pending_ = false;
-#if defined(MGFX_HAS_IMGUI) && defined(MGFX_HAS_GRAPHITE)
+#ifdef MGFX_HAS_IMGUI
         if (window_) window_->setSkipImGuiForScreenshot(false);
 #endif
         return;
@@ -682,7 +680,7 @@ void Screenshot::captureTexture(WGPUTexture texture, int width, int height) {
     }
 
     pending_ = false;
-#if defined(MGFX_HAS_IMGUI) && defined(MGFX_HAS_GRAPHITE)
+#ifdef MGFX_HAS_IMGUI
     if (window_) window_->setSkipImGuiForScreenshot(false);
 #endif
     pendingPath_.clear();
@@ -710,7 +708,7 @@ bool Screenshot::processFrame() {
 void Screenshot::startOverlayAnimation() {
     overlayState_ = OverlayState::Crosshairs;
     overlayStartTime_ = std::chrono::steady_clock::now();
-#if defined(MGFX_HAS_IMGUI) && defined(MGFX_HAS_GRAPHITE)
+#ifdef MGFX_HAS_IMGUI
     // Hide ImGui during entire animation so user sees what will be captured
     if (window_) window_->setSkipImGuiForScreenshot(true);
 #endif

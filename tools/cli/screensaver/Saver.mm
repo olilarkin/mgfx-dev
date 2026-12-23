@@ -1,11 +1,15 @@
 #import <ScreenSaver/ScreenSaver.h>
 #import <QuartzCore/QuartzCore.h>
+#import <objc/runtime.h>
 #include "RasterSketch.h"
 #include <cmath>
 
-@interface MGFXSketchSaverView : ScreenSaverView
+// One per loaded image. Runtime-created subclasses have no bundle of their own.
+static NSBundle* sketchBundle;
+
+@interface MGFXSketchSaverBase : ScreenSaverView
 @end
-@implementation MGFXSketchSaverView {
+@implementation MGFXSketchSaverBase {
     std::unique_ptr<RasterSketch> _sketch;
     BOOL _failed, _fallback, _busy;
     std::unique_ptr<GPU> _gpu;
@@ -13,6 +17,17 @@
     NSTimer* _pulse;
     double _lastHostTick;
     BOOL _active;
+}
++ (void)load {
+    // macOS keeps several savers loaded in one process. Register each CLI export
+    // under its own principal class name before NSBundle looks it up by name.
+    sketchBundle = [NSBundle bundleForClass:self];
+    NSString* name = [sketchBundle objectForInfoDictionaryKey:@"NSPrincipalClass"];
+    if ([name hasPrefix:@"MGFXSketchSaverView"]) {
+        Class principal = objc_allocateClassPair(self, name.UTF8String, 0);
+        if (principal)
+            objc_registerClassPair(principal);
+    }
 }
 - (instancetype)initWithFrame:(NSRect)frame isPreview:(BOOL)preview {
     if ((self = [super initWithFrame:frame isPreview:preview]))
@@ -25,12 +40,12 @@
     [self animateOneFrame];
     if (self.isPreview || _pulse)
         return;
-    __weak MGFXSketchSaverView* weakSelf = self;
+    __weak MGFXSketchSaverBase* weakSelf = self;
     _pulse = [NSTimer
         timerWithTimeInterval:0.25
                       repeats:YES
                         block:^(NSTimer* timer) {
-                          MGFXSketchSaverView* view = weakSelf;
+                          MGFXSketchSaverBase* view = weakSelf;
                           if (!view || !view->_active) {
                               [timer invalidate];
                               return;
@@ -73,7 +88,7 @@
     NSSize s = self.bounds.size;
     if (_failed || s.width < 1 || s.height < 1)
         return;
-    NSBundle* bundle = [NSBundle bundleForClass:[MGFXSketchSaverView class]];
+    NSBundle* bundle = sketchBundle;
     NSString* mode = [bundle objectForInfoDictionaryKey:@"MGFXMode"];
     NSString* entry = [bundle objectForInfoDictionaryKey:@"MGFXEntry"] ?: @"main.js";
     NSString* path = [[bundle.resourcePath stringByAppendingPathComponent:@"sketch"]

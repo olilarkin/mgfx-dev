@@ -1,12 +1,7 @@
 #import "Capture.h"
 
-int main(int argc, char** argv) {
+static int testSaver(Class cls, const char* screenshot) {
     @autoreleasepool {
-        if (argc < 2)
-            return 1;
-        [NSApplication sharedApplication];
-        NSBundle* bundle = [NSBundle bundleWithPath:@(argv[1])];
-        Class cls = bundle.principalClass;
         if (![cls isSubclassOfClass:ScreenSaverView.class])
             return 1;
         for (int preview = 1; preview >= 0; --preview) {
@@ -26,8 +21,8 @@ int main(int argc, char** argv) {
             NSData* second = capture(v);
             if (!first || !second || [first isEqual:second])
                 return 2;
-            if (!preview && argc > 2)
-                [second writeToFile:@(argv[2]) atomically:YES];
+            if (!preview && screenshot)
+                [second writeToFile:@(screenshot) atomically:YES];
             BOOL gpu = ![v mgfxRaster];
             if (gpu && ![v mgfxObserveResize])
                 return 5;
@@ -54,7 +49,30 @@ int main(int argc, char** argv) {
                     return 4;
             }
             [v stopAnimation];
-            NSLog(@"PASS preview=%d", preview);
+            NSLog(@"PASS %@ preview=%d", cls, preview);
         }
+        return 0;
+    }
+}
+
+int main(int argc, char** argv) {
+    @autoreleasepool {
+        if (argc < 2)
+            return 1;
+        [NSApplication sharedApplication];
+        if (argc == 4 && !strcmp(argv[1], "--switch")) {
+            Class first = [NSBundle bundleWithPath:@(argv[2])].principalClass;
+            int status = testSaver(first, NULL);
+            if (status)
+                return status;
+            Class second = [NSBundle bundleWithPath:@(argv[3])].principalClass;
+            if (second == first) {
+                NSLog(@"Both savers resolved to %@", first);
+                return 7;
+            }
+            return testSaver(second, NULL);
+        }
+        return testSaver([NSBundle bundleWithPath:@(argv[1])].principalClass,
+                         argc > 2 ? argv[2] : NULL);
     }
 }

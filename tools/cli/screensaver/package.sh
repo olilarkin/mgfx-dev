@@ -39,6 +39,7 @@ if [[ $# == 6 ]]; then
     plutil -replace CFBundleName -string "$6" "$plist"
     identifier=$(printf '%s' "$6" | shasum -a 256 | cut -c1-16)
     plutil -replace CFBundleIdentifier -string "local.mgfx.sketchsaver.$identifier" "$plist"
+    plutil -replace NSPrincipalClass -string "MGFXSketchSaverView_$identifier" "$plist"
 else
     rsync -r --exclude='.*' --exclude=node_modules "$sketch/" "$resources/sketch/"
     if [[ "$mode" == p5* ]]; then

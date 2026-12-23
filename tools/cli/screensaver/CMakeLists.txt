@@ -51,6 +51,9 @@ endif()
 add_library(mgfx_saver_host MODULE Saver.mm GPU.h)
 set_target_properties(mgfx_saver_host PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED YES)
 target_compile_options(mgfx_saver_host PRIVATE -fobjc-arc)
+# Keep the statically linked renderer private. Otherwise dyld can coalesce
+# C++ symbols across savers and mix two copies of Dawn's shader compiler.
+target_link_options(mgfx_saver_host PRIVATE "LINKER:-no_exported_symbols")
 target_link_libraries(mgfx_saver_host PRIVATE mgfx "-framework ScreenSaver" "-framework QuartzCore")
 
 add_executable(screensaver_thumbnail Thumbnail.m)

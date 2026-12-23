@@ -31,8 +31,8 @@ SubViews allow embedding WebViews at specific positions within a window, with tr
 #include "mgfx_subview.h"
 #include "mgfx_webview_subview.h"
 
-mgfx::Context ctx;
-auto* win = ctx.createWindow({.title = "Embedded WebView", .width = 800, .height = 600});
+auto ctx = mgfx::Context::Create();
+auto* win = ctx->createWindow({.title = "Embedded WebView", .width = 800, .height = 600});
 
 // Skia renders background
 win->setSkiaRenderCallback([](SkCanvas* canvas) {
@@ -69,7 +69,7 @@ win->addSubView(std::move(webViewPtr), mgfx::SubViewConfig{
     .transparent = true
 });
 
-ctx.run();
+ctx->run();
 ```
 
 ### SubViewConfig Options
@@ -169,12 +169,16 @@ webView.setReadyCallback([&]() {
 });
 
 // Get native handle and open (on Linux, pass the SDL_Window* itself)
-#ifdef __linux__
+#if defined(__linux__)
 void* nativeHandle = window->sdlWindow();
 #else
+#if defined(_WIN32)
+const char* property = SDL_PROP_WINDOW_WIN32_HWND_POINTER;
+#else
+const char* property = SDL_PROP_WINDOW_COCOA_WINDOW_POINTER;
+#endif
 void* nativeHandle = SDL_GetPointerProperty(
-    SDL_GetWindowProperties(window->sdlWindow()),
-    SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr);
+    SDL_GetWindowProperties(window->sdlWindow()), property, nullptr);
 #endif
 
 webView.open(nativeHandle, 0, 0, window->width(), window->height(),
@@ -187,8 +191,9 @@ webView.open(nativeHandle, 0, 0, window->width(), window->height(),
 |--------|------|---------|-------------|
 | `opaque` | bool | true | false = transparent background |
 | `enableDevTools` | bool | false | Allow right-click → Inspect |
-| `customUrlScheme` | string | "app" | URL scheme for local files |
-| `webRoot` | string | "" | Root directory for local files |
+| `customUrlScheme` | string | "mgfx" | URL scheme for local files |
+| `webRoot` | string | "" | Root directory for local files (absolute, or relative to the executable) |
+| `backgroundColor` | uint32_t | 0xFFFFFF | Color shown before the content loads (RGB) |
 
 ## JavaScript ↔ C++ Communication
 
@@ -264,16 +269,16 @@ webView.setNavigationCallback([](const std::string& url) {
 });
 
 // Keyboard events (when not in INPUT/TEXTAREA)
-webView.setKeyCallback([](const WebViewKeyEvent& event) {
+webView.setKeyCallback([](const mgfx::WebViewKeyEvent& event) {
     if (event.keyCode == 27) { /* Escape pressed */ }
 });
 
 // Download handling
-webView.setDownloadCallback([](const WebViewDownloadRequest& req) {
+webView.setDownloadCallback([](const mgfx::WebViewDownloadRequest& req) {
     return "/tmp/" + req.suggestedFilename;  // Return save path
 });
 
-webView.setDownloadProgressCallback([](const WebViewDownloadProgress& prog) {
+webView.setDownloadProgressCallback([](const mgfx::WebViewDownloadProgress& prog) {
     if (prog.complete) { /* Download finished */ }
 });
 ```

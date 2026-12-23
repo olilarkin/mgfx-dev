@@ -35,16 +35,19 @@ When `MGFX_ENABLE_TRACING=OFF` (default), all trace macros compile to nothing - 
 
 ## CLI Usage
 
-An `mgfx` command built with tracing has a `--trace` option:
+Example apps that call `args.startTracing()` and `args.stopTracing()` around `run()` have a working
+`--trace` option:
 
 ```bash
 # Capture trace for 100 frames
-mgfx run sketch.js --trace /tmp/trace.pftrace --frames 100
+./build/release/skia_demo --trace /tmp/trace.pftrace --frames 100
 
 # View the trace
 open https://ui.perfetto.dev
 # Drag and drop the .pftrace file
 ```
+
+`mgfx run` accepts `--trace` too, but does not start a session yet, so it writes no file.
 
 ## Programmatic Usage
 
@@ -68,28 +71,29 @@ int main() {
 
 ## Adding Custom Trace Points
 
-Use the `MGFX_TRACE_*` macros to instrument your code:
+Use the `MGFX_TRACE_*` macros to instrument your code. Perfetto rejects categories it doesn't know when it compiles. Use a built-in category, as here, or add
+your own to `PERFETTO_DEFINE_CATEGORIES` in `mgfx_trace.h`.
 
 ```cpp
 void MyWidget::render(SkCanvas* canvas) {
     // Basic scoped trace - measures entire function
-    MGFX_TRACE_SCOPE("myapp.render", "MyWidget::render");
+    MGFX_TRACE_SCOPE("mgfx.render", "MyWidget::render");
 
     // ... rendering code ...
 }
 
 void processAudio(float* buffer, int numSamples) {
-    MGFX_TRACE_SCOPE("myapp.audio", "processAudio");
+    MGFX_TRACE_SCOPE("mgfx.updates", "processAudio");
 
     // Track buffer size as a counter
-    MGFX_TRACE_COUNTER("myapp.audio", "bufferSize", numSamples);
+    MGFX_TRACE_COUNTER("mgfx.updates", "bufferSize", numSamples);
 
     // ... audio processing ...
 }
 
 void handleEvent(const Event& e) {
     // Instant marker (point in time)
-    MGFX_TRACE_INSTANT("myapp.events", "mouseClick");
+    MGFX_TRACE_INSTANT("mgfx.events", "mouseClick");
 }
 ```
 
@@ -132,7 +136,7 @@ MGFX instruments these areas automatically:
 
 ```bash
 # Capture a trace showing the frame drop
-mgfx run sketch.js --trace /tmp/framedrop.pftrace --frames 500
+./build/release/skia_demo --trace /tmp/framedrop.pftrace --frames 500
 
 # Open in Perfetto, look for:
 # - Long "frame" spans (>16.6ms for 60fps)

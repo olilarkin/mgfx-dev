@@ -23,11 +23,15 @@ mgfx run sketch.js --headless --frames 10 --screenshot out.png --diagnostics=jso
 | `--screenshot-frame N` | Which frame to save |
 | `--region x,y,w,h` | Crop the screenshot, in image pixels |
 | `--no-hidpi` | Capture at the requested size. Otherwise screenshots and video are twice as large on a Retina display |
-| `--video out.mp4` | Record the window (needs ffmpeg). The way to export GPU-only effects |
+| `--video out.mp4` | Record the window (needs ffmpeg). The way to export GPU-only effects, but see below |
 | `--benchmark` | Print the frame rate. Use with `--no-vsync` to see the headroom |
 | `--backend raster` | Canvas 2D without display or GPU |
 | `--p5`, `--p5-sound` | Run a p5.js 1.x sketch |
 | `-q` | Hide stdout |
+
+`--video` renders as fast as it can while `ms` follows the real clock, so motion taken from `ms` plays at
+the wrong speed. Use `mgfx render` if the sketch works there. If it needs the GPU window, take the time
+from a frame counter while recording: `const t = frame++ / 60` with `--fps 60`.
 
 A GPU run or a compiled app may leave an `imgui.ini` (panel layout) in the current folder.
 It is safe to delete.

@@ -38,7 +38,7 @@ pipeline->addEffect(std::move(bloom));
 
 ```javascript
 // Add effects with parameters
-postprocess.addEffect('bloom', { threshold: 0.6, intensity: 2.0, blurPasses: 4 });
+postprocess.addEffect('bloom', { threshold: 0.6, intensity: 2.0 });
 postprocess.addEffect('crt', { scanlineIntensity: 0.3, curvature: 0.02 });
 postprocess.addEffect('vignette', { intensity: 0.5, softness: 0.4 });
 
@@ -59,6 +59,8 @@ postprocess.enabled = false;
 
 ## Available Effects
 
+`addEffect()` returns `false` for a name that isn't listed here, and an unknown parameter is ignored.
+
 ### bloom
 Adds glow to bright areas of the image.
 
@@ -66,7 +68,7 @@ Adds glow to bright areas of the image.
 |-----------|------|---------|-------------|
 | threshold | float | 0.8 | Brightness threshold for bloom |
 | intensity | float | 1.0 | Bloom intensity multiplier |
-| blurPasses | int | 3 | Number of blur passes (more = smoother) |
+| blurPasses | int | 3 | Number of blur passes, 1-10 (more = smoother). C++ only, with `setInt()`: setting it from JavaScript has no effect |
 
 ### vignette
 Darkens the edges of the screen.
@@ -74,21 +76,23 @@ Darkens the edges of the screen.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | intensity | float | 0.5 | How dark the vignette gets |
-| softness | float | 0.5 | Edge softness (0 = hard, 1 = soft) |
+| radius | float | 0.75 | Inner radius where the darkening starts (0-1) |
+| softness | float | 0.45 | Edge softness (0 = hard, 1 = soft) |
 
 ### pixelate
 Reduces resolution for a retro pixel art look.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| pixelSize | float | 4.0 | Size of each "pixel" |
+| pixelSize | float | 8.0 | Size of each "pixel" |
 
-### chromatic_aberration
+### chromatic
 Separates RGB channels for a lens distortion effect.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| offset | float | 0.005 | Channel separation amount |
+| amount | float | 0.005 | Channel separation (0-0.1) |
+| angle | float | 0.0 | Direction in radians |
 
 ### crt
 Simulates a CRT monitor with scanlines and curvature.
@@ -97,22 +101,30 @@ Simulates a CRT monitor with scanlines and curvature.
 |-----------|------|---------|-------------|
 | scanlineIntensity | float | 0.3 | Darkness of scanlines |
 | curvature | float | 0.02 | Screen curvature amount |
+| chromaticAberration | float | 0.003 | RGB separation |
+| vignetteIntensity | float | 0.3 | Edge darkening |
+| flickerIntensity | float | 0.02 | Screen flicker |
+| noiseIntensity | float | 0.05 | Static noise |
 
-### film_grain
+### filmgrain
 Adds film grain noise.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | intensity | float | 0.1 | Grain intensity |
+| speed | float | 15.0 | Animation speed |
+| colored | float | 0 | Above 0.5, colored grain instead of monochrome |
 
-### color_grade
-Adjusts colors (brightness, contrast, saturation).
+### colorgrade
+Adjusts colors.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| brightness | float | 1.0 | Brightness multiplier |
+| brightness | float | 0.0 | Offset, -1 to 1 (0 = unchanged) |
 | contrast | float | 1.0 | Contrast multiplier |
-| saturation | float | 1.0 | Saturation multiplier |
+| saturation | float | 1.0 | 0 = grayscale, 1 = unchanged |
+| gamma | float | 1.0 | Gamma correction |
+| temperature | float | 0.0 | -1 = cool, 1 = warm |
 
 ## Effect Chaining
 
@@ -132,6 +144,7 @@ postprocess.addEffect('crt', { scanlineIntensity: 0.2 });
 | `Create(device, queue, w, h, format)` | Create pipeline |
 | `addEffect(effect)` | Add effect to chain |
 | `removeEffect(name)` | Remove effect by name |
+| `clearEffects()` | Remove all effects |
 | `getEffect(name)` | Get effect by name |
 | `setEnabled(bool)` | Enable/disable all effects |
 | `resize(w, h)` | Handle window resize |

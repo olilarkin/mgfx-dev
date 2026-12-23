@@ -198,10 +198,18 @@ void runMGFX() {
     config.width = 800;
     config.height = 600;
 
-    mgfx::Context ctx(config);
-    auto* win = ctx.mainWindow();
+    auto ctx = mgfx::Context::Create(config);
+    if (!ctx) return;
+    auto* win = ctx->windows()[0];
 
-    win->setDrawCallback([](mgfx::Canvas2D& canvas, float width, float height) {
+    win->setSkiaRenderCallback([win](SkCanvas* skCanvas) {
+        const float scale = win->effectiveScale();
+        const float width = static_cast<float>(win->width());
+        const float height = static_cast<float>(win->height());
+
+        mgfx::Canvas2D canvas(skCanvas);
+        canvas.scale(scale, scale);  // draw in logical coordinates
+
         canvas.setFillStyle("#2196F3");
         canvas.fillRect(50, 50, width - 100, height - 100);
 
@@ -210,7 +218,7 @@ void runMGFX() {
         canvas.fillText("Hello from MGFX!", 100, 100);
     });
 
-    ctx.run();
+    ctx->run();
 }
 ```
 

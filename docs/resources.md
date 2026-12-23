@@ -473,26 +473,29 @@ ResourceManager uses `std::shared_mutex` for thread-safe caching:
 
 ```cpp
 class MyApp {
-    mgfx::Context ctx_;
+    std::unique_ptr<mgfx::Context> ctx_ = mgfx::Context::Create(mgfx::Config{});
+    mgfx::Window* window_ = ctx_->windows()[0];
     mgfx::ResourceManager resources_{"assets"};
     mgfx::ScaledImage knob_;
     mgfx::ScaledImage slider_;
 
 public:
     MyApp() {
-        ctx_.setSkiaRenderCallback([this](SkCanvas* canvas) {
+        loadResources();
+        window_->setSkiaRenderCallback([this](SkCanvas* canvas) {
             render(canvas);
         });
     }
 
     void loadResources() {
-        float scale = ctx_.primaryWindow()->displayScale();
+        float scale = window_->effectiveScale();
         knob_ = resources_.loadScaledImage("res://img/knob.png", scale);
         slider_ = resources_.loadScaledImage("res://img/slider.png", scale);
     }
 
     void render(SkCanvas* skCanvas) {
         mgfx::Canvas2D ctx(skCanvas);
+        ctx.scale(window_->effectiveScale(), window_->effectiveScale());
 
         // Draw at logical size - crisp on all displays
         ctx.drawImage(knob_, 100, 100);

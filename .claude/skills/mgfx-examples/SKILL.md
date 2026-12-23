@@ -8,8 +8,8 @@ description: Scaffold new MGFX example applications. Use when asked to "create a
 ## Checklist
 
 1. Create `examples/{name}/` directory with `main.cpp`, `{name}_demo.h`, `{name}_demo.cpp`
-2. Add CMake target in `examples/CMakeLists.txt` (after the existing targets; paths are relative to `examples/`)
-3. Update `CLAUDE.md` examples list (add entry to the `# Run examples` section)
+2. Add CMake target in `examples/CMakeLists.txt` (next to similar targets, before the web index block at the end; paths are relative to `examples/`)
+3. Update `AGENTS.md` examples list (add entry to the `# Run examples` section)
 4. Build and test with `make release && ./build/release/{name}_demo`
 
 ## Naming Conventions
@@ -195,7 +195,7 @@ window->setEventCallback([&](const mgfx::Event& event) {
 
 ## CMake Registration
 
-### Basic target (add after existing examples in examples/CMakeLists.txt)
+### Basic target (add before the `if(EMSCRIPTEN)` index block at the end of examples/CMakeLists.txt)
 
 ```cmake
 # {Description} example
@@ -210,7 +210,11 @@ target_treat_all_warnings_as_errors({name}_demo)
 target_copy_webgpu_binaries({name}_demo)
 target_copy_sdl3_binaries({name}_demo)
 target_copy_mgfx_binaries({name}_demo)
+configure_emscripten_target({name}_demo)
 ```
+
+`configure_emscripten_target()` gives the example a web page. Leave it out for features that only exist on
+native platforms (webviews, popup and transparent windows).
 
 ### With feature guard
 
@@ -230,6 +234,7 @@ if({GUARD_VARIABLE})
   target_copy_webgpu_binaries({name}_demo)
   target_copy_sdl3_binaries({name}_demo)
   target_copy_mgfx_binaries({name}_demo)
+  configure_emscripten_target({name}_demo)
 endif()
 ```
 
@@ -276,12 +281,12 @@ Use these as templates when creating similar examples:
 | Widgets | `widget_demo` | `examples/widgets/` |
 | Rich text | `paragraph_demo` | `examples/paragraph/` |
 
-## CLAUDE.md Update
+## AGENTS.md Update
 
-After adding the CMake target, add a line to the examples list in `CLAUDE.md`:
+After adding the CMake target, add a line to the examples list in `AGENTS.md`:
 
 ```
 ./build/release/{name}_demo       # {Short description}
 ```
 
-Keep the list alphabetically sorted by binary name within its section.
+The list is not sorted: put the line next to similar examples.

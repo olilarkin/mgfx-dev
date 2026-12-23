@@ -16,26 +16,11 @@ cmake --preset release -DMGFX_ENABLE_TRACING=ON
 cmake --build --preset release
 ```
 
-For the `mgfx` command, add the same option to the configure command of the CLI build.
-
 When `MGFX_ENABLE_TRACING=OFF` (default), all trace macros compile to nothing - zero overhead.
 
 ## Basic Trace Capture
 
-With an `mgfx` command built with tracing:
-
-```bash
-mgfx run sketch.js --trace trace.pftrace --frames 100
-```
-
-### Parameters
-
-| Option | Description |
-|--------|-------------|
-| `-t, --trace <path>` | Output trace file (.pftrace) |
-| `-f, --frames <n>` | Run for N frames then exit |
-
-In a C++ app, record a session around `run()`:
+Record a session around `run()`:
 
 ```cpp
 #include <mgfx/mgfx_trace.h>
@@ -45,6 +30,20 @@ In a C++ app, record a session around `run()`:
     ctx->run({.maxFrames = 100});
 }  // saved here
 ```
+
+An example app in an MGFX checkout that calls `args.startTracing()` before `run()` and
+`args.stopTracing()` after it (such as `skia_demo` or `postprocess_demo`) takes these options:
+
+```bash
+./build/release/skia_demo --trace trace.pftrace --frames 100
+```
+
+| Option | Description |
+|--------|-------------|
+| `-t, --trace <path>` | Output trace file (.pftrace) |
+| `-f, --frames <n>` | Run for N frames then exit |
+
+`mgfx run` accepts `--trace` too, but does not start a session yet, so it writes no file.
 
 ## Viewing Traces
 
@@ -80,21 +79,22 @@ Check `mgfx.events` for slow event handling that might cause input lag.
 
 ## Adding Custom Trace Points
 
-In your own code, use the trace macros:
+In your own code, use the trace macros. Perfetto rejects categories it doesn't know when it compiles. Use a built-in category, as here, or add
+your own to `PERFETTO_DEFINE_CATEGORIES` in `mgfx_trace.h`.
 
 ```cpp
 #include "mgfx_trace.h"
 
 void myExpensiveFunction() {
-    MGFX_TRACE_SCOPE("myapp.render", "myExpensiveFunction");
+    MGFX_TRACE_SCOPE("mgfx.render", "myExpensiveFunction");
     // ... code being profiled ...
 }
 
 // Point-in-time marker
-MGFX_TRACE_INSTANT("myapp", "checkpoint");
+MGFX_TRACE_INSTANT("mgfx.frame", "checkpoint");
 
 // Track numeric values over time
-MGFX_TRACE_COUNTER("myapp", "objectCount", count);
+MGFX_TRACE_COUNTER("mgfx.frame", "objectCount", count);
 ```
 
 ## Tips

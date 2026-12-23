@@ -226,4 +226,4 @@ tccutil reset All com.yourcompany.your-app
 
 - [Apple: Information Property List](https://developer.apple.com/documentation/bundleresources/information_property_list)
 - [Apple: Requesting Authorization for Media Capture](https://developer.apple.com/documentation/avfoundation/capture_setup/requesting_authorization_to_capture_and_save_media)
-- [Camera Capture documentation](../CLAUDE.md#camera-capture) in CLAUDE.md
+- [mgfx-camera skill](../.claude/skills/mgfx-camera/SKILL.md) for camera capture

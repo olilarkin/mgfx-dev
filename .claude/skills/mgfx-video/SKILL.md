@@ -69,8 +69,10 @@ mgfx run sketch.js --video /tmp/demo.mp4 --width 1920 --height 1080 --frames 600
 - Videos are recorded at the window's framebuffer resolution (respects HiDPI/Retina)
 - ImGui is automatically disabled during recording for clean output
 - Recording stops when `--frames` count is reached or app exits
-- Uses CRF 18 for H.264/H.265 quality (visually lossless) when bitrate is not specified
-- ffmpeg stderr is suppressed in release builds (visible in debug builds)
+- Uses CRF 18 for H.264/H.265 (visually lossless) and CRF 30 for VP9 when bitrate is not specified
+- ffmpeg's own messages are hidden. The log shows the ffmpeg command, so run it by hand to see an error
+- **Script time is real time, not video time**, so animations driven by the timestamp play at the wrong
+  speed. See [Integration with Animation Time](#integration-with-animation-time) before recording one
 
 ## How Offline Rendering Works
 
@@ -319,17 +321,31 @@ mgfx run sketch.js --video /tmp/output.mov --codec prores_ks --pix-fmt yuva444p1
 
 ## Integration with Animation Time
 
-For time-based animations, the shader/script receives incrementing time values each frame. At 120fps, you get twice as many time samples as 60fps, resulting in smoother motion:
+`mgfx run --video` renders as fast as it can, but `requestAnimationFrame` timestamps,
+`performance.now()` and `Date.now()` still follow the real clock. If 60 frames take 0.5 s to render,
+the script sees 0.5 s pass while the video lasts 1 s, so the motion looks half as fast as it should.
+
+**Canvas 2D and shader sketches:** use `mgfx render`, whose clock advances exactly 1/fps per frame:
+
+```bash
+mgfx render sketch.js --duration 5 --fps 60 -o clip.mp4
+```
+
+**Sketches that need the GPU window** (post-processing, WebGPU, WebGL, p5): take the time from a frame
+counter while recording, with the same rate as `--fps`:
 
 ```javascript
-// In JS canvas scripts, requestAnimationFrame is called each frame
-// Time advances based on frame count, not wall-clock time
-function draw(time) {
-    // time increases each frame regardless of actual render speed
-    const angle = time * 0.001;
+const FPS = 60;
+let frame = 0;
+function draw() {
+    const time = frame++ / FPS;   // seconds of video, not of real time
     // ...
+    requestAnimationFrame(draw);
 }
+requestAnimationFrame(draw);
 ```
+
+The same applies to C++ apps: compute the time from a frame count, not from a clock.
 
 ## Programmatic Video Recording
 
@@ -355,12 +371,12 @@ ctx->run(options);
 - Check it's in PATH: `ffmpeg -version`
 
 **Video plays too fast/slow**
-- The `--fps` flag must match your intended playback rate
-- Duration = frames ÷ fps
+- The animation probably uses real time: use `mgfx render` or a frame counter (see above)
+- The `--fps` flag must match your intended playback rate. Duration = frames ÷ fps
 
 **Choppy video**
 - This shouldn't happen with offline rendering (every frame is captured)
-- Check if ffmpeg is the bottleneck (try `--codec libx264 --preset ultrafast`)
+- Real-time timestamps are uneven from frame to frame: take the time from a frame counter (see above)
 
 **Large file sizes**
 - Use `--bitrate` to limit bitrate: `--bitrate 2000` (2 Mbps)

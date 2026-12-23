@@ -73,18 +73,22 @@ auto reloaded = resources.loadShader("res://shaders/plasma.sksl");
 
 ## Supported Uniform Types
 
-| Type | SkSL Declaration | C++ `uniforms.set()` |
-|------|------------------|----------------------|
+| Type | SkSL Declaration | C++ call on `uniforms` |
+|------|------------------|------------------------|
 | float | `uniform float x;` | `set("x", 1.0f)` |
 | vec2 | `uniform float2 pos;` | `set("pos", x, y)` |
 | vec3 | `uniform float3 color;` | `set("color", r, g, b)` |
 | vec4 | `uniform float4 rect;` | `set("rect", x, y, w, h)` |
-| mat2 | `uniform float2x2 m;` | `set("m", SkM44)` |
-| mat3 | `uniform float3x3 m;` | `set("m", SkMatrix)` |
-| mat4 | `uniform float4x4 m;` | `set("m", SkM44)` |
+| mat2 | `uniform float2x2 m;` | `setMatrix("m", floats, 2, 2)` |
+| mat3 | `uniform float3x3 m;` | `setMatrix3x3("m", skMatrix)` |
+| mat4 | `uniform float4x4 m;` | `setMatrix("m", floats, 4, 4)` |
 | int | `uniform int count;` | `set("count", 5)` |
-| ivec2-4 | `uniform int2 size;` | `set("size", w, h)` |
-| arrays | `uniform float values[10];` | `set("values", floatPtr, 10)` |
+| ivec2-4 | `uniform int2 size;` | `setInt("size", w, h)` |
+| arrays | `uniform float values[10];` | `setFloatArray("values", floats)`, `setIntArray()` |
+| color | `layout(color) uniform float4 c;` | `setColor("c", r, g, b, a)` (sRGB, 0-1) |
+
+`floats` is a `std::span<const float>`, such as a `std::array` or `std::vector`. Matrix values are in column-major order;
+`setMatrix3x3()` converts an `SkMatrix` for you.
 
 ## JavaScript API
 
@@ -100,13 +104,13 @@ const shader = new RuntimeShader(`
     }
 `);
 
-// Set uniforms
+// In a requestAnimationFrame callback: set uniforms
 shader.setUniform('iResolution', canvas.width, canvas.height);
 shader.setUniform('iTime', performance.now() / 1000);
 
 // Draw with shader
-ctx.fillShader(shader);
-ctx.fillRect(0, 0, canvas.width, canvas.height);
+ctx.fillRectWithShader(shader, 0, 0, canvas.width, canvas.height);
+// Or fill a shape: ctx.fillWithShader(shader, path2d)
 
 // Load from resource
 const effect = RuntimeShader.fromResource('res://shaders/effect.sksl');

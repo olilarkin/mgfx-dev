@@ -121,7 +121,8 @@ mgfx_embed_resources(TARGET my_app
 )
 ```
 
-Embedded resources are loaded first, enabling single-file distribution while still allowing filesystem overrides during development.
+Embedded resources are looked up first, which makes single-file distribution possible. A file on disk does not
+override an embedded one, so rebuild after changing an embedded file, or leave it out of the list during development.
 
 ## Available Loading Methods
 
@@ -129,7 +130,7 @@ Embedded resources are loaded first, enabling single-file distribution while sti
 |--------|---------|--------|-------------|
 | `loadImage(path)` | `sk_sp<SkImage>` | Yes | Load image (PNG, JPEG, WebP) |
 | `loadTypeface(path)` | `sk_sp<SkTypeface>` | Yes | Load font (TTF, OTF) |
-| `loadSVG(path)` | `sk_sp<SkSVGDOM>` | No | Load SVG document |
+| `loadSVG(path)` | `SVGDocument` | Yes | Load SVG document |
 | `loadShader(path, type)` | `RuntimeShader::Result` | Yes | Load and compile SkSL shader |
 | `loadAudio(path)` | `AudioData` | No | Load and decode audio file |
 | `loadData(path)` | `sk_sp<SkData>` | No | Load raw binary data |

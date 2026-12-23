@@ -40,7 +40,7 @@ a rendered image before you call a sketch finished.
    ```sh
    mgfx run sketch.js --headless --frames 10 --screenshot gpu.png --diagnostics=json
    ```
-   Keep `--diagnostics=json`. Without it, a GPU run prints script errors but still exits 0.
+   Keep `--diagnostics=json`. Without it, a GPU run prints errors thrown while drawing but still exits 0.
    ImGui panels, including the param sliders, never appear in screenshots or recorded
    video. Tell the user you couldn't see them rather than hunting for a fault.
 7. **Hand it over** with the command to run it: `mgfx run sketch.js --watch` reloads when
@@ -81,7 +81,7 @@ requestAnimationFrame(draw);
   `measureText()` returns undefined.
 - Set the font, colors and transform you need in every frame, for the reason below.
 - Take motion from `ms`, not a fixed step per frame, so speed is the same at any refresh
-  rate and in exported video. Cap the difference between frames, because the first frames
+  rate and in `mgfx render` video. (`mgfx run --video` is different: see references/cli.md.) Cap the difference between frames, because the first frames
   can take long. For an exact loop, skip the accumulator and compute the position from `ms`.
 - Coordinates are logical pixels, and `canvas.width` is too. Don't multiply by
   `devicePixelRatio`; HiDPI is handled for you.

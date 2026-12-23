@@ -132,17 +132,17 @@ When adding features, check for existing MGFX modules first:
 ## Multi-Window API
 
 ```cpp
-mgfx::Context ctx;
+auto ctx = mgfx::Context::Create();  // nullptr on failure
 
 // Create windows
-auto* win1 = ctx.createWindow({.title = "Main", .width = 800, .height = 600});
-auto* win2 = ctx.createWindow({.title = "Secondary", .width = 400, .height = 300});
+auto* win1 = ctx->createWindow({.title = "Main", .width = 800, .height = 600});
+auto* win2 = ctx->createWindow({.title = "Secondary", .width = 400, .height = 300});
 
 // Per-window callbacks
 win1->setRenderCallback([](WGPURenderPassEncoder e) { /* render */ });
 win1->setEventCallback([](const mgfx::Event& e) { /* handle */ });
 
-ctx.run();
+ctx->run();
 ```
 
 For JavaScript scripting documentation, see the **mgfx-js** skill.
@@ -275,9 +275,10 @@ int main(int argc, char* argv[]) {
     config.height = 600;
     args.applyToConfig(config);  // Apply --width/--height if provided
 
-    mgfx::Context ctx(config);
+    auto ctx = mgfx::Context::Create(config);
+    if (!ctx) return 1;
     // ... set up callbacks ...
-    ctx.run(args.toRunOptions());  // Handles --frames, --screenshot
+    ctx->run(args.toRunOptions());  // Handles --frames, --screenshot
     return 0;
 }
 ```
@@ -320,7 +321,7 @@ if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
 | `args.startTracing()` | Start Perfetto trace if --trace specified |
 | `args.stopTracing()` | Stop trace and save file |
 
-For widget screenshot arguments and visual feedback, see the **mgfx-screenshot** skill.
+For screenshots from scripts and C++ code, see the **mgfx-screenshot** skill.
 
 **Headless Mode (CI/Testing):**
 
@@ -348,7 +349,7 @@ Specialized documentation is available via skills. Use these when working on spe
 | **mgfx-examples** | Scaffold new example apps, file templates, CMake registration |
 | [**mgfx-compress**](.claude/skills/mgfx-compress/SKILL.md) | Compress standalone Windows executables with UPX, package MGFX releases, compare Brotli, ZIP and 7z |
 | **mgfx-js** | JavaScript canvas scripting, multi-window JS API, camera from JS |
-| **mgfx-screenshot** | Screenshots, region capture, widget screenshots, visual feedback |
+| **mgfx-screenshot** | Screenshots, region capture, `FrameCapture` API |
 | **mgfx-video** | Offline video recording, ffmpeg integration, Retina scaling, codec options |
 | **mgfx-trace** | Performance profiling with Perfetto, trace capture |
 | **mgfx-resources** | Resource loading (`res://`), embedding assets, audio/image loading |

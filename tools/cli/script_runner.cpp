@@ -269,6 +269,7 @@ int main(int argc, char* argv[]) {
     std::unique_ptr<mgfx::JsContext> jsCtx;
     std::unique_ptr<mgfx::ResourceManager> resources;
     std::unique_ptr<mgfx::WidgetContext> widgetContext;
+    js_canvas::WidgetInput widgetInput;  // Outlives reloads, like the keys held down
 
     // Resolve the stable scripts root adjacent to the executable
     // (in a browser there is no executable file: argv[0] is a name only)
@@ -653,7 +654,7 @@ int main(int argc, char* argv[]) {
             return;
         }
 
-        if (widgetContext) js_canvas::dispatchWidgetEvent(*widgetContext, event);
+        widgetInput.dispatch(widgetContext.get(), event);
 
         // Pass events to JavaScript (only if script is loaded)
         if (jsCtx) {

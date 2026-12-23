@@ -23,46 +23,51 @@ inline mgfx::WidgetKey sdlToWidgetKey(int32_t keycode) {
     }
 }
 
-// Native and replayed events follow the same path before JS listeners run.
-inline void dispatchWidgetEvent(mgfx::WidgetContext& widgets, const mgfx::Event& event) {
-    using Type = mgfx::Event::Type;
-    switch (event.type) {
-        case Type::MouseMotion:
-            widgets.dispatchMouseMove(event.motion.x, event.motion.y, {});
-            break;
-        case Type::MouseButtonDown:
-        case Type::MouseButtonUp: {
-            const auto& b = event.button;
-            if (b.button == 0 || b.button > 5) break;
-            auto button = static_cast<mgfx::MouseButton>(1u << (b.button - 1));
-            if (event.type == Type::MouseButtonDown)
-                widgets.dispatchMouseDown(b.x, b.y, button, {});
-            else
-                widgets.dispatchMouseUp(b.x, b.y, button, {});
-            break;
+// Native, browser and replayed events follow the same path before JS listeners run.
+// Mouse events have no modifier field, so keep the last keyboard mask per window.
+class WidgetInput {
+public:
+    // Without a widget context, this only follows the modifiers.
+    void dispatch(mgfx::WidgetContext* widgets, const mgfx::Event& event) {
+        using Type = mgfx::Event::Type;
+        if (event.type == Type::KeyDown || event.type == Type::KeyUp)
+            mods = mgfx::Modifiers::fromSDL(static_cast<uint16_t>(event.key.mod));
+        else if (event.type == Type::WindowFocusLost)
+            mods = {};
+        if (!widgets) return;
+
+        switch (event.type) {
+            case Type::MouseMotion:
+                widgets->dispatchMouseMove(event.motion.x, event.motion.y, mods);
+                break;
+            case Type::MouseButtonDown:
+            case Type::MouseButtonUp: {
+                const auto& b = event.button;
+                if (b.button == 0 || b.button > 5) break;
+                auto button = static_cast<mgfx::MouseButton>(1u << (b.button - 1));
+                if (event.type == Type::MouseButtonDown)
+                    widgets->dispatchMouseDown(b.x, b.y, button, mods);
+                else
+                    widgets->dispatchMouseUp(b.x, b.y, button, mods);
+                break;
+            }
+            case Type::MouseWheel:
+                widgets->dispatchMouseWheel(event.wheel.mouseX, event.wheel.mouseY,
+                                            event.wheel.x, event.wheel.y, mods);
+                break;
+            case Type::KeyDown:
+                widgets->dispatchKeyDown(sdlToWidgetKey(event.key.keycode), mods);
+                break;
+            case Type::KeyUp:
+                widgets->dispatchKeyUp(sdlToWidgetKey(event.key.keycode), mods);
+                break;
+            default:
+                break;
         }
-        case Type::MouseWheel:
-            widgets.dispatchMouseWheel(event.wheel.mouseX, event.wheel.mouseY,
-                                       event.wheel.x, event.wheel.y, {});
-            break;
-        case Type::KeyDown:
-        case Type::KeyUp: {
-            const auto key = sdlToWidgetKey(event.key.keycode);
-            const auto mod = event.key.mod;
-            mgfx::Modifiers mods;
-            mods.shift = !!(mod & mgfx::KeyMod::Shift);
-            mods.ctrl = !!(mod & mgfx::KeyMod::Ctrl);
-            mods.alt = !!(mod & mgfx::KeyMod::Alt);
-            mods.gui = !!(mod & mgfx::KeyMod::Gui);
-            if (event.type == Type::KeyDown)
-                widgets.dispatchKeyDown(key, mods);
-            else
-                widgets.dispatchKeyUp(key, mods);
-            break;
-        }
-        default:
-            break;
     }
-}
+
+private:
+    mgfx::Modifiers mods;
+};
 
 } // namespace js_canvas

@@ -142,7 +142,7 @@ public:
         ++frame;
         js.setVirtualTime(time);
         for (const auto& input : inputs) {
-            js_canvas::dispatchWidgetEvent(widgets, input.event);
+            widgetInput.dispatch(&widgets, input.event);
             js.dispatchEvent(input.event);
             if (failed) return false;
         }
@@ -167,6 +167,7 @@ public:
     std::unique_ptr<mgfx::Canvas2D> canvas;
     std::unique_ptr<mgfx::ResourceManager> resources;
     mgfx::WidgetContext widgets{nullptr};
+    js_canvas::WidgetInput widgetInput;
     mgfx::JsContext js{nullptr};
 };
 

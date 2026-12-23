@@ -282,7 +282,7 @@ function advance(ms) {
 
 canvas.addEventListener("keydown", (e) => {
     if (e.key === " ") playing ? stop() : start();
-    else if (e.key >= "1" && e.key <= String(PARTS.length)) start(PARTS[e.key - 1].bar);
+    else if (e.key >= "1" && e.key <= String(PARTS.length)) start(PARTS[Number(e.key) - 1].bar);
     else if (e.key === "q" || e.key === "Q") roundAll = !roundAll;
     else if (e.key === "p" || e.key === "P") mgfx.params.visible = !mgfx.params.visible;
     else if (e.key === "Escape") window.close();

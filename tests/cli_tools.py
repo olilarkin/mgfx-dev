@@ -206,18 +206,24 @@ class Tools(unittest.TestCase):
         self.assertTrue((self.root / "live.png").is_file())
 
     @unittest.skipUnless(ENV.get("MGFX_ESBUILD") or shutil.which("esbuild"), "requires esbuild")
-    def test_escher_loop(self):
-        source = Path(__file__).resolve().parents[1] / "examples/typescript/escher.ts"
-        self.cli("compile", source, "--root", source.parent, "--bundle-only", "-o", "stairs.bundle")
+    def test_typescript_loop(self):
+        tests = Path(__file__).resolve().parent
+        sources = [tests / "sketches/loop.ts"]
+        example = tests.parent / "examples/typescript/escher.ts"
+        if example.is_file():  # Published sources have no examples.
+            sources.append(example)
 
         def frame(seconds):
-            self.cli("render", "stairs.bundle", "--width", "320", "--height", "240",
-                     "--fps", "1", "--time", str(seconds), "-o", "stairs.png")
-            return (self.root / "stairs.png").read_bytes()
+            self.cli("render", "loop.bundle", "--width", "320", "--height", "240",
+                     "--fps", "1", "--time", str(seconds), "-o", "loop.png")
+            return (self.root / "loop.png").read_bytes()
 
-        start = frame(0)
-        self.assertNotEqual(start, frame(6))
-        self.assertEqual(start, frame(24))
+        for source in sources:
+            with self.subTest(source=source.name):
+                self.cli("compile", source, "--root", source.parent, "--bundle-only", "-o", "loop.bundle")
+                start = frame(0)
+                self.assertNotEqual(start, frame(6))
+                self.assertEqual(start, frame(24))
 
     def test_discovery(self):
         symbols = json.loads(self.cli("docs", "--json").stdout)["symbols"]

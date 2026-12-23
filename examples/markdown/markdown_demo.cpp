@@ -1,8 +1,6 @@
 #include "markdown_demo.h"
 
-#ifdef MGFX_HAS_GRAPHITE
 #include <mgfx/mgfx_canvas.h>
-#endif
 
 #ifdef MGFX_HAS_SKPARAGRAPH
 #include <mgfx/mgfx_paragraph.h>
@@ -178,11 +176,9 @@ For more information, visit the [documentation](https://github.com/example/mgfx)
 MarkdownDemo::MarkdownDemo(mgfx::Context& ctx, mgfx::ResourceManager& resources)
     : ctx_(&ctx), window_(ctx.windows()[0]), resources_(resources) {
 
-#ifdef MGFX_HAS_GRAPHITE
     window_->setSkiaRenderCallback([this](SkCanvas* canvas) {
         onRender(canvas);
     });
-#endif
 
     window_->setEventCallback([this](const mgfx::Event& event) {
         onEvent(event);
@@ -264,7 +260,6 @@ void MarkdownDemo::onRender(SkCanvas* skCanvas) {
         scaleInitialized_ = true;
     }
 
-#ifdef MGFX_HAS_GRAPHITE
     mgfx::Canvas2D ctx(skCanvas);
 
     float w = static_cast<float>(ctx.width()) / displayScale_;
@@ -389,11 +384,6 @@ void MarkdownDemo::onRender(SkCanvas* skCanvas) {
 #endif
 
     ctx.restore();
-#else
-    SkPaint paint;
-    paint.setColor(SK_ColorWHITE);
-    skCanvas->drawString("Skia Graphite not available", 40, 40, SkFont(), paint);
-#endif
 }
 
 void MarkdownDemo::onEvent(const mgfx::Event& event) {

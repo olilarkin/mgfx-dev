@@ -1,7 +1,6 @@
 #include <mgfx/mgfx.h>
 #include "example_app.h"
 
-#ifdef MGFX_HAS_GRAPHITE
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
 #include <SDL3/SDL_keycode.h>
@@ -100,13 +99,3 @@ int main(int argc, char* argv[]) {
     ctx->run(args.toRunOptions());
     return 0;
 }
-
-#else
-
-#include <cstdio>
-int main(int, char**) {
-    printf("Transparent window demo requires MGFX_HAS_GRAPHITE (Skia support)\n");
-    return 1;
-}
-
-#endif

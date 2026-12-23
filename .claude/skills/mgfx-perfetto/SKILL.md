@@ -1,3 +1,8 @@
+---
+name: mgfx-perfetto
+description: Add Perfetto instrumentation to MGFX C++ code and interpret the results. Use when adding trace events, enabling tracing in a build, or finding rendering, GPU and UI bottlenecks. To just capture a trace from an existing app, use mgfx-trace.
+---
+
 # MGFX Perfetto Profiling Skill
 
 Profile MGFX applications using Perfetto to identify performance bottlenecks in rendering, GPU operations, and UI code.
@@ -30,16 +35,20 @@ When `MGFX_ENABLE_TRACING=OFF` (default), all trace macros compile to nothing - 
 
 ## CLI Usage
 
-All examples support the `--trace` flag:
+Example apps that call `args.startTracing()` and `args.stopTracing()` around `run()` have a working
+`--trace` option:
 
 ```bash
 # Capture trace for 100 frames
-./build/release/skia_demo --trace /tmp/trace.pftrace -f 100
+./build/release/skia_demo --trace /tmp/trace.pftrace --frames 100
 
 # View the trace
 open https://ui.perfetto.dev
 # Drag and drop the .pftrace file
 ```
+
+An `mgfx` command built with tracing takes the same option: `mgfx run sketch.js --trace trace.pftrace --frames 100`.
+Without tracing in the build, `--trace` prints a warning and writes no file.
 
 ## Programmatic Usage
 
@@ -47,22 +56,13 @@ open https://ui.perfetto.dev
 #include "mgfx_trace.h"
 
 int main() {
-    // Method 1: Use ArgParser (recommended for examples)
-    mgfx::ArgParser args("my_app", "Description");
-    if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
-
-    args.startTracing();  // Starts if --trace was provided
-    // ... run application ...
-    ctx.run(args.toRunOptions());
-    args.stopTracing();   // Saves trace file
-
-    // Method 2: Manual control
+    // Method 1: Manual control
     mgfx::trace::initialize();
     mgfx::trace::startSession("output.pftrace");
     // ... run application ...
     mgfx::trace::stopSession();
 
-    // Method 3: RAII scoped session
+    // Method 2: RAII scoped session
     {
         mgfx::trace::ScopedSession session("output.pftrace");
         // ... run application ...
@@ -72,28 +72,29 @@ int main() {
 
 ## Adding Custom Trace Points
 
-Use the `MGFX_TRACE_*` macros to instrument your code:
+Use the `MGFX_TRACE_*` macros to instrument your code. Perfetto rejects categories it doesn't know when it compiles. Use a built-in category, as here, or add
+your own to `PERFETTO_DEFINE_CATEGORIES` in `mgfx_trace.h`.
 
 ```cpp
 void MyWidget::render(SkCanvas* canvas) {
     // Basic scoped trace - measures entire function
-    MGFX_TRACE_SCOPE("myapp.render", "MyWidget::render");
+    MGFX_TRACE_SCOPE("mgfx.render", "MyWidget::render");
 
     // ... rendering code ...
 }
 
 void processAudio(float* buffer, int numSamples) {
-    MGFX_TRACE_SCOPE("myapp.audio", "processAudio");
+    MGFX_TRACE_SCOPE("mgfx.updates", "processAudio");
 
     // Track buffer size as a counter
-    MGFX_TRACE_COUNTER("myapp.audio", "bufferSize", numSamples);
+    MGFX_TRACE_COUNTER("mgfx.updates", "bufferSize", numSamples);
 
     // ... audio processing ...
 }
 
 void handleEvent(const Event& e) {
     // Instant marker (point in time)
-    MGFX_TRACE_INSTANT("myapp.events", "mouseClick");
+    MGFX_TRACE_INSTANT("mgfx.events", "mouseClick");
 }
 ```
 
@@ -108,6 +109,7 @@ MGFX instruments these areas automatically:
 | `mgfx.events` | Event processing |
 | `mgfx.gpu` | WebGPU/Dawn operations |
 | `mgfx.skia` | Skia Graphite rendering |
+| `mgfx.postprocess` | Post-processing effects |
 | `mgfx.imgui` | ImGui overlay rendering |
 | `mgfx.updates` | Cross-thread update queue |
 
@@ -136,7 +138,7 @@ MGFX instruments these areas automatically:
 
 ```bash
 # Capture a trace showing the frame drop
-./build/release/my_app --trace /tmp/framedrop.pftrace -f 500
+./build/release/skia_demo --trace /tmp/framedrop.pftrace --frames 500
 
 # Open in Perfetto, look for:
 # - Long "frame" spans (>16.6ms for 60fps)

@@ -8,8 +8,8 @@
 #include <webgpu/webgpu.h>
 
 // Export macro for shared library builds
-#if defined(_WIN32)
-  #if defined(MGFX_EXPORTS)
+#ifdef _WIN32
+  #ifdef MGFX_EXPORTS
     #define MGFX_API __declspec(dllexport)
   #elif defined(MGFX_SHARED)
     #define MGFX_API __declspec(dllimport)
@@ -17,7 +17,7 @@
     #define MGFX_API
   #endif
 #else
-  #if defined(MGFX_EXPORTS)
+  #ifdef MGFX_EXPORTS
     #define MGFX_API __attribute__((visibility("default")))
   #else
     #define MGFX_API
@@ -28,16 +28,14 @@
 struct ImGuiContext;
 #endif
 
-#ifdef MGFX_HAS_GRAPHITE
 class SkCanvas;
-#endif
 
 // Windows + shared mgfx.dll: Dawn is linked statically into both mgfx.dll and the
 // consuming exe, and Dawn's wgpu* functions dispatch through a per-module proc
 // table. Only mgfx.dll's table gets filled in (Context init), so wgpu* calls made
 // from the exe would jump through null pointers. Bind the exe's table to the
 // DLL's Dawn implementation during static initialization.
-#if defined(_WIN32) && defined(MGFX_DLL) && !defined(MGFX_EXPORTS) &&     defined(MGFX_HAS_GRAPHITE) && !defined(__EMSCRIPTEN__)
+#if defined(_WIN32) && defined(MGFX_DLL) && !defined(MGFX_EXPORTS) && !defined(__EMSCRIPTEN__)
 #include <dawn/dawn_proc.h>
 namespace mgfx {
 __declspec(dllimport) const DawnProcTable* getDawnProcs();
@@ -163,9 +161,7 @@ using PostRenderCallback = std::function<void(WGPUTexture texture, int width, in
 using ImGuiCallback = std::function<void()>;
 #endif
 
-#ifdef MGFX_HAS_GRAPHITE
 using SkiaRenderCallback = std::function<void(SkCanvas*)>;
-#endif
 
 // Screenshot region specification
 struct ScreenshotRegion {

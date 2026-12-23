@@ -1,6 +1,6 @@
 ---
 name: mgfx-screenshot
-description: Capture screenshots of MGFX example applications using built-in framebuffer capture. Use this instead of OS screenshot APIs (screencapture, AppleScript) for reliable, cross-platform screenshots of shader_demo, lygia_demo, canvas_demo, skia_demo, js_canvas_demo, widget_demo, and other MGFX examples.
+description: Capture screenshots of MGFX apps and scripts from the GPU framebuffer, with the mgfx command, RunOptions or the FrameCapture API. Use to see or check what an MGFX app renders, capture a region, or save frames from code. Prefer it to OS screenshot tools (screencapture, AppleScript).
 ---
 
 # MGFX Screenshot Capture
@@ -11,143 +11,78 @@ Captures screenshots directly from the GPU framebuffer - more reliable than OS-l
 
 - **Reliable**: Captures exact rendered content, no window focus issues
 - **Cross-platform**: Works on macOS, Windows, Linux
-- **Small files**: JPEG with quality control (default 70)
+- **Small files**: JPEG with quality control
 - **Fast**: Single command, auto-exits after capture
 - **Parseable**: Outputs absolute path to stdout
 
-## Basic Screenshot
+## Which One to Use
 
-Run any MGFX example with these CLI options:
+| You have | Use |
+|---|---|
+| A JavaScript sketch | `mgfx run sketch.js --screenshot` |
+| A C++ app you can edit | `RunOptions::screenshotPath` |
+| A moment that the code decides | `FrameCapture` in C++ or JavaScript |
+
+## JavaScript Sketches
 
 ```bash
-./build/release/EXAMPLE_NAME --screenshot OUTPUT.jpg -q QUALITY --frames N
+mgfx run sketch.js --headless --frames 10 --screenshot out.png
+mgfx run sketch.js --headless --frames 10 --screenshot out.jpg --quality 50
+mgfx run sketch.js --headless --frames 10 --screenshot part.png --region 100,100,200,150
 ```
-
-### Parameters
 
 | Option | Description |
 |--------|-------------|
-| `-h, --help` | Show help message |
-| `-s, --screenshot <path>` | Output file (.jpg or .png) |
-| `-q, --quality <1-100>` | JPEG quality (default 70, lower = smaller) |
-| `-f, --frames <n>` | Exit after N frames (use 2-3 for stable render) |
-| `-w, --width <w>` | Window width |
-| `--height <h>` | Window height (no short flag to avoid `-h` conflict)
+| `--screenshot <path>` | Output file (.jpg or .png) |
+| `--quality <1-100>` | JPEG quality (default 90). Don't shorten it: in `mgfx run`, `-q` means quiet |
+| `--frames <n>` | Exit after N frames |
+| `--screenshot-frame <n>` | Frame to capture. With `--frames N`, the default is frame N-1 |
+| `--region <x,y,w,h>` | Crop, in image pixels |
+| `--width <w>`, `--height <h>` | Window size. Don't shorten: in `mgfx run`, `-w` means watch |
+| `--no-hidpi` | One image pixel per logical pixel. Otherwise images are twice as large on a Retina display |
+| `--headless` | Hidden window. It still needs a GPU |
 
-## Widget Screenshots (widget_demo)
+Without a display or GPU, `mgfx render sketch.js --time 2 -o out.png` draws Canvas 2D sketches, but
+not post-processing, WebGPU or WebGL. In an MGFX checkout, the executable is `build/cli/mgfx`
+(`make cli`).
 
-Capture individual UI widgets with visual feedback (crosshairs + flash):
+## C++ Apps
 
-```bash
-# By widget name
-./build/release/widget_demo --widget-name gain-knob --screenshot /tmp/knob.jpg -q 80
+`Context::run()` takes the same settings:
 
-# By widget tag
-./build/release/widget_demo --widget-tag 1 --screenshot /tmp/widget.jpg -q 80
-
-# List all widgets with names, tags, and bounds
-./build/release/widget_demo --list-widgets
+```cpp
+ctx->run({.maxFrames = 3, .screenshotPath = "out.png", .screenshotFrame = 2});
 ```
 
-### Widget Options
+`jpegQuality` and `screenshotRegion` are optional. For a hidden window, set `hidden` in the
+`mgfx::Config`. Read the path from your own command line to give an app a `--screenshot` option.
 
-| Option | Description |
-|--------|-------------|
-| `--widget-name <name>` | Screenshot widget by name (e.g., "gain-knob") |
-| `--widget-tag <n>` | Screenshot widget by tag number |
-| `--region <x,y,w,h>` | Screenshot rectangular region |
-| `--list-widgets` | List all widgets and exit |
+## Finding and Viewing the Image
 
-### Visual Feedback
-
-When capturing widgets, visual feedback shows the AI's screenshot activity:
-- **Red crosshairs** mark the widget bounds (1 second)
-- **White flash** on the region before capture (300ms)
-
-This helps users see what the AI is doing. The feedback is rendered but not captured in the final screenshot.
-
-### Available Widgets in widget_demo
-
-| Name | Tag | Type |
-|------|-----|------|
-| `gain-knob` | 1 | VectorKnob |
-| `pan-knob` | 2 | VectorKnob |
-| `reverb-slider` | 3 | VectorSlider |
-| `delay-slider` | 4 | VectorSlider |
-| `mute-button` | 5 | VectorButton |
-| `solo-button` | 6 | VectorButton |
-| `channel-switch` | 7 | VectorSwitch |
-
-## Capture and Get Path
-
-The screenshot path is output with a `SCREENSHOT:` prefix for easy parsing:
+Every capture prints its absolute path to stdout:
 
 ```bash
-# Run and capture - look for SCREENSHOT: line
-./build/release/shader_demo --screenshot /tmp/screenshot.jpg -q 50 --frames 2
-
-# Output includes: SCREENSHOT:/tmp/screenshot.jpg
-# Parse with: grep "^SCREENSHOT:" | sed 's/SCREENSHOT://'
+mgfx run sketch.js --headless --frames 10 --screenshot out.png | sed -n 's/^SCREENSHOT://p'
 ```
 
-## Available Examples
-
-| Executable | Description |
-|------------|-------------|
-| `skia_demo` | 2D graphics with Skia |
-| `canvas_demo` | HTML5-like Canvas 2D API |
-| `shader_demo` | SkSL runtime shader gallery |
-| `lygia_demo` | LYGIA shader library demos |
-| `paragraph_demo` | Rich text paragraph layout |
-| `js_canvas_demo` | JavaScript canvas scripting |
-| `widget_demo` | Widget system demo (supports widget screenshots) |
-| `triangle_demo` | Basic WebGPU triangle |
-| `offscreen3d_demo` | 3D rendering to texture |
-
-## Quick Examples
-
-```bash
-# Full window screenshot
-./build/release/shader_demo --screenshot /tmp/shader.jpg -q 50 --frames 2
-
-# Widget screenshot with visual feedback
-./build/release/widget_demo --widget-name gain-knob --screenshot /tmp/knob.jpg -q 80
-
-# Region screenshot
-./build/release/widget_demo --region 100,100,200,150 --screenshot /tmp/region.jpg -q 80
-
-# Canvas demo at 800x600
-./build/release/canvas_demo --width 800 --height 600 --screenshot /tmp/canvas.jpg --frames 2
-```
-
-## Viewing the Screenshot
-
-After capture, use the Read tool to view the image:
-
-```bash
-# Capture
-./build/release/widget_demo --widget-name gain-knob --screenshot /tmp/knob.jpg -q 80
-# Then use Read tool on /tmp/knob.jpg to view it
-```
-
-On macOS, if the user wants to view the screenshot externally:
-
-```bash
-open /tmp/knob.jpg
-```
+Then open the image with your file or image viewing tool and look at it. To show it to the user
+on macOS, run `open out.png`.
 
 ## C++ FrameCapture API
 
 For programmatic screenshot capture in your own applications, use the `FrameCapture` class:
 
 ```cpp
-#include <mgfx_framecapture.h>
+#include <mgfx/mgfx_framecapture.h>
 
-// Create capture for a window
+// Create capture for a window. Keep it alive until the capture is done
 mgfx::FrameCapture capture(window);
 
 // One-shot capture to file
 capture.captureToFile("/tmp/screenshot.png", 90);  // quality 1-100
+
+// Part of the window, in logical pixels
+capture.captureToFile("/tmp/region.png", 90, {.x = 0, .y = 0, .w = 200, .h = 150, .valid = true});
 
 // Callback-based capture
 capture.capture([](const mgfx::FrameData& frame, bool success) {
@@ -194,11 +129,13 @@ if (capture.isReady()) {
 | `getBytesPerRow()` | Get row stride |
 | `getFormat()` | Get pixel format |
 
+The same class exists in scripts, with a slightly different API: see the **mgfx-js** skill.
+
 ## Important
 
-- **ImGui overlays are NOT captured** in screenshots — the framebuffer capture runs before the ImGui render pass, so any ImGui UI (debug panels, FPS counters, etc.) will not appear in the captured image
-- For widget screenshots, don't use `--frames` - the app auto-exits after capture
-- For full-window screenshots, use `--frames 2` to auto-exit
-- Use `-q 50` for small files (~10-20KB), `-q 70` for better quality
-- The absolute path is printed to stdout, logs go to stderr
-- If build is stale, run `cmake --build --preset release` first
+- **ImGui is not captured**: panels, sliders and FPS counters never appear in the image, so their
+  absence is not a fault
+- Give an animation a few frames before the capture (`--frames 10`), and capture two different
+  frames to check that it moves
+- JPEG at quality 50 is enough to check a layout; use PNG for fine detail
+- If the image looks out of date, rebuild first

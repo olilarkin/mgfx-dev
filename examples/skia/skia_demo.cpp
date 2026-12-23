@@ -118,9 +118,7 @@ void drawSkiaLogo(SkCanvas* canvas, float scale = 1.0f) {
 
 SkiaDemo::SkiaDemo(mgfx::Context& ctx) : window_(ctx.windows()[0]) {
     // Set up the Skia render callback
-#ifdef MGFX_HAS_GRAPHITE
     window_->setSkiaRenderCallback([this](SkCanvas* canvas) { onRender(canvas); });
-#endif
 
     // Set up event callback
     window_->setEventCallback([this](const mgfx::Event& event) { onEvent(event); });

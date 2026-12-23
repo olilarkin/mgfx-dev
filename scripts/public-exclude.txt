@@ -24,3 +24,7 @@ modules/stb
 # The release tooling itself
 scripts/public-exclude.txt
 scripts/publish-release.py
+
+CODING_STYLE.md
+INTRODUCTION.md
+AGENTS.md

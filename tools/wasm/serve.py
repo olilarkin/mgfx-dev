@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Serves a folder of a web build on localhost, for development.
 
-    python3 wasm/serve.py <folder> [<port>]
+    python3 tools/wasm/serve.py <folder> [<port>]
 
 It is `python3 -m http.server` with one header added: `Cache-Control: no-cache`,
 which has the browser ask the server whether a file has changed before it uses

@@ -124,7 +124,7 @@ FILE_PATTERNS          = *.h \
 RECURSIVE              = YES
 EXCLUDE                = ../modules \
                          ../build \
-                         ../wasm \
+                         ../tools/wasm \
                          ../research \
                          ../scripts \
                          ../cmake \

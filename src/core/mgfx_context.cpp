@@ -72,7 +72,7 @@ extern "C" void MGFX_MaintainSDLEvents();
 
 // The browser hands out adapters and devices through promises, and without
 // Asyncify C++ cannot wait for one. The page acquires them before the module
-// runs and leaves them on Module (wasm/mgfx_pre.js does this for every target
+// runs and leaves them on Module (tools/wasm/mgfx_pre.js does this for every target
 // that links mgfx); here they are imported into the C API. The instance is
 // passed as parent so their futures are served by its ProcessEvents.
 EM_JS_DEPS(mgfx_webgpu_import, "$WebGPU");
@@ -717,7 +717,7 @@ struct Context::Impl {
         if (!device) {
             log::error("MGFX: No WebGPU device. The page must set "
                        "Module.preinitializedWebGPUDevice before the module runs "
-                       "(wasm/mgfx_pre.js does this unless the browser has no WebGPU)");
+                       "(tools/wasm/mgfx_pre.js does this unless the browser has no WebGPU)");
             return;
         }
         queue = wgpuDeviceGetQueue(device);

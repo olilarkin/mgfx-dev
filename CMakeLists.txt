@@ -267,7 +267,7 @@ function(configure_emscripten_target Target)
   if(EMSCRIPTEN)
     set_target_properties(${Target} PROPERTIES SUFFIX ".html")
     set_property(GLOBAL APPEND PROPERTY MGFX_WEB_EXAMPLES ${Target})
-    # No Asyncify: wasm/mgfx_pre.js (linked in through the mgfx target) has the
+    # No Asyncify: tools/wasm/mgfx_pre.js (linked in through the mgfx target) has the
     # GPU device ready before main() runs, and run() waits for the browser
     # between frames with JSPI (linked in through example_common).
     target_link_options(${Target} PRIVATE
@@ -740,9 +740,9 @@ endif()
 target_link_libraries(mgfx PUBLIC sdl3webgpu webgpu)
 
 # Web: everything that links mgfx also gets the JS that has a WebGPU device
-# ready before the module runs (see wasm/mgfx_pre.js).
+# ready before the module runs (see tools/wasm/mgfx_pre.js).
 if(EMSCRIPTEN)
-  set(MGFX_WEB_PRE_JS "${CMAKE_CURRENT_SOURCE_DIR}/wasm/mgfx_pre.js")
+  set(MGFX_WEB_PRE_JS "${CMAKE_CURRENT_SOURCE_DIR}/tools/wasm/mgfx_pre.js")
   target_link_options(mgfx PUBLIC "SHELL:--pre-js ${MGFX_WEB_PRE_JS}")
   # Emscripten's default stack is 64 KB, and in an optimized build overflowing
   # it silently overwrites static data. Programs written for the native
@@ -761,10 +761,10 @@ if(EMSCRIPTEN)
   # never the default one: text layout looks in them for a character that the
   # font in use lacks. The default faces have few symbols, so this one is the
   # symbol blocks of DejaVu Sans: arrows, shapes, box drawing, dingbats and
-  # mathematical operators (wasm/fonts/make_symbol_font.py makes it). It has
+  # mathematical operators (tools/wasm/fonts/make_symbol_font.py makes it). It has
   # no emoji.
   set(MGFX_WEB_FALLBACK_FONTS
-      "${CMAKE_CURRENT_SOURCE_DIR}/wasm/fonts/DejaVuSans-Symbols.ttf"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tools/wasm/fonts/DejaVuSans-Symbols.ttf"
       CACHE STRING "Font files embedded in web builds for the characters that the font in use lacks")
   function(mgfx_embed_web_fonts directory)
     foreach(font ${ARGN})
@@ -778,7 +778,7 @@ if(EMSCRIPTEN)
   # other. Noto Emoji draws emoji in the colour of the text: it is 880 KB,
   # where a font of colour emoji is several megabytes.
   set(MGFX_WEB_EMOJI_FONTS
-      "${CMAKE_CURRENT_SOURCE_DIR}/wasm/fonts/NotoEmoji-Regular.ttf"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tools/wasm/fonts/NotoEmoji-Regular.ttf"
       CACHE STRING "Emoji font files embedded in web builds")
   mgfx_embed_web_fonts(/mgfx/fonts ${MGFX_WEB_FONTS})
   mgfx_embed_web_fonts(/mgfx/fonts/fallback ${MGFX_WEB_FALLBACK_FONTS})
@@ -1208,11 +1208,11 @@ endif()
 
 # MGFX browser runtime (Emscripten only): mgfx.js + mgfx.wasm, which run MGFX
 # JavaScript UIs in a web page. Built into <build>/web together with a host
-# page (wasm/index.html) and a demo project (wasm/stage_project.cmake):
+# page (tools/wasm/index.html) and a demo project (tools/wasm/stage_project.cmake):
 #   python3 -m http.server -d build/web-release/web   # then open localhost:8000
 if(EMSCRIPTEN AND MGFX_ENABLE_JS)
   add_executable(mgfx_web
-      wasm/mgfx_web.cpp
+      tools/wasm/mgfx_web.cpp
   )
   target_link_libraries(mgfx_web PRIVATE mgfx)
   set_target_properties(mgfx_web PROPERTIES CXX_STANDARD 20)
@@ -1228,8 +1228,8 @@ if(EMSCRIPTEN AND MGFX_ENABLE_JS)
 
   # Output as .js (the .wasm is generated alongside)
   set(MGFX_WEB_OUTPUT_DIR "${CMAKE_BINARY_DIR}/web")
-  configure_file(wasm/favicon.svg ${MGFX_WEB_OUTPUT_DIR}/favicon.svg COPYONLY)
-  configure_file(wasm/index.html ${MGFX_WEB_OUTPUT_DIR}/index.html COPYONLY)
+  configure_file(tools/wasm/favicon.svg ${MGFX_WEB_OUTPUT_DIR}/favicon.svg COPYONLY)
+  configure_file(tools/wasm/index.html ${MGFX_WEB_OUTPUT_DIR}/index.html COPYONLY)
   set_target_properties(mgfx_web PROPERTIES
     SUFFIX ".js"
     OUTPUT_NAME "mgfx"
@@ -1241,7 +1241,7 @@ if(EMSCRIPTEN AND MGFX_ENABLE_JS)
       -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
       -DOUTPUT_DIR=${MGFX_WEB_OUTPUT_DIR}
       -DHAS_CAMERA=${MGFX_ENABLE_CAMERA}
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/wasm/stage_project.cmake
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/wasm/stage_project.cmake
     COMMENT "Staging the browser runtime's demo project"
   )
 endif()

@@ -1225,7 +1225,7 @@ if(EMSCRIPTEN)
            "    <li><a href=\"${MGFX_WEB_EXAMPLE}.html\">${MGFX_WEB_EXAMPLE}</a></li>\n")
   endforeach()
   configure_file(${PROJECT_SOURCE_DIR}/cmake/examples_index.html.in ${CMAKE_BINARY_DIR}/index.html @ONLY)
-  configure_file(${PROJECT_SOURCE_DIR}/wasm/favicon.svg ${CMAKE_BINARY_DIR}/favicon.svg COPYONLY)
+  configure_file(${PROJECT_SOURCE_DIR}/tools/wasm/favicon.svg ${CMAKE_BINARY_DIR}/favicon.svg COPYONLY)
   install(FILES "${CMAKE_BINARY_DIR}/index.html" "${CMAKE_BINARY_DIR}/favicon.svg"
           DESTINATION . COMPONENT web-examples EXCLUDE_FROM_ALL)
   if(TARGET mgfx_web)

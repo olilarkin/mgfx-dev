@@ -119,11 +119,11 @@ web-runtime: web-emsdk ## Build only the browser runtime, host page and demo pro
 
 # WebGPU needs a secure context: localhost is one
 web-serve: web-runtime ## Build the browser runtime and serve it on localhost
-	python3 wasm/serve.py build/web-lib-release/web $(WEB_PORT)
+	python3 tools/wasm/serve.py build/web-lib-release/web $(WEB_PORT)
 
 # The C++ examples (and the runtime, under web/), with an index page
 web-serve-examples: web-release ## Build the web examples and serve them on localhost
-	python3 wasm/serve.py build/web-release $(WEB_PORT)
+	python3 tools/wasm/serve.py build/web-release $(WEB_PORT)
 
 SCREENSAVER_OPTIONS = -DCMAKE_BUILD_TYPE=Release -DMGFX_STATIC=ON -DMGFX_BUILD_SCREENSAVER=ON \
   -DMGFX_ENABLE_IMGUI=OFF \

@@ -16,7 +16,7 @@
 //
 // The page owns the main loop: run() registers a requestAnimationFrame callback
 // that calls Context::runFrame(). Nothing here blocks, so no Asyncify is needed;
-// the WebGPU device is acquired by wasm/mgfx_pre.js before the module is ready.
+// the WebGPU device is acquired by tools/wasm/mgfx_pre.js before the module is ready.
 
 #include <mgfx/mgfx.h>
 

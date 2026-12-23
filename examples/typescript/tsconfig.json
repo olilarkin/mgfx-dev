@@ -8,5 +8,5 @@
     "noEmitOnError": true,
     "outDir": "../../build/typescript"
   },
-  "include": ["../../types/mgfx.d.ts", "sketch.ts", "koi.ts", "escher.ts", "moon-song.ts", "mycelium/*.ts"]
+  "include": ["../../types/mgfx.d.ts", "sketch.ts", "bloom.ts", "koi.ts", "escher.ts", "moon-song.ts", "mycelium/*.ts"]
 }

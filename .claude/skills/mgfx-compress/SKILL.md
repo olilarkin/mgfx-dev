@@ -10,7 +10,7 @@ Use the requested artifact. For a smaller download, prefer 7z for size or ZIP fo
 ## Identify the payload
 
 - Check the actual target, architecture, build type and `MGFX_STATIC` in the build tree. A shared build's small EXE can hide most of the size in DLLs. If needed, use `make release STATIC=1` or configure a separate Release directory with `-DMGFX_STATIC=ON` and build only the requested target.
-- Consult **Distributing a Windows App** in `Documentation/README.md`. Include `icudtl.dat` beside the EXE for SkParagraph, Markdown or Canvas text layout. An app using only ImGui text can omit it. Check runtime DLLs, external scripts, fonts and other assets. Preserve their relative paths.
+- Consult **Distributing a Windows App** in `docs/README.md`. Include `icudtl.dat` beside the EXE for SkParagraph, Markdown or Canvas text layout. An app using only ImGui text can omit it. Check runtime DLLs, external scripts, fonts and other assets. Preserve their relative paths.
 - Stage only the files to ship in a fresh directory. Keep PDBs, maps, tools and the original build elsewhere. Use fresh output names outside the staging folder since 7-Zip updates existing archives. Run the following PowerShell examples from staging, substituting the real target. Check native exit codes after each command and stop on failure.
 
 ## Package the complete app

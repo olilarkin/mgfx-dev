@@ -9,7 +9,7 @@ You can also write JavaScript and TypeScript sketches and package them as
 native apps with the [MGFX CLI](tools/cli/README.md), including support for 
 three.js and p5.js.
 
-[Run a sketch](#javascript-cli) · [Build a C++ app](#cmake-integration) · [Embed a plugin editor](Documentation/README.md#plugin-integration) · [Agent skills](#skills-for-coding-agents) · [Guides](#guides)
+[Run a sketch](#javascript-cli) · [Build a C++ app](#cmake-integration) · [Embed a plugin editor](docs/README.md#plugin-integration) · [Agent skills](#skills-for-coding-agents) · [Guides](#guides)
 
 ## Building
 
@@ -46,7 +46,7 @@ To [package the sketch](tools/cli/README.md#package) as a native executable, run
 
 ### CMake integration
 
-Put the `mgfx` folder and the [sample main.cpp](Documentation/README.md#quick-example)
+Put the `mgfx` folder and the [sample main.cpp](docs/README.md#quick-example)
 in your project directory. Save this as `CMakeLists.txt` in the same directory.
 
 ```cmake
@@ -103,10 +103,10 @@ npx skills add iPlug3/mgfx --skill mgfx-cli   # only the CLI skill
 
 ## Guides
 
-- **C++** · [Framework overview](Documentation/README.md#features) · [Build options](Documentation/README.md#build-options) · [Plugin integration](Documentation/README.md#plugin-integration)
+- **C++** · [Framework overview](docs/README.md#features) · [Build options](docs/README.md#build-options) · [Plugin integration](docs/README.md#plugin-integration)
 - **Scripting** · [TypeScript setup](tools/cli/README.md#typescript-and-javascript-editors) · [API declarations](types/mgfx.d.ts) · [Rendering without a display](tools/cli/README.md#render-canvas2d-without-a-display) · [Automation](tools/cli/README.md#automation)
-- **Audio and video** · [MIDI and Ableton Link](Documentation/midi-and-link.md) · [Movie playback](Documentation/video.md)
-- **Distribution** · [Screen savers](tools/cli/README.md#screen-savers) · [Screen saver template](tools/cli/screensaver/README.md) · [Windows apps](Documentation/README.md#distributing-a-windows-app)
+- **Audio and video** · [MIDI and Ableton Link](docs/midi-and-link.md) · [Movie playback](docs/video.md)
+- **Distribution** · [Screen savers](tools/cli/README.md#screen-savers) · [Screen saver template](tools/cli/screensaver/README.md) · [Windows apps](docs/README.md#distributing-a-windows-app)
 
 ## License
 

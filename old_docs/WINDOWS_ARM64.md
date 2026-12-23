@@ -6,8 +6,9 @@ MGFX supports building for Windows ARM64 (aarch64) with Skia Graphite and Dawn.
 
 - Windows 11 ARM64
 - Visual Studio 2022 or Clang/LLVM for Windows ARM64
-- CMake 3.20+
-- Ninja build system
+- CMake 3.25+, Ninja and ccache for the release preset
+- A C++20 standard library with `std::format` and `std::span`
+- Git with the [required submodules](../README.md#building) initialized
 
 ## Building
 
@@ -16,18 +17,19 @@ MGFX supports building for Windows ARM64 (aarch64) with Skia Graphite and Dawn.
 If you have a local Skia build from [skia-builder](https://github.com/olilarkin/skia-builder):
 
 ```bash
-cmake --preset release \
-    -DSKIA_LOCAL_DIR="C:/path/to/skia-builder/build" \
-    -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+cmake --preset release -DSKIA_LOCAL_DIR="C:/path/to/skia-builder/build"
 cmake --build --preset release
 ```
 
 ### Using Pre-built Skia (GitHub Releases)
 
-Once ARM64 releases are available:
+The fetch script constructs an ARM64 archive name, but the pinned Windows
+hashes in [FetchSkia.cmake](../cmake/FetchSkia.cmake) cover x64 only.
+Check that the selected release contains the ARM64 archive or use the local
+build above. From a fresh build directory with no cached `SKIA_LOCAL_DIR`, run
 
 ```bash
-cmake --preset release -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+cmake --preset release
 cmake --build --preset release
 ```
 
@@ -36,13 +38,14 @@ cmake --build --preset release
 | Option | Description |
 |--------|-------------|
 | `SKIA_LOCAL_DIR` | Path to local Skia build directory (skips download) |
-| `CMAKE_MSVC_RUNTIME_LIBRARY` | Set to `MultiThreaded` for static CRT (required for Skia) |
+| `CMAKE_MSVC_RUNTIME_LIBRARY` | Match the CRT in the Skia archive. The project defaults to a static CRT. |
 
 ## Architecture Detection
 
-The build system automatically detects Windows ARM64 via `CMAKE_SYSTEM_PROCESSOR`:
-- `ARM64` or `aarch64` → Downloads/uses `skia-build-win-arm64-gpu.zip`
-- Otherwise → Downloads/uses `skia-build-win-x64-gpu.zip`
+For Graphite, `CMAKE_SYSTEM_PROCESSOR` matching `ARM64` or `aarch64` selects
+`skia-build-win-arm64-gpu-release.zip`. Other Windows processors select
+`skia-build-win-x64-gpu-release.zip`. Debug archives use `-debug.zip`
+in place of `-release.zip`.
 
 ## Dawn/D3D12 Dependencies
 
@@ -64,15 +67,18 @@ Dawn's D3D12 backend may not work correctly in virtual machines:
 
 **Workaround**: Test on native Windows ARM64 hardware (Surface Pro X, Lenovo ThinkPad X13s, etc.)
 
-### Static CRT Requirement
+### CRT mismatch
 
-Skia is built with static CRT (`/MT`). MGFX must also use static CRT to avoid linker errors:
+The project defaults to `/MT` in Release and `/MTd` in Debug. Mixing
+different runtime libraries can produce this linker diagnostic.
 
 ```
 lld-link: error: /failifmismatch: mismatch detected for 'RuntimeLibrary'
 ```
 
-Always pass `-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded` when configuring.
+When using a DLL runtime (`/MD` or `/MDd`), set the corresponding
+`CMAKE_MSVC_RUNTIME_LIBRARY` value containing `DLL`. The fetcher selects
+the `gpu-md` variant. Ensure locally supplied libraries use the same CRT.
 
 ## Skia Archive Naming
 

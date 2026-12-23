@@ -11,13 +11,15 @@ The demo uses [cgltf](https://github.com/jkuhlmann/cgltf) for parsing GLTF/GLB f
 **Supported:**
 - GLTF 2.0 and GLB binary format
 - Mesh primitives with positions, normals, and texture coordinates
-- External and embedded textures (JPEG, PNG via stb_image)
+- Scene hierarchy traversal with world transforms applied as geometry is loaded
+- Embedded DamagedHelmet textures or external JPEGs named `Default_albedo.jpg`, `Default_metalRoughness.jpg`, `Default_normal.jpg`, `Default_AO.jpg` and `Default_emissive.jpg`
 - File open dialog for loading custom models
 - Embedded fallback model (Box.glb)
 
 **Limitations:**
 - Meshes are flattened into a single vertex/index buffer
-- No scene graph hierarchy traversal
+- Repeated mesh references expand into separate geometry for each node
+- The texture loader skips arbitrary material image URIs and images embedded in GLB files
 - Single material applied to entire model
 - Only triangle primitives supported
 
@@ -104,9 +106,8 @@ IBL provides ambient lighting from an environment map using the split-sum approx
 - Material uniform buffer array or bindless textures
 
 **Scene Graph**
-- Proper node hierarchy traversal
-- Node transforms (translation, rotation, scale)
-- Instancing support
+- Retain the hierarchy for runtime transform changes
+- Draw repeated meshes with GPU instancing
 
 **HDR Environment Loading**
 - Load .hdr (Radiance) or .exr files

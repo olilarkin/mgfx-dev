@@ -151,9 +151,9 @@ auto* toggle = root->createChild<mgfx::VectorSwitch>(bounds, paramIndex, 2);
 auto* multi = root->createChild<mgfx::VectorSwitch>(bounds, paramIndex, 4);
 
 // State access
-int state = sw->selectedState();  // 0 to numStates-1
-bool on = sw->isOn();             // For toggles: state != 0
-sw->setSelectedState(2);
+int state = multi->selectedState();
+bool on = toggle->isOn();
+multi->setSelectedState(2);
 ```
 
 ### VectorToggle
@@ -162,8 +162,7 @@ Styled on/off toggle with custom labels.
 
 ```cpp
 auto* toggle = root->createChild<mgfx::VectorToggle>(bounds, paramIndex);
-toggle->setOnLabel("ON");
-toggle->setOffLabel("OFF");
+toggle->setLabels("OFF", "ON");
 ```
 
 ### VectorTabSwitch
@@ -173,7 +172,7 @@ Tab-style selector for multiple options.
 ```cpp
 auto* tabs = root->createChild<mgfx::VectorTabSwitch>(bounds, paramIndex);
 tabs->setLabels({"Tab 1", "Tab 2", "Tab 3"});
-tabs->setOrientation(mgfx::VectorTabSwitch::Orientation::Horizontal);
+tabs->setLayout(mgfx::VectorTabSwitch::Layout::Horizontal);
 ```
 
 ### VectorRadioButton
@@ -183,15 +182,15 @@ Radio button group for exclusive selection.
 ```cpp
 auto* radio = root->createChild<mgfx::VectorRadioButton>(bounds, paramIndex);
 radio->setLabels({"Option A", "Option B", "Option C"});
-radio->setOrientation(mgfx::VectorRadioButton::Orientation::Vertical);
-radio->setButtonSize(16.f);  // Radio button circle size
+radio->setLayout(mgfx::VectorRadioButton::Layout::Vertical);
+radio->setRadioSize(16.f);
 ```
 
 ---
 
 ## Meters & Visualization
 
-All meter controls support thread-safe updates from audio threads via `setValueFromAudio()`.
+Use a [sender](audio_visualization.md) to transfer audio data. Run all widget examples below on the thread that owns and draws the controls.
 
 ### MeterBase
 
@@ -202,8 +201,8 @@ Base class for meters. Not parameter-bound (display-only).
 meter->setDirection(mgfx::MeterBase::Direction::Vertical);
 meter->setRange(-60.0, 6.0);  // dB range
 
-// Thread-safe update from audio
-meter->setValueFromAudio(peakDB);
+// After consuming a peak update
+meter->setValue(peakDB);
 ```
 
 ### VectorMeter
@@ -229,9 +228,7 @@ Peak and average display with peak hold.
 auto* meter = root->createChild<mgfx::VectorPeakAvgMeter>(bounds);
 meter->setPeakHoldTimeMs(2000.0);  // How long peak holds
 
-// Set both values (thread-safe version available)
 meter->setValues(peakDB, avgDB);
-meter->setValuesFromAudio(peakDB, avgDB);
 ```
 
 ### VectorLEDMeter
@@ -259,7 +256,7 @@ scope->setMode(mgfx::VectorScope::Mode::Lissajous); // Phase correlation
 scope->setShowGrid(true);
 scope->setLineColor(0xFF3498DB);
 
-// Push samples (thread-safe)
+// After draining a buffer sender
 scope->pushSamples(monoBuffer, numSamples);
 scope->pushSamplesStereo(leftBuffer, rightBuffer, numSamples);
 ```
@@ -289,7 +286,7 @@ spectrum->setPeakHoldDecayRate(12.f);  // dB per second
 // Color gradient
 spectrum->setGradient(0xFF2ECC71, 0xFFE74C3C);  // Low to high frequency
 
-// Update from audio (thread-safe)
+// After draining a spectrum sender and converting magnitudes to dB
 spectrum->setSpectrum(magnitudesDB, numBins);
 ```
 
@@ -303,7 +300,7 @@ display->setRange(0.0, 1.0);
 display->setFilled(true);
 display->setShowGrid(true);
 
-// Push values (thread-safe)
+// On the widget owner thread
 display->pushValue(currentValue);
 ```
 
@@ -335,7 +332,7 @@ Static text display.
 ```cpp
 auto* label = root->createChild<mgfx::VectorLabel>(bounds);
 label->setText("Hello World");
-label->setAlignment(mgfx::VectorLabel::Alignment::Center);  // Left, Center, Right
+label->setTextAlign(mgfx::TextAlign::Center);
 label->setFont("16px sans-serif");
 ```
 
@@ -567,28 +564,21 @@ Template for SVG rendering with rotation support. See `mgfx_controls_svg.h`.
 
 ## Audio Thread Safety
 
-Meter controls use `std::atomic<double>` for lock-free value updates:
+Feed a preallocated `PeakSender`, `BufferSender` or `SpectrumSender` from
+the audio callback. Drain it on the widget owner thread before drawing.
+See the [audio pipeline](audio_visualization.md#quick-start) for a stereo example.
+
+`VectorMeter::setValueFromAudio()` updates a plain clipping flag alongside
+its atomic value. Concurrent drawing or clip resets can race with that
+write. Use `setValue()` on the owning thread. For `VectorPeakAvgMeter`,
+`setValues()` also marks the control dirty, which `setValuesFromAudio()`
+does not do. The scope, spectrum and display methods below take locks.
 
 ```cpp
-// Audio thread - no locks
-meter->setValueFromAudio(peakDB);
-
-// UI thread
-double v = meter->value();
-```
-
-Buffer-based controls (VectorScope, VectorSpectrum, VectorDisplay) use mutex internally
-and must be called from the **UI thread only**:
-
-```cpp
-// UI thread only - NOT safe from audio thread (uses mutex)
+// Widget owner thread
 scope->pushSamples(buffer, count);
 spectrum->setSpectrum(mags, n);
 display->pushValue(dbLevel);
-
-// Use a Sender to transfer data from the audio thread first:
-// Audio thread: sender.processBlockInterleaved(samples, frames, channels);
-// UI thread:    sender.process([&](auto& data) { scope->pushSamples(...); });
 ```
 
 ---

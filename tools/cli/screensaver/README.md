@@ -35,7 +35,7 @@ and choose **Install**. The default build needs only this file. It embeds
 the sketch and ICU text data as Windows resources and reads both from memory.
 Sketches with additional assets unpack their files to a private temporary
 directory for relative file access and remove it on normal exit. Optional
-[WebGL and video builds](../../../Documentation/README.md#distributing-a-windows-app)
+[WebGL and video builds](../../../docs/README.md#distributing-a-windows-app)
 can require extra DLLs. Only use sketches and assets you trust.
 
 ## macOS

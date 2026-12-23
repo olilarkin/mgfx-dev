@@ -1,5 +1,8 @@
 # MGFX CLI
 
+First [install the tools and clone the submodules](../../README.md#building).
+The CLI requires Ninja.
+
 Build the desktop CLI separately with `make cli`. The output is `build/cli/mgfx`
 (`mgfx.exe` on Windows). The CMake target is `mgfx_cli` because `mgfx` already
 names the framework library. Normal builds leave `MGFX_BUILD_CLI` off.
@@ -14,8 +17,8 @@ Copy just `mgfx` (Windows `mgfx.exe`) anywhere on PATH. The CLI links in
 MGFX, SDL3, the JavaScript host and the p5 adapters. It starts a second
 copy of itself to run a script.
 
-The macOS, Windows and Linux CI packages also enable [video playback](../../Documentation/video.md),
-[Ableton Link and MIDI](../../Documentation/midi-and-link.md). On Ubuntu 24.04
+The macOS, Windows and Linux CI packages also enable [video playback](../../docs/video.md),
+[Ableton Link and MIDI](../../docs/midi-and-link.md). On Ubuntu 24.04
 install `libmpv2` for the Linux CLI and apps it compiles. macOS uses AVFoundation.
 Check the installed build with `mgfx capabilities --json`. Its `features` object
 should report `videoPlayback`, `abletonLink` and `midi` as true. Network sync
@@ -62,7 +65,8 @@ in packages so runtime diagnostics point back to TypeScript. The stack field
 retains generated locations. Packaged sketches run without esbuild. Watch
 reloads when the entry changes. Use tsc separately for type checking.
 
-For a TypeScript sketch, save this as `tsconfig.json` alongside `sketch.ts`.
+To precompile with `tsc` as an alternative to direct execution with esbuild,
+save this as `tsconfig.json` alongside `sketch.ts`.
 
 ```json
 {
@@ -88,9 +92,9 @@ npx --yes --package typescript@5.9.3 tsc -p .
 mgfx run dist/sketch.js --backend raster --screenshot preview.png
 ```
 
-`mgfx run` and `mgfx compile` take JavaScript. Point them at the emitted
-`.js` file. Keep assets relative to that file and use `.js` extensions for
-local imports.
+With this workflow, pass the emitted `.js` file to `mgfx run` or
+`mgfx compile`. Keep assets relative to that file and use `.js` extensions
+for local imports.
 
 For existing JavaScript, use the `jsconfig.json` that `mgfx init` writes
 as a template. Include your `mgfx.d.ts` and sketches, enable `checkJs` and
@@ -128,8 +132,10 @@ checks. Version 1 has these fields.
 
 Feature keys are `canvas2d`, `webgpu`, `webgl`, `webAudio`, `camera`, `midi`,
 `abletonLink`, `svg`, `paragraph`, `sfx`, `videoPlayback`, `webview`, `imgui`,
-`inputReplay` and `staticImports`. The last two indicate support for raster
-`--events` and automatic discovery of static imports during `compile`.
+`animationExport`, `screensaver`, `visualTests`, `typescriptTranspilation`, `parameters`,
+`stdioServer`, `discovery`, `deterministicRender`, `inputReplay` and
+`staticImports`. The last two indicate support for raster `--events` and
+automatic discovery of static imports during `compile`.
 Backend restrictions still apply. For example, WebGPU requires the GPU backend.
 
 `run`, `compile` and compiled executables default to text diagnostics.

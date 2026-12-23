@@ -6,6 +6,7 @@ The MGFX ResourceManager provides a unified API for loading images across differ
 
 ```cpp
 #include <mgfx/mgfx.h>
+#include "include/core/SkImage.h"
 
 // Create resource manager with base path
 mgfx::ResourceManager resources("assets");
@@ -15,7 +16,7 @@ auto image = resources.loadImage("res://images/logo.png");
 
 // Draw with Canvas2D
 mgfx::Canvas2D ctx(skCanvas);
-ctx.drawImage(image.get(), 100, 100);
+if (image) ctx.drawImage(image.get(), 100, 100);
 ```
 
 ## Virtual Path Scheme
@@ -78,17 +79,17 @@ ResourceManager supports automatic `@2x` image selection for high-DPI displays:
 
 ```cpp
 // Get display scale from window
-float scale = window->displayScale();  // 2.0 on Retina
+float scale = window->effectiveScale();
 
 // Load with automatic @2x selection
-mgfx::ScaledImage img = resources.loadScaledImage("res://img/knob.png", scale);
+mgfx::ScaledImage img = resources.loadScaledImage("res://images/knob.png", scale);
 // On Retina: loads knob@2x.png if available
 
 // ScaledImage provides logical dimensions
 img.width();   // 48 (logical)
 img.height();  // 48 (logical)
-img.scale;     // 2.0
-img.image;     // sk_sp<SkImage> with 96x96 pixels
+img.scale();   // 2.0 for the @2x variant
+img.skImage(); // Reference to the sk_sp<SkImage> (96x96 pixels at @2x)
 ```
 
 ### @2x Naming Convention
@@ -130,7 +131,7 @@ ctx.drawImage(resources, "res://images/logo.png", x, y);
 ctx.drawImage(resources, "res://images/logo.png", x, y, width, height);
 
 // Draw ScaledImage (HiDPI-aware)
-mgfx::ScaledImage img = resources.loadScaledImage("res://img/knob.png", scale);
+mgfx::ScaledImage img = resources.loadScaledImage("res://images/knob.png", scale);
 ctx.drawImage(img, x, y);              // Uses logical dimensions
 ctx.drawImage(img, x, y, w, h);        // Custom size
 ```
@@ -192,7 +193,7 @@ public:
     // Returns: file path, "[embedded]", or "" if not found
 
     // === Embedding System (called by generated code) ===
-    static void registerEmbedded(const char* path, const void* data, size_t size);
+    static void registerEmbedded(const char* virtualPath, std::span<const std::byte> data);
 };
 
 // Shader types for loadShader()
@@ -206,19 +207,16 @@ enum class ShaderType {
 ### ScaledImage
 
 ```cpp
-struct ScaledImage {
-    sk_sp<SkImage> image;   // The actual image data
-    float scale = 1.0f;     // 1.0 for @1x, 2.0 for @2x
-
-    // Check if valid
+class ScaledImage {
+public:
     explicit operator bool() const;
-
-    // Get raw pointer
-    SkImage* get() const;
-
-    // Logical dimensions (for layout)
-    int width() const;   // image->width() / scale
-    int height() const;  // image->height() / scale
+    SkImage* get() const;                 // Borrowed pointer
+    const sk_sp<SkImage>& skImage() const;
+    sk_sp<SkImage>& skImage();
+    float scale() const;
+    void setScale(float s);
+    int width() const;                    // Logical dimensions
+    int height() const;
 };
 ```
 
@@ -276,7 +274,9 @@ ctx.drawSVG(svg, x, y);           // Draw at intrinsic size
 ctx.drawSVG(svg, x, y, 100, 100); // Draw scaled to size
 ```
 
-SVG documents share the underlying `SkSVGDOM` when cached, but each returned `SVGDocument` can have its own container size set independently.
+The cache keeps the source bytes. Each `loadSVG()` call parses them into an
+independent `SVGDocument`, so `setContainerSize()` affects only that document.
+Copies of one `SVGDocument` still share a DOM.
 
 ## Raw Data Loading
 
@@ -380,6 +380,7 @@ Load and decode audio files for use with `SfxEngine`:
 
 ```cpp
 #include <mgfx/mgfx_sfx.h>
+#include <mgfx/mgfx_audio_decode.h>
 #include <mgfx/mgfx_resources.h>
 
 mgfx::ResourceManager resources("assets");
@@ -467,41 +468,33 @@ mgfx_embed_resources(TARGET my_game
 ResourceManager uses `std::shared_mutex` for thread-safe caching:
 - Multiple threads can load/read images concurrently
 - Cache writes are exclusive
-- Safe to use from multiple windows
+- Cache locking does not cover subsequent mutations of shared objects such as a copied `SVGDocument`.
 
 ## Example: Complete HiDPI Setup
 
 ```cpp
-class MyApp {
-    std::unique_ptr<mgfx::Context> ctx_ = mgfx::Context::Create(mgfx::Config{});
-    mgfx::Window* window_ = ctx_->windows()[0];
-    mgfx::ResourceManager resources_{"assets"};
-    mgfx::ScaledImage knob_;
-    mgfx::ScaledImage slider_;
+#include <mgfx/mgfx.h>
 
-public:
-    MyApp() {
-        loadResources();
-        window_->setSkiaRenderCallback([this](SkCanvas* canvas) {
-            render(canvas);
-        });
-    }
-
-    void loadResources() {
-        float scale = window_->effectiveScale();
-        knob_ = resources_.loadScaledImage("res://img/knob.png", scale);
-        slider_ = resources_.loadScaledImage("res://img/slider.png", scale);
-    }
-
-    void render(SkCanvas* skCanvas) {
-        mgfx::Canvas2D ctx(skCanvas);
-        ctx.scale(window_->effectiveScale(), window_->effectiveScale());
-
-        // Draw at logical size - crisp on all displays
-        ctx.drawImage(knob_, 100, 100);
-        ctx.drawImage(slider_, 200, 100);
-    }
-};
+int main() {
+    mgfx::ResourceManager resources("assets");
+    mgfx::ScaledImage knob;
+    float loadedScale = 0;
+    auto ctx = mgfx::Context::Create(mgfx::Config{
+        .title = "HiDPI", .width = 400, .height = 300});
+    if (!ctx) return 1;
+    auto* window = ctx->windows().front();
+    window->setSkiaRenderCallback([&](SkCanvas* canvas) {
+        float scale = window->effectiveScale();
+        if (scale != loadedScale) {
+            knob = resources.loadScaledImage("res://images/knob.png", scale);
+            loadedScale = scale;
+        }
+        mgfx::Canvas2D painter(canvas);
+        painter.scale(scale, scale);
+        if (knob) painter.drawImage(knob, 100, 100);
+    });
+    ctx->run();
+}
 ```
 
 ## JavaScript API
@@ -519,7 +512,7 @@ const blender = RuntimeShader.fromResource('res://blenders/softlight.sksl', 'ble
 // Set uniforms and draw
 shader.setUniform('iTime', performance.now() / 1000);
 shader.setUniform('iResolution', canvas.width, canvas.height);
-shader.draw(ctx);
+shader.drawFullscreen();
 
 // Also available: load from filesystem path
 const localShader = RuntimeShader.fromFile('path/to/shader.sksl');
@@ -552,11 +545,13 @@ clickSound.unload();
 
 ```javascript
 // Load and draw images
-const img = new Image('res://images/logo.png');
-ctx.drawImage(img, 100, 100);
-
-// With dimensions
-ctx.drawImage(img, x, y, width, height);
+const img = new Image();
+img.src = 'res://images/logo.png';
+if (img.complete) {
+    ctx.drawImage(img, 100, 100);
+    // Or specify the destination size.
+    ctx.drawImage(img, x, y, width, height);
+}
 ```
 
 ## Debugging

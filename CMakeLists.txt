@@ -1153,7 +1153,7 @@ if(MGFX_BUILD_TESTS AND SKIA_USE_GRAPHITE AND NOT EMSCRIPTEN AND NOT IOS)
 endif()
 
 # Video playback test. On iOS it is built for the simulator and run with
-# `xcrun simctl spawn booted <build>/video_test` (see Documentation/video.md).
+# `xcrun simctl spawn booted <build>/video_test` (see docs/video.md).
 if(MGFX_BUILD_TESTS AND MGFX_ENABLE_VIDEO)
   if(MGFX_VIDEO_BACKEND STREQUAL "avfoundation")
     add_executable(video_test tests/video_test.cpp tests/video_test_movie_avfoundation.mm)

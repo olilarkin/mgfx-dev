@@ -568,11 +568,10 @@ Feed a preallocated `PeakSender`, `BufferSender` or `SpectrumSender` from
 the audio callback. Drain it on the widget owner thread before drawing.
 See the [audio pipeline](audio_visualization.md#quick-start) for a stereo example.
 
-`VectorMeter::setValueFromAudio()` updates a plain clipping flag alongside
-its atomic value. Concurrent drawing or clip resets can race with that
-write. Use `setValue()` on the owning thread. For `VectorPeakAvgMeter`,
-`setValues()` also marks the control dirty, which `setValuesFromAudio()`
-does not do. The scope, spectrum and display methods below take locks.
+`VectorMeter::setValueFromAudio()` and `VectorPeakAvgMeter::setValuesFromAudio()`
+are safe to call from the audio thread. They do not mark the control dirty, so
+request redraws from the UI thread. `setValue()` and `setValues()` do mark it
+dirty and belong on the owning thread. The scope, spectrum and display methods below take locks.
 
 ```cpp
 // Widget owner thread

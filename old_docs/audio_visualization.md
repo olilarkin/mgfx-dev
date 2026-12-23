@@ -89,7 +89,7 @@ read selects the latest frame and the previous view expires.
 // A 1024-point SpectrumSender produces 512 magnitude bins per channel.
 mgfx::AudioDataBridge bridge({.fftSize = 512, .waveformSize = 512});
 
-// After collecting 512 bins and 512 samples on the UI thread
+// On the producer thread, after collecting 512 bins and 512 samples
 bridge.writeFFT(magnitudes, 512, 0);     // channel 0
 bridge.writeWaveform(samples, 512, 0);
 bridge.swapBuffers();                     // atomic, makes writes visible
@@ -103,22 +103,24 @@ if (bridge.hasNewData()) {
 
 For JavaScript builds, call `bridge.bindToJS(jsContext, "audioData")` during
 UI setup before starting audio. Run the script's `audioData.getFFT(0)`
-and `audioData.getWaveform(0)` reads on that same thread.
+and `audioData.getWaveform(0)` reads on the UI thread.
 
 ### 3. SpectralHistory (`mgfx_spectral_history.h`)
 
 Store recent FFT frames in a circular buffer for spectrograms and waterfalls.
-Have one thread push and read the history. The next write can overwrite
-the oldest slot while `copyToBuffer()` is reading it. An atomic write
-index alone cannot protect those samples.
+One producer thread pushes frames and one consumer thread reads them.
+`pushFrame()` never waits or allocates. If the producer overtakes a bulk copy,
+the copy restarts, so it never mixes generations. A pointer from `getFrame()`
+survives later pushes, but a later read by the consumer can invalidate it.
+Stop both threads before calling `clear()` or destroying the history.
 
 ```cpp
 mgfx::SpectralHistory<512, 128> history;  // 512 bins, 128 frames
 
-// On the render thread, after receiving an FFT frame from a sender
+// Producer thread (audio or FFT)
 history.pushFrame(magnitudes, numBins);
 
-// Read on that same thread before pushing another frame.
+// Consumer thread (render)
 const float* current = history.getFrame(0);    // most recent
 const float* prev = history.getFrame(1);       // one frame back
 history.copyToBuffer(linearBuffer);             // all frames, oldest→newest
@@ -139,9 +141,8 @@ history.copyToBuffer(linearBuffer);             // all frames, oldest→newest
 | `VectorPlot` | Function/data plotter | `setPoints()` / `setFunction()` |
 
 Call these methods on the widget owner thread. `VectorMeter::setValueFromAudio()`
-writes a non-atomic clipping flag that drawing and UI actions also access.
-`VectorPeakAvgMeter::setValuesFromAudio()` stores atomic values without
-marking the widget dirty. `pushSamples()`, `setSpectrum()` and `pushValue()`
+and `VectorPeakAvgMeter::setValuesFromAudio()` store atomic values and are safe
+on the audio thread, but do not mark the widget dirty. `pushSamples()`, `setSpectrum()` and `pushValue()`
 take mutexes.
 
 ## Window Functions (`mgfx_window_function.h`)
@@ -183,10 +184,10 @@ Preallocate the buffers the callback uses before playback.
 | Scenario | Recommended |
 |----------|-------------|
 | Widget-based meters/scopes/spectrum | Sender system |
-| JavaScript visualization scripts | Drain a sender into a UI-owned AudioDataBridge |
-| Spectrogram / waterfall / 3D history | Drain a sender into render-owned SpectralHistory |
+| JavaScript visualization scripts | AudioDataBridge, one producer thread and script reads on the UI thread |
+| Spectrogram / waterfall / 3D history | Push FFT frames into SpectralHistory, read on the render thread |
 | Simple peak meter only | PeakSender and `setValue()` on the widget owner thread |
-| Custom WebGPU rendering with FFT | Queue completed frames and update SpectralHistory on the render thread |
+| Custom WebGPU rendering with FFT | Push FFT frames into SpectralHistory, read on the render thread |
 
 ## Example Apps
 

@@ -35,6 +35,7 @@ private:
     void createWidgets();
     void relayout();  // Recalculate widget positions on resize
 
+    mgfx::Modifiers modifiers_;
     mgfx::Window* window_;
     std::unique_ptr<mgfx::WidgetContext> widgetContext_;
     SkiaCallback skiaCallback_;  // Stored callback for external wrapping

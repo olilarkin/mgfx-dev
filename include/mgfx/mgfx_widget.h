@@ -70,7 +70,7 @@ struct Modifiers {
     bool any() const { return shift || ctrl || alt || gui; }
 
     /// Create from SDL modifier mask
-    static Modifiers fromSDL(uint16_t sdlMod);
+    static MGFX_API Modifiers fromSDL(uint16_t sdlMod);
 };
 
 /// Key codes for widget keyboard events.

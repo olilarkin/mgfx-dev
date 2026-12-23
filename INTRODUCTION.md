@@ -356,7 +356,7 @@ JavaScript scripting with hot-reload enables fast iteration:
 
 ```bash
 # Clone with submodules
-git clone --recursive https://github.com/iPlug3/mgfx.git
+git clone --recursive https://github.com/olilarkin/mgfx.git
 cd mgfx
 
 # Build (first build fetches Skia, may take a few minutes)

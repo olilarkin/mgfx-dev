@@ -17,7 +17,7 @@ Install Git, a C++20 compiler, CMake 3.25+ and Ninja. The macOS and Linux
 commands also use Make. The first build downloads Skia and Dawn.
 
 ```sh
-git clone --recurse-submodules https://github.com/iPlug3/mgfx.git
+git clone --recurse-submodules https://github.com/olilarkin/mgfx.git
 cd mgfx
 ```
 
@@ -79,7 +79,7 @@ On Windows, Git creates the link only when `core.symlinks` is enabled.
 ### Claude Code
 
 ```
-/plugin marketplace add iPlug3/mgfx
+/plugin marketplace add olilarkin/mgfx
 /plugin install mgfx-cli@mgfx
 /plugin install mgfx-framework@mgfx
 ```
@@ -87,7 +87,7 @@ On Windows, Git creates the link only when `core.symlinks` is enabled.
 ### Codex
 
 ```sh
-codex plugin marketplace add iPlug3/mgfx
+codex plugin marketplace add olilarkin/mgfx
 codex plugin add mgfx-cli@mgfx
 codex plugin add mgfx-framework@mgfx
 ```
@@ -97,8 +97,8 @@ codex plugin add mgfx-framework@mgfx
 Use the [skills installer](https://github.com/vercel-labs/skills) with Node.js.
 
 ```sh
-npx skills add iPlug3/mgfx                    # choose skills and agents
-npx skills add iPlug3/mgfx --skill mgfx-cli   # only the CLI skill
+npx skills add olilarkin/mgfx                    # choose skills and agents
+npx skills add olilarkin/mgfx --skill mgfx-cli   # only the CLI skill
 ```
 
 ## Guides

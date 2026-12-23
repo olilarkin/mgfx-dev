@@ -34,9 +34,9 @@ from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parent.parent
 EXCLUDE = ROOT / "scripts/public-exclude.txt"
-PUBLIC = "git@github.com:iPlug3/mgfx.git"
+PUBLIC = "git@github.com:olilarkin/mgfx.git"
 SOURCE = "origin"
-CI_REPO = "iPlug3/mgfx-dev"
+CI_REPO = "olilarkin/mgfx-dev"
 CI_WORKFLOWS = ("Native build", "Native regression tests")
 MAX_FILE = 5 * 1024 * 1024
 
@@ -45,7 +45,7 @@ FORBIDDEN = {
     "private key": re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY"),
     "access token": re.compile(r"\b(ghp_\w{30}|github_pat_\w{30}|AKIA[0-9A-Z]{16}|sk-ant-[\w-]{20}|xox[abpr]-[\w-]{10})"),
     "path on someone's computer": re.compile(r"/Users/(?!Shared\b)[a-z]\w*/|[A-Z]:\\Users\\\w+\\"),
-    "link to the private repository": re.compile(r"github\.com[:/](olilarkin/mgfx|iPlug3/mgfx-dev)\b", re.I),
+    "link to the private repository": re.compile(r"github\.com[:/](olilarkin|iPlug3)/mgfx-dev\b", re.I),
 }
 
 dry_run = False

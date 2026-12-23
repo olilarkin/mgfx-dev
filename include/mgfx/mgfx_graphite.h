@@ -19,7 +19,7 @@ namespace mgfx {
 class Context;
 class Window;
 
-// SkiaRenderCallback is defined in mgfx_types.h (when MGFX_HAS_GRAPHITE is set)
+// SkiaRenderCallback is defined in mgfx_types.h
 
 // Wraps a Skia Graphite Recorder for per-window rendering
 class MGFX_API GraphiteRecorder {

@@ -144,7 +144,6 @@ static sk_sp<SkImage> createTestPattern(int width, int height) {
 WidgetDemo::WidgetDemo(mgfx::Context& ctx)
     : window_(ctx.windows()[0]) {
 
-#ifdef MGFX_HAS_GRAPHITE
     // Create widget context
     widgetContext_ = std::make_unique<mgfx::WidgetContext>(window_);
 
@@ -156,7 +155,6 @@ WidgetDemo::WidgetDemo(mgfx::Context& ctx)
         onRender(canvas);
     };
     window_->setSkiaRenderCallback(skiaCallback_);
-#endif
 
     // Set up event callback
     window_->setEventCallback([this](const mgfx::Event& event) {

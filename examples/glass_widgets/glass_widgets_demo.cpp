@@ -855,7 +855,6 @@ namespace {
 GlassWidgetsDemo::GlassWidgetsDemo(mgfx::Context& ctx)
     : window_(ctx.windows()[0]) {
 
-#ifdef MGFX_HAS_GRAPHITE
     // Create widget context
     widgetContext_ = std::make_unique<mgfx::WidgetContext>(window_);
 
@@ -883,7 +882,6 @@ GlassWidgetsDemo::GlassWidgetsDemo(mgfx::Context& ctx)
     window_->setSkiaRenderCallback([this](SkCanvas* canvas) {
         onRender(canvas);
     });
-#endif
 
     // Set up event callback
     window_->setEventCallback([this](const mgfx::Event& event) {

@@ -1,4 +1,4 @@
-if(NOT MGFX_ENABLE_JS OR NOT SKIA_USE_GRAPHITE OR EMSCRIPTEN OR IOS OR VISIONOS OR ANDROID)
+if(NOT MGFX_ENABLE_JS OR EMSCRIPTEN OR IOS OR VISIONOS OR ANDROID)
   message(FATAL_ERROR "MGFX_BUILD_CLI requires desktop MGFX with JS and Graphite")
 endif()
 if(NOT MGFX_STATIC)
@@ -6,7 +6,7 @@ if(NOT MGFX_STATIC)
 endif()
 
 set(p5_adapters host.js sound.js)
-add_executable(mgfx_cli cli/main.cpp cli/server.cpp cli/typescript.cpp cli/diagnostics.cpp cli/raster.cpp examples/js_canvas/main.cpp)
+add_executable(mgfx_cli tools/cli/main.cpp tools/cli/server.cpp tools/cli/typescript.cpp tools/cli/diagnostics.cpp tools/cli/raster.cpp tools/cli/script_runner.cpp)
 target_compile_definitions(mgfx_cli PRIVATE MGFX_CLI_SINGLE MGFX_CLI_RUNTIME)
 
 # The p5 adapters, which js_canvas_demo reads beside it, as C++ strings.
@@ -14,7 +14,7 @@ target_compile_definitions(mgfx_cli PRIVATE MGFX_CLI_SINGLE MGFX_CLI_RUNTIME)
 set(content "#pragma once\n#include <string_view>\nnamespace mgfx_cli {\n")
 string(APPEND content "inline std::string_view p5Adapter(std::string_view name) {\n")
 foreach(script IN LISTS p5_adapters)
-  set(file "${CMAKE_CURRENT_SOURCE_DIR}/examples/js_canvas/scripts/p5/${script}")
+  set(file "${CMAKE_CURRENT_SOURCE_DIR}/tools/cli/p5/${script}")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${file}")
   file(READ "${file}" source)
   string(FIND "${source}" ")mgfx_p5\"" clash)
@@ -38,7 +38,7 @@ file(CONFIGURE OUTPUT "${generated}/mgfx_types.h"
   CONTENT [=[#pragma once
 inline constexpr char mgfxTypes[] = R"mgfx_ts(@types@)mgfx_ts";
 ]=] @ONLY)
-target_include_directories(mgfx_cli PRIVATE "${generated}" "${CMAKE_CURRENT_SOURCE_DIR}/cli")
+target_include_directories(mgfx_cli PRIVATE "${generated}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/cli")
 
 target_include_directories(mgfx_cli SYSTEM PRIVATE "${CHOC_INCLUDE_DIR}")
 set_target_properties(mgfx_cli PROPERTIES OUTPUT_NAME mgfx ARCHIVE_OUTPUT_NAME mgfx_cli CXX_STANDARD 20)
@@ -62,10 +62,10 @@ target_link_libraries(mgfx_cli PRIVATE example_common)
 if(APPLE)
   # Camera and microphone access need usage descriptions. The CLI is a plain
   # executable, so embed them in the binary, where installed and extracted copies keep them.
-  set(plist "${CMAKE_CURRENT_SOURCE_DIR}/cli/Info.plist")
+  set(plist "${CMAKE_CURRENT_SOURCE_DIR}/tools/cli/Info.plist")
   target_link_options(mgfx_cli PRIVATE "LINKER:-sectcreate,__TEXT,__info_plist,${plist}")
   # Compress the native template since compiled apps also copy the CLI.
-  set(saver_dir "${CMAKE_CURRENT_SOURCE_DIR}/examples/screensaver")
+  set(saver_dir "${CMAKE_CURRENT_SOURCE_DIR}/tools/cli/screensaver")
   set(saver_zip "${generated}/saver-$<CONFIG>.zip")
   add_custom_command(OUTPUT "${saver_zip}"
     COMMAND ${CMAKE_COMMAND} -E rm -f "${saver_zip}"
@@ -74,7 +74,7 @@ if(APPLE)
     DEPENDS mgfx_saver_host screensaver_thumbnail "${saver_dir}/Info.plist" "${saver_dir}/package.sh"
     VERBATIM)
   target_compile_definitions(mgfx_cli PRIVATE MGFX_SAVER_HOST="$<TARGET_FILE_NAME:mgfx_saver_host>")
-  target_sources(mgfx_cli PRIVATE cli/saver_mac.cpp "${saver_zip}")
+  target_sources(mgfx_cli PRIVATE tools/cli/saver_mac.cpp "${saver_zip}")
   target_link_options(mgfx_cli PRIVATE "LINKER:-sectcreate,__DATA_CONST,__mgfx_saver,${saver_zip}")
   set_property(TARGET mgfx_cli APPEND PROPERTY LINK_DEPENDS "${plist}" "${saver_zip}")
 endif()
@@ -85,15 +85,15 @@ if(CMAKE_SYSTEM_NAME MATCHES "Linux|BSD")
   if(NOT MGFX_XLIB_INCLUDE_DIR)
     message(FATAL_ERROR "The mgfx CLI's Linux screen savers need the X11 headers (libx11-dev, libX11-devel)")
   endif()
-  target_sources(mgfx_cli PRIVATE examples/screensaver/SaverLinux.cpp examples/screensaver/X11Window.cpp)
-  set_source_files_properties(examples/screensaver/X11Window.cpp PROPERTIES
+  target_sources(mgfx_cli PRIVATE tools/cli/screensaver/SaverLinux.cpp tools/cli/screensaver/X11Window.cpp)
+  set_source_files_properties(tools/cli/screensaver/X11Window.cpp PROPERTIES
     INCLUDE_DIRECTORIES "${MGFX_XLIB_INCLUDE_DIR}")
   find_package(Threads REQUIRED)
   target_link_libraries(mgfx_cli PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
 endif()
 
 if(WIN32)
-  target_sources(mgfx_cli PRIVATE examples/screensaver/Saver.cpp)
+  target_sources(mgfx_cli PRIVATE tools/cli/screensaver/Saver.cpp)
   target_link_libraries(mgfx_cli PRIVATE shell32 user32 gdi32)
   target_link_options(mgfx_cli PRIVATE "LINKER:/STACK:8388608")
   enable_language(RC)
@@ -135,7 +135,7 @@ if(WIN32)
     file(CONFIGURE OUTPUT "${generated}/runtime.rc" CONTENT "${resources}")
     # llvm-rc does not report RCDATA inputs in its dependency file.
     set_source_files_properties("${generated}/runtime.rc" PROPERTIES OBJECT_DEPENDS "${resource_inputs}")
-    target_sources(mgfx_cli PRIVATE cli/windows.cpp "${generated}/runtime.rc")
+    target_sources(mgfx_cli PRIVATE tools/cli/windows.cpp "${generated}/runtime.rc")
   endif()
 endif()
 
@@ -164,13 +164,13 @@ endif()
 
 if(MGFX_BUILD_TESTS AND TARGET qjs)
   if(NOT TARGET screensaver_test AND WIN32)
-    add_executable(screensaver_test examples/screensaver/Test.cpp)
+    add_executable(screensaver_test tools/cli/screensaver/Test.cpp)
     target_compile_features(screensaver_test PRIVATE cxx_std_20)
     target_link_libraries(screensaver_test PRIVATE user32 gdi32)
   elseif(NOT TARGET screensaver_test AND NOT APPLE)
     # Hosts the saver in an X11 window, as XScreenSaver's preview does.
     find_package(X11 REQUIRED)
-    add_executable(screensaver_test examples/screensaver/TestLinux.cpp)
+    add_executable(screensaver_test tools/cli/screensaver/TestLinux.cpp)
     target_compile_features(screensaver_test PRIVATE cxx_std_20)
     target_link_libraries(screensaver_test PRIVATE X11::X11)
   endif()

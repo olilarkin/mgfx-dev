@@ -18,10 +18,8 @@ static_assert(static_cast<int>(GamepadSensor::GyroscopeRight) == SDL_SENSOR_GYRO
 
 namespace {
 
-// Every controller is opened once for the process, whichever Context saw it
-// arrive: SDL's devices are global, and in plugin mode only one of several
-// contexts gets each device event. The mutex also keeps a device from being
-// closed (main thread) while a render thread reads it.
+// Contexts sharing SDL receive the same device events. Open each controller
+// once and keep it alive while a render thread reads it.
 struct Device {
     JoystickID id = 0;
     int slot = -1;

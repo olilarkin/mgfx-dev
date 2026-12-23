@@ -48,4 +48,4 @@ Movie output with `render` also requires ffmpeg. For PNG frames use `-o 'koi-{fr
 build/cli/mgfx run build/typescript/koi.js --backend raster --width 960 --height 640 --frames 45 --screenshot koi.png
 ```
 
-For a standalone project, see [the CLI guide](../../cli/README.md#typescript-and-javascript-editors).
+For a standalone project, see [the CLI guide](../../tools/cli/README.md#typescript-and-javascript-editors).

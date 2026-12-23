@@ -1,3 +1,8 @@
+---
+name: mgfx-plugins
+description: Embed MGFX in audio plugins and other host applications. Use for plugin mode, attaching to an existing NSView or HWND, non-blocking rendering with start() and stop(), or conflicts between plugins in one host.
+---
+
 # mgfx-plugins Skill
 
 Use this skill when the user asks about plugin mode, embedding MGFX in host applications, NSView/HWND attachment, or non-blocking rendering.
@@ -36,10 +41,10 @@ MGFX supports two run modes:
 ### Blocking Mode (Standalone)
 
 ```cpp
-mgfx::Context ctx(config);
-auto* window = ctx.createWindow({...});
+auto ctx = mgfx::Context::Create(config);  // nullptr on failure
+auto* window = ctx->windows()[0];
 window->setRenderCallback([](auto) { /* render */ });
-ctx.run();  // Blocks until all windows close
+ctx->run();  // Blocks until all windows close
 ```
 
 ### Non-blocking Mode (Plugin)
@@ -51,7 +56,8 @@ window->setRenderCallback([](auto) { /* render */ });
 
 ctx->start();  // Starts rendering thread, returns immediately
 
-// ... plugin continues running ...
+// Regularly on the host's UI thread (e.g. a timer) while the editor is open:
+ctx->pollEvents();  // dispatches this context's events
 
 ctx->stop();   // Stops rendering thread
 ```
@@ -90,7 +96,7 @@ Use `postUpdate()` for thread-safe updates from host threads:
 
 ```cpp
 // From audio thread or host callback
-ctx->postUpdate([](mgfx::Context& ctx) {
+ctx->postUpdate([this, newValue] {
     // This runs on the render thread
     // Safe to update rendering state here
     myParameter = newValue;
@@ -103,8 +109,16 @@ Handle resize from the host:
 
 ```cpp
 void onHostResize(int newWidth, int newHeight) {
-    window->resize(newWidth, newHeight);
+    window->setSize(newWidth, newHeight);
 }
+```
+
+SDL can't see the display scale change of an embedded view, so its pixel size can stay at the one it was
+created with and the result looks blurry or stretched. If the host view knows its backing pixels
+(`convertSizeToBacking:` on macOS), pass them:
+
+```cpp
+window->setSizePixels(newWidth, newHeight, backingWidth, backingHeight);
 ```
 
 ## Static Linking
@@ -187,9 +201,15 @@ public:
         config.height = height;
 
         ctx_ = mgfx::Context::Create(config);
+        if (!ctx_) return;
         auto* window = ctx_->windows()[0];
         window->setRenderCallback([this](auto e) { render(e); });
         ctx_->start();
+    }
+
+    // Call from a host UI timer. Cancel the timer before close()
+    void idle() {
+        if (ctx_) ctx_->pollEvents();
     }
 
     void close() {
@@ -200,8 +220,8 @@ public:
     }
 
     void resize(int width, int height) {
-        if (ctx_ && !ctx_->windows().empty()) {
-            ctx_->windows()[0]->resize(width, height);
+        if (ctx_ && ctx_->windowCount() > 0) {
+            ctx_->windows()[0]->setSize(width, height);
         }
     }
 

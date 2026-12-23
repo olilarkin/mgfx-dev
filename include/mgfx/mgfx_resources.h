@@ -160,9 +160,8 @@ public:
      *
      * Path format: "res://path/to/icon.svg"
      *
-     * SVG documents are cached after first load. The cached SVGDocument
-     * shares the underlying SkSVGDOM, so container size can still be set
-     * per-use via setContainerSize().
+     * The cache retains the source bytes. Each load creates an independent
+     * DOM so setContainerSize() affects only the returned document.
      *
      * @param path Virtual path starting with "res://"
      * @return Loaded SVGDocument, or empty document on failure

@@ -4,14 +4,12 @@
 #include <mgfx/mgfx_events.h>
 #include <SDL3/SDL.h>
 
-#ifdef MGFX_HAS_GRAPHITE
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkFont.h"
 #include "include/core/SkFontMgr.h"
 #include "include/core/SkFontStyle.h"
 #include <mgfx/mgfx_fonts.h>
-#endif
 
 // CHOC audio file reader
 #include "choc/audio/choc_AudioFileFormat_WAV.h"
@@ -201,7 +199,6 @@ void WaveformDemo::loadFile(const std::string& path) {
 }
 
 void WaveformDemo::render(SkCanvas* canvas) {
-#ifdef MGFX_HAS_GRAPHITE
     // Update playback state from audio thread
     updatePlaybackState();
 
@@ -282,9 +279,6 @@ void WaveformDemo::render(SkCanvas* canvas) {
 
     // Restore HiDPI scale
     canvas->restore();
-#else
-    (void)canvas;
-#endif
 }
 
 void WaveformDemo::handleEvent(const mgfx::Event& event) {

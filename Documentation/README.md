@@ -6,34 +6,57 @@ A multi-window WebGPU graphics framework using SDL3 for window management, desig
 
 ### Quick Example
 
+Save this as `main.cpp` alongside the [CMake project](../README.md#cmake-integration).
+
 ```cpp
 #include <mgfx/mgfx.h>
+#include <mgfx/mgfx_canvas.h>
+#include "include/core/SkCanvas.h"
 
 int main() {
-    auto ctx = mgfx::Context::Create(mgfx::Config{.title = "My App", .width = 800, .height = 600});
+    auto ctx = mgfx::Context::Create({.title = "Hello MGFX", .width = 800, .height = 600});
     if (!ctx) return 1;
-    auto* win = ctx->windows().front();
-    win->setRenderCallback([](WGPURenderPassEncoder e) { /* render */ });
-    win->setEventCallback([](const mgfx::Event& e) { /* handle events */ });
+
+    auto* window = ctx->windows().front();
+    window->setSkiaRenderCallback([window](SkCanvas* skCanvas) {
+        // Draw in logical coordinates on HiDPI displays
+        skCanvas->scale(window->effectiveScale(), window->effectiveScale());
+        mgfx::Canvas2D canvas(skCanvas);
+        canvas.setFillStyle("#1a1a2e");
+        canvas.fillRect(0, 0, window->width(), window->height());
+        canvas.setFillStyle("#ffffff");
+        canvas.setFont("bold 48px sans-serif");
+        canvas.fillText("Hello, MGFX!", 60, 120);
+    });
+    window->setEventCallback([](const mgfx::Event&) { /* handle events */ });
 
     ctx->run();  // Blocking event loop
     return 0;
 }
 ```
 
+For WebGPU rendering, use `setRenderCallback()`, which passes a
+`WGPURenderPassEncoder`. `createWindow()` opens more windows.
+
 ### Plugin Integration
 
 ```cpp
-// Attach to existing NSView (macOS) or HWND (Windows)
-mgfx::Config config;
-config.nativeView = parentView;
-config.width = 800;
-config.height = 600;
+#include <mgfx/mgfx.h>
 
-auto ctx = mgfx::Context::Create(config);
-if (!ctx) return;
-ctx->windows().front()->setRenderCallback([](WGPURenderPassEncoder e) { /* render */ });
-ctx->start();  // Vsync-driven thread (non-blocking)
+// Pass an NSView on macOS or an HWND on Windows.
+std::unique_ptr<mgfx::Context> attachEditor(void* parentView) {
+    mgfx::Config config;
+    config.nativeView = parentView;
+    config.width = 800;
+    config.height = 600;
+
+    auto ctx = mgfx::Context::Create(config);
+    if (!ctx) return nullptr;
+    auto* window = ctx->windows().front();
+    window->setRenderCallback([](WGPURenderPassEncoder) { /* render */ });
+    ctx->start();
+    return ctx;
+}
 ```
 
 For independent rendering and teardown, create one context per editor.
@@ -190,6 +213,9 @@ The MGFX API is organized into the following modules:
 
 ## Topic Documentation
 
+- [MIDI and Ableton Link](midi-and-link.md)
+- [Video playback](video.md)
+- [JavaScript and TypeScript CLI](../cli/README.md)
 - @ref widgets.md "Widget System Guide"
 - @ref widget_controls.md "Widget Controls Reference"
 - @ref resources.md "Resource Management"
@@ -203,16 +229,25 @@ The MGFX API is organized into the following modules:
 - **Thread-safe updates** - `postUpdate()` queue for safe cross-thread communication
 
 ### 2D Graphics (Skia Graphite)
-- **Canvas2D API** - HTML5 Canvas-compatible 2D rendering context
+- **Canvas2D API** - Paths, images, text, clipping, transforms, shadows and compositing
 - **Path2D** - Reusable path objects with SVG path data string support
 - **Gradients & Patterns** - Linear/radial gradients and image patterns
-- **Runtime Shaders** - Custom GPU effects via SkSL (Skia Shading Language)
+- **Runtime shaders** - SkSL shaders, color filters and blenders with uniforms
+- **SVG** - Load vector graphics with `SVGDocument` and draw them with `drawSVG()`
+- **Rich text** - Styled paragraphs, bidirectional layout, custom fonts and hit testing
+- **Resources** - Load and cache images, fonts and shaders with `res://` paths, including HiDPI images and embedded assets
 
 ### Widget System
 - **Base Widget class** - Focus, animation, accessibility support
 - **Container layouts** - FlexRow, FlexColumn, Manual positioning
 - **Control widgets** - Knobs, sliders, switches, meters, text input
 - **Vector, Bitmap, SVG controls** - Multiple rendering approaches
+- **Dear ImGui** - Optional per-window contexts with automatic input routing and HiDPI font scaling
+
+### JavaScript and TypeScript
+- **Scripting** - QuickJS, ES modules, Canvas2D, WebGPU, input events and live reload
+- **Libraries** - Run p5.js sketches with `mgfx run --p5 sketch.js` or use Three.js and TypeGPU with WebGPU
+- **Packaging** - Build native executables, portable bundles and screen savers with the [CLI](../cli/README.md#package)
 
 ### Event System
 - **Unified Event type** - Consistent handling across all input types
@@ -224,8 +259,13 @@ The MGFX API is organized into the following modules:
 - **Message boxes** - System alert dialogs
 - **Color picker** - Native color chooser
 - **Popup menus** - Native context menus
+- **Clipboard and drag and drop** - Exchange text and files with other apps
 
 ## Building
+
+The [Makefile](../Makefile) uses Ninja and automatically uses ccache when
+available. On macOS, install both with `brew install ninja ccache`.
+To build directly with CMake, choose one of the following approaches.
 
 ```bash
 # With CMake Presets (recommended)
@@ -237,10 +277,22 @@ cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
 
+When [linking the mgfx target](../README.md#cmake-integration), use
+`#include <mgfx/mgfx.h>` or a specific header such as
+`#include <mgfx/mgfx_canvas.h>`. The target also supports short includes
+such as `#include "mgfx_canvas.h"`.
+
+For manual builds, replace the old `src/` include path with `include/`.
+Add `include/mgfx/` as well if your code uses short includes. Installed
+headers have the same layout under the configured install include directory.
+Optional headers depend on the enabled features.
+
 ## Build Options
 
 | Option | Default | Description |
 |--------|---------|-------------|
+| `MGFX_BUILD_CLI` | OFF | Build the [JavaScript CLI](../cli/README.md) with static linking. |
+| `MGFX_BUILD_SCREENSAVER` | OFF | Build the [macOS and Windows screen saver template](../cli/screensaver/README.md) with static linking, JavaScript and Graphite. |
 | `MGFX_STATIC` | OFF | Static linking: self-contained apps and plugins (see below) |
 | `MGFX_ENABLE_IMGUI` | ON | Enable Dear ImGui integration |
 | `SKIA_USE_GRAPHITE` | ON | Use Skia Graphite GPU backend with Dawn |
@@ -248,6 +300,8 @@ cmake --build build
 | `MGFX_ENABLE_WEBGL` | OFF | Enable experimental WebGL for scripts via ANGLE (macOS, Windows and Linux) |
 | `MGFX_ENABLE_VIDEO` | OFF | [Movie playback](video.md) on macOS, iOS, Windows and Linux: AVFoundation on Apple, libmpv elsewhere (`make release VIDEO=1`). |
 | `MGFX_ENABLE_CAMERA` | OFF | Enable SDL3 camera capture with `make CAMERA=1`. Web Make targets enable it automatically. |
+| `MGFX_ENABLE_MIDI` | OFF | Enable [MIDI device input and output](midi-and-link.md#midi-for-standalone-apps-and-plugins) via libremidi (`make release MIDI=1`). |
+| `MGFX_ENABLE_LINK` | OFF | Enable [Ableton Link](midi-and-link.md#shared-beat-clock-and-ableton-link) for tempo, phase and optional start/stop sync (`make release ABLETON_LINK=1`). |
 | `MGFX_ENABLE_WEBVIEW` | ON | Embed WKWebView on macOS, WebView2 on Windows or WebKitGTK on Linux |
 
 ### Windows WebView

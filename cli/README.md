@@ -15,7 +15,7 @@ MGFX, SDL3, the JavaScript host and the p5 adapters. It starts a second
 copy of itself to run a script.
 
 The macOS, Windows and Linux CI packages also enable [video playback](../Documentation/video.md),
-[Ableton Link and MIDI](../README.md#shared-beat-clock-and-ableton-link). On Ubuntu 24.04
+[Ableton Link and MIDI](../Documentation/midi-and-link.md). On Ubuntu 24.04
 install `libmpv2` for the Linux CLI and apps it compiles. macOS uses AVFoundation.
 Check the installed build with `mgfx capabilities --json`. Its `features` object
 should report `videoPlayback`, `abletonLink` and `midi` as true. Network sync

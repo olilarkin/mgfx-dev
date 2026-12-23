@@ -16,14 +16,16 @@ cmake --preset release -DMGFX_ENABLE_TRACING=ON
 cmake --build --preset release
 ```
 
+For the `mgfx` command, add the same option to the configure command of the CLI build.
+
 When `MGFX_ENABLE_TRACING=OFF` (default), all trace macros compile to nothing - zero overhead.
 
 ## Basic Trace Capture
 
-Run any MGFX example with `--trace`:
+With an `mgfx` command built with tracing:
 
 ```bash
-./build/release/EXAMPLE_NAME --trace OUTPUT.pftrace --frames N
+mgfx run sketch.js --trace trace.pftrace --frames 100
 ```
 
 ### Parameters
@@ -33,17 +35,15 @@ Run any MGFX example with `--trace`:
 | `-t, --trace <path>` | Output trace file (.pftrace) |
 | `-f, --frames <n>` | Run for N frames then exit |
 
-## Quick Examples
+In a C++ app, record a session around `run()`:
 
-```bash
-# Capture 100 frames of shader_demo
-./build/release/shader_demo --trace /tmp/trace.pftrace --frames 100
+```cpp
+#include <mgfx/mgfx_trace.h>
 
-# Capture skia_demo performance
-./build/release/skia_demo --trace /tmp/skia.pftrace --frames 50
-
-# Capture widget rendering
-./build/release/widget_demo --trace /tmp/widgets.pftrace --frames 100
+{
+    mgfx::trace::ScopedSession session("trace.pftrace");
+    ctx->run({.maxFrames = 100});
+}  // saved here
 ```
 
 ## Viewing Traces
@@ -97,33 +97,9 @@ MGFX_TRACE_INSTANT("myapp", "checkpoint");
 MGFX_TRACE_COUNTER("myapp", "objectCount", count);
 ```
 
-## Example Integration
-
-```cpp
-#include "example_app.h"
-
-int main(int argc, char* argv[]) {
-    mgfx::ArgParser args("my_demo", "Demo");
-    if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
-
-    args.startTracing();  // Start if --trace was specified
-
-    mgfx::Config config;
-    config.title = "My Demo";
-    args.applyToConfig(config);
-
-    mgfx::Context ctx(config);
-    // ... setup ...
-    ctx.run(args.toRunOptions());
-
-    args.stopTracing();  // Save trace file
-    return 0;
-}
-```
-
 ## Tips
 
-- Use `--frames 100` or more for meaningful traces
+- Record 100 frames or more for meaningful traces
 - Smaller frame counts may not show patterns
 - Compare traces before/after optimizations
 - Look at the flame graph view for hierarchical timing

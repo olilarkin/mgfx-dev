@@ -1,3 +1,8 @@
+---
+name: mgfx-webview
+description: Embed web content in MGFX windows with WebView. Use for HTML panels, WKWebView, positioned or transparent SubViews, or messaging between JavaScript and C++.
+---
+
 # mgfx-webview Skill
 
 Use this skill when the user asks about WebView, embedded web content, HTML panels, WKWebView, or JavaScript↔C++ communication.
@@ -273,26 +278,6 @@ webView.setDownloadProgressCallback([](const WebViewDownloadProgress& prog) {
 });
 ```
 
-## Examples
-
-### webview_demo
-
-Full-window WebView with JS↔C++ communication:
-
-```bash
-./build/release/webview_demo
-./build/release/webview_demo --inline  # Use inline HTML
-```
-
-### webview_subview_demo
-
-Positioned WebView over animated Skia background:
-
-```bash
-./build/release/webview_subview_demo              # Opaque panel
-./build/release/webview_subview_demo --transparent # See-through panel
-```
-
 ## Handling Window Resize
 
 ```cpp
@@ -328,4 +313,3 @@ A GTK widget can't be placed inside an SDL window (on Wayland not at all), so on
 - WebKit paints in software (an offscreen window has no GL context): fine for UI panels and editors, slow for WebGL or large animated pages. Opaque views are copied straight from WebKit; transparent ones go through `webkit_web_view_get_snapshot()`, because WebKitGTK loses content when it repaints part of a transparent page.
 - Clipboard: Ctrl+C/X/V (and Ctrl/Shift+Insert, Shift+Delete), `navigator.clipboard` and `document.execCommand('copy'/'cut')` go through SDL's clipboard. WebKitGTK's own clipboard doesn't work from an offscreen window, so middle-click paste is disabled.
 - Not available: the context menu and `<select>` drop-down lists (GTK menus can't open from an offscreen window), IME composition (text arrives as committed text). Developer tools open in their own window with F12 or Ctrl+Shift+I when `enableDevTools` is set.
-

@@ -1,3 +1,8 @@
+---
+name: mgfx-postprocess
+description: Add full-screen post-processing effects to MGFX apps with PostProcessPipeline. Use for bloom, vignette, CRT, film grain, chromatic aberration, pixelation, color grading, or chaining effects.
+---
+
 # mgfx-postprocess Skill
 
 Use this skill when the user asks about post-processing effects, bloom, vignette, CRT effects, film grain, or visual effects pipeline.
@@ -130,15 +135,3 @@ postprocess.addEffect('crt', { scanlineIntensity: 0.2 });
 | `getEffect(name)` | Get effect by name |
 | `setEnabled(bool)` | Enable/disable all effects |
 | `resize(w, h)` | Handle window resize |
-
-## postprocess_demo Example
-
-Run the post-processing demo with ImGui controls:
-
-```bash
-./build/release/postprocess_demo
-```
-
-The demo provides sliders to adjust all effect parameters in real-time.
-
-The development repository has more in `docs/POST_PROCESSING.md`.

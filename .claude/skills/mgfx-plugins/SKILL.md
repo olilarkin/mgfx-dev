@@ -1,3 +1,8 @@
+---
+name: mgfx-plugins
+description: Embed MGFX in audio plugins and other host applications. Use for plugin mode, attaching to an existing NSView or HWND, non-blocking rendering with start() and stop(), or conflicts between plugins in one host.
+---
+
 # mgfx-plugins Skill
 
 Use this skill when the user asks about plugin mode, embedding MGFX in host applications, NSView/HWND attachment, or non-blocking rendering.

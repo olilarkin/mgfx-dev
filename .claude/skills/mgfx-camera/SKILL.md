@@ -1,3 +1,8 @@
+---
+name: mgfx-camera
+description: Capture camera or webcam video in MGFX apps with mgfx::Camera, as WebGPU textures for Skia or raw WebGPU rendering. Use for webcam input, live video, camera selection, or camera permission problems.
+---
+
 # mgfx-camera Skill
 
 Use this skill when the user asks about camera capture, webcam, video input, or camera permissions.
@@ -7,88 +12,86 @@ Use this skill when the user asks about camera capture, webcam, video input, or 
 MGFX provides camera capture via SDL3, outputting frames to WebGPU textures for rendering with Skia or raw WebGPU.
 
 **Requirements:**
-- `MGFX_ENABLE_CAMERA=ON` (default)
-- macOS: App must be bundled with `NSCameraUsageDescription` in Info.plist
-- Not available on Emscripten
+- A build with `MGFX_ENABLE_CAMERA=ON`. It is **off by default** in framework builds, so set it
+  before `add_subdirectory(mgfx)`: `set(MGFX_ENABLE_CAMERA ON CACHE BOOL "")`. In an MGFX
+  checkout, use `make release CAMERA=1`. Code can test for it with `#ifdef MGFX_HAS_CAMERA`.
+- The `mgfx` CLI is normally built with it: check `features.camera` in `mgfx capabilities --json`
+- macOS: `NSCameraUsageDescription` in the app's Info.plist (see below)
+- Web: works through the browser's own camera and permission prompt. The web make targets
+  turn the option on. There is one device, and each frame is copied before the upload
 
 ## C++ API
 
 ```cpp
-#include "mgfx_camera.h"
+#include <mgfx/mgfx_camera.h>
 
 // Enumerate available cameras
-auto cameras = mgfx::Camera::enumerate();
-for (const auto& cam : cameras) {
-    printf("Camera: %s (id: %llu)\n", cam.name.c_str(), cam.id);
+for (const auto& cam : mgfx::Camera::enumerate()) {
+    printf("%s (id: %u)\n", cam.name.c_str(), cam.id);  // also cam.position: front or back
 }
 
-// Create and open camera
 mgfx::Camera camera;
-camera.open();  // Opens first available camera
-// Or: camera.open(cameras[0].id);  // Open specific camera
+if (!camera.open()) {   // First available camera, or camera.open(id)
+    // No camera, or it could not be opened
+}
 
-// Check permission state
+// Permission is decided after open(), so check it every frame, not once
 switch (camera.permissionState()) {
-    case mgfx::Camera::PermissionState::Pending:
-        // Waiting for user to grant permission
-        break;
-    case mgfx::Camera::PermissionState::Approved:
-        // Camera access granted
-        break;
-    case mgfx::Camera::PermissionState::Denied:
-        // Camera access denied
-        break;
+    case mgfx::Camera::PermissionState::Pending:  break;  // waiting for the user
+    case mgfx::Camera::PermissionState::Approved: break;
+    case mgfx::Camera::PermissionState::Denied:   break;  // also the state when not open
 }
 
-// In render loop: update texture and use it
-if (camera.updateTexture(ctx.device(), ctx.queue())) {
-    // Frame available - camera.texture() returns WGPUTexture
-    // camera.textureView() returns WGPUTextureView
-    // camera.width(), camera.height() return frame dimensions
-}
-
-// Cleanup
 camera.close();
 ```
 
+`updateTexture()` returns true only when a **new** frame was uploaded. Cameras are usually
+slower than the display, so don't draw only when it returns true, or the picture flickers.
+Call it every frame and draw whenever `texture()` is set: it keeps the last frame.
+
 ## Camera to Skia Integration
 
-Convert camera texture to SkImage for Skia rendering:
+Wrap the texture as an `SkImage` in each frame that draws it:
 
 ```cpp
+#include <mgfx/mgfx_graphite.h>
+#include "include/core/SkCanvas.h"
+#include "include/core/SkColorSpace.h"
+#include "include/core/SkImage.h"
 #include "include/gpu/graphite/BackendTexture.h"
 #include "include/gpu/graphite/Image.h"
 #include "include/gpu/graphite/dawn/DawnGraphiteTypes.h"
 
-// After camera.updateTexture() succeeds:
-auto backendTex = skgpu::graphite::BackendTextures::MakeDawn(camera.texture());
-auto image = SkImages::WrapTexture(
-    recorder->recorder(),
-    backendTex,
-    kBGRA_8888_SkColorType,
-    kPremul_SkAlphaType,
-    SkColorSpace::MakeSRGB()
-);
+window->setSkiaRenderCallback([&](SkCanvas* canvas) {
+    camera.updateTexture(ctx->device(), ctx->queue());
+    if (!camera.texture()) return;  // no frame yet
 
-// Draw to canvas
-canvas->drawImage(image, x, y);
+    auto backendTex = skgpu::graphite::BackendTextures::MakeDawn(camera.texture());
+    auto image = SkImages::WrapTexture(
+        window->graphiteRecorder()->recorder(), backendTex,
+        kBGRA_8888_SkColorType, kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
+    if (image) canvas->drawImage(image, 0, 0);
+});
 ```
+
+For raw WebGPU, bind `camera.textureView()`. The texture is replaced if the frame size changes.
 
 ## JavaScript API
 
-For JavaScript camera API, see the **mgfx-js** skill in `.claude/skills/mgfx-js/SKILL.md`.
+Scripts use the `CameraCapture` class; the **mgfx-js** skill has more on it.
 
-Quick example:
 ```javascript
-const camera = new Camera();
+const camera = new CameraCapture();
 camera.open();
 
 function draw() {
-    if (camera.hasFrame()) {
-        const img = camera.getImage();
-        ctx.drawImage(img, 0, 0);
+    // Unlike the C++ call, true whenever there is a frame to draw, new or not
+    if (camera.updateFrame()) {
+        camera.draw(0, 0, canvas.width, canvas.height);
     }
+    requestAnimationFrame(draw);
 }
+requestAnimationFrame(draw);
 ```
 
 ## macOS Permissions
@@ -105,9 +108,10 @@ Camera access on macOS requires:
 <true/>
 ```
 
-3. **First Launch**: Launch from Finder to trigger permission dialog
+3. **First Launch**: Launch from Finder, or with `open MyApp.app`, to trigger the permission dialog
 
-The `camera_demo` and `js_canvas_demo` examples are automatically built as app bundles with camera permissions on macOS when `MGFX_ENABLE_CAMERA=ON`.
+See the **mgfx-macos** skill for the CMake setup. The `mgfx` CLI needs no bundle: it carries
+an Info.plist with the camera description inside the executable.
 
 ## Supported Pixel Formats
 
@@ -128,19 +132,14 @@ The camera module automatically converts these formats to BGRA for WebGPU:
 | `close()` | Close camera |
 | `isOpen()` | Check if camera is open |
 | `permissionState()` | Get permission status |
-| `updateTexture(device, queue)` | Update WebGPU texture from latest frame |
+| `isApproved()` | Shorthand for the approved state |
+| `updateTexture(device, queue)` | Upload the latest frame; true if it was new |
 | `texture()` | Get WGPUTexture |
 | `textureView()` | Get WGPUTextureView |
 | `width()` | Frame width in pixels |
 | `height()` | Frame height in pixels |
 
-## Example: camera_demo
+## Checking That It Works
 
-Run the camera demo to test camera capture:
-
-```bash
-# macOS: Must run as app bundle for camera permissions
-open ./build/release/camera_demo.app
-```
-
-The demo shows camera output with real-time rendering and displays permission state.
+With the `mgfx` CLI, save the JavaScript example above as `camera.js` and run
+`mgfx run camera.js`. It tests the camera and permission without a C++ build.

@@ -1,3 +1,8 @@
+---
+name: mgfx-perfetto
+description: Add Perfetto instrumentation to MGFX C++ code and interpret the results. Use when adding trace events, enabling tracing in a build, or finding rendering, GPU and UI bottlenecks. To just capture a trace from an existing app, use mgfx-trace.
+---
+
 # MGFX Perfetto Profiling Skill
 
 Profile MGFX applications using Perfetto to identify performance bottlenecks in rendering, GPU operations, and UI code.
@@ -30,11 +35,11 @@ When `MGFX_ENABLE_TRACING=OFF` (default), all trace macros compile to nothing - 
 
 ## CLI Usage
 
-All examples support the `--trace` flag:
+An `mgfx` command built with tracing has a `--trace` option:
 
 ```bash
 # Capture trace for 100 frames
-./build/release/skia_demo --trace /tmp/trace.pftrace -f 100
+mgfx run sketch.js --trace /tmp/trace.pftrace --frames 100
 
 # View the trace
 open https://ui.perfetto.dev
@@ -47,22 +52,13 @@ open https://ui.perfetto.dev
 #include "mgfx_trace.h"
 
 int main() {
-    // Method 1: Use ArgParser (recommended for examples)
-    mgfx::ArgParser args("my_app", "Description");
-    if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
-
-    args.startTracing();  // Starts if --trace was provided
-    // ... run application ...
-    ctx.run(args.toRunOptions());
-    args.stopTracing();   // Saves trace file
-
-    // Method 2: Manual control
+    // Method 1: Manual control
     mgfx::trace::initialize();
     mgfx::trace::startSession("output.pftrace");
     // ... run application ...
     mgfx::trace::stopSession();
 
-    // Method 3: RAII scoped session
+    // Method 2: RAII scoped session
     {
         mgfx::trace::ScopedSession session("output.pftrace");
         // ... run application ...
@@ -136,7 +132,7 @@ MGFX instruments these areas automatically:
 
 ```bash
 # Capture a trace showing the frame drop
-./build/release/my_app --trace /tmp/framedrop.pftrace -f 500
+mgfx run sketch.js --trace /tmp/framedrop.pftrace --frames 500
 
 # Open in Perfetto, look for:
 # - Long "frame" spans (>16.6ms for 60fps)

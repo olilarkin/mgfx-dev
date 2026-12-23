@@ -1,0 +1,39 @@
+{
+  "name": "mgfx",
+  "owner": {
+    "name": "iPlug3"
+  },
+  "description": "Agent skills for MGFX, a multi-window WebGPU graphics framework",
+  "plugins": [
+    {
+      "name": "mgfx-cli",
+      "source": "./.claude/skills",
+      "description": "Write, run, render and package JavaScript sketches with the mgfx command-line tool",
+      "strict": false,
+      "skills": [
+        "./mgfx-cli"
+      ]
+    },
+    {
+      "name": "mgfx-framework",
+      "source": "./.claude/skills",
+      "description": "Build C++ apps and plugins with the MGFX framework",
+      "strict": false,
+      "skills": [
+        "./mgfx-camera",
+        "./mgfx-compress",
+        "./mgfx-js",
+        "./mgfx-macos",
+        "./mgfx-perfetto",
+        "./mgfx-plugins",
+        "./mgfx-postprocess",
+        "./mgfx-resources",
+        "./mgfx-screenshot",
+        "./mgfx-shaders",
+        "./mgfx-trace",
+        "./mgfx-video",
+        "./mgfx-webview"
+      ]
+    }
+  ]
+}

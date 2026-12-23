@@ -28,6 +28,40 @@ For editor completion and type checking, run `mgfx types > mgfx.d.ts` or include
 starts a TypeScript project. See the
 [TypeScript setup](cli/README.md#typescript-and-javascript-editors).
 
+## Skills for coding agents
+
+This repository has [agent skills](.claude/skills) in two plugins: `mgfx-cli`, for
+writing sketches with the `mgfx` executable, and `mgfx-framework`, for building C++
+apps and plugins. Install either or both.
+
+In Claude Code:
+
+```
+/plugin marketplace add iPlug3/mgfx
+/plugin install mgfx-cli@mgfx
+/plugin install mgfx-framework@mgfx
+```
+
+In Codex:
+
+```sh
+codex plugin marketplace add iPlug3/mgfx
+codex plugin add mgfx-cli@mgfx
+codex plugin add mgfx-framework@mgfx
+```
+
+In Cursor, Gemini CLI and other agents, with the
+[skills](https://github.com/vercel-labs/skills) installer (requires Node.js):
+
+```sh
+npx skills add iPlug3/mgfx                    # choose skills and agents
+npx skills add iPlug3/mgfx --skill mgfx-cli   # only the CLI skill
+```
+
+Agents working in a checkout of this repository need no installation: Claude Code reads
+`.claude/skills`, and others read `.agents/skills`, a symbolic link to it. On Windows,
+Git only creates the link if `core.symlinks` is on.
+
 ## macOS, Windows and Linux screen savers
 
 Run `mgfx compile cli/screensaver/sketch/main.js --screensaver -o Ribbons`

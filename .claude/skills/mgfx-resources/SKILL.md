@@ -1,3 +1,8 @@
+---
+name: mgfx-resources
+description: Load and embed images, fonts, audio, shaders and data in MGFX apps with ResourceManager. Use for res:// paths, resource caching, embedding assets in an executable, or files that are not found at run time.
+---
+
 # mgfx-resources Skill
 
 Use this skill when the user asks about loading images, fonts, audio, shaders, resources, embedding assets, or the `res://` path scheme.

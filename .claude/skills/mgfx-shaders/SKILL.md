@@ -1,3 +1,8 @@
+---
+name: mgfx-shaders
+description: Write SkSL runtime shaders for MGFX with RuntimeShader. Use for custom shaders, GPU effects, shader uniforms, color filters, or shader compile errors in MGFX C++ apps.
+---
+
 # mgfx-shaders Skill
 
 Use this skill when the user asks about custom shaders, SkSL, GPU effects, runtime shaders, or shader uniforms.
@@ -154,13 +159,3 @@ vec4 main(vec4 inColor) {
 | `makeBlender(uniforms)` | Create SkBlender |
 | `ok()` | Check if compilation succeeded |
 | `error` | Error message if compilation failed |
-
-## shader_demo Example
-
-Run the shader gallery to see various SkSL examples:
-
-```bash
-./build/release/shader_demo
-```
-
-Press left/right arrows to cycle through shaders. The demo loads `.sksl` files from the `shaders/` directory.

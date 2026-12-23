@@ -3,11 +3,14 @@
 #include "mgfx_theme.h"
 #include "mgfx_trace.h"
 
-#define SDL_MAIN_HANDLED
-#include <SDL3/SDL.h>
-#include <cmath>
 #define SDL_MAIN_HANDLED // declarations only — the host app owns main()
+#include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#include "mgfx_sdl_event_batch.h"
+#if defined(__APPLE__) || defined(_WIN32)
+extern "C" void MGFX_MaintainSDLEvents();
+#endif
+#include <cmath>
 #ifdef __APPLE__
 #include <TargetConditionals.h>
 #endif
@@ -17,7 +20,6 @@
 #include <imgui_impl_sdl3.h>
 #endif
 
-#ifdef MGFX_HAS_GRAPHITE
 #include "mgfx_graphite.h"
 #include "mgfx_video_recorder.h"
 #include "mgfx_fonts.h"
@@ -33,7 +35,6 @@
 #include "include/core/SkStream.h"
 #include "include/encode/SkJpegEncoder.h"
 #include "include/encode/SkPngEncoder.h"
-#endif
 
 #include "mgfx_log.h"
 
@@ -69,7 +70,7 @@
 
 // The browser hands out adapters and devices through promises, and without
 // Asyncify C++ cannot wait for one. The page acquires them before the module
-// runs and leaves them on Module (wasm/mgfx_pre.js does this for every target
+// runs and leaves them on Module (tools/wasm/mgfx_pre.js does this for every target
 // that links mgfx); here they are imported into the C API. The instance is
 // passed as parent so their futures are served by its ProcessEvents.
 EM_JS_DEPS(mgfx_webgpu_import, "$WebGPU");
@@ -94,7 +95,7 @@ EM_JS(WGPUDevice, mgfxImportPreinitializedDevice, (WGPUInstance instance), {
 
 namespace mgfx {
 
-#if defined(_WIN32) && defined(MGFX_HAS_GRAPHITE) && !defined(__EMSCRIPTEN__)
+#if defined(_WIN32) && !defined(__EMSCRIPTEN__)
 // See mgfx_types.h: lets the exe bind its Dawn proc table to this DLL's Dawn.
 MGFX_API const DawnProcTable* getDawnProcs() {
     return &dawn::native::GetProcs();
@@ -132,7 +133,7 @@ static std::mutex g_webgpuInitMutex;
 // (MGFX_ALLOW_REMOTE_DESKTOP=1 bypasses the check, e.g. for automated testing
 // over RDP where a D3D12 adapter is still available)
 static bool isRemoteDesktopSession() {
-    if (std::getenv("MGFX_ALLOW_REMOTE_DESKTOP")) {
+    if (GetEnvironmentVariableW(L"MGFX_ALLOW_REMOTE_DESKTOP", nullptr, 0) != 0) {
         return false;
     }
     return GetSystemMetrics(SM_REMOTESESSION) != 0;
@@ -189,7 +190,6 @@ static void onDeviceError(WGPUDevice const*, WGPUErrorType type,
                static_cast<int>(type), std::string_view(message.data, message.length));
 }
 
-#ifdef MGFX_HAS_GRAPHITE
 // Screenshot helper functions
 namespace {
 
@@ -281,7 +281,6 @@ bool savePixelsToFile(const uint8_t* pixels, int width, int height,
 }
 
 } // anonymous namespace
-#endif // MGFX_HAS_GRAPHITE
 
 struct Context::Impl {
 #ifdef _WIN32
@@ -425,10 +424,8 @@ struct Context::Impl {
     WGPUDevice device = nullptr;
     WGPUQueue queue = nullptr;
 
-#ifdef MGFX_HAS_GRAPHITE
     // Skia Graphite context (shared across all windows)
     std::unique_ptr<GraphiteContext> graphiteContext;
-#endif
 
     // Windows
     std::vector<std::unique_ptr<Window>> windows;
@@ -497,6 +494,13 @@ struct Context::Impl {
         return true;
     }
 
+    // SDL has one queue per linked copy. Only the UI thread registers, polls
+    // and unregisters contexts. Impl addresses survive a move of Context.
+    inline static thread_local Impl* firstContext = nullptr;
+    Impl* nextContext = nullptr;
+    detail::SDLEventBatch pendingEvents;
+    std::atomic<bool> dispatchingEvents{false};
+
     // Callbacks
     GlobalEventCallback globalEventCallback;
 
@@ -528,7 +532,7 @@ struct Context::Impl {
     // Per-context theme override (when set, takes priority over global theme during rendering)
     std::optional<theme::Colors> themeOverride;
 
-    // Embedded mode flag - when true, skip SDL event polling (host app handles events)
+    // In embedded mode the host drives native dispatch and calls pollEvents().
     std::atomic<bool> isEmbedded{false};
 
 #ifdef __APPLE__
@@ -552,6 +556,7 @@ struct Context::Impl {
     // AppKit's zoom animation (after the final setFrame: step) that only compete
     // for drawables with the frames that matter.
     std::chrono::steady_clock::time_point lastResizeRender{};
+#endif
 
     struct ScopedBusy {
         std::atomic<bool>& flag;
@@ -561,10 +566,9 @@ struct Context::Impl {
         ScopedBusy(const ScopedBusy&) = delete;
         ScopedBusy& operator=(const ScopedBusy&) = delete;
     };
-#endif
 
     explicit Impl(const ContextOptions& options = {}) : isEmbedded(options.pluginMode) {
-#if defined(MGFX_HAS_GRAPHITE) && !defined(__EMSCRIPTEN__)
+#ifndef __EMSCRIPTEN__
         // Bring up the GPU device on a worker while SDL initializes on this
         // thread: neither depends on the other, and SDL's video init dominates
         // (on macOS it is ~100ms of AppKit startup).
@@ -577,12 +581,10 @@ struct Context::Impl {
         initSDL(options);
         gpuInit.join();
         initGraphite();
-#elif defined(MGFX_HAS_GRAPHITE)
+#else
         initSDL(options);
         initWebGPU();
         initGraphite();
-#else
-        initSDL(options);
 #endif
     }
 
@@ -593,6 +595,11 @@ struct Context::Impl {
     void initSDL(const ContextOptions& options) {
         if (sdlInitialized) return;
         const bool pluginMode = options.pluginMode;
+
+#if defined(__APPLE__) && !TARGET_OS_IPHONE && defined(SDL_HINT_MAC_REGISTER_APP_DELEGATE)
+        // The host owns NSApplication, including its delegate and URL handlers.
+        SDL_SetHint(SDL_HINT_MAC_REGISTER_APP_DELEGATE, pluginMode ? "0" : "1");
+#endif
 
         if (pluginMode) {
             // Prevent SDL from installing signal handlers that conflict with the host
@@ -633,6 +640,8 @@ struct Context::Impl {
         // Register event watcher for live resize handling
         SDL_AddEventWatch(&Impl::eventWatcherCallback, this);
         sdlInitialized = true;
+        nextContext = firstContext;
+        firstContext = this;
     }
 
     // Main thread only (joystick init attaches to the calling thread's run loop
@@ -668,7 +677,6 @@ struct Context::Impl {
         }
 #endif
 
-#ifdef MGFX_HAS_GRAPHITE
 #ifndef __EMSCRIPTEN__
         // Initialize Dawn's proc table for native Dawn usage
         dawnProcSetProcs(&dawn::native::GetProcs());
@@ -700,15 +708,11 @@ struct Context::Impl {
         if (!device) {
             log::error("MGFX: No WebGPU device. The page must set "
                        "Module.preinitializedWebGPUDevice before the module runs "
-                       "(wasm/mgfx_pre.js does this unless the browser has no WebGPU)");
+                       "(tools/wasm/mgfx_pre.js does this unless the browser has no WebGPU)");
             return;
         }
         queue = wgpuDeviceGetQueue(device);
         return;
-#endif
-#else
-        // Create instance
-        instance = wgpuCreateInstance(nullptr);
 #endif
         if (!instance) {
             log::error("MGFX: Could not create WebGPU instance");
@@ -805,7 +809,6 @@ struct Context::Impl {
         queue = wgpuDeviceGetQueue(device);
     }
 
-#ifdef MGFX_HAS_GRAPHITE
     void initGraphite() {
         if (!instance || !device || !queue) {
             log::error("MGFX: Cannot initialize Graphite - WebGPU not ready");
@@ -817,20 +820,23 @@ struct Context::Impl {
             log::error("MGFX: Failed to create Skia Graphite context");
         }
     }
-#endif
 
     void cleanup() {
-        if (sdlInitialized) SDL_RemoveEventWatch(&Impl::eventWatcherCallback, this);
+        if (sdlInitialized) {
+            SDL_RemoveEventWatch(&Impl::eventWatcherCallback, this);
+            // Remove before native teardown can call back into another editor.
+            auto** link = &firstContext;
+            while (*link && *link != this) link = &(*link)->nextContext;
+            if (*link) *link = nextContext;
+        }
         draining = true;
         windowPtrs.clear();
         windowMap.clear();
         // SDL destroys popup children with their parent. Retire children first.
         while (!windows.empty()) windows.pop_back();
 
-#ifdef MGFX_HAS_GRAPHITE
         // Release Graphite context before WebGPU resources
         graphiteContext.reset();
-#endif
 
         // Release WebGPU resources
         if (device) wgpuDeviceRelease(device);
@@ -935,10 +941,67 @@ struct Context::Impl {
         return SDL_PollEvent(event);
     }
 
+    // Called synchronously under SDL's queue lock. Only copy data here.
+    // A host polling editor A must never invoke callbacks belonging to B.
+    static bool SDLCALL routeEvent(void*, SDL_Event* event) {
+        if (event->type >= SDL_EVENT_USER || event->type == SDL_EVENT_POLL_SENTINEL) {
+            return true;  // Leave application-defined events and poll markers alone.
+        }
+        SDL_Window* native = SDL_GetWindowFromEvent(event);
+        // Keyboard and mouse input with no live destination (e.g. during
+        // a focus change) must never become a broadcast to every editor.
+        if (!native && ((event->type >= SDL_EVENT_KEY_DOWN && event->type <= SDL_EVENT_TEXT_INPUT) ||
+                        event->type == SDL_EVENT_TEXT_EDITING_CANDIDATES ||
+                        (event->type >= SDL_EVENT_MOUSE_MOTION && event->type <= SDL_EVENT_MOUSE_WHEEL))) {
+            return false;
+        }
+        const auto id = native ? SDL_GetWindowID(native) : 0;
+        for (Impl* ctx = firstContext; ctx; ctx = ctx->nextContext) {
+            if (id && !ctx->findWindow(id)) continue;
+            // Match SDL's queue limit even for an editor whose timer was suspended.
+            if (ctx->pendingEvents.events.size() < 65535) ctx->pendingEvents.add(*event);
+            if (id) return false;
+        }
+        // Leave events for live, non-MGFX windows in SDL. Events for retired
+        // IDs are rejected at dispatch, just as in the standalone loop.
+        return id != 0;
+    }
+
+    void collectEvents([[maybe_unused]] bool allowLiveRender) {
+#if defined(__APPLE__) || defined(_WIN32)
+        if (isEmbedded) {
+            MGFX_MaintainSDLEvents();
+        } else
+#endif
+        {
+            // On X11, SDL owns a separate display connection, including for
+            // wrapped XIDs. The host cannot dispatch events on that connection.
+#ifdef _WIN32
+            PumpRenderScope scope(canRenderInPump, allowLiveRender && !threaded && SDL_IsMainThread());
+#endif
+            SDL_PumpEvents();
+        }
+        SDL_FilterEvents(routeEvent, nullptr);
+    }
+
     void processEvents(bool allowLiveRender = false) {
         MGFX_TRACE_SCOPE("mgfx.events", "processEvents");
+        // Keep the ordinary standalone loop's native polling and resize timing.
+        // If editors share SDL, first take a finite snapshot in queue order.
+        const bool routed = std::this_thread::get_id() == ownerThread &&
+            (isEmbedded || firstContext != this || nextContext || !pendingEvents.events.empty());
+        std::optional<ScopedBusy> dispatch;
+        detail::SDLEventBatch batch;
+        if (routed) {
+            if (dispatchingEvents) return;
+            dispatch.emplace(dispatchingEvents);
+            collectEvents(allowLiveRender);
+            std::swap(batch, pendingEvents);
+        }
+        size_t index = 0;
         SDL_Event sdlEvent;
-        while (pollEvent(&sdlEvent, allowLiveRender)) {
+        while (routed ? index < batch.events.size() : pollEvent(&sdlEvent, allowLiveRender)) {
+            if (routed) sdlEvent = batch.events[index++];
 #ifdef __APPLE__
             // Dispatching runs user callbacks; don't let a nested resize render
             // interrupt them (the pump itself, inside SDL_PollEvent, stays unguarded)
@@ -1599,7 +1662,7 @@ struct Context::Impl {
                 }
             }
 
-#if defined(MGFX_HAS_IMGUI) && defined(MGFX_HAS_GRAPHITE)
+#ifdef MGFX_HAS_IMGUI
             // Rebuild ImGui fonts when display scale changes (for HiDPI support)
             if (event.type == Event::Type::WindowDisplayScaleChanged && targetWindow && targetWindow->imguiEnabled()) {
                 targetWindow->rebuildImGuiFonts();
@@ -1628,12 +1691,10 @@ struct Context::Impl {
             }
 #endif
 
-#ifdef MGFX_HAS_GRAPHITE
             // Layers (views MGFX draws itself) get first refusal
             if (shouldDispatch && targetWindow && targetWindow->dispatchEventToLayers(event)) {
                 shouldDispatch = false;
             }
-#endif
 
             // Dispatch to window callback
             if (shouldDispatch && targetWindow && targetWindow->hasEventCallback()) {
@@ -1873,7 +1934,6 @@ void Context::run(const RunOptions& options) {
 
     int frameCount = 0;
 
-#ifdef MGFX_HAS_GRAPHITE
     // Screenshot state
     bool screenshotPending = !options.screenshotPath.empty();
     bool screenshotTaken = false;
@@ -2058,7 +2118,6 @@ void Context::run(const RunOptions& options) {
             screenshotTaken = true;
         });
     }
-#endif // MGFX_HAS_GRAPHITE
 
 #ifdef __EMSCRIPTEN__
     g_emscriptenLoop.impl = impl_.get();
@@ -2151,7 +2210,6 @@ void Context::run(const RunOptions& options) {
             impl_->pwtWindow = nullptr;
         }
 
-#ifdef MGFX_HAS_GRAPHITE
         auto* win = captureId ? windowById(captureId) : nullptr;
         // Skip present (vsync) for offline video recording - render as fast as possible
         if (win && videoRecording && videoRecorder && videoRecorder->isRecording()) {
@@ -2173,7 +2231,6 @@ void Context::run(const RunOptions& options) {
             win->setSkipImGuiForScreenshot(skipImGui);
         }
 #endif
-#endif
 
         {
 #ifdef __APPLE__
@@ -2186,12 +2243,10 @@ void Context::run(const RunOptions& options) {
 #endif
 
         impl_->processPendingDestructions(true);
-#ifdef MGFX_HAS_GRAPHITE
         if (videoRecording && videoRecorder && !windowById(captureId)) {
             videoRecorder->stop();
             videoRecording = false;
         }
-#endif
         // Second frame: the first one is on screen by now (it was drawn before
         // the first event pump, which is what shows the window)
         if (frameCount == 1) {
@@ -2212,7 +2267,6 @@ void Context::run(const RunOptions& options) {
 #endif
 #endif
 
-#ifdef MGFX_HAS_GRAPHITE
     // Stop video recording if active
     if (videoRecorder && videoRecorder->isRecording()) {
         videoRecorder->stop();
@@ -2229,7 +2283,6 @@ void Context::run(const RunOptions& options) {
     if (stagingBuffer) {
         wgpuBufferRelease(stagingBuffer);
     }
-#endif
 }
 
 void Context::quit() {
@@ -2265,7 +2318,10 @@ void Context::runFrame() {
 }
 
 void Context::pollEvents() {
-    // Call from main thread in plugin mode to poll SDL events
+    if (std::this_thread::get_id() != impl_->ownerThread) {
+        log::error("MGFX: Poll events on the context owner thread");
+        return;
+    }
     impl_->initDeferredSubsystems();
     impl_->processEvents();
     impl_->processPendingDestructions();
@@ -2386,10 +2442,8 @@ const theme::Colors& Context::theme() const {
     return theme::current();
 }
 
-#ifdef MGFX_HAS_GRAPHITE
 GraphiteContext* Context::graphiteContext() const {
     return impl_->graphiteContext.get();
 }
-#endif
 
 } // namespace mgfx

@@ -7,6 +7,8 @@
 #include "mgfx_fonts.h"
 #include "mgfx_resources.h"
 
+#include <SDL3/SDL_stdinc.h>
+
 #ifdef MGFX_HAS_SVG
 #include "mgfx_svg.h"
 #endif
@@ -133,9 +135,9 @@ uint32_t parseRGBColor(const char* str) {
     float a = 1.0f;
 
     if (strncmp(str, "rgba(", 5) == 0) {
-        sscanf(str, "rgba(%d,%d,%d,%f)", &r, &g, &b, &a);
+        SDL_sscanf(str, "rgba(%d,%d,%d,%f)", &r, &g, &b, &a);
     } else if (strncmp(str, "rgb(", 4) == 0) {
-        sscanf(str, "rgb(%d,%d,%d)", &r, &g, &b);
+        SDL_sscanf(str, "rgb(%d,%d,%d)", &r, &g, &b);
     }
 
     r = std::clamp(r, 0, 255);
@@ -155,9 +157,9 @@ uint32_t parseHSLColor(const char* str) {
     float a = 1.0f;
 
     if (strncmp(str, "hsla(", 5) == 0) {
-        sscanf(str, "hsla(%f,%f%%,%f%%,%f)", &h, &s, &l, &a);
+        SDL_sscanf(str, "hsla(%f,%f%%,%f%%,%f)", &h, &s, &l, &a);
     } else if (strncmp(str, "hsl(", 4) == 0) {
-        sscanf(str, "hsl(%f,%f%%,%f%%)", &h, &s, &l);
+        SDL_sscanf(str, "hsl(%f,%f%%,%f%%)", &h, &s, &l);
     }
 
     h = std::fmod(h, 360.0f);

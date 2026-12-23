@@ -457,7 +457,7 @@ bool ButtonBase::onMouseDown(float /*x*/, float /*y*/, MouseButton btn, Modifier
         return false;
 
     mPressed = true;
-    setDirty();
+    setDirty(false);
     return true;
 }
 
@@ -467,7 +467,7 @@ bool ButtonBase::onMouseUp(float x, float y, MouseButton btn, Modifiers /*mods*/
         return false;
 
     mPressed = false;
-    setDirty();
+    setDirty(false);
 
     // Fire action if released while still over button
     if (hitTest(x, y)) {
@@ -486,7 +486,7 @@ void ButtonBase::onMouseLeave()
 {
     if (mPressed) {
         mPressed = false;
-        setDirty();
+        setDirty(false);
     }
     setCursor(CursorType::Arrow);
 }
@@ -495,7 +495,7 @@ bool ButtonBase::onKeyDown(WidgetKey key, Modifiers /*mods*/)
 {
     if (key == WidgetKey::Space || key == WidgetKey::Enter) {
         mPressed = true;
-        setDirty();
+        setDirty(false);
         return true;
     }
     return false;
@@ -505,7 +505,7 @@ bool ButtonBase::onKeyUp(WidgetKey key, Modifiers /*mods*/)
 {
     if ((key == WidgetKey::Space || key == WidgetKey::Enter) && mPressed) {
         mPressed = false;
-        setDirty();
+        setDirty(false);
         triggerAction();
         return true;
     }

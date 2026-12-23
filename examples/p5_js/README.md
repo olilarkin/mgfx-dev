@@ -156,7 +156,8 @@ comparisons in QuickJS.
 ## Experimental native sound
 
 Enable LabSound in an existing native build. The first configure downloads
-pinned LabSound, libnyquist and miniaudio archives. The option defaults to off.
+pinned LabSound and libnyquist archives. SDL handles audio devices, so MGFX
+skips LabSound's hardware backends. The option defaults to off.
 
 ```powershell
 cmake -S . -B build/release -DMGFX_ENABLE_LABSOUND=ON

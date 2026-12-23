@@ -10,7 +10,6 @@
 
 #include "mgfx_skia.h"
 
-#ifdef MGFX_HAS_GRAPHITE
 
 #include "mgfx_graphite.h"
 #include <webgpu/webgpu.h>
@@ -53,5 +52,3 @@ private:
 };
 
 } // namespace mgfx
-
-#endif // MGFX_HAS_GRAPHITE

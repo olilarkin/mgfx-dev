@@ -10,33 +10,44 @@ include(FetchContent)
 
 set(CMARK_VERSION "0.31.1" CACHE STRING "cmark version to download")
 
-# cmark build options - we only need the static library
-set(CMARK_TESTS OFF CACHE BOOL "" FORCE)
-set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-
-FetchContent_Declare(
-    cmark
-    GIT_REPOSITORY https://github.com/commonmark/cmark.git
-    GIT_TAG ${CMARK_VERSION}
-    GIT_SHALLOW TRUE
-)
-
-# Use manual population with EXCLUDE_FROM_ALL to prevent cmark's install() rules
-# from being included when running cmake --install (e.g., for xcframework builds)
-FetchContent_GetProperties(cmark)
-if(NOT cmark_POPULATED)
-    FetchContent_Populate(cmark)
-    # For iOS builds, cmark's install() for cmark_exe causes errors because it lacks
-    # BUNDLE DESTINATION for MACOSX_BUNDLE executables. Disable MACOSX_BUNDLE globally
-    # during cmark configuration to work around this.
-    set(CMAKE_MACOSX_BUNDLE_SAVE ${CMAKE_MACOSX_BUNDLE})
+# Keep cmark's library, testing and iOS bundle options local to its build.
+function(mgfx_add_cmark)
+    set(BUILD_TESTING OFF)
+    set(BUILD_SHARED_LIBS OFF)
     set(CMAKE_MACOSX_BUNDLE OFF)
-    add_subdirectory(${cmark_SOURCE_DIR} ${cmark_BINARY_DIR} EXCLUDE_FROM_ALL)
-    set(CMAKE_MACOSX_BUNDLE ${CMAKE_MACOSX_BUNDLE_SAVE})
-endif()
+    # cmark 0.31.1 declares CMake 3.7. Honor normal option variables (CMP0077)
+    # and avoid the deprecated pre-3.10 compatibility mode on CMake 4.
+    set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
+    if(NOT CMAKE_POLICY_VERSION_MINIMUM OR CMAKE_POLICY_VERSION_MINIMUM VERSION_LESS 3.13)
+        set(CMAKE_POLICY_VERSION_MINIMUM 3.13)
+    endif()
 
-# Create alias for consistent naming
-# cmark 0.31+ uses standard BUILD_SHARED_LIBS and creates a single 'cmark' target
+    # Exclude cmark's executables and install rules from MGFX packages.
+    set(exclude)
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.28)
+        set(exclude EXCLUDE_FROM_ALL)
+    endif()
+    FetchContent_Declare(
+        cmark
+        GIT_REPOSITORY https://github.com/commonmark/cmark.git
+        GIT_TAG ${CMARK_VERSION}
+        GIT_SHALLOW TRUE
+        ${exclude}
+    )
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.28)
+        FetchContent_MakeAvailable(cmark)
+    else()
+        # Older FetchContent versions require manual exclusion.
+        FetchContent_GetProperties(cmark)
+        if(NOT cmark_POPULATED)
+            FetchContent_Populate(cmark)
+            add_subdirectory("${cmark_SOURCE_DIR}" "${cmark_BINARY_DIR}" EXCLUDE_FROM_ALL)
+        endif()
+    endif()
+endfunction()
+
+mgfx_add_cmark()
+
 if(TARGET cmark AND NOT TARGET cmark::cmark)
     add_library(cmark::cmark ALIAS cmark)
 endif()

@@ -20,7 +20,6 @@
 #include "include/core/SkRect.h"
 #include "include/core/SkShader.h"
 #include "include/core/SkSurface.h"
-#ifdef MGFX_HAS_GRAPHITE
 #include "mgfx_postprocess_effects.h"
 #include "mgfx_graphite.h"
 #include "include/gpu/graphite/BackendTexture.h"
@@ -28,7 +27,6 @@
 #include "include/gpu/graphite/Recorder.h"
 #include "include/gpu/graphite/dawn/DawnGraphiteTypes.h"
 #include "include/core/SkColorSpace.h"
-#endif
 #ifdef MGFX_HAS_IMGUI
 #include <imgui.h>
 #endif
@@ -1916,7 +1914,6 @@ void JsContext::Impl::registerClayBindings()
 }
 #endif
 
-#ifdef MGFX_HAS_GRAPHITE
 // Helper to create a new FrameCapture JS object with private data
 jsengine::Value JsContext::Impl::createFrameCaptureObject(jsengine::Context& c, FrameCaptureInfo* info) {
     auto obj = c.newInstance(frameCaptureClass);
@@ -1976,7 +1973,7 @@ void JsContext::Impl::registerPostProcessBindings()
         return c.boolean(false);
     });
 
-    // Add effect by name with optional parameters
+    // Add effect by name. The JS wrapper sets the parameters.
     registerFunc(ctx, "_postprocess_addEffect", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         auto name = getArgStr(args, 0, "");
         if (name.empty()) return c.boolean(false);
@@ -2004,11 +2001,6 @@ void JsContext::Impl::registerPostProcessBindings()
 
         auto effect = createEffect(name);
         if (!effect) return c.boolean(false);
-
-        // Apply initial parameters if provided
-        // Note: jsengine doesn't support object iteration, so params must be set individually
-        // via _postprocess_setParam after adding the effect
-        (void)args; // Suppress unused warning
 
         postProcessPipeline->addEffect(std::move(effect));
         return c.boolean(true);
@@ -2684,7 +2676,6 @@ void JsContext::Impl::registerOffscreen3DBindings()
             return c.undefined();
         });
 }
-#endif
 
 #ifdef MGFX_HAS_IMGUI
 void JsContext::Impl::registerImGuiBindings()
@@ -2775,9 +2766,9 @@ void JsContext::Impl::registerImGuiBindings()
         int maxLen = getArg<int>(args, 2, 256);
 
         // Create buffer for editing
-        std::vector<char> buffer(maxLen + 1);
-        std::strncpy(buffer.data(), value.c_str(), maxLen);
-        buffer[maxLen] = '\0';
+        if (maxLen <= 0) return c.string("");
+        std::vector<char> buffer(static_cast<size_t>(maxLen) + 1);
+        value.copy(buffer.data(), maxLen);
 
         ImGui::InputText(label.c_str(), buffer.data(), maxLen);
         return c.string(buffer.data());
@@ -4222,7 +4213,10 @@ const postprocess = {
      */
     addEffect(name, params = {}) {
         if (typeof _postprocess_addEffect === 'function') {
-            return _postprocess_addEffect(name, params);
+            if (!_postprocess_addEffect(name)) return false;
+            for (const [param, value] of Object.entries(params ?? {}))
+                this.setEffectParam(name, param, value);
+            return true;
         }
         return false;
     },
@@ -4254,7 +4248,7 @@ const postprocess = {
      */
     setEffectParam(effectName, paramName, value) {
         if (typeof _postprocess_setEffectParam === 'function') {
-            _postprocess_setEffectParam(effectName, paramName, value);
+            _postprocess_setEffectParam(effectName, paramName, Number(value));
         }
     },
 

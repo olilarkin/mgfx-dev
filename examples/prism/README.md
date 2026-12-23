@@ -14,7 +14,7 @@ The score is original stereo synthesis at 48 kHz. A Node render makes the same s
 
 Use PowerShell from the MGFX root with Node 24, FFmpeg and Three.js r180 installed in examples/three_js. Run `npm ci --prefix examples/three_js` if needed.
 
-Build the [MGFX CLI](../../cli/README.md) with `MGFX_ENABLE_WEBGL=ON` and `MGFX_ENABLE_LABSOUND=ON`. The export script uses `build/cli/mgfx.exe` by default.
+Build the [MGFX CLI](../../tools/cli/README.md) with `MGFX_ENABLE_WEBGL=ON` and `MGFX_ENABLE_LABSOUND=ON`. The export script uses `build/cli/mgfx.exe` by default.
 
 ```powershell
 ./examples/prism/export.ps1

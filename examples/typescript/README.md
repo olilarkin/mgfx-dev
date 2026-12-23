@@ -8,11 +8,13 @@ build/cli/mgfx run build/typescript/bloom.js --width 1280 --height 720
 build/cli/mgfx run build/typescript/koi.js --width 960 --height 640
 build/cli/mgfx run build/typescript/sketch.js
 build/cli/mgfx run build/typescript/escher.js --width 1000 --height 750
+build/cli/mgfx run build/typescript/moon-song.js --width 900 --height 900
 ```
 
 - [In Bloom](bloom.ts) is a 25-second SkParagraph type specimen. Commas form petals, four faces shape the same “fl” pair, and ampersands orbit a layered italic. A multilingual scroll keeps Arabic letters joined. The closing poem reveals each line using the metrics of a single styled paragraph. Press Space to pause, drag horizontally to scrub or press 1–5 to jump to a scene.
 - [Koi pond](koi.ts) uses typed fish, steering, animated Bézier paths and clipping. Click to attract the fish for five seconds, drag to move the ripple and press Space to pause or resume.
 - [The Long Way Up](escher.ts) follows a red-cloaked walker around an Escher-inspired staircase. Four projected flights rise back to the starting point in a 24-second loop. Canvas2D draws the architecture and a small SkSL shader adds paper grain. Press Space to pause, R to reverse or drag horizontally to scrub.
+- [Moon Song](moon-song.ts) is a 16-second animated study of the Incredible String Band’s [*The 5000 Spirits or the Layers of the Onion* sleeve](https://media.sundazed.com/media/images/LP-5128_BLK_PS_900.png). Canvas2D paths draw the two profiles, turning globe, hand-lettered band name and garden. A SkSL shader adds print grain. Press Space to pause or resume and drag horizontally to scrub the loop. Use a square window for the sleeve composition.
 - [Spiral](sketch.ts) is a short introduction to gradients, events and animation. Move the pointer to bend the spiral and press Space to reverse it.
 - [Mycelium](mycelium/main.ts) is a slime mould of two million agents in WebGPU compute, split over several modules, with a generative score whose notes send shock waves through the colony. Type a word and the colony grows into it (Escape clears it). Drag to stir, press 1–5 to choose a scene and Tab for the sliders. It needs the GPU backend, and esbuild because it has several modules (see below).
 
@@ -26,6 +28,8 @@ accepts the source directly. Use `tsc` separately to check types.
 ```sh
 build/cli/mgfx run examples/typescript/koi.ts
 build/cli/mgfx run examples/typescript/escher.ts --width 1000 --height 750
+build/cli/mgfx run examples/typescript/moon-song.ts --width 900 --height 900
+build/cli/mgfx render examples/typescript/moon-song.ts --width 1200 --height 1200 --duration 16 --fps 30 -o moon-song.mp4
 build/cli/mgfx render examples/typescript/koi.ts --width 960 --height 640 --duration 10 --fps 60 -o koi.mp4
 ```
 
@@ -53,4 +57,4 @@ Movie output with `render` also requires ffmpeg. For PNG frames use `-o 'koi-{fr
 build/cli/mgfx run build/typescript/koi.js --backend raster --width 960 --height 640 --frames 45 --screenshot koi.png
 ```
 
-For a standalone project, see [the CLI guide](../../cli/README.md#typescript-and-javascript-editors).
+For a standalone project, see [the CLI guide](../../tools/cli/README.md#typescript-and-javascript-editors).

@@ -6,11 +6,9 @@
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
 #include <cmath>
-#ifdef MGFX_HAS_GRAPHITE
 #include "sdl3webgpu.h"
 #include <thread>
 #include <chrono>
-#endif
 
 #ifdef MGFX_HAS_IMGUI
 #include <imgui.h>
@@ -19,12 +17,10 @@
 #include "imgui_font_roboto.h"
 #endif
 
-#ifdef MGFX_HAS_GRAPHITE
 #include "mgfx_graphite.h"
 #include "mgfx_postprocess.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkSurface.h"
-#endif
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -38,7 +34,7 @@
 
 #include "mgfx_log.h"
 
-#if defined(__APPLE__)
+#ifdef __APPLE__
 #include <TargetConditionals.h>
 #endif
 
@@ -50,6 +46,11 @@
 
 namespace mgfx {
 
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+void platformAttachEmbeddedFocus(SDL_Window* window);
+void platformDetachEmbeddedFocus(SDL_Window* window);
+#endif
+
 struct Window::Impl {
     Context* context;
     Config config;
@@ -58,8 +59,7 @@ struct Window::Impl {
     SDL_Window* window = nullptr;
     WindowID windowId = 0;
 
-#ifdef MGFX_HAS_GRAPHITE
-    // WebGPU surface (only for Graphite builds)
+    // WebGPU surface
     WGPUSurface surface = nullptr;
     WGPUTextureFormat surfaceFormat = WGPUTextureFormat_Undefined;
     WGPUCompositeAlphaMode preferredAlphaMode = WGPUCompositeAlphaMode_Auto;
@@ -67,7 +67,6 @@ struct Window::Impl {
     WGPUPresentMode presentMode = WGPUPresentMode_Fifo;
     uint64_t presents = 0;
     std::chrono::steady_clock::time_point benchmarkStart;
-#endif
 
     // Dimensions
     std::atomic<int> pixelWidth_{0};
@@ -115,7 +114,6 @@ struct Window::Impl {
     PostRenderCallback postRenderCallback;
     PostRenderCallback runCaptureCallback;
 
-#ifdef MGFX_HAS_GRAPHITE
     std::unique_ptr<GraphiteRecorder> graphiteRecorder;
     SkiaRenderCallback skiaRenderCallback;
 
@@ -133,7 +131,6 @@ struct Window::Impl {
     };
     std::vector<Layer> layers;
     int nextLayerId = 1;
-#endif
 
 #ifdef MGFX_HAS_IMGUI
     bool imguiEnabled = false;
@@ -153,11 +150,8 @@ struct Window::Impl {
     Impl(Context& ctx, const Config& cfg) : context(&ctx), config(cfg) {
         initSDL();
         if (!window) return; // Window creation already reported the SDL error.
-#ifdef MGFX_HAS_GRAPHITE
-        // Only initialize WebGPU surface for Graphite builds
         initSurface();
-#endif
-#if defined(MGFX_HAS_IMGUI) && defined(MGFX_HAS_GRAPHITE)
+#ifdef MGFX_HAS_IMGUI
         if (config.enableImGui) {
             initImGui();
         }
@@ -165,7 +159,7 @@ struct Window::Impl {
     }
 
     ~Impl() {
-#if defined(MGFX_HAS_IMGUI) && defined(MGFX_HAS_GRAPHITE)
+#ifdef MGFX_HAS_IMGUI
         shutdownImGui();
 #endif
         cleanup();
@@ -216,6 +210,10 @@ struct Window::Impl {
             SDL_SetPointerProperty(props, SDL_PROP_WINDOW_CREATE_COCOA_PARENT_VIEW_POINTER, config.nativeView);
 #elif defined(_WIN32)
             SDL_SetPointerProperty(props, SDL_PROP_WINDOW_CREATE_WIN32_HWND_POINTER, config.nativeView);
+#elif defined(__linux__) || defined(__FreeBSD__)
+            // An X11 Window ID to wrap. Only SDL's X11 driver can draw into it.
+            SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X11_WINDOW_NUMBER,
+                                  static_cast<Sint64>(reinterpret_cast<uintptr_t>(config.nativeView)));
 #endif
             SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, config.width);
             SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, config.height);
@@ -289,6 +287,9 @@ struct Window::Impl {
         }
 
         windowId = SDL_GetWindowID(window);
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+        if (config.nativeView) platformAttachEmbeddedFocus(window);
+#endif
 
         // Handle initial position
         if (isPopupChild) {
@@ -324,7 +325,6 @@ struct Window::Impl {
         updateLogicalSize();
     }
 
-#ifdef MGFX_HAS_GRAPHITE
     void initSurface() {
         if (!window) return;
 
@@ -450,9 +450,8 @@ struct Window::Impl {
         lastReconfigure_ = std::chrono::steady_clock::now();
         return true;
     }
-#endif  // MGFX_HAS_GRAPHITE
 
-#if defined(MGFX_HAS_IMGUI) && defined(MGFX_HAS_GRAPHITE)
+#ifdef MGFX_HAS_IMGUI
     void initImGui() {
         imguiContext = ImGui::CreateContext();
         ImGui::SetCurrentContext(imguiContext);
@@ -551,25 +550,21 @@ struct Window::Impl {
 #ifdef MGFX_HAS_WEBVIEW
         subViews.clear();
 #endif
-#ifdef MGFX_HAS_GRAPHITE
         if (surface) wgpuSurfaceRelease(surface);
         surface = nullptr;
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+        if (window && config.nativeView) platformDetachEmbeddedFocus(window);
 #endif
         if (window) SDL_DestroyWindow(window);
         window = nullptr;
     }
 
     bool handleResize() {
-#ifdef MGFX_HAS_GRAPHITE
         return configureSurface();
-#else
-        return false;
-#endif
     }
 
     void renderFrame() {
         MGFX_TRACE_SCOPE("mgfx.render", "Window::renderFrame");
-#ifdef MGFX_HAS_GRAPHITE
         if (shouldClose_ || !surface) {
             return;
         }
@@ -697,7 +692,6 @@ struct Window::Impl {
         }
 #endif
 
-#ifdef MGFX_HAS_GRAPHITE
         // Graphite, post-processing and overlays share one ordered Dawn queue.
         // Let the CPU record the next frame while the GPU finishes this one.
         // On macOS we skip Space transitions above and wait once before present
@@ -816,9 +810,12 @@ struct Window::Impl {
             postProcessRenderedToSwapchain = true;
         }
 
-        // Overlay canvas - renders AFTER post-processing, BEFORE ImGui
-        // This is for HUD elements that should NOT be affected by post-processing effects
-        if ((overlayRenderCallback || !layers.empty()) && graphiteRecorder) {
+        // Overlay canvas - renders AFTER post-processing and the window's own WebGPU
+        // drawing, BEFORE ImGui. This is for HUD elements that should NOT be affected
+        // by post-processing effects, and for layers (Linux WebViews draw as one).
+        bool overlayDrawn = false;
+        auto drawOverlay = [&]() {
+            if (!(overlayRenderCallback || !layers.empty()) || !graphiteRecorder) return false;
             MGFX_TRACE_SCOPE("mgfx.skia", "OverlayRender");
 
             // Create SkSurface wrapping the swapchain texture
@@ -827,20 +824,61 @@ struct Window::Impl {
                 static_cast<int>(textureWidth), static_cast<int>(textureHeight),
                 surfaceFormat
             );
+            if (!overlaySurface) return false;
 
-            if (overlaySurface) {
-                SkCanvas* overlayCanvas = overlaySurface->getCanvas();
-                if (overlayRenderCallback) overlayRenderCallback(overlayCanvas);
-                // Copy: a layer may add or remove layers while drawing
-                auto layersNow = layers;
-                for (auto& layer : layersNow) {
-                    if (layer.draw) layer.draw(overlayCanvas);
-                }
-                graphiteRecorder->snapAndSubmit(syncGraphiteToCpu);
-                overlaySurface.reset();
+            SkCanvas* overlayCanvas = overlaySurface->getCanvas();
+            if (overlayRenderCallback) overlayRenderCallback(overlayCanvas);
+            // Copy: a layer may add or remove layers while drawing
+            auto layersNow = layers;
+            for (auto& layer : layersNow) {
+                if (layer.draw) layer.draw(overlayCanvas);
             }
-        }
+            graphiteRecorder->snapAndSubmit(syncGraphiteToCpu);
+            overlaySurface.reset();
+            return true;
+        };
+        // With WebGPU drawing of its own the window draws the overlay after that
+        // drawing, and ImGui in a pass of its own after the overlay (below)
+        const bool userWebGPU = static_cast<bool>(renderCallback) || static_cast<bool>(rawWgpuRenderCallback);
+        const bool overlayAfterWebGPU = userWebGPU && (overlayRenderCallback || !layers.empty()) && graphiteRecorder;
+        if (!overlayAfterWebGPU) overlayDrawn = drawOverlay();
+
+        auto beginSwapchainPass = [&](WGPUCommandEncoder encoder, WGPUTextureView targetView, bool load) {
+            WGPURenderPassColorAttachment colorAttachment = {};
+            colorAttachment.view = targetView;
+            colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+            colorAttachment.loadOp = load ? WGPULoadOp_Load : WGPULoadOp_Clear;
+            colorAttachment.storeOp = WGPUStoreOp_Store;
+            colorAttachment.clearValue = {0.05, 0.05, 0.05, 1.0};
+
+            WGPURenderPassDescriptor renderPassDesc = {};
+            renderPassDesc.colorAttachmentCount = 1;
+            renderPassDesc.colorAttachments = &colorAttachment;
+            return wgpuCommandEncoderBeginRenderPass(encoder, &renderPassDesc);
+        };
+        auto renderImGui = [&]([[maybe_unused]] WGPURenderPassEncoder renderPass) {
+#ifdef MGFX_HAS_IMGUI
+            // ImGui overlay on top (skip for clean screenshot capture)
+            if (imguiEnabled && !skipImGuiForScreenshot) {
+                MGFX_TRACE_SCOPE("mgfx.imgui", "ImGui::RenderDrawData");
+                ImGui::SetCurrentContext(imguiContext);
+                ImGui_ImplWGPU_RenderDrawData(ImGui::GetDrawData(), renderPass);
+            }
 #endif
+        };
+        auto submit = [&](WGPUCommandEncoder encoder) {
+            MGFX_TRACE_SCOPE("mgfx.gpu", "queueSubmit");
+            WGPUCommandBufferDescriptor cmdBufferDesc = {};
+            WGPUCommandBuffer cmdBuffer = wgpuCommandEncoderFinish(encoder, &cmdBufferDesc);
+            wgpuQueueSubmit(context->queue(), 1, &cmdBuffer);
+            wgpuCommandBufferRelease(cmdBuffer);
+        };
+        WGPUTextureViewDescriptor viewDesc = {};
+        viewDesc.format = surfaceFormat;
+        viewDesc.dimension = WGPUTextureViewDimension_2D;
+        viewDesc.mipLevelCount = 1;
+        viewDesc.arrayLayerCount = 1;
+        WGPUCommandEncoderDescriptor encoderDesc = {};
 
         // Raw WebGPU rendering path (and ImGui overlay)
         bool needsWebGPUPass = static_cast<bool>(renderCallback) || static_cast<bool>(rawWgpuRenderCallback);
@@ -850,16 +888,7 @@ struct Window::Impl {
 
         if (needsWebGPUPass) {
             MGFX_TRACE_SCOPE("mgfx.gpu", "WebGPURenderPass");
-            // Create texture view
-            WGPUTextureViewDescriptor viewDesc = {};
-            viewDesc.format = surfaceFormat;
-            viewDesc.dimension = WGPUTextureViewDimension_2D;
-            viewDesc.mipLevelCount = 1;
-            viewDesc.arrayLayerCount = 1;
             WGPUTextureView targetView = wgpuTextureCreateView(surfaceTexture.texture, &viewDesc);
-
-            // Create command encoder
-            WGPUCommandEncoderDescriptor encoderDesc = {};
             WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(context->device(), &encoderDesc);
 
             // Call raw WebGPU callback first (it creates its own render pass for stencil support)
@@ -871,30 +900,15 @@ struct Window::Impl {
             // Begin render pass for regular callback and/or ImGui
             bool needsRenderPass = static_cast<bool>(renderCallback);
 #ifdef MGFX_HAS_IMGUI
-            needsRenderPass = needsRenderPass || imguiEnabled;
+            needsRenderPass = needsRenderPass || (imguiEnabled && !overlayAfterWebGPU);
 #endif
-            WGPURenderPassEncoder renderPass = nullptr;
             if (needsRenderPass) {
-                WGPURenderPassColorAttachment colorAttachment = {};
-                colorAttachment.view = targetView;
-                colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
-#ifdef MGFX_HAS_GRAPHITE
-                // If Skia/post-process already rendered, or raw callback ran, load the content
+                // If Skia/post-process/overlay already rendered, or raw callback ran, load the content
                 bool contentAlreadyPresent = (skiaRenderCallback && graphiteRecorder) ||
                                              postProcessRenderedToSwapchain ||
+                                             overlayDrawn ||
                                              rawWgpuRenderCallback;
-                colorAttachment.loadOp = contentAlreadyPresent ? WGPULoadOp_Load : WGPULoadOp_Clear;
-#else
-                colorAttachment.loadOp = rawWgpuRenderCallback ? WGPULoadOp_Load : WGPULoadOp_Clear;
-#endif
-                colorAttachment.storeOp = WGPUStoreOp_Store;
-                colorAttachment.clearValue = {0.05, 0.05, 0.05, 1.0};
-
-                WGPURenderPassDescriptor renderPassDesc = {};
-                renderPassDesc.colorAttachmentCount = 1;
-                renderPassDesc.colorAttachments = &colorAttachment;
-
-                renderPass = wgpuCommandEncoderBeginRenderPass(encoder, &renderPassDesc);
+                WGPURenderPassEncoder renderPass = beginSwapchainPass(encoder, targetView, contentAlreadyPresent);
 
                 // Call user's render callback
                 if (renderCallback) {
@@ -902,31 +916,35 @@ struct Window::Impl {
                     renderCallback(renderPass);
                 }
 
-#ifdef MGFX_HAS_IMGUI
-                // ImGui overlay on top (skip for clean screenshot capture)
-                if (imguiEnabled && !skipImGuiForScreenshot) {
-                    MGFX_TRACE_SCOPE("mgfx.imgui", "ImGui::RenderDrawData");
-                    ImGui::SetCurrentContext(imguiContext);
-                    ImGui_ImplWGPU_RenderDrawData(ImGui::GetDrawData(), renderPass);
-                }
-#endif
+                if (!overlayAfterWebGPU) renderImGui(renderPass);
 
                 wgpuRenderPassEncoderEnd(renderPass);
                 wgpuRenderPassEncoderRelease(renderPass);
             }
 
-            // Submit
-            {
-                MGFX_TRACE_SCOPE("mgfx.gpu", "queueSubmit");
-                WGPUCommandBufferDescriptor cmdBufferDesc = {};
-                WGPUCommandBuffer cmdBuffer = wgpuCommandEncoderFinish(encoder, &cmdBufferDesc);
-                wgpuQueueSubmit(context->queue(), 1, &cmdBuffer);
-                wgpuCommandBufferRelease(cmdBuffer);
-            }
+            submit(encoder);
 
             // Cleanup frame resources
             wgpuCommandEncoderRelease(encoder);
             wgpuTextureViewRelease(targetView);
+        }
+
+        if (overlayAfterWebGPU) {
+            // The queue orders the overlay after the submission above
+            drawOverlay();
+#ifdef MGFX_HAS_IMGUI
+            if (imguiEnabled && !skipImGuiForScreenshot) {
+                WGPUTextureView targetView = wgpuTextureCreateView(surfaceTexture.texture, &viewDesc);
+                WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(context->device(), &encoderDesc);
+                WGPURenderPassEncoder renderPass = beginSwapchainPass(encoder, targetView, true);
+                renderImGui(renderPass);
+                wgpuRenderPassEncoderEnd(renderPass);
+                wgpuRenderPassEncoderRelease(renderPass);
+                submit(encoder);
+                wgpuCommandEncoderRelease(encoder);
+                wgpuTextureViewRelease(targetView);
+            }
+#endif
         }
 
         // Call post-render callback (for screenshots) before present
@@ -980,7 +998,6 @@ struct Window::Impl {
 
         // Done rendering - safe to reconfigure surface now
         isRenderingFrame_ = false;
-#endif // MGFX_HAS_GRAPHITE
     }
 };
 
@@ -1003,7 +1020,6 @@ Window* Window::fromSdlWindow(SDL_Window* sdlWindow) {
 
 Window::~Window() {
     lifetime_.reset();
-#ifdef MGFX_HAS_GRAPHITE
     // Layers can outlive the window (e.g. a WebView kept after its window
     // closed): tell them before it goes
     if (impl_) {
@@ -1013,7 +1029,6 @@ Window::~Window() {
             if (layer.onDetach) layer.onDetach();
         }
     }
-#endif
 }
 
 void Window::rebindContext(Context& ctx) {
@@ -1084,11 +1099,7 @@ float Window::effectiveScale() const {
 }
 
 WGPUTextureFormat Window::surfaceFormat() const {
-#ifdef MGFX_HAS_GRAPHITE
     return impl_->surfaceFormat;
-#else
-    return WGPUTextureFormat_Undefined;
-#endif
 }
 
 WGPUDevice Window::device() const {
@@ -1125,7 +1136,6 @@ void Window::setSize(int width, int height) {
         // Set the window size (SDL units: physical pixels on Windows)
         SDL_SetWindowSize(impl_->window, impl_->toSdlUnits(width), impl_->toSdlUnits(height));
 
-#ifdef MGFX_HAS_GRAPHITE
         // Reconfigure the surface with the new dimensions
         // If we're mid-frame, defer to avoid invalidating the current texture
         if (impl_->isRenderingFrame_) {
@@ -1133,7 +1143,6 @@ void Window::setSize(int width, int height) {
         } else {
             impl_->configureSurface(pixelWidth, pixelHeight);
         }
-#endif
     }
 }
 
@@ -1157,7 +1166,6 @@ void Window::setSizePixels(int width, int height, int pixelWidth, int pixelHeigh
         SDL_SetWindowSize(impl_->window, impl_->toSdlUnits(width), impl_->toSdlUnits(height));
     }
 
-#ifdef MGFX_HAS_GRAPHITE
     if (impl_->isRenderingFrame_) {
         impl_->pendingResize_ = true;
         impl_->pendingPixelWidth_ = pixelWidth;
@@ -1165,7 +1173,6 @@ void Window::setSizePixels(int width, int height, int pixelWidth, int pixelHeigh
     } else {
         impl_->configureSurface(pixelWidth, pixelHeight);
     }
-#endif
 }
 
 void Window::setAspectRatio(int numerator, int denominator) {
@@ -1357,11 +1364,7 @@ SDL_Window* Window::sdlWindow() const {
 }
 
 WGPUSurface Window::surface() const {
-#ifdef MGFX_HAS_GRAPHITE
     return impl_->surface;
-#else
-    return nullptr;
-#endif
 }
 
 #ifdef MGFX_HAS_IMGUI
@@ -1428,7 +1431,7 @@ bool Window::isKeyboardEvent(Event::Type type) const {
 }
 #endif
 
-#if defined(MGFX_HAS_IMGUI) && defined(MGFX_HAS_GRAPHITE)
+#ifdef MGFX_HAS_IMGUI
 void Window::rebuildImGuiFonts() {
     if (!impl_->imguiEnabled) return;
     ImGui::SetCurrentContext(impl_->imguiContext);
@@ -1444,7 +1447,6 @@ void Window::setSkipPresent(bool skip) {
     impl_->skipPresent = skip;
 }
 
-#ifdef MGFX_HAS_GRAPHITE
 void Window::setSkiaRenderCallback(SkiaRenderCallback callback) {
     impl_->skiaRenderCallback = std::move(callback);
 
@@ -1513,7 +1515,6 @@ void Window::setOverlayRenderCallback(SkiaRenderCallback callback) {
         }
     }
 }
-#endif
 
 // Internal methods for Context
 bool Window::handleResize() {
@@ -1542,23 +1543,15 @@ bool Window::hasEventCallback() const {
 }
 
 void Window::setPresentsWithTransaction(bool enabled) {
-#ifdef MGFX_HAS_GRAPHITE
     if (impl_->presentsWithTransaction_ == enabled) {
         return;
     }
     impl_->presentsWithTransaction_ = enabled;
     SDL_SetWGPUSurfacePresentsWithTransaction(impl_->window, enabled);
-#else
-    (void)enabled;  // No-op when Graphite is disabled
-#endif
 }
 
 bool Window::inLiveResize() const {
-#ifdef MGFX_HAS_GRAPHITE
     return SDL_GetWGPUSurfaceInLiveResize(impl_->window);
-#else
-    return false;
-#endif
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

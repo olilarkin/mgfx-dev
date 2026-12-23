@@ -11,6 +11,7 @@ int main(int argc, char* argv[]) {
     mgfx::ArgParser args("aether_demo", "Aether: 2,097,152 interactive particles in a 150-second loop");
     float start = 0;
     bool mute = false, paused = false, immersive = false;
+    args.clearShortName('t');  // -t is --trace by default
     args.addFloat("time", 't', "Start at this time in seconds (0-150)", &start);
     args.addFlag("mute", 'm', "Start without sound (skips synthesizing the score)", &mute);
     args.addFlag("paused", 'p', "Start with the choreography paused", &paused);

@@ -1,5 +1,5 @@
-function(mgfx_audio_unpack name url hash dir)
-    set(file "${CMAKE_CURRENT_BINARY_DIR}/${name}.tgz")
+function(mgfx_audio_unpack url hash dir)
+    set(file "${CMAKE_CURRENT_BINARY_DIR}/${dir}.tgz")
     if(NOT EXISTS "${file}")
         file(DOWNLOAD "${url}" "${file}" EXPECTED_HASH SHA256=${hash} TLS_VERIFY ON)
     endif()
@@ -17,20 +17,68 @@ function(mgfx_add_labsound)
         return()
     endif()
     set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-    set(lab b5de2522b64a382f9e4e14520ecd395d068d1cda)
+    # LabSound main (b5de2522) plus https://github.com/LabSound/LabSound/pull/226
+    set(lab 31ed0360849df4eda56f62235bccb4c02bc8c88f)
     set(ny e687b0ed3e68e2cfd82fb9d4caa652dbdce2b762)
-    set(ma 877ea4a7c2601c7b0f2a44e83dfac42e6470fea6)
-    mgfx_audio_unpack(lab https://codeload.github.com/LabSound/LabSound/tar.gz/${lab}
-        407dc1e12c3cdb7986017d45e2f1d909399e50abeb856d74723d89ac24535fbf LabSound-${lab})
-    mgfx_audio_unpack(libnyquist https://codeload.github.com/LabSound/libnyquist/tar.gz/${ny}
+    mgfx_audio_unpack(https://codeload.github.com/olilarkin/LabSound/tar.gz/${lab}
+        65ce6bdc928698a8258bd94db2c5868028e47c0b8063cb1db38097ec06c5900f LabSound-${lab})
+    mgfx_audio_unpack(https://codeload.github.com/LabSound/libnyquist/tar.gz/${ny}
         faf74f33715dc653c2bf3a384ae02776a73d311989f910a05e7b558331632c70 libnyquist-${ny})
-    mgfx_audio_unpack(miniaudio https://codeload.github.com/mackron/miniaudio/tar.gz/${ma}
-        b142cefa199ec27cfe77c5da7514d4a82fdc208444dd0abef947efeada14b60d miniaudio-${ma})
-    set(LIBNYQUIST_SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}/libnyquist-${ny}")
-    set(MINIAUDIO_SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}/miniaudio-${ma}")
-    add_subdirectory("${CMAKE_CURRENT_BINARY_DIR}/LabSound-${lab}" lab EXCLUDE_FROM_ALL)
+    # Build the pinned sources directly. Upstream requires a default hardware
+    # backend and configures examples. MGFX drives AudioDevice_Null through SDL.
+    set(root "${CMAKE_CURRENT_BINARY_DIR}/LabSound-${lab}")
+    set(nqr "${CMAKE_CURRENT_BINARY_DIR}/libnyquist-${ny}")
+
+    # AudioContext, RecorderNode and HRTFPanner still use libnyquist even
+    # though MGFX's decodeAudioData uses CHOC.
+    file(GLOB codecs "${nqr}/src/*.cpp" "${nqr}/src/*.c" "${nqr}/third_party/wavpack/src/*.c")
+    add_library(libnyquist STATIC EXCLUDE_FROM_ALL ${codecs})
+    set_target_properties(libnyquist PROPERTIES CXX_STANDARD 14)
+    target_include_directories(libnyquist SYSTEM PUBLIC "${nqr}/include" PRIVATE
+        "${nqr}/include/libnyquist"
+        "${nqr}/src"
+        "${nqr}/third_party"
+        "${nqr}/third_party/FLAC/src/include"
+        "${nqr}/third_party/libogg/include"
+        "${nqr}/third_party/libvorbis/include"
+        "${nqr}/third_party/libvorbis/src"
+        "${nqr}/third_party/musepack/include"
+        "${nqr}/third_party/opus/celt"
+        "${nqr}/third_party/opus/libopus/include"
+        "${nqr}/third_party/opus/opusfile/include"
+        "${nqr}/third_party/opus/opusfile/src/include"
+        "${nqr}/third_party/opus/silk"
+        "${nqr}/third_party/opus/silk/float"
+        "${nqr}/third_party/wavpack/include")
     if(WIN32 AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
-        # The bundled WavPack calls _BitScanReverse without its declaration.
-        target_compile_options(libnyquist PRIVATE "$<$<COMPILE_LANGUAGE:C>:-include;intrin.h>")
+        # WavPack uses _BitScanReverse and passes LONG* to a DWORD* parameter.
+        target_compile_options(libnyquist PRIVATE "$<$<COMPILE_LANGUAGE:C>:-include;intrin.h;-Wno-pointer-sign>")
+    endif()
+
+    file(GLOB sources "${root}/src/core/*.cpp" "${root}/src/extended/*.cpp"
+        "${root}/src/internal/src/*.cpp")
+    add_library(LabSound STATIC EXCLUDE_FROM_ALL ${sources}
+        "${root}/src/internal/src/libSampleRate.c"
+        "${root}/third_party/ooura/src/fftsg.cpp")
+    set_target_properties(LabSound PROPERTIES CXX_STANDARD 17)
+    target_include_directories(LabSound SYSTEM PUBLIC "${root}/include" PRIVATE
+        "${root}/src" "${root}/src/internal" "${root}/third_party"
+        "${root}/third_party/libsamplerate/include")
+    target_link_libraries(LabSound PRIVATE libnyquist)
+    if(APPLE)
+        target_sources(LabSound PRIVATE "${root}/src/internal/FFTFrameAppleAccelerate.cpp")
+        target_link_libraries(LabSound PRIVATE "-framework Accelerate")
+    else()
+        target_sources(LabSound PRIVATE "${root}/third_party/kissfft/src/kiss_fft.cpp"
+            "${root}/third_party/kissfft/src/kiss_fftr.cpp")
+        target_compile_definitions(LabSound PRIVATE HAVE_STDINT_H=1 HAVE_SINF=1)
+    endif()
+    if(WIN32)
+        target_compile_definitions(LabSound PRIVATE _CRT_SECURE_NO_WARNINGS)
+        target_compile_definitions(libnyquist PRIVATE _CRT_SECURE_NO_WARNINGS)
+    elseif(NOT APPLE)
+        find_package(Threads REQUIRED)
+        target_link_libraries(LabSound PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+        target_compile_definitions(LabSound PRIVATE USE_KISS_FFT=1 HAVE_SETENV=1)
     endif()
 endfunction()

@@ -1,15 +1,15 @@
-# CLAUDE.md
+# AGENTS.md
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 ## Build Commands
 
 ```bash
+# Initialize dependencies as described in README.md before building.
 # Using Makefile (recommended - includes FetchContent caching)
-make screensaver # Build the macOS JavaScript screen saver in build/screensaver
+make screensaver # Build the macOS or Windows JavaScript screen saver in build/screensaver
 make release    # Configure and build release
 make debug      # Configure and build debug (build debug builds when trying to debug crashes)
-make swiftui    # Build and open the SwiftUI glass app (macOS 26+; SWIFTUI_ARGS=--debug|--logs|--verify)
 make xcframework # Build and check build/MGFX.xcframework for macOS, iOS and visionOS (XCFRAMEWORK_ARGS=--macos-only|--arm64|--zip|...)
 
 # Using CMake Presets
@@ -17,8 +17,8 @@ cmake --preset release        # Configure release build
 cmake --build --preset release # Build
 
 # Manual configuration (from project root)
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build
+cmake -B build/manual-ninja -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build/manual-ninja
 ```
 
 ## CMake Presets
@@ -46,12 +46,11 @@ The `minsizerel` preset enables additional size optimizations:
 - Dead code stripping (`-Wl,-dead_strip`)
 - Symbol stripping (`-Wl,-x`)
 
-All presets use Ninja generator and ccache for fast rebuilds.
+The version 6 presets require CMake 3.25+, Ninja and ccache.
 
 ```bash
 # Run examples (path varies by preset, e.g., build/release/, build/minsizerel/)
 ./build/release/triangle_demo      # WebGPU triangle with drag-to-move, scroll-to-zoom
-./examples/swiftui_glass/script/build_and_run.sh # Apple SwiftUI glass tweak-pane app (opt-in, macOS 26+)
 ./build/release/skia_demo          # Skia 2D graphics demo
 ./build/release/canvas_demo        # Canvas 2D API demo
 ./build/release/event_viewer       # Event testing/debugging
@@ -64,7 +63,10 @@ All presets use Ninja generator and ccache for fast rebuilds.
 ./build/release/offscreen3d_demo   # 3D rendering to texture
 ./build/release/js_canvas_demo     # JavaScript canvas scripting
 ./build/release/wgpu_demo          # WebGPU example browser
-./build/release/camera_demo        # Camera capture to WebGPU texture
+# On macOS after make release CAMERA=1
+./build/release/camera_demo.app/Contents/MacOS/camera_demo
+./build/release/js_canvas_demo.app/Contents/MacOS/js_canvas_demo
+# On other desktop platforms use the unbundled camera_demo and js_canvas_demo
 ./build/release/chladni_demo       # Chladni plate: GPU modal synthesis + sand simulation
 ./build/release/aether_demo        # Aether: 2M-particle choreography in ten scenes with a synthesized score
 ./build/release/postprocess_demo   # Post-processing effects demo
@@ -87,7 +89,7 @@ MGFX is a multi-window WebGPU graphics framework using SDL3 for window managemen
 - `mgfx::dialogs::DialogContext` - Native dialogs attached to a parent window
 - `mgfx::ResourceManager` - Unified resource loading with virtual paths and caching
 - `mgfx::RuntimeShader` - Compiles and manages SkSL runtime shaders
-- `mgfx::Canvas` - HTML5-like 2D drawing API
+- `mgfx::Canvas2D` - HTML5-like 2D drawing API
 - `mgfx::Paragraph` - Rich text layout and rendering
 - `mgfx::Camera` - Camera capture with WebGPU texture output
 - `mgfx::PostProcessPipeline` - Chainable post-processing effects
@@ -99,7 +101,7 @@ When adding features, check for existing MGFX modules first:
 | Need | Use |
 |------|-----|
 | File/folder dialogs | `mgfx::dialogs` |
-| 2D graphics | `mgfx::Canvas` |
+| 2D graphics | `mgfx::Canvas2D` |
 | Rich text | `mgfx::Paragraph` |
 | Custom shaders | `mgfx::RuntimeShader` or `ResourceManager::loadShader()` |
 | Camera capture | `mgfx::Camera` |
@@ -116,8 +118,8 @@ When adding features, check for existing MGFX modules first:
 
 **Run Modes:**
 - `run()` - Blocking event loop for standalone apps (main thread, required on macOS)
-- `start()`/`stop()` - Non-blocking threaded mode for plugins (vsync-driven)
-- `postUpdate()` - Thread-safe queue for cross-thread updates (e.g., audio→UI)
+- `start()` returns immediately. In embedded mode, the host calls `pollEvents()` on the UI thread and `stop()` to join the render worker.
+- **Cross-thread updates** - `postUpdate()` takes a lock and may allocate. Use a preallocated single-producer, single-consumer sender for real-time audio.
 
 **Dependencies (git submodules in `modules/`):**
 - SDL (`modules/SDL`) - SDL3 window/event handling
@@ -125,38 +127,39 @@ When adding features, check for existing MGFX modules first:
 - imgui - Optional Dear ImGui integration
 - glm - OpenGL Mathematics library for 3D examples
 - lygia - LYGIA shader library
-- choc - CHOC library (provides QuickJS integration)
-- quickjs - QuickJS JavaScript engine
+- choc - CHOC library (file watching)
+- jsengine (`modules/jsengine`) - JavaScript engine abstraction
+- QuickJS (`modules/jsengine/third_party/quickjs-ng`) - Default engine, initialized recursively
 - Skia - 2D graphics with Graphite GPU backend and bundled Dawn (fetched via CMake)
 
 ## Multi-Window API
 
 ```cpp
-mgfx::Context ctx;
+#include <mgfx/mgfx.h>
 
-// Create windows
-auto* win1 = ctx.createWindow({.title = "Main", .width = 800, .height = 600});
-auto* win2 = ctx.createWindow({.title = "Secondary", .width = 400, .height = 300});
-
-// Per-window callbacks
-win1->setRenderCallback([](WGPURenderPassEncoder e) { /* render */ });
-win1->setEventCallback([](const mgfx::Event& e) { /* handle */ });
-
-ctx.run();
+int main() {
+    auto ctx = mgfx::Context::Create();
+    if (!ctx) return 1;
+    auto* win1 = ctx->createWindow({.title = "Main", .width = 800, .height = 600});
+    auto* win2 = ctx->createWindow({.title = "Secondary", .width = 400, .height = 300});
+    if (!win1 || !win2) return 1;
+    win1->setRenderCallback([](WGPURenderPassEncoder) { /* render */ });
+    win1->setEventCallback([](const mgfx::Event&) { /* handle */ });
+    ctx->run();
+}
 ```
 
 For JavaScript scripting documentation, see the **mgfx-js** skill.
 
 ## Build Options
 
-- `MGFX_STATIC` - Static linking for plugins and self-contained apps (default: OFF). On Windows: one `.exe` that depends only on system DLLs, plus `icudtl.dat` next to it when SkParagraph is used (`make release STATIC=1` → `build/release-static/`; see `Documentation/README.md`, "Distributing a Windows App")
+- `MGFX_STATIC` - Link MGFX statically (default OFF). See [Windows runtime and asset requirements](docs/README.md#distributing-a-windows-app).
 - `MGFX_ENABLE_IMGUI` - Enable Dear ImGui integration (default: ON)
-- `SKIA_USE_GRAPHITE` - Use Skia Graphite GPU backend with Dawn (default: ON)
 - `MGFX_ENABLE_SVG` - Enable SVG support (default: ON)
 - `MGFX_ENABLE_SKPARAGRAPH` - Enable SkParagraph rich text layout (default: ON)
 - `MGFX_ENABLE_JS` - Enable JavaScript support via QuickJS (default: ON)
 - `MGFX_ENABLE_WEBGL` - Enable experimental WebGL for scripts (Three.js `WebGLRenderer`, p5.js `WEBGL`) via ANGLE on macOS, Windows and Linux (default: OFF, or `make release WEBGL=1`). macOS and Linux build ANGLE from source (`cmake/FetchANGLE.cmake`); see `examples/three_js/README.md`
-- `MGFX_ENABLE_CAMERA` - Enable camera capture via SDL3 (default: OFF; `make CAMERA=1` turns it on, the web make targets always do)
+- `MGFX_ENABLE_CAMERA` - Enable SDL3 camera capture with `make release CAMERA=1`. Native builds default to OFF. Web Make targets enable it automatically.
 - `MGFX_ENABLE_SFX` - Enable simple sound effects via SDL3 audio (default: ON)
 - `MGFX_ENABLE_TRACING` - Enable Perfetto tracing for performance profiling (default: OFF)
 - `MGFX_ENABLE_WEBVIEW` - Enable WebView support (WKWebView on macOS; WebKitGTK on Linux when `webkit2gtk-4.1` is installed, rendered offscreen and drawn by MGFX) (default: ON)
@@ -165,7 +168,7 @@ For JavaScript scripting documentation, see the **mgfx-js** skill.
 
 - Treats all warnings as errors (`-Wall -Wextra -pedantic` or `/W4`)
 - C++20 required
-- Skia and Dawn are fetched via CMake on first build (when SKIA_USE_GRAPHITE=ON)
+- Skia and Dawn are fetched via CMake on first build
 
 ## Skia Text Rendering
 
@@ -220,16 +223,16 @@ make web-release   # the example apps as well (build/web-release/*.html, with an
 make web-serve-examples  # the same, then serve them at http://127.0.0.1:8000
 ```
 
-- **Serving**: the serve targets use `wasm/serve.py`, which is `python3 -m http.server` plus `Cache-Control: no-cache`. Without that header a browser goes on using its own copy of a file for a while (the older the file, the longer), and a reload after a rebuild shows the old runtime or an old script. `wasm/index.html` also fetches the project's files with `cache: 'no-cache'`, for other servers.
+- **Serving**: the serve targets use `tools/wasm/serve.py`, which is `python3 -m http.server` plus `Cache-Control: no-cache`. Without that header a browser goes on using its own copy of a file for a while (the older the file, the longer), and a reload after a rebuild shows the old runtime or an old script. `tools/wasm/index.html` also fetches the project's files with `cache: 'no-cache'`, for other servers.
 - **Emscripten version**: the Skia archives only link with the Emscripten release they were built with (`wasm-graphite/metadata.json` in the archive; `cmake/FetchSkia.cmake` checks it). The make targets keep that release in `../mgfx-cache/web/emsdk` (`WEB_EMSCRIPTEN_VERSION` in the Makefile) and do not use the `emcc` on `PATH`.
-- **Browser runtime** (`wasm/mgfx_web.cpp`, target `mgfx_web`): an Embind module, `MgfxModule()`, that runs the scripts `js_canvas_demo` runs, on a `<canvas>`. Its API: `init(width, height, canvasSelector)`, `run()`/`stop()`, `writeFile(path, data)`/`removeFile(path)` for the project's files, `loadModule(path)`, `loadScript(code, filename)`, `reload()`, `resize(width, height)`, `setErrorCallback(fn)`, `setWindowSizeCallback(fn)`, `shutdown()`. `wasm/index.html` is a minimal host for it. Key events are taken from the canvas while it has the focus, so the page around it keeps its keyboard.
-- **Scripts that size their window** (`window.width = ...`): the canvas's drawing buffer takes that size, so the page has to give the canvas a box of the same shape or the drawing is stretched. The runtime tells its page through `setWindowSizeCallback` (see `wasm/index.html`); the example pages do it in `cmake/shell.html`.
-- **No Asyncify**: `wasm/mgfx_pre.js` has the GPU adapter and device ready before the module runs, and the host drives the frames (`Context::runFrame()`). The example apps, which block in `Context::run()`, are linked with `-sJSPI` instead and need a browser that has it.
+- **Browser runtime** (`tools/wasm/mgfx_web.cpp`, target `mgfx_web`): an Embind module, `MgfxModule()`, that runs the scripts `js_canvas_demo` runs, on a `<canvas>`. Its API: `init(width, height, canvasSelector)`, `run()`/`stop()`, `writeFile(path, data)`/`removeFile(path)` for the project's files, `loadModule(path)`, `loadScript(code, filename)`, `reload()`, `resize(width, height)`, `setErrorCallback(fn)`, `setWindowSizeCallback(fn)`, `shutdown()`. `tools/wasm/index.html` is a minimal host for it. Key events are taken from the canvas while it has the focus, so the page around it keeps its keyboard.
+- **Scripts that size their window** (`window.width = ...`): the canvas's drawing buffer takes that size, so the page has to give the canvas a box of the same shape or the drawing is stretched. The runtime tells its page through `setWindowSizeCallback` (see `tools/wasm/index.html`); the example pages do it in `cmake/shell.html`.
+- **No Asyncify**: `tools/wasm/mgfx_pre.js` has the GPU adapter and device ready before the module runs, and the host drives the frames (`Context::runFrame()`). The example apps, which block in `Context::run()`, are linked with `-sJSPI` instead and need a browser that has it.
 - **Example pages**: `configure_emscripten_target(<target>)` gives an example a page and lists it in the index. The examples for native-only features (webviews, popup and transparent windows) have none. A page cannot read the server's folders, so files an example reads at run time are packaged with `mgfx_web_embed(<target> <file or folder> <path in the module>)`.
 - **Waiting inside a frame**: a JSPI build can block on a GPU future (`wgpuInstanceWaitAny` with a timeout), but the browser takes the frame's canvas texture back during any wait. Do such work before the frame, in a `Context::postUpdate()` callback (see `examples/chladni/main.cpp`), not in a render callback.
 - **Stack**: web builds link with a 1 MB stack (`-sSTACK_SIZE`). Emscripten's 64 KB default is overrun by examples written for the native platforms, and an optimized build then corrupts static data silently.
 - **Not on the web**: `--screenshot`, `--video` and frame capture (they wait for the GPU), system fonts (the default fonts are embedded, see `MGFX_WEB_FONTS`; scripts can register their own), colour emoji, native dialogs and webviews.
-- **Symbols and emoji**: text layout (`Paragraph`, and so `fillText` in scripts) takes a character that the font in use lacks from two more sets of embedded fonts. `MGFX_WEB_FALLBACK_FONTS` is `wasm/fonts/DejaVuSans-Symbols.ttf`, the symbol blocks of DejaVu Sans (arrows, shapes, box drawing, dingbats, mathematical operators; 252 KB), made by `wasm/fonts/make_symbol_font.py`. `MGFX_WEB_EMOJI_FONTS` is Noto Emoji (880 KB), which draws emoji in the text's colour; there are no colour emoji. A character that is an emoji by default comes from the emoji font; one that is a symbol by default (`▶ ❤ ☀ ⚠`) comes from the symbol font if it has it, even where the text asks for the emoji form with U+FE0F, which a font manager is not shown. Either variable can be set to nothing to leave its font out. Text drawn with a single `SkFont` (`drawString`, `strokeText`) has no fallback, on any platform.
+- **Symbols and emoji**: text layout (`Paragraph`, and so `fillText` in scripts) takes a character that the font in use lacks from two more sets of embedded fonts. `MGFX_WEB_FALLBACK_FONTS` is `tools/wasm/fonts/DejaVuSans-Symbols.ttf`, the symbol blocks of DejaVu Sans (arrows, shapes, box drawing, dingbats, mathematical operators; 252 KB), made by `tools/wasm/fonts/make_symbol_font.py`. `MGFX_WEB_EMOJI_FONTS` is Noto Emoji (880 KB), which draws emoji in the text's colour; there are no colour emoji. A character that is an emoji by default comes from the emoji font; one that is a symbol by default (`▶ ❤ ☀ ⚠`) comes from the symbol font if it has it, even where the text asks for the emoji form with U+FE0F, which a font manager is not shown. Either variable can be set to nothing to leave its font out. Text drawn with a single `SkFont` (`drawString`, `strokeText`) has no fallback, on any platform.
 - **Game controllers**: SDL's browser backend reads the Gamepad API (standard mapping, rumble through `vibrationActuator`). A browser only shows a controller once one of its buttons is pressed with the page open. Example pages take command-line arguments from the address: `gamepad_demo.html?arg=--virtual`.
 - **Camera**: the web make targets configure with `-DMGFX_ENABLE_CAMERA=ON` (`WEB_CMAKE_ARGS` in the Makefile), which gives `camera_demo` and `CameraCapture` in scripts. It goes through SDL's browser backend: the browser asks for permission, there is one device ("Web browser's camera"), and each frame is copied out of a hidden 2D canvas before the upload.
 - Everything is compiled with `-fwasm-exceptions -sSUPPORT_LONGJMP=wasm`, like the Skia archive.
@@ -275,9 +278,10 @@ int main(int argc, char* argv[]) {
     config.height = 600;
     args.applyToConfig(config);  // Apply --width/--height if provided
 
-    mgfx::Context ctx(config);
+    auto ctx = mgfx::Context::Create(config);
+    if (!ctx) return 1;
     // ... set up callbacks ...
-    ctx.run(args.toRunOptions());  // Handles --frames, --screenshot
+    ctx->run(args.toRunOptions());  // Handles --frames, --screenshot
     return 0;
 }
 ```
@@ -316,11 +320,11 @@ if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
 | Method | Description |
 |--------|-------------|
 | `args.applyToConfig(config)` | Set config.width/height if provided |
-| `args.toRunOptions()` | Convert to RunOptions for ctx.run() |
+| `args.toRunOptions()` | Convert to RunOptions for `ctx->run()` |
 | `args.startTracing()` | Start Perfetto trace if --trace specified |
 | `args.stopTracing()` | Stop trace and save file |
 
-For widget screenshot arguments and visual feedback, see the **mgfx-screenshot** skill.
+For screenshots from scripts and C++ code, see the **mgfx-screenshot** skill.
 
 **Headless Mode (CI/Testing):**
 
@@ -348,7 +352,7 @@ Specialized documentation is available via skills. Use these when working on spe
 | **mgfx-examples** | Scaffold new example apps, file templates, CMake registration |
 | [**mgfx-compress**](.claude/skills/mgfx-compress/SKILL.md) | Compress standalone Windows executables with UPX, package MGFX releases, compare Brotli, ZIP and 7z |
 | **mgfx-js** | JavaScript canvas scripting, multi-window JS API, camera from JS |
-| **mgfx-screenshot** | Screenshots, region capture, widget screenshots, visual feedback |
+| **mgfx-screenshot** | Screenshots, region capture, `FrameCapture` API |
 | **mgfx-video** | Offline video recording, ffmpeg integration, Retina scaling, codec options |
 | **mgfx-trace** | Performance profiling with Perfetto, trace capture |
 | **mgfx-resources** | Resource loading (`res://`), embedding assets, audio/image loading |

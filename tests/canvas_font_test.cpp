@@ -46,8 +46,8 @@ int main() {
     const auto missing = render("32px Mgfx Test Missing");
     const auto generic = render("32px sans-serif");
     const auto system = render("32px Helvetica");
-    check(registerFile("Akronim-Regular.ttf", "Mgfx Test A"), "register font A");
-    check(registerFile("Inconsolata-Medium.ttf", "Mgfx Test B"), "register font B");
+    check(registerFile("Roboto-Regular.ttf", "Mgfx Test A"), "register font A");
+    check(registerFile("Roboto-Bold.ttf", "Mgfx Test B"), "register font B");
     const auto a = render("32px Mgfx Test A");
     const auto b = render("32px Mgfx Test B");
     check(a != missing, "registered font A is drawn");
@@ -61,7 +61,7 @@ int main() {
     check(render("32px 'Mgfx Test A', sans-serif") == a, "quoted fallback list uses first family");
     check(render("bold italic 32px Mgfx Test A") == a, "style keywords are ignored");
 
-    check(registerFile("Inconsolata-Medium.ttf", "Mgfx Test A"), "replace font A");
+    check(registerFile("Roboto-Bold.ttf", "Mgfx Test A"), "replace font A");
     check(render("32px Mgfx Test A") == b, "re-registering replaces the typeface");
     return failures ? 1 : 0;
 }

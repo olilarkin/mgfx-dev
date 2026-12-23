@@ -2,7 +2,7 @@
 // Demonstrates AudioPlayer → FFT → AudioDataBridge → JS Canvas 2D drawing
 
 #include <mgfx/mgfx_player.h>
-#include "../common/example_app.h"
+#include "example_app.h"
 
 #ifdef MGFX_HAS_JS
 #include <mgfx/mgfx_js.h>
@@ -254,7 +254,7 @@ int main(int argc, char* argv[]) {
     };
 
     // Load default script
-    auto defaultScript = scriptsDir / "visualizer.js";
+    auto defaultScript = scriptsDir / "widgets_visualizer.js";
     if (std::filesystem::exists(defaultScript)) {
         loadScript(defaultScript);
     }

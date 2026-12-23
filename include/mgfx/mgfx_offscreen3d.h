@@ -5,14 +5,12 @@
 #include <memory>
 #include <webgpu/webgpu.h>
 
-#ifdef MGFX_HAS_GRAPHITE
 class SkImage;
 template <typename T> class sk_sp;
 
 namespace skgpu::graphite {
 class Recorder;
 }
-#endif
 
 namespace mgfx {
 
@@ -77,7 +75,6 @@ public:
     // Resize the texture (recreates GPU resources)
     bool resize(int newWidth, int newHeight);
 
-#ifdef MGFX_HAS_GRAPHITE
     // Create a Skia image from the current texture contents
     // The image can be drawn with SkCanvas::drawImage()
     // Note: The recorder must be from the same Graphite context that shares
@@ -86,7 +83,6 @@ public:
 
     // Convenience overload using GraphiteRecorder
     sk_sp<SkImage> makeImage(GraphiteRecorder* recorder);
-#endif
 
 private:
     Offscreen3DTexture(WGPUDevice device, WGPUQueue queue,

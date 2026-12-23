@@ -2,14 +2,12 @@
 #include "mgfx_graphite.h"
 #include "mgfx_log.h"
 
-#ifdef MGFX_HAS_GRAPHITE
 #include "include/core/SkImage.h"
 #include "include/core/SkColorSpace.h"
 #include "include/gpu/graphite/BackendTexture.h"
 #include "include/gpu/graphite/Image.h"
 #include "include/gpu/graphite/Recorder.h"
 #include "include/gpu/graphite/dawn/DawnGraphiteTypes.h"
-#endif
 
 namespace mgfx {
 
@@ -327,7 +325,6 @@ void Offscreen3DTexture::render(
     wgpuCommandEncoderRelease(encoder);
 }
 
-#ifdef MGFX_HAS_GRAPHITE
 
 sk_sp<SkImage> Offscreen3DTexture::makeImage(skgpu::graphite::Recorder* recorder) {
     if (!colorTexture_ || !recorder) {
@@ -382,6 +379,5 @@ sk_sp<SkImage> Offscreen3DTexture::makeImage(GraphiteRecorder* recorder) {
     return makeImage(recorder->recorder());
 }
 
-#endif // MGFX_HAS_GRAPHITE
 
 } // namespace mgfx

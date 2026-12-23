@@ -225,11 +225,14 @@ public:
     bool onMouseWheel(float x, float y, float dx, float dy, Modifiers mods) override;
     bool onDoubleClick(float x, float y, MouseButton button, Modifiers mods) override;
     bool onKeyDown(WidgetKey key, Modifiers mods) override;
+    bool onKeyUp(WidgetKey key, Modifiers mods) override;
     void onFocusGained() override;
     void onFocusLost() override;
     bool isFocusable() const override { return true; }
 
 private:
+    void updateHoverCursor();
+
     // ─────────────────────────────────────────────────────────────────────────
     // Rendering
     // ─────────────────────────────────────────────────────────────────────────

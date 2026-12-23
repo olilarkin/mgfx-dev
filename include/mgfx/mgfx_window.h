@@ -161,7 +161,7 @@ public:
     bool imguiWantCaptureKeyboard() const;
 #endif
 
-#if defined(MGFX_HAS_IMGUI) && defined(MGFX_HAS_GRAPHITE)
+#ifdef MGFX_HAS_IMGUI
     // Rebuild ImGui fonts for current display scale (call on display scale change)
     void rebuildImGuiFonts();
 
@@ -173,7 +173,6 @@ public:
     // When enabled, frames render as fast as possible without waiting for vsync
     void setSkipPresent(bool skip);
 
-#ifdef MGFX_HAS_GRAPHITE
     // Skia Graphite integration
     void setSkiaRenderCallback(SkiaRenderCallback callback);
     bool skiaEnabled() const;
@@ -200,7 +199,6 @@ public:
     void removeLayer(int id);
     /// Offer an event to the layers, topmost first. Returns true if one consumed it.
     bool dispatchEventToLayers(const Event& event);
-#endif
 
 #ifdef MGFX_HAS_WEBVIEW
     // -------------------------------------------------------------------------
@@ -264,7 +262,7 @@ private:
 
 // Platform-specific cursor hiding (more reliable than SDL in embedded mode)
 // macOS only - iOS/visionOS have no cursor
-#if defined(__APPLE__)
+#ifdef __APPLE__
 #include <TargetConditionals.h>
 #if !TARGET_OS_IPHONE
 void platformPrepareFullscreenTransitions(SDL_Window* window);

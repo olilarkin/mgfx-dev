@@ -1,0 +1,30 @@
+# Paths that scripts/publish-release.py leaves out of the public repository.
+# One git pathspec per line, from the root of the repository. A folder covers
+# everything in it. A line that matches nothing stops the release.
+
+# Working notes and documentation that is not ready to publish
+old_docs
+research
+docs/doxygen_warnings.txt
+
+# Examples, and what only they use
+examples
+.claude/skills/mgfx-examples
+.github/workflows/web-examples.yml
+.github/wasm-opt-cache.py
+scripts/benchmark-fullscreen.*
+
+# Submodules that only the examples use (also dropped from .gitmodules)
+modules/cgltf
+modules/colormap-shaders
+modules/lygia
+modules/nanovg
+modules/stb
+
+# The release tooling itself
+scripts/public-exclude.txt
+scripts/publish-release.py
+
+CODING_STYLE.md
+INTRODUCTION.md
+AGENTS.md

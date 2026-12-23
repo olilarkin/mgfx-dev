@@ -31,8 +31,6 @@ concurrency:
 
 jobs:
   build:
-    # Pull requests from forks get no secrets, so no private jsengine
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: macos-26
     timeout-minutes: 120
     steps:
@@ -40,20 +38,9 @@ jobs:
         with:
           persist-credentials: false
 
-      # The repository token cannot read the private jsengine submodule.
-      - name: Read pinned jsengine revision
-        id: engine
-        run: echo "revision=$(git rev-parse HEAD:modules/jsengine)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v6
-        with:
-          repository: olilarkin/jsengine
-          ref: ${{ steps.engine.outputs.revision }}
-          path: modules/jsengine
-          ssh-key: ${{ secrets.JSENGINE_DEPLOY_KEY }}
-          persist-credentials: false
-      - name: Fetch public submodules over HTTPS
+      - name: Fetch submodules over HTTPS
         run: |
-          git -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1 -- modules ':(exclude)modules/jsengine'
+          git -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1 -- modules
           git -C modules/jsengine -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1
 
       - name: Install build tools

@@ -13,7 +13,7 @@ MGFX is a **multi-window WebGPU graphics framework** built on SDL3. It provides:
 - **Immediate and retained-mode 2D graphics** via an HTML5 Canvas-compatible API powered by Skia Graphite
 - **Direct WebGPU access** for 3D rendering, compute shaders, and custom GPU pipelines
 - **A complete widget system** with 36+ controls designed for audio plugin UIs
-- **JavaScript scripting** with full Canvas2D and WebGPU bindings
+- **JavaScript scripting** with a [Canvas2D subset](types/mgfx.d.ts) and WebGPU bindings
 - **Native OS integration** including file dialogs, popup menus, color pickers, and clipboard access
 - **Plugin embedding** capabilities for hosting inside DAWs and other applications
 
@@ -23,7 +23,7 @@ It runs on macOS, Windows, and Linux, with iOS and visionOS support in developme
 
 ### WebGPU & Dawn
 
-At its core, MGFX uses **WebGPU**, the modern GPU API designed to succeed WebGL and bring low-level graphics capabilities to the web. Rather than targeting browsers, MGFX uses **Dawn**, Google's native C++ implementation of WebGPU, giving you direct access to Vulkan, Metal, and D3D12 through a unified API.
+MGFX uses **WebGPU** for graphics and compute. Native builds use Google's **Dawn** implementation to access Vulkan, Metal and D3D12. WebAssembly builds use Emscripten's Emdawnwebgpu port to reach the browser's WebGPU implementation.
 
 This choice provides:
 - A future-proof graphics abstraction that will only grow in adoption
@@ -76,9 +76,9 @@ This makes MGFX ideal for tools that need inspector windows, floating palettes, 
 
 MGFX supports two distinct operating modes:
 
-1. **Standalone mode** (`ctx.run()`) - A blocking event loop suitable for applications that own their main thread. This is required on macOS for proper UI responsiveness.
+1. **Standalone mode** uses `ctx->run()` to run a blocking event loop on the main thread.
 
-2. **Plugin mode** (`ctx.start()` / `ctx.stop()`) - A non-blocking, vsync-driven render thread for embedding inside host applications. In this mode, MGFX runs its render loop on a background thread while the host application maintains control of the main thread.
+2. **Plugin mode** uses `ctx->start()` to start a render worker and return immediately. The host calls `ctx->pollEvents()` on its UI thread and `ctx->stop()` to join the worker before teardown.
 
 ### Canvas2D API
 
@@ -156,18 +156,21 @@ MGFX supports three types of SkSL (Skia Shading Language) shaders that run on th
 - **ColorFilter**: Color transformations (`vec4 main(vec4 inColor)`)
 - **Blender**: Custom blend modes (`vec4 main(vec4 src, vec4 dst)`)
 
+Include `<mgfx/mgfx.h>` and Skia's `include/core/SkCanvas.h`,
+`include/core/SkPaint.h` and `include/core/SkShader.h` for this example.
+The shader should declare `time` as a float and `resolution` as a float2.
+
 ```cpp
-// Load and compile a shader
-auto shader = mgfx::RuntimeShader::load("res://shaders/plasma.sksl");
-
-// Set uniforms
-shader->setFloat("time", currentTime);
-shader->setFloat2("resolution", width, height);
-
-// Apply to paint
-SkPaint paint;
-paint.setShader(shader->makeSkShader());
-canvas->drawRect(bounds, paint);
+// In a Skia render callback, using the application's ResourceManager
+auto result = resourceManager.loadShader("res://shaders/plasma.sksl");
+if (result.ok()) {
+    mgfx::UniformData uniforms;
+    uniforms.set("time", currentTime);
+    uniforms.set("resolution", float(width), float(height));
+    SkPaint paint;
+    paint.setShader((*result).makeShader(uniforms));
+    canvas->drawRect(bounds, paint);
+}
 ```
 
 ### Widget System
@@ -176,7 +179,7 @@ The widget system provides a complete toolkit for building audio plugin interfac
 
 - **Knobs, sliders, and switches** with customizable graphics
 - **Meters and level indicators** with peak hold
-- **Text input** with selection, clipboard, and undo
+- **Text input** with click and drag selection, navigation and select-all. The host supplies clipboard actions and undo.
 - **Rich text** with styled paragraphs and emoji
 - **Buttons, toggles, and radio groups**
 - **Popup menus** using native OS controls
@@ -184,7 +187,8 @@ The widget system provides a complete toolkit for building audio plugin interfac
 The layout system uses an iPlug2-inspired `Rect` class with intuitive subdivision:
 
 ```cpp
-mgfx::Rect content = window.padded(20);           // Inset by 20px
+mgfx::Rect bounds = mgfx::Rect::xywh(0, 0, 800, 600);
+mgfx::Rect content = bounds.padded(20);           // Inset by 20px
 mgfx::Rect header = content.fromTop(60);          // Top 60px
 mgfx::Rect sidebar = content.fromLeft(200);       // Left 200px
 mgfx::Rect cell = content.gridCell(3, 4, 1, 2);   // 3x4 grid, row 1, col 2
@@ -192,14 +196,16 @@ mgfx::Rect cell = content.gridCell(3, 4, 1, 2);   // 3x4 grid, row 1, col 2
 
 ### Resource Management
 
-Assets are loaded through a unified `res://` virtual path system:
+Use `res://` virtual paths for application assets. Include Skia's
+`include/core/SkTypeface.h` and `include/core/SkData.h` when retaining
+the typeface and data results in this example.
 
 ```cpp
 // Images (with automatic @2x HiDPI variant selection)
-auto icon = resourceManager.loadImage("res://icons/play.png");
+auto icon = resourceManager.loadScaledImage("res://icons/play.png", window->effectiveScale());
 
 // Fonts
-resourceManager.loadFont("res://fonts/Inter-Regular.ttf");
+auto font = resourceManager.loadTypeface("res://fonts/Inter-Regular.ttf");
 
 // Shaders
 auto shader = resourceManager.loadShader("res://shaders/glow.sksl");
@@ -211,71 +217,57 @@ auto logo = resourceManager.loadSVG("res://images/logo.svg");
 auto data = resourceManager.loadData("res://presets/default.json");
 ```
 
-Resources are cached automatically and can be embedded directly in the binary at build time.
+The manager caches images, fonts, SVGs and shaders. Raw data is loaded
+on demand. Assets can be embedded in the binary at build time.
 
 ### Native Dialogs
 
-Platform-native UI elements are available for file operations and user interaction:
+For desktop dialogs, include `<mgfx/mgfx_dialogs.h>` and pass the platform
+window handle to `DialogContext`. Each call below illustrates a separate
+action. On iOS, file selection requires a callback.
 
 ```cpp
-// File dialogs
-auto path = mgfx::dialogs::openFile(window, "Open Project", {
-    {"Audio Files", "*.wav;*.aiff;*.mp3"},
-    {"All Files", "*.*"}
-});
+mgfx::dialogs::DialogContext dialogs(nativeWindow);
+auto path = dialogs.promptForFile(mgfx::dialogs::FileDialogMode::Open, "wav;aiff;mp3");
 
-// Message boxes
-auto result = mgfx::dialogs::messageBox(window,
-    "Save Changes?",
-    "Do you want to save before closing?",
-    mgfx::dialogs::MessageBoxType::YesNoCancel
-);
+auto result = dialogs.showMessageBox("Save before closing?", "Save Changes?",
+                                     mgfx::dialogs::MessageBoxType::YesNoCancel);
 
-// Color picker
-mgfx::dialogs::showColorPicker(window, currentColor, [](uint32_t color) {
-    // Live update as user picks color
-});
+mgfx::dialogs::Color color{255, 128, 0};
+bool picked = dialogs.showColorPicker(color, "Accent color");
 
-// Popup menus
-mgfx::PopupMenu menu;
-menu.addItem(1, "Cut");
-menu.addItem(2, "Copy");
-menu.addItem(3, "Paste");
-menu.show(window, x, y, [](int id) { /* handle selection */ });
+mgfx::dialogs::PopupMenu menu;
+menu.addItem("Cut");
+menu.addItem("Copy");
+menu.addItem("Paste");
+auto selection = dialogs.showPopupMenu(menu, x, y);
 ```
 
 ### JavaScript Scripting
 
-The JavaScript integration provides full access to MGFX capabilities:
+The [JavaScript API](types/mgfx.d.ts) includes drawing, timers and event
+handling. Save this sketch as `pointer.js` and run it with
+`build/cli/mgfx run pointer.js` after [building the CLI](tools/cli/README.md).
 
 ```javascript
-// Canvas2D drawing
-const ctx = canvas.getContext('2d');
-ctx.fillStyle = '#2ecc71';
-ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-// WebGPU rendering
-const adapter = await navigator.gpu.requestAdapter();
-const device = await adapter.requestDevice();
-const gpuCtx = canvas.getContext('webgpu');
-
-// Event handling
-window.addEventListener('mousemove', (e) => {
-    console.log(`Mouse at ${e.x}, ${e.y}`);
+let x = canvas.width / 2;
+let y = canvas.height / 2;
+canvas.addEventListener('mousemove', event => {
+    x = event.clientX;
+    y = event.clientY;
 });
 
-// Animation
-function animate() {
-    // Draw frame
-    requestAnimationFrame(animate);
+function draw() {
+    ctx.fillStyle = '#1a1a2e';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#2ecc71';
+    ctx.fillRect(x - 10, y - 10, 20, 20);
+    requestAnimationFrame(draw);
 }
-animate();
-
-// ES modules
-import { Synth } from './synth.js';
-const synth = new Synth();
+requestAnimationFrame(draw);
 ```
 
+For GPU rendering, use `navigator.gpu` and `canvas.getContext('webgpu')`.
 Scripts support hot-reloading for rapid iteration during development.
 
 ## Design Philosophy
@@ -284,7 +276,7 @@ Scripts support hot-reloading for rapid iteration during development.
 
 MGFX was designed in 2026 with AI-assisted development as a first-class concern. This manifests in several ways:
 
-1. **Comprehensive documentation**: Every feature is documented with clear examples in CLAUDE.md, dedicated skill files, and inline API documentation.
+1. **Documentation** includes the [README](README.md), [framework documentation](docs/README.md) and inline API comments.
 
 2. **Consistent patterns**: APIs follow predictable patterns (callbacks, virtual paths, builder-style configuration) that are easy for AI tools to understand and generate.
 
@@ -307,8 +299,8 @@ Unlike frameworks that assume they own the process, MGFX is designed to be embed
 
 ### Performance-Conscious
 
-- **On-demand rendering**: Windows only redraw when content changes or animations are running
-- **GPU acceleration**: All rendering happens on the GPU via Skia Graphite
+- **Scheduling** - Threaded mode waits for queued updates or invalidation. The standalone loop normally draws each iteration. See [Render scheduling](docs/README.md#render-scheduling-and-waveform-loading).
+- **Rendering backends** - Skia Graphite provides GPU acceleration. The CLI also offers raster rendering.
 - **Efficient caching**: Resources, font metrics, and shader compilations are cached
 - **Profiling support**: Perfetto tracing integration for performance analysis
 
@@ -322,7 +314,7 @@ MGFX's origins in iPlug3 mean it excels at building DAW plugin UIs:
 - Complete widget toolkit with knobs, sliders, meters, and waveform displays
 - Native look-and-feel dialogs for file loading and presets
 - Embedding in plugin hosts via NSView/HWND attachment
-- Thread-safe communication between audio and UI threads via `postUpdate()`
+- [Preallocated senders](include/mgfx/mgfx_sender.h) for passing data from the audio callback to the UI
 
 ### Interactive Audiovisual Art
 
@@ -354,10 +346,11 @@ JavaScript scripting with hot-reload enables fast iteration:
 
 ### Prerequisites
 
-- C++20 compiler (Clang 15+, GCC 12+, MSVC 2022+)
-- CMake 3.20+
-- Ninja (recommended)
+- C++20 compiler and standard library with `std::format` (Clang 15+, GCC 13+, MSVC 2022+)
+- CMake 3.25+
+- Ninja and Make
 - Git (for submodule dependencies)
+- ccache (optional, used by the Makefile when available)
 
 ### Building
 
@@ -368,30 +361,34 @@ cd mgfx
 
 # Build (first build fetches Skia, may take a few minutes)
 make release
-
-# Run an example
-./build/release/canvas_demo
 ```
+
+The [README](README.md#usage) shows how to use it from your own CMake project.
 
 ### Hello World
 
 ```cpp
 #include <mgfx/mgfx.h>
+#include <mgfx/mgfx_canvas.h>
+#include "include/core/SkCanvas.h"
 
 int main() {
-    mgfx::Context ctx({.title = "Hello MGFX", .width = 800, .height = 600});
-    auto* window = ctx.windows()[0];
+    auto ctx = mgfx::Context::Create({.title = "Hello MGFX", .width = 800, .height = 600});
+    if (!ctx) return 1;
+    auto* window = ctx->windows().front();
 
-    window->setSkiaRenderCallback([](SkCanvas* canvas) {
-        mgfx::Canvas2D ctx(canvas);
-        ctx.setFillStyle("#1a1a2e");
-        ctx.fillRect(0, 0, 800, 600);
-        ctx.setFont("bold 48px sans-serif");
-        ctx.setFillStyle("#ffffff");
-        ctx.fillText("Hello, MGFX!", 280, 320);
+    window->setSkiaRenderCallback([window](SkCanvas* canvas) {
+        // Draw in logical coordinates on HiDPI displays
+        canvas->scale(window->effectiveScale(), window->effectiveScale());
+        mgfx::Canvas2D c(canvas);
+        c.setFillStyle("#1a1a2e");
+        c.fillRect(0, 0, window->width(), window->height());
+        c.setFont("bold 48px sans-serif");
+        c.setFillStyle("#ffffff");
+        c.fillText("Hello, MGFX!", 280, 320);
     });
 
-    ctx.run();
+    ctx->run();
 }
 ```
 

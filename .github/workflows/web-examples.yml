@@ -29,20 +29,9 @@ jobs:
         with:
           persist-credentials: false
 
-      # The repository token cannot read the private jsengine submodule.
-      - name: Read pinned jsengine revision
-        id: engine
-        run: echo "revision=$(git rev-parse HEAD:modules/jsengine)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v6
-        with:
-          repository: olilarkin/jsengine
-          ref: ${{ steps.engine.outputs.revision }}
-          path: modules/jsengine
-          ssh-key: ${{ secrets.JSENGINE_DEPLOY_KEY }}
-          persist-credentials: false
-      - name: Fetch public submodules over HTTPS
+      - name: Fetch submodules over HTTPS
         run: |
-          git -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1 -- modules ':(exclude)modules/jsengine'
+          git -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1 -- modules
           git -C modules/jsengine -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1
 
       - name: Install build tools
@@ -86,6 +75,7 @@ jobs:
       - name: Build and stage WASM examples
         run: |
           make web-emsdk
+          make web-sketches
           # ccache covers compilation. Reuse Binaryen's optimized output
           # even when an HTML shell change forces every example to relink.
           export EM_BINARYEN_ROOT="$RUNNER_TEMP/binaryen"
@@ -96,6 +86,7 @@ jobs:
           ccache --show-stats --verbose
           cmake --install build/web-release --component web-examples --prefix "$RUNNER_TEMP/site"
           test -s "$RUNNER_TEMP/site/web/project/manifest.json"
+          test -s "$RUNNER_TEMP/site/web/project/scripts/three/torus_knot.js"
 
       # Keep only the objects this build used, so the cache does not grow
       # until CCACHE_MAXSIZE. (The wasm-opt cache holds one entry per output.)

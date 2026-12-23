@@ -7,7 +7,6 @@
 #   skia::skia - Main Skia library with all dependencies
 #
 # Options:
-#   SKIA_USE_GRAPHITE - Use Graphite GPU backend (requires Dawn)
 #   SKIA_LOCAL_DIR - Path to local Skia build (skips download if set)
 #
 # Web (Emscripten) builds use the "graphite" wasm archive: Graphite's Dawn
@@ -80,7 +79,6 @@ set(SKIA_HASH_win-x64-gpu-debug "fde439d3222930e99c828b76f89fbcbc1236f4c29bfd8ec
 # Dynamic-CRT builds (for Windows /MD, /MDd — selected when CMAKE_MSVC_RUNTIME_LIBRARY is a DLL runtime)
 set(SKIA_HASH_win-x64-gpu-md-release "b9f2b2a5a556da0e5b3ba21d38f6a7cb88059171ad17a4724330e2f99c292d7a")
 set(SKIA_HASH_win-x64-gpu-md-debug "da94eaf380107b2218da4a638e966d86c292661f6605e8d38ea953b11dec8f9f")
-option(SKIA_USE_GRAPHITE "Use Skia Graphite GPU backend with Dawn" ON)
 
 # Auto-select Skia build type to match project build type (for runtime library compatibility)
 # On Windows, Debug builds use /MTd and Release builds use /MT - must match Skia
@@ -141,21 +139,14 @@ else()
 endif()
 message(STATUS "Skia: Platform=${SKIA_PLATFORM}, Architecture=${SKIA_ARCH}")
 
-# Determine GPU or CPU variant
-# - Graphite (default) always needs GPU
-# - CPU-only builds possible when SKIA_USE_GRAPHITE=OFF
+# Archive variant: MGFX always renders with Graphite
 if(EMSCRIPTEN)
     # wasm: the "graphite" variant is Graphite's Dawn backend built against
     # emdawnwebgpu (the browser provides WebGPU). The wasm "gpu" variant is
     # Ganesh/WebGL and has no Graphite GPU backend, so it is of no use here.
-    if(NOT SKIA_USE_GRAPHITE)
-        message(FATAL_ERROR "Skia: web builds require SKIA_USE_GRAPHITE=ON (Graphite on WebGPU)")
-    endif()
     set(SKIA_VARIANT "graphite")
-elseif(SKIA_USE_GRAPHITE)
-    set(SKIA_VARIANT "gpu")
 else()
-    set(SKIA_VARIANT "cpu")
+    set(SKIA_VARIANT "gpu")
 endif()
 
 # On Windows, a dynamic-CRT (/MD, /MDd) build must use the matching -md
@@ -163,9 +154,6 @@ endif()
 # lib directory (e.g. win-gpu-md/lib/Release/x64), all derived from
 # SKIA_VARIANT below.
 if(WIN32 AND CMAKE_MSVC_RUNTIME_LIBRARY MATCHES "DLL")
-    if(NOT SKIA_VARIANT STREQUAL "gpu")
-        message(FATAL_ERROR "Skia: dynamic-CRT prebuilts only exist for the gpu variant (SKIA_USE_GRAPHITE=ON)")
-    endif()
     set(SKIA_VARIANT "gpu-md")
 endif()
 
@@ -320,7 +308,7 @@ target_include_directories(skia SYSTEM INTERFACE
 )
 
 # Add Dawn headers for Graphite builds (NOT for Emscripten - uses emdawnwebgpu)
-if(SKIA_USE_GRAPHITE AND EXISTS "${SKIA_DAWN_INCLUDE_DIR}" AND NOT EMSCRIPTEN)
+if(EXISTS "${SKIA_DAWN_INCLUDE_DIR}" AND NOT EMSCRIPTEN)
     target_include_directories(skia SYSTEM INTERFACE ${SKIA_DAWN_INCLUDE_DIR})
     message(STATUS "Skia Dawn include dir: ${SKIA_DAWN_INCLUDE_DIR}")
 endif()
@@ -357,30 +345,28 @@ else()
 endif()
 
 # Add Dawn libraries for Graphite builds (bundled with Skia GPU build)
-if(SKIA_USE_GRAPHITE)
-    # Try dawn_combined first (combined Dawn library from cmake build)
-    set(DAWN_COMBINED_PATH "${SKIA_LIB_DIR}/${SKIA_LIB_PREFIX}dawn_combined${SKIA_LIB_EXT}")
-    if(EXISTS "${DAWN_COMBINED_PATH}")
-        add_library(skia_dawn_combined STATIC IMPORTED GLOBAL)
-        set_target_properties(skia_dawn_combined PROPERTIES
-            IMPORTED_LOCATION "${DAWN_COMBINED_PATH}"
-        )
-        target_link_libraries(skia INTERFACE skia_dawn_combined)
-        message(STATUS "Found Dawn library: dawn_combined")
-    else()
-        # Fallback to individual Dawn libraries
-        foreach(DAWN_LIB dawn_native dawn_proc dawn_utils webgpu_dawn)
-            set(DAWN_LIB_PATH "${SKIA_LIB_DIR}/${SKIA_LIB_PREFIX}${DAWN_LIB}${SKIA_LIB_EXT}")
-            if(EXISTS "${DAWN_LIB_PATH}")
-                add_library(skia_${DAWN_LIB} STATIC IMPORTED GLOBAL)
-                set_target_properties(skia_${DAWN_LIB} PROPERTIES
-                    IMPORTED_LOCATION "${DAWN_LIB_PATH}"
-                )
-                target_link_libraries(skia INTERFACE skia_${DAWN_LIB})
-                message(STATUS "Found Dawn library: ${DAWN_LIB}")
-            endif()
-        endforeach()
-    endif()
+# Try dawn_combined first (combined Dawn library from cmake build)
+set(DAWN_COMBINED_PATH "${SKIA_LIB_DIR}/${SKIA_LIB_PREFIX}dawn_combined${SKIA_LIB_EXT}")
+if(EXISTS "${DAWN_COMBINED_PATH}")
+    add_library(skia_dawn_combined STATIC IMPORTED GLOBAL)
+    set_target_properties(skia_dawn_combined PROPERTIES
+        IMPORTED_LOCATION "${DAWN_COMBINED_PATH}"
+    )
+    target_link_libraries(skia INTERFACE skia_dawn_combined)
+    message(STATUS "Found Dawn library: dawn_combined")
+else()
+    # Fallback to individual Dawn libraries
+    foreach(DAWN_LIB dawn_native dawn_proc dawn_utils webgpu_dawn)
+        set(DAWN_LIB_PATH "${SKIA_LIB_DIR}/${SKIA_LIB_PREFIX}${DAWN_LIB}${SKIA_LIB_EXT}")
+        if(EXISTS "${DAWN_LIB_PATH}")
+            add_library(skia_${DAWN_LIB} STATIC IMPORTED GLOBAL)
+            set_target_properties(skia_${DAWN_LIB} PROPERTIES
+                IMPORTED_LOCATION "${DAWN_LIB_PATH}"
+            )
+            target_link_libraries(skia INTERFACE skia_${DAWN_LIB})
+            message(STATUS "Found Dawn library: ${DAWN_LIB}")
+        endif()
+    endforeach()
 endif()
 
 # Platform-specific dependencies
@@ -447,14 +433,12 @@ elseif(APPLE)
     endif()
 
     # Dawn/WebGPU needs IOSurface for surface interop
-    if(SKIA_USE_GRAPHITE)
-        find_library(IOSURFACE_FRAMEWORK IOSurface REQUIRED)
-        find_library(QUARTZCORE_FRAMEWORK QuartzCore REQUIRED)
-        target_link_libraries(skia INTERFACE
-            ${IOSURFACE_FRAMEWORK}
-            ${QUARTZCORE_FRAMEWORK}
-        )
-    endif()
+    find_library(IOSURFACE_FRAMEWORK IOSurface REQUIRED)
+    find_library(QUARTZCORE_FRAMEWORK QuartzCore REQUIRED)
+    target_link_libraries(skia INTERFACE
+        ${IOSURFACE_FRAMEWORK}
+        ${QUARTZCORE_FRAMEWORK}
+    )
 
 elseif(WIN32)
     target_link_libraries(skia INTERFACE
@@ -464,14 +448,12 @@ elseif(WIN32)
     )
     # Dawn/D3D12 requires additional libraries on Windows
     # (onecore provides CompareObjectHandles, used by Dawn's D3D12 SharedFence)
-    if(SKIA_USE_GRAPHITE)
-        target_link_libraries(skia INTERFACE
-            dxguid
-            d3d12
-            dxgi
-            onecore
-        )
-    endif()
+    target_link_libraries(skia INTERFACE
+        dxguid
+        d3d12
+        dxgi
+        onecore
+    )
 elseif(UNIX)
     find_package(Freetype REQUIRED)
     find_package(Fontconfig REQUIRED)
@@ -504,7 +486,7 @@ message(STATUS "Skia library dir: ${SKIA_LIB_DIR}")
 
 # When using Graphite, Skia provides Dawn. Create a 'webgpu' interface target
 # so the rest of the project can use it without linking modules/webgpu.
-if(SKIA_USE_GRAPHITE AND NOT EMSCRIPTEN)
+if(NOT EMSCRIPTEN)
     if(NOT TARGET webgpu)
         add_library(webgpu INTERFACE)
         # Dawn headers:

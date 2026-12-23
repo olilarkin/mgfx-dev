@@ -2,6 +2,7 @@ name: XCFramework
 
 # Builds MGFX.xcframework (macOS, iOS and visionOS), links a small program
 # against each slice and uploads the zipped framework as a workflow artifact.
+# Pushing a v* tag also attaches it to the GitHub release.
 # It compiles MGFX for five platforms, so pull requests only run it when they
 # touch something that goes into the framework.
 
@@ -63,3 +64,26 @@ jobs:
           path: build/MGFX.xcframework.zip
           if-no-files-found: error
           retention-days: 14
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: MGFX.xcframework
+          path: dist
+      # native-build.yml adds its files to the same release. Whichever comes
+      # first creates it; the last check is for both trying at once.
+      - name: Add to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes \
+            || gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
+          gh release upload "$TAG" dist/MGFX.xcframework.zip --repo "$GITHUB_REPOSITORY" --clobber

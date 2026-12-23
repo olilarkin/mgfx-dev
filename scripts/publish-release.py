@@ -17,8 +17,8 @@ then shows what changed and asks before it pushes anything:
  2. the release commit, then its tag, to the public repository
  3. the tag published/v<version> on the private commit it was made from
 
-Last, it checks that the tag started the workflow that builds the binaries and
-makes the GitHub release, and starts it if not.
+Last, it checks that the tag started the workflows that build the binaries and
+the XCFramework for the GitHub release, and starts them if not.
 
 A dry run works from any branch, reports every problem instead of stopping at
 the first, and exits with status 1 if there are any.
@@ -42,7 +42,7 @@ PUBLIC = "git@github.com:olilarkin/mgfx.git"
 SOURCE = "origin"
 CI_REPO = "olilarkin/mgfx-dev"
 CI_WORKFLOWS = ("Native build", "Native regression tests")
-RELEASE_WORKFLOW = "native-build.yml"  # its release job runs for v* tags only
+RELEASE_WORKFLOWS = ("native-build.yml", "xcframework.yml")  # their release jobs run for v* tags only
 MAX_FILE = 5 * 1024 * 1024
 
 VERSION_LINE = re.compile(r"^(project\(\S+ VERSION )(\d+\.\d+\.\d+)", re.M)
@@ -275,19 +275,19 @@ def check_build(commit, work, version):
         problem(f"the CLI reports '{shown}', not version {version}")
 
 
-def start_release(url, tag, commit, wait=60):
-    """Makes sure that the public repository is building the release for `tag`."""
+def start_release(url, tag, commit, workflow, wait=60):
+    """Makes sure that `workflow` is running for `tag` in the public repository."""
     if not (m := re.search(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$", url)):
         return True  # a local repository, for trying this script out
     repo = m[1]
-    step(f"Waiting for {RELEASE_WORKFLOW} to start for {tag}")
+    step(f"Waiting for {workflow} to start for {tag}")
 
     def gh(*args):
         return subprocess.run(["gh", *args, "-R", repo], capture_output=True, text=True)
 
     deadline = time.monotonic() + wait
     while True:
-        r = gh("run", "list", "--workflow", RELEASE_WORKFLOW, "--branch", tag, "--commit", commit, "--json", "url")
+        r = gh("run", "list", "--workflow", workflow, "--branch", tag, "--commit", commit, "--json", "url")
         if r.returncode:
             break
         if runs := json.loads(r.stdout):
@@ -295,14 +295,14 @@ def start_release(url, tag, commit, wait=60):
             return True
         if time.monotonic() >= deadline:
             print("  the tag did not start it: starting it by hand")
-            r = gh("workflow", "run", RELEASE_WORKFLOW, "--ref", tag)
+            r = gh("workflow", "run", workflow, "--ref", tag)
             if r.returncode:
                 break
-            print(f"  started: https://github.com/{repo}/actions/workflows/{RELEASE_WORKFLOW}")
+            print(f"  started: https://github.com/{repo}/actions/workflows/{workflow}")
             return True
         time.sleep(5)
-    print(f"  PROBLEM: {r.stderr.strip()}\n  {tag} is published, but may have no GitHub release. If no run shows up, start one:\n"
-          f"    gh workflow run {RELEASE_WORKFLOW} -R {repo} --ref {tag}")
+    print(f"  PROBLEM: {r.stderr.strip()}\n  {tag} is published, but its GitHub release may be incomplete. If no run shows up, start one:\n"
+          f"    gh workflow run {workflow} -R {repo} --ref {tag}")
     return False
 
 
@@ -365,7 +365,8 @@ def main():
     git("push", "--quiet", args.public, f"{release}:refs/tags/{tag}")
     git("push", "--quiet", SOURCE, f"{private}:refs/tags/published/{tag}")
     print(f"Published {tag} ({release[:10]}) from {private[:10]}.")
-    return 0 if start_release(args.public, tag, release) else 1
+    started = [start_release(args.public, tag, release, workflow) for workflow in RELEASE_WORKFLOWS]
+    return 0 if all(started) else 1
 
 
 if __name__ == "__main__":

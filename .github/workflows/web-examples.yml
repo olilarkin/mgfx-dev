@@ -75,6 +75,7 @@ jobs:
       - name: Build and stage WASM examples
         run: |
           make web-emsdk
+          make web-sketches
           # ccache covers compilation. Reuse Binaryen's optimized output
           # even when an HTML shell change forces every example to relink.
           export EM_BINARYEN_ROOT="$RUNNER_TEMP/binaryen"
@@ -85,6 +86,7 @@ jobs:
           ccache --show-stats --verbose
           cmake --install build/web-release --component web-examples --prefix "$RUNNER_TEMP/site"
           test -s "$RUNNER_TEMP/site/web/project/manifest.json"
+          test -s "$RUNNER_TEMP/site/web/project/scripts/three/torus_knot.js"
 
       # Keep only the objects this build used, so the cache does not grow
       # until CCACHE_MAXSIZE. (The wasm-opt cache holds one entry per output.)

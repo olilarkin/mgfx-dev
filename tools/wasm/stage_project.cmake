@@ -11,6 +11,12 @@ if(EXISTS "${SOURCE_DIR}/examples/js_canvas/scripts")
   file(COPY "${SOURCE_DIR}/examples/js_canvas/scripts" DESTINATION "${PROJECT_DIR}")
   file(COPY "${SOURCE_DIR}/examples/js_canvas/fonts" DESTINATION "${PROJECT_DIR}")
   file(COPY "${SOURCE_DIR}/examples/webgpu_js_demo/" DESTINATION "${PROJECT_DIR}/scripts/webgpu")
+  # Bundled by "make web-sketches"
+  foreach(sketches IN ITEMS typescript typegpu three)
+    if(EXISTS "${SOURCE_DIR}/build/web-sketches/${sketches}")
+      file(COPY "${SOURCE_DIR}/build/web-sketches/${sketches}" DESTINATION "${PROJECT_DIR}/scripts")
+    endif()
+  endforeach()
   set(DEFAULT_SCRIPT "scripts/audiopluginui.js")
 else()
   file(COPY "${SOURCE_DIR}/tools/wasm/starter/" DESTINATION "${PROJECT_DIR}")
@@ -22,12 +28,12 @@ list(FILTER FILES EXCLUDE REGEX "(^|/)\\.[^/]*$")   # .DS_Store and friends
 list(FILTER FILES EXCLUDE REGEX "\\.md$")
 list(SORT FILES)
 
-# Entry scripts: the top level of scripts/ and scripts/webgpu/, minus helpers
-# and demos of features a page does not have (native webviews, extra windows),
+# Entry scripts: the top level of scripts/ and of the folders added above, minus helpers
+# and demos of features a page does not have (native webviews, extra windows, Web Audio),
 # or that this build does not have (the camera).
 set(SCRIPTS ${FILES})
-list(FILTER SCRIPTS INCLUDE REGEX "^scripts/(webgpu/)?[^/]+\\.js$")
-list(FILTER SCRIPTS EXCLUDE REGEX "^scripts/(utils|webview_demo|multiwindow_demo)\\.js$")
+list(FILTER SCRIPTS INCLUDE REGEX "^scripts/((webgpu|typescript|typegpu|three)/)?[^/]+\\.js$")
+list(FILTER SCRIPTS EXCLUDE REGEX "^scripts/(utils|webview_demo|multiwindow_demo|av_sync)\\.js$")
 if(NOT HAS_CAMERA)
   list(FILTER SCRIPTS EXCLUDE REGEX "^scripts/camera_effects\\.js$")
 endif()

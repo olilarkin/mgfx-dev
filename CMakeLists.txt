@@ -1228,6 +1228,9 @@ if(EMSCRIPTEN AND MGFX_ENABLE_JS)
     RUNTIME_OUTPUT_DIRECTORY "${MGFX_WEB_OUTPUT_DIR}"
   )
 
+  # Stage the project again when the bundled sketches change
+  file(GLOB_RECURSE MGFX_WEB_SKETCHES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/build/web-sketches/*.js")
+  set_property(TARGET mgfx_web APPEND PROPERTY LINK_DEPENDS ${MGFX_WEB_SKETCHES})
   add_custom_command(TARGET mgfx_web POST_BUILD
     COMMAND ${CMAKE_COMMAND}
       -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}

@@ -1,8 +1,14 @@
 name: Web examples
 
+# Changes to documentation only do not start a run. Not '**.md': some examples
+# embed Markdown files.
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '*.md'
+      - 'docs/**'
+      - '.claude/**'
   workflow_dispatch:
 
 permissions:

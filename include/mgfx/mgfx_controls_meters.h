@@ -74,11 +74,11 @@ public:
     explicit VectorMeter(const Rect& bounds);
 
     /// Clip indicator
-    double clipThreshold() const { return mClipThreshold; }
-    void setClipThreshold(double dB) { mClipThreshold = dB; }
+    double clipThreshold() const { return mClipThreshold.load(std::memory_order_relaxed); }
+    void setClipThreshold(double dB) { mClipThreshold.store(dB, std::memory_order_relaxed); }
 
-    bool isClipping() const { return mClipping; }
-    void clearClip() { mClipping = false; setDirty(); }
+    bool isClipping() const { return mClipping.load(std::memory_order_relaxed); }
+    void clearClip() { mClipping.store(false, std::memory_order_relaxed); setDirty(); }
 
     void draw(Canvas2D& canvas) override;
 
@@ -87,8 +87,8 @@ public:
     void setValueFromAudio(double v);
 
 private:
-    double mClipThreshold = 0.0;
-    bool mClipping = false;
+    std::atomic<double> mClipThreshold{0.0};
+    std::atomic<bool> mClipping{false};
 };
 
 // ─────────────────────────────────────────────────────────────────────────────

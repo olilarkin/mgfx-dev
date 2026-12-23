@@ -1,3 +1,6 @@
+#include <atomic>
+#include <thread>
+#include <mgfx/mgfx_controls_meters.h>
 #include <mgfx/mgfx_widget_context.h>
 #include <mgfx/mgfx_canvas.h>
 #include "include/core/SkBitmap.h"
@@ -36,5 +39,27 @@ int main() {
         image.getColor(32, 32) != SK_ColorRED || image.getColor(0, 0) != SK_ColorWHITE) return 3;
     tile->setHidden(true);
     ctx.draw(canvas);
-    return image.getColor(32, 32) == SK_ColorTRANSPARENT ? 0 : 4;
+    if (image.getColor(32, 32) != SK_ColorTRANSPARENT) return 4;
+
+    mgfx::VectorMeter meter({0, 0, 16, 64});
+    std::atomic<bool> running{true};
+    std::thread audio([&] {
+        do {
+            meter.setValueFromAudio(1.0);
+            meter.setValueFromAudio(-12.0);
+        } while (running.load());
+    });
+    for (int i = 0; i < 500; ++i) {
+        meter.setClipThreshold(i % 2 ? 0.0 : -1.0);
+        meter.draw(canvas);
+        meter.clearClip();
+    }
+    running.store(false);
+    audio.join();
+    // A clip stays latched through quieter samples until explicitly reset.
+    meter.setValueFromAudio(1.0);
+    meter.setValueFromAudio(-12.0);
+    if (!meter.isClipping()) return 5;
+    meter.clearClip();
+    return meter.isClipping() ? 6 : 0;
 }

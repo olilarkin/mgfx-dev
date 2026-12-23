@@ -22,7 +22,6 @@ private:
     mgfx::Window* window_;
     float displayScale_ = 1.0f;
 
-#ifdef MGFX_HAS_GRAPHITE
     mgfx::ResourceManager resources_;
 
     // UI assets (with HiDPI support)
@@ -32,9 +31,8 @@ private:
     mgfx::ScaledImage sliderTrack_;
     mgfx::ScaledImage sliderHandle_;
     mgfx::ScaledImage switchImg_;
-#endif
 
-#if defined(MGFX_HAS_SVG) && defined(MGFX_HAS_GRAPHITE)
+#ifdef MGFX_HAS_SVG
     // SVG assets (resolution-independent)
     mgfx::SVGDocument svgKnob_;
     mgfx::SVGDocument svgSliderTrack_;

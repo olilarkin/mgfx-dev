@@ -1,43 +1,30 @@
 #include "mgfx_dialogs.h"
+#import "core/mgfx_objc.h"
 
 #import <Cocoa/Cocoa.h>
 #import <AppKit/AppKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-//------------------------------------------------------------------------------
-// Objective-C Delegate Classes (must be in global scope)
-//------------------------------------------------------------------------------
+namespace mgfx::dialogs {
 
-@interface MGFXColorPanelDelegate : NSObject
-@property (nonatomic) mgfx::dialogs::ColorPickerCallback callback;
-@property (nonatomic, assign) mgfx::dialogs::Color* colorPtr;
-@end
+namespace {
+using Action = void (^)(id);
+char actionKey;
 
-@implementation MGFXColorPanelDelegate
-
-- (void)colorDidChange:(id)sender {
-    NSColorPanel* panel = (NSColorPanel*)sender;
-    NSColor* color = [[panel color] colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
-
-    if (color && _colorPtr) {
-        _colorPtr->r = static_cast<uint8_t>([color redComponent] * 255.0);
-        _colorPtr->g = static_cast<uint8_t>([color greenComponent] * 255.0);
-        _colorPtr->b = static_cast<uint8_t>([color blueComponent] * 255.0);
-        _colorPtr->a = static_cast<uint8_t>([color alphaComponent] * 255.0);
-
-        if (_callback) {
-            _callback(*_colorPtr);
-        }
-    }
+void performAction(id target, SEL, id sender) {
+    Action action = objc_getAssociatedObject(target, &actionKey);
+    if (action) action(sender);
 }
 
-@end
-
-//------------------------------------------------------------------------------
-// C++ Implementation
-//------------------------------------------------------------------------------
-
-namespace mgfx::dialogs {
+id makeTarget(Action action) {
+    static Class cls = MGFXCreateClass([NSObject class], "MGFXDialogTarget", ^(MGFXClassBuilder* c) {
+        objc::addMethod(c, @selector(performAction:), performAction);
+    });
+    id target = [[cls alloc] init];
+    if (target) objc_setAssociatedObject(target, &actionKey, action, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    return target;
+}
+} // namespace
 
 //------------------------------------------------------------------------------
 // Clipboard Operations
@@ -115,12 +102,16 @@ bool openURL(std::string_view url) {
 
 struct DialogContext::Impl {
     void* window = nullptr;
-    MGFXColorPanelDelegate* colorDelegate = nil;
+    id colorDelegate = nil;
 
     explicit Impl(void* w) : window(w) {}
 
-    ~Impl() {
+    ~Impl() { clearColorCallback(); }
+
+    void clearColorCallback() {
+        // The shared panel can outlive the editor and the caller's Color.
         if (colorDelegate) {
+            objc_setAssociatedObject(colorDelegate, &actionKey, nil, OBJC_ASSOCIATION_ASSIGN);
             colorDelegate = nil;
         }
     }
@@ -476,6 +467,7 @@ bool DialogContext::showColorPicker(
 
     @autoreleasepool {
         NSColorPanel* panel = [NSColorPanel sharedColorPanel];
+        impl_->clearColorCallback();
 
         NSColor* nsColor = [NSColor colorWithRed:color.r / 255.0
                                            green:color.g / 255.0
@@ -485,14 +477,19 @@ bool DialogContext::showColorPicker(
         [panel setShowsAlpha:YES];
 
         if (callback) {
-            if (!impl_->colorDelegate) {
-                impl_->colorDelegate = [[MGFXColorPanelDelegate alloc] init];
-            }
-            impl_->colorDelegate.callback = callback;
-            impl_->colorDelegate.colorPtr = &color;
+            Color* output = &color;
+            impl_->colorDelegate = makeTarget(^(id sender) {
+                NSColor* changed = [[(NSColorPanel*)sender color] colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
+                if (!changed) return;
+                output->r = static_cast<uint8_t>(changed.redComponent * 255.0);
+                output->g = static_cast<uint8_t>(changed.greenComponent * 255.0);
+                output->b = static_cast<uint8_t>(changed.blueComponent * 255.0);
+                output->a = static_cast<uint8_t>(changed.alphaComponent * 255.0);
+                callback(*output);
+            });
 
             [panel setTarget:impl_->colorDelegate];
-            [panel setAction:@selector(colorDidChange:)];
+            [panel setAction:@selector(performAction:)];
             [panel setContinuous:YES];
         }
 
@@ -507,10 +504,7 @@ void DialogContext::closeColorPicker() {
         NSColorPanel* panel = [NSColorPanel sharedColorPanel];
         [panel orderOut:nil];
 
-        if (impl_->colorDelegate) {
-            impl_->colorDelegate.callback = nullptr;
-            impl_->colorDelegate.colorPtr = nullptr;
-        }
+        impl_->clearColorCallback();
     }
 }
 
@@ -607,50 +601,6 @@ std::optional<std::string> DialogContext::promptForText(
     }
 }
 
-} // namespace mgfx::dialogs (temporarily close for ObjC declarations)
-
-//------------------------------------------------------------------------------
-// Popup Menu Objective-C Helper (must be in global scope)
-//------------------------------------------------------------------------------
-
-@interface MGFXMenuTarget : NSObject
-@property (nonatomic) mgfx::dialogs::PopupMenu* menu;
-@property (nonatomic) int chosenIndex;
-@property (nonatomic) int chosenTag;
-@property (nonatomic) mgfx::dialogs::PopupMenu* chosenMenu;
-@end
-
-@implementation MGFXMenuTarget
-
-- (instancetype)init {
-    if (self = [super init]) {
-        _menu = nullptr;
-        _chosenIndex = -1;
-        _chosenTag = -1;
-        _chosenMenu = nullptr;
-    }
-    return self;
-}
-
-- (void)menuItemSelected:(NSMenuItem*)sender {
-    // Extract info from representedObject (we store [menu pointer, index, tag])
-    NSArray* info = [sender representedObject];
-    if (info && [info count] >= 3) {
-        NSValue* menuValue = [info objectAtIndex:0];
-        _chosenMenu = static_cast<mgfx::dialogs::PopupMenu*>([menuValue pointerValue]);
-        _chosenIndex = [[info objectAtIndex:1] intValue];
-        _chosenTag = [[info objectAtIndex:2] intValue];
-    }
-}
-
-@end
-
-//------------------------------------------------------------------------------
-// Resume C++ namespace for popup menu implementation
-//------------------------------------------------------------------------------
-
-namespace mgfx::dialogs {
-
 static NSString* formatItemText(const MenuItem& item, int index, MenuPrefix prefix) {
     NSString* text = [NSString stringWithUTF8String:item.text.c_str()];
 
@@ -678,7 +628,7 @@ static NSString* formatItemText(const MenuItem& item, int index, MenuPrefix pref
     return [prefixStr stringByAppendingString:text];
 }
 
-static NSMenu* buildNSMenu(PopupMenu& menu, MGFXMenuTarget* target) {
+static NSMenu* buildNSMenu(PopupMenu& menu, id target) {
     NSMenu* nsMenu = [[NSMenu alloc] initWithTitle:[NSString stringWithUTF8String:menu.title().c_str()]];
     [nsMenu setAutoenablesItems:NO];
 
@@ -689,7 +639,7 @@ static NSMenu* buildNSMenu(PopupMenu& menu, MGFXMenuTarget* target) {
         } else {
             NSString* title = formatItemText(item, index, menu.prefix());
             NSMenuItem* nsItem = [[NSMenuItem alloc] initWithTitle:title
-                                                            action:@selector(menuItemSelected:)
+                                                            action:@selector(performAction:)
                                                      keyEquivalent:@""];
             [nsItem setTarget:target];
 
@@ -747,8 +697,15 @@ MenuSelection DialogContext::showPopupMenu(
     PopupMenuCallback callback)
 {
     @autoreleasepool {
-        MGFXMenuTarget* target = [[MGFXMenuTarget alloc] init];
-        target.menu = &menu;
+        __block MenuSelection result;
+        __attribute__((objc_precise_lifetime)) id target = makeTarget(^(id sender) {
+            NSArray* info = [(NSMenuItem*)sender representedObject];
+            if (info.count >= 3) {
+                result.menu = static_cast<PopupMenu*>([info[0] pointerValue]);
+                result.index = [info[1] intValue];
+                result.tag = [info[2] intValue];
+            }
+        });
 
         NSMenu* nsMenu = buildNSMenu(menu, target);
 
@@ -774,12 +731,6 @@ MenuSelection DialogContext::showPopupMenu(
             NSPoint screenPoint = NSMakePoint(x, y);
             [nsMenu popUpMenuPositioningItem:nil atLocation:screenPoint inView:nil];
         }
-
-        // Build result
-        MenuSelection result;
-        result.index = target.chosenIndex;
-        result.tag = target.chosenTag;
-        result.menu = target.chosenMenu;
 
         // Update the menu's chosen index
         if (result.hasSelection() && result.menu) {

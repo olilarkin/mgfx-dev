@@ -584,7 +584,7 @@ public:
 #endif
     }
 
-    // Control-surface-independent API: SwiftUI uses the same renderer as ImGui.
+    // Control-surface-independent API, for hosts that do not use the ImGui panel.
     void applySettings(const MGFXOscilloscopeSettings& s) {
         // SDL invokes the generator callback under the stream lock. Protect the
         // fields it reads while the native pane edits a running generator.

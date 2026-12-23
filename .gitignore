@@ -4,4 +4,4 @@ build-*
 .claude/*
 !.claude/skills/
 imgui.ini
-Documentation/html
+docs/html

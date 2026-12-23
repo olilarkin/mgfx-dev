@@ -2,7 +2,7 @@
 // Loads slide configuration from JSON, supporting shaders, JavaScript, markdown, and images
 
 #include "showcase_player.h"
-#include "../common/example_app.h"
+#include "example_app.h"
 
 #include <mgfx/mgfx.h>
 #include <mgfx/mgfx_graphite.h>
@@ -69,12 +69,10 @@ int main(int argc, char* argv[]) {
         player.onEvent(event);
     });
 
-#ifdef MGFX_HAS_GRAPHITE
     // Set up Skia render callback
     window->setSkiaRenderCallback([&](SkCanvas* canvas) {
         player.render(canvas);
     });
-#endif
 
 #ifdef MGFX_HAS_IMGUI
     // Set up ImGui callback for debug overlay

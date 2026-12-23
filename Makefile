@@ -91,7 +91,7 @@ WEB_PORT = 8000
 # The camera works in a browser (SDL's getUserMedia backend), so the web builds have it
 WEB_CMAKE_ARGS = -DMGFX_ENABLE_CAMERA=ON -DJSENGINE_BUILD_TESTS=OFF -DBUILD_TESTING=OFF
 
-.PHONY: web-emsdk web-debug web-release web-lib-release web-runtime web-serve web-serve-examples
+.PHONY: web-emsdk web-sketches web-debug web-release web-lib-release web-runtime web-serve web-serve-examples
 
 $(WEB_EMSDK_STAMP):
 	if [ -d $(WEB_EMSDK) ]; then git -C $(WEB_EMSDK) pull --ff-only; else git clone --depth 1 https://github.com/emscripten-core/emsdk.git $(WEB_EMSDK); fi
@@ -108,6 +108,20 @@ web-release: web-emsdk ## Build the web examples (release)
 	$(WEB_ENV) && emcmake cmake -B build/web-release $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_WEB) $(WEB_CMAKE_ARGS) -DCMAKE_BUILD_TYPE=Release
 	$(WEB_ENV) && cmake --build build/web-release
 
+# Bundles for the browser runtime's page. tools/wasm/stage_project.cmake adds
+# them to the project if they are there, so run this before a web build.
+# Left out: Mycelium (needs Web Audio) and the WebGL scripts.
+WEB_SKETCHES = build/web-sketches
+WEB_ESBUILD = examples/typegpu/node_modules/.bin/esbuild --bundle --format=esm --log-level=warning
+web-sketches: ## Bundle the TypeScript, TypeGPU and Three.js examples for the web (needs npm)
+	[ -d examples/typegpu/node_modules/typegpu ] || npm ci --prefix examples/typegpu --no-audit --no-fund
+	[ -d examples/three_js/node_modules/three ] || npm ci --prefix examples/three_js --omit=dev --no-audit --no-fund
+	npm run build --prefix examples/typegpu
+	mkdir -p $(WEB_SKETCHES)/typegpu
+	cp examples/typegpu/dist/rendering/*.js examples/typegpu/dist/simple/*.js examples/typegpu/dist/simulation/*.js examples/typegpu/upstream/LICENSE $(WEB_SKETCHES)/typegpu
+	$(WEB_ESBUILD) --outdir=$(WEB_SKETCHES)/typescript $(addprefix examples/typescript/,escher.ts koi.ts moon-song.ts sketch.ts)
+	$(WEB_ESBUILD) --minify --outfile=$(WEB_SKETCHES)/three/torus_knot.js examples/three_js/main.js
+
 web-lib-release: web-emsdk ## Build all web targets except the examples
 	$(WEB_ENV) && emcmake cmake -B build/web-lib-release $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_WEB) $(WEB_CMAKE_ARGS) -DMGFX_BUILD_EXAMPLES=OFF -DCMAKE_BUILD_TYPE=Release
 	$(WEB_ENV) && cmake --build build/web-lib-release
@@ -119,11 +133,11 @@ web-runtime: web-emsdk ## Build only the browser runtime, host page and demo pro
 
 # WebGPU needs a secure context: localhost is one
 web-serve: web-runtime ## Build the browser runtime and serve it on localhost
-	python3 wasm/serve.py build/web-lib-release/web $(WEB_PORT)
+	python3 tools/wasm/serve.py build/web-lib-release/web $(WEB_PORT)
 
 # The C++ examples (and the runtime, under web/), with an index page
 web-serve-examples: web-release ## Build the web examples and serve them on localhost
-	python3 wasm/serve.py build/web-release $(WEB_PORT)
+	python3 tools/wasm/serve.py build/web-release $(WEB_PORT)
 
 SCREENSAVER_OPTIONS = -DCMAKE_BUILD_TYPE=Release -DMGFX_STATIC=ON -DMGFX_BUILD_SCREENSAVER=ON \
   -DMGFX_ENABLE_IMGUI=OFF \
@@ -133,12 +147,6 @@ SCREENSAVER_OPTIONS = -DCMAKE_BUILD_TYPE=Release -DMGFX_STATIC=ON -DMGFX_BUILD_S
 screensaver: ## Build the macOS or Windows JavaScript screen saver
 	cmake -B build/screensaver $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_NATIVE) $(SCREENSAVER_OPTIONS)
 	cmake --build build/screensaver --target screensaver
-
-# SwiftUI glass app (macOS 26+): build into build/release and open it
-# Pass script options with SWIFTUI_ARGS, e.g. make swiftui SWIFTUI_ARGS=--logs
-.PHONY: swiftui
-swiftui: ## Build and open the SwiftUI glass app (macOS 26+)
-	./examples/swiftui_glass/script/build_and_run.sh $(SWIFTUI_ARGS)
 
 # iOS builds
 .PHONY: ios-release ios-simulator-release

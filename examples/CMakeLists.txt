@@ -835,8 +835,8 @@ if(MGFX_ENABLE_WEBVIEW AND MGFX_ENABLE_JS)
   )
 endif()
 
-# Native audiovisual demos driven by the audio playback clock
-if(MGFX_ENABLE_PLAYER AND NOT EMSCRIPTEN)
+# Audiovisual demos driven by the audio playback clock
+if(MGFX_ENABLE_PLAYER)
   foreach(piece IN ITEMS infinite rotor signal vortex)
     set(demo ${piece}_demo)
     add_executable(${demo}
@@ -850,6 +850,7 @@ if(MGFX_ENABLE_PLAYER AND NOT EMSCRIPTEN)
     target_copy_webgpu_binaries(${demo})
     target_copy_sdl3_binaries(${demo})
     target_copy_mgfx_binaries(${demo})
+    configure_emscripten_target(${demo})
   endforeach()
   target_sources(rotor_demo PRIVATE rotor/score.cpp rotor/gestures.inc)
   target_link_libraries(rotor_demo PRIVATE glm::glm)
@@ -1030,6 +1031,7 @@ if(MGFX_ENABLE_PLAYER)
   target_copy_webgpu_binaries(aether_demo)
   target_copy_sdl3_binaries(aether_demo)
   target_copy_mgfx_binaries(aether_demo)
+  configure_emscripten_target(aether_demo)
   mgfx_embed_resources(TARGET aether_demo
       BASE_DIR aether/resources
       RESOURCES

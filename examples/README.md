@@ -21,6 +21,7 @@ Run `make web-serve-examples` to preview locally. To stage the same files as CI,
 `make web-release` followed by
 `cmake --install build/web-release --component web-examples --prefix "$PWD/build/site"`.
 Each example registered with `configure_emscripten_target` is included automatically.
+Run `make web-sketches` first (it needs npm) to include the TypeScript, TypeGPU and Three.js sketches.
 
 ## JavaScript and TypeScript
 

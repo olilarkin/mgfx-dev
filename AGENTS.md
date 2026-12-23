@@ -9,7 +9,6 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 make screensaver # Build the macOS or Windows JavaScript screen saver in build/screensaver
 make release    # Configure and build release
 make debug      # Configure and build debug (build debug builds when trying to debug crashes)
-make swiftui    # Build and open the SwiftUI glass app (macOS 26+; SWIFTUI_ARGS=--debug|--logs|--verify)
 make xcframework # Build and check build/MGFX.xcframework for macOS, iOS and visionOS (XCFRAMEWORK_ARGS=--macos-only|--arm64|--zip|...)
 
 # Using CMake Presets
@@ -51,7 +50,6 @@ All presets use Ninja generator and ccache for fast rebuilds.
 ```bash
 # Run examples (path varies by preset, e.g., build/release/, build/minsizerel/)
 ./build/release/triangle_demo      # WebGPU triangle with drag-to-move, scroll-to-zoom
-./examples/swiftui_glass/script/build_and_run.sh # Apple SwiftUI glass tweak-pane app (opt-in, macOS 26+)
 ./build/release/skia_demo          # Skia 2D graphics demo
 ./build/release/canvas_demo        # Canvas 2D API demo
 ./build/release/event_viewer       # Event testing/debugging

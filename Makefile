@@ -134,12 +134,6 @@ screensaver: ## Build the macOS or Windows JavaScript screen saver
 	cmake -B build/screensaver $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_NATIVE) $(SCREENSAVER_OPTIONS)
 	cmake --build build/screensaver --target screensaver
 
-# SwiftUI glass app (macOS 26+): build into build/release and open it
-# Pass script options with SWIFTUI_ARGS, e.g. make swiftui SWIFTUI_ARGS=--logs
-.PHONY: swiftui
-swiftui: ## Build and open the SwiftUI glass app (macOS 26+)
-	./examples/swiftui_glass/script/build_and_run.sh $(SWIFTUI_ARGS)
-
 # iOS builds
 .PHONY: ios-release ios-simulator-release
 

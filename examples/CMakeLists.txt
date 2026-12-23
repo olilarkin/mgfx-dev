@@ -1,11 +1,6 @@
 # The example applications. The root CMakeLists.txt adds this folder if it exists:
 # published source trees do not have it.
 
-# Native SwiftUI app; independently selectable from the SDL example executables.
-if(APPLE AND MGFX_BUILD_SWIFTUI_DEMO)
-  add_subdirectory(swiftui_glass)
-endif()
-
 if(NOT MGFX_BUILD_EXAMPLES)
   return()
 endif()
@@ -14,6 +9,13 @@ endif()
 if(NOT DEFINED CMAKE_RUNTIME_OUTPUT_DIRECTORY)
   set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
 endif()
+
+# GLM math library (header-only)
+add_subdirectory("${PROJECT_SOURCE_DIR}/modules/glm" "${PROJECT_BINARY_DIR}/modules/glm")
+
+# Signalsmith Linear DSP library (header-only), for the FFT in the spectrum examples
+add_subdirectory("${PROJECT_SOURCE_DIR}/modules/signalsmith-linear"
+    "${PROJECT_BINARY_DIR}/modules/signalsmith-linear")
 
 # Triangle demo example
 add_executable(triangle_demo

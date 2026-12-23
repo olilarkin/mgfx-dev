@@ -65,8 +65,7 @@ if(MGFX_BUILD_EXAMPLES AND NOT MGFX_HAS_EXAMPLES)
   message(FATAL_ERROR "MGFX_BUILD_EXAMPLES needs the examples folder, which this source tree does not have")
 endif()
 option(MGFX_BUILD_SCREENSAVER "Build the macOS or Windows JavaScript screen saver" OFF)
-option(MGFX_BUILD_SWIFTUI_DEMO "Build the Apple SwiftUI glass app sketch" OFF)
-option(MGFX_FETCH_SPONZA "Download the Sponza glTF scene (~53 MB) for the WebGPU and SwiftUI demos" ON)
+option(MGFX_FETCH_SPONZA "Download the Sponza glTF scene (~53 MB) for the WebGPU demo" ON)
 option(MGFX_ENABLE_TRACING "Enable Perfetto tracing for performance profiling" OFF)
 option(MGFX_ENABLE_WEBVIEW "Enable WebView support (WKWebView on macOS, WebView2 on Windows, WebKitGTK on Linux)" ON)
 option(MGFX_ENABLE_RTSAN "Enable RealtimeSanitizer for audio thread safety checking" OFF)
@@ -80,10 +79,6 @@ if(MGFX_BUILD_SCREENSAVER OR (MGFX_BUILD_CLI AND CMAKE_SYSTEM_NAME STREQUAL "Dar
   if(NOT MGFX_STATIC OR NOT MGFX_ENABLE_JS OR NOT SKIA_USE_GRAPHITE)
     message(FATAL_ERROR "The screen saver requires MGFX_STATIC, MGFX_ENABLE_JS and SKIA_USE_GRAPHITE")
   endif()
-endif()
-
-if(APPLE AND MGFX_BUILD_SWIFTUI_DEMO)
-  enable_language(OBJCXX Swift)
 endif()
 
 # On Windows, default to the static runtime to match the /MT Skia prebuilts.
@@ -266,12 +261,6 @@ endif()
 # NB: We specify a second argument only because this is an out-of-tree
 # directory, no need to do this in your case.
 add_subdirectory(modules/sdl3webgpu)
-
-# GLM math library (header-only)
-add_subdirectory(modules/glm)
-
-# Signalsmith Linear DSP library (header-only, with platform optimizations)
-add_subdirectory(modules/signalsmith-linear)
 
 # Helper function to configure Emscripten targets
 function(configure_emscripten_target Target)

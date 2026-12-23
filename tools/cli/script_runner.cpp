@@ -71,7 +71,6 @@ constexpr auto recordingClock = R"JS(
 )JS";
 #endif
 
-#ifdef MGFX_HAS_GRAPHITE
 void drawLauncherUI(SkCanvas* canvas, float width, float height, bool isDragOver) {
     // Dark background
     SkPaint bgPaint;
@@ -117,7 +116,6 @@ void drawLauncherUI(SkCanvas* canvas, float width, float height, bool isDragOver
     textY = boxY + boxHeight / 2 + 25;
     canvas->drawString(subText, textX, textY, subtitleFont, textPaint);
 }
-#endif
 
 #ifdef MGFX_CLI_SINGLE
 // The mgfx CLI's launcher (tools/cli/main.cpp) is the program's main and calls this
@@ -674,7 +672,6 @@ int main(int argc, char* argv[]) {
         }
     });
 
-#ifdef MGFX_HAS_GRAPHITE
     // Track animation time
     static auto startTime = std::chrono::steady_clock::now();
     auto nextCheck = startTime;
@@ -774,9 +771,6 @@ int main(int argc, char* argv[]) {
 
         skCanvas->restore();
     });
-#else
-    std::cerr << "Warning: MGFX_HAS_GRAPHITE not defined, Canvas2D rendering unavailable.\n";
-#endif
 
     // Run the event loop
 #ifdef MGFX_CLI_SINGLE

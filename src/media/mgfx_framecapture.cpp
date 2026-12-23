@@ -9,7 +9,6 @@
 #include "mgfx_context.h"
 #include "mgfx_log.h"
 
-#ifdef MGFX_HAS_GRAPHITE
 #include "include/core/SkBitmap.h"
 #include "include/core/SkColorSpace.h"
 #include "include/core/SkStream.h"
@@ -17,7 +16,6 @@
 #include "include/encode/SkJpegEncoder.h"
 #include <algorithm>
 #include <filesystem>
-#endif
 
 namespace mgfx {
 
@@ -31,7 +29,6 @@ uint32_t alignedBytesPerRow(int width) {
     return (bytesPerRow + kBytesPerRowAlignment - 1) & ~(kBytesPerRowAlignment - 1);
 }
 
-#ifdef MGFX_HAS_GRAPHITE
 bool hasExtension(const std::string& path, const char* ext) {
     if (path.length() < strlen(ext)) return false;
     std::string lower = path.substr(path.length() - strlen(ext));
@@ -117,7 +114,6 @@ bool savePixelsToFileInternal(const uint8_t* pixels, int width, int height,
     }
     return success;
 }
-#endif
 
 } // anonymous namespace
 
@@ -300,7 +296,6 @@ struct FrameCapture::Impl {
 
                 // If we have a pending file save, do it now
                 if (!pendingPath.empty()) {
-                    #ifdef MGFX_HAS_GRAPHITE
                     // Scale region by display scale for HiDPI
                     ScreenshotRegion scaledRegion = pendingRegion;
                     if (scaledRegion.valid && window) {
@@ -319,7 +314,6 @@ struct FrameCapture::Impl {
                         pendingQuality,
                         scaledRegion
                     );
-                    #endif
                     pendingPath.clear();
                     pendingRegion = ScreenshotRegion{};
                 }
@@ -343,7 +337,7 @@ struct FrameCapture::Impl {
 #endif // !__EMSCRIPTEN__
 
         // Re-enable ImGui
-        #if defined(MGFX_HAS_IMGUI) && defined(MGFX_HAS_GRAPHITE)
+        #ifdef MGFX_HAS_IMGUI
         if (window && skipImGui) {
             window->setSkipImGuiForScreenshot(false);
         }
@@ -364,7 +358,7 @@ struct FrameCapture::Impl {
         pendingRegion = ScreenshotRegion{};
         state = CaptureState::Idle;
 
-        #if defined(MGFX_HAS_IMGUI) && defined(MGFX_HAS_GRAPHITE)
+        #ifdef MGFX_HAS_IMGUI
         if (window && skipImGui) {
             window->setSkipImGuiForScreenshot(false);
         }
@@ -378,7 +372,7 @@ struct FrameCapture::Impl {
         }
         state = CaptureState::Pending;
 
-        #if defined(MGFX_HAS_IMGUI) && defined(MGFX_HAS_GRAPHITE)
+        #ifdef MGFX_HAS_IMGUI
         if (window && skipImGui) {
             window->setSkipImGuiForScreenshot(true);
         }

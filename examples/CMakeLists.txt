@@ -115,7 +115,6 @@ target_copy_mgfx_binaries(event_viewer)
 configure_emscripten_target(event_viewer)
 
 # Gamepad demo (game controllers: input, rumble, LEDs, touchpad, motion)
-if(SKIA_USE_GRAPHITE)
 add_executable(gamepad_demo
     gamepad/main.cpp
 )
@@ -126,7 +125,6 @@ target_copy_webgpu_binaries(gamepad_demo)
 target_copy_sdl3_binaries(gamepad_demo)
 target_copy_mgfx_binaries(gamepad_demo)
 configure_emscripten_target(gamepad_demo)
-endif()
 
 # Dialogs test example
 add_executable(dialogs_test
@@ -157,7 +155,6 @@ target_copy_mgfx_binaries(multiwindow_demo)
 configure_emscripten_target(multiwindow_demo)
 
 # Popup window demo (lightweight popup windows for menus)
-if(SKIA_USE_GRAPHITE)
 add_executable(popup_window_demo
     popup_window/main.cpp
     popup_window/popup_window_demo.cpp
@@ -169,7 +166,6 @@ target_treat_all_warnings_as_errors(popup_window_demo)
 target_copy_webgpu_binaries(popup_window_demo)
 target_copy_sdl3_binaries(popup_window_demo)
 target_copy_mgfx_binaries(popup_window_demo)
-endif()
 
 # Transparent window demo
 add_executable(transparent_demo
@@ -291,7 +287,6 @@ mgfx_embed_resources(TARGET canvas_demo
 )
 
 # Widget demo example (retained-mode widget system) - requires Graphite
-if(SKIA_USE_GRAPHITE)
 add_executable(widget_demo
     widgets/main.cpp
     widgets/widget_demo.cpp
@@ -303,13 +298,9 @@ target_treat_all_warnings_as_errors(widget_demo)
 target_copy_webgpu_binaries(widget_demo)
 target_copy_sdl3_binaries(widget_demo)
 target_copy_mgfx_binaries(widget_demo)
-if(SKIA_USE_GRAPHITE)
-  configure_emscripten_target(widget_demo)
-endif()
-endif()
+configure_emscripten_target(widget_demo)
 
 # Widget Library demo example (showcases all control types) - requires Graphite
-if(SKIA_USE_GRAPHITE)
 add_executable(widget_library_demo
     widget_library/main.cpp
     widget_library/widget_library_demo.cpp
@@ -321,9 +312,7 @@ target_treat_all_warnings_as_errors(widget_library_demo)
 target_copy_webgpu_binaries(widget_library_demo)
 target_copy_sdl3_binaries(widget_library_demo)
 target_copy_mgfx_binaries(widget_library_demo)
-if(SKIA_USE_GRAPHITE)
-  configure_emscripten_target(widget_library_demo)
-endif()
+configure_emscripten_target(widget_library_demo)
 mgfx_embed_resources(TARGET widget_library_demo
     BASE_DIR widget_library/resources
     RESOURCES
@@ -345,10 +334,8 @@ mgfx_embed_resources(TARGET widget_library_demo
         svg/hslider-track.svg
         svg/hslider-handle.svg
 )
-endif()
 
 # Glass widgets demo example (shader-based glass controls) - requires Graphite
-if(SKIA_USE_GRAPHITE)
 add_executable(glass_widgets_demo
     glass_widgets/main.cpp
     glass_widgets/glass_widgets_demo.cpp
@@ -360,17 +347,14 @@ target_treat_all_warnings_as_errors(glass_widgets_demo)
 target_copy_webgpu_binaries(glass_widgets_demo)
 target_copy_sdl3_binaries(glass_widgets_demo)
 target_copy_mgfx_binaries(glass_widgets_demo)
-if(SKIA_USE_GRAPHITE)
-  configure_emscripten_target(glass_widgets_demo)
-  # (it reads its shaders from the folder of its source file)
-  mgfx_web_embed(glass_widgets_demo
-    ${CMAKE_CURRENT_SOURCE_DIR}/glass_widgets/shaders
-    ${CMAKE_CURRENT_SOURCE_DIR}/glass_widgets/shaders)
-endif()
-endif()
+configure_emscripten_target(glass_widgets_demo)
+# (it reads its shaders from the folder of its source file)
+mgfx_web_embed(glass_widgets_demo
+  ${CMAKE_CURRENT_SOURCE_DIR}/glass_widgets/shaders
+  ${CMAKE_CURRENT_SOURCE_DIR}/glass_widgets/shaders)
 
 # Paragraph demo example (only when SkParagraph is enabled) - requires Graphite
-if(MGFX_ENABLE_SKPARAGRAPH AND (SKIA_USE_GRAPHITE))
+if(MGFX_ENABLE_SKPARAGRAPH)
   add_executable(paragraph_demo
       paragraph/main.cpp
       paragraph/paragraph_demo.cpp
@@ -382,9 +366,7 @@ if(MGFX_ENABLE_SKPARAGRAPH AND (SKIA_USE_GRAPHITE))
   target_copy_webgpu_binaries(paragraph_demo)
   target_copy_sdl3_binaries(paragraph_demo)
   target_copy_mgfx_binaries(paragraph_demo)
-  if(SKIA_USE_GRAPHITE)
-    configure_emscripten_target(paragraph_demo)
-  endif()
+  configure_emscripten_target(paragraph_demo)
   mgfx_embed_resources(TARGET paragraph_demo
       BASE_DIR paragraph/fonts
       RESOURCES
@@ -398,7 +380,7 @@ if(MGFX_ENABLE_SKPARAGRAPH AND (SKIA_USE_GRAPHITE))
 endif()
 
 # Markdown demo example (only when markdown and SkParagraph are enabled) - requires Graphite
-if(MGFX_ENABLE_MARKDOWN AND MGFX_ENABLE_SKPARAGRAPH AND (SKIA_USE_GRAPHITE))
+if(MGFX_ENABLE_MARKDOWN AND MGFX_ENABLE_SKPARAGRAPH)
   add_executable(markdown_demo
       markdown/main.cpp
       markdown/markdown_demo.cpp
@@ -410,13 +392,10 @@ if(MGFX_ENABLE_MARKDOWN AND MGFX_ENABLE_SKPARAGRAPH AND (SKIA_USE_GRAPHITE))
   target_copy_webgpu_binaries(markdown_demo)
   target_copy_sdl3_binaries(markdown_demo)
   target_copy_mgfx_binaries(markdown_demo)
-  if(SKIA_USE_GRAPHITE)
-    configure_emscripten_target(markdown_demo)
-  endif()
+  configure_emscripten_target(markdown_demo)
 endif()
 
 # Shader demo example (SkSL runtime shaders) - requires Graphite
-if(SKIA_USE_GRAPHITE)
 add_executable(shader_demo
     shader/main.cpp
     shader/shader_demo.cpp
@@ -428,9 +407,7 @@ target_treat_all_warnings_as_errors(shader_demo)
 target_copy_webgpu_binaries(shader_demo)
 target_copy_sdl3_binaries(shader_demo)
 target_copy_mgfx_binaries(shader_demo)
-if(SKIA_USE_GRAPHITE)
-  configure_emscripten_target(shader_demo)
-endif()
+configure_emscripten_target(shader_demo)
 mgfx_embed_resources(TARGET shader_demo
     BASE_DIR shader/shaders
     RESOURCES
@@ -459,9 +436,7 @@ mgfx_embed_resources(TARGET shader_demo
     RESOURCES
         sloplugins.jpg
 )
-endif()
 # Lygia shader library demo - requires Graphite
-if(SKIA_USE_GRAPHITE)
 add_executable(lygia_demo
     lygia/main.cpp
     lygia/lygia_demo.cpp
@@ -473,9 +448,7 @@ target_treat_all_warnings_as_errors(lygia_demo)
 target_copy_webgpu_binaries(lygia_demo)
 target_copy_sdl3_binaries(lygia_demo)
 target_copy_mgfx_binaries(lygia_demo)
-if(SKIA_USE_GRAPHITE)
-  configure_emscripten_target(lygia_demo)
-endif()
+configure_emscripten_target(lygia_demo)
 mgfx_embed_resources(TARGET lygia_demo
     BASE_DIR lygia/shaders
     RESOURCES
@@ -491,129 +464,120 @@ mgfx_embed_resources(TARGET lygia_demo
         voronoi_cells.sksl
         worley_texture.sksl
 )
-endif()
 
 # Post-processing demo (requires Graphite)
-if(SKIA_USE_GRAPHITE)
-  add_executable(postprocess_demo
-      postprocess/main.cpp
-      postprocess/postprocess_demo.cpp
-      postprocess/postprocess_demo.h
-  )
-  target_link_libraries(postprocess_demo PRIVATE mgfx example_common)
-  set_target_properties(postprocess_demo PROPERTIES CXX_STANDARD 20)
-  target_treat_all_warnings_as_errors(postprocess_demo)
-  target_copy_webgpu_binaries(postprocess_demo)
-  target_copy_sdl3_binaries(postprocess_demo)
-  target_copy_mgfx_binaries(postprocess_demo)
-  configure_emscripten_target(postprocess_demo)
-endif()
+add_executable(postprocess_demo
+    postprocess/main.cpp
+    postprocess/postprocess_demo.cpp
+    postprocess/postprocess_demo.h
+)
+target_link_libraries(postprocess_demo PRIVATE mgfx example_common)
+set_target_properties(postprocess_demo PROPERTIES CXX_STANDARD 20)
+target_treat_all_warnings_as_errors(postprocess_demo)
+target_copy_webgpu_binaries(postprocess_demo)
+target_copy_sdl3_binaries(postprocess_demo)
+target_copy_mgfx_binaries(postprocess_demo)
+configure_emscripten_target(postprocess_demo)
 
 # Showcase demo for marketing video (requires Graphite)
-if(SKIA_USE_GRAPHITE)
-  add_executable(showcase_demo
-      showcase/main.cpp
-      showcase/showcase_demo.cpp
-      showcase/showcase_demo.h
-  )
-  target_link_libraries(showcase_demo PRIVATE mgfx glm::glm example_common)
-  set_target_properties(showcase_demo PROPERTIES CXX_STANDARD 20)
-  target_treat_all_warnings_as_errors(showcase_demo)
-  target_copy_webgpu_binaries(showcase_demo)
-  target_copy_sdl3_binaries(showcase_demo)
-  target_copy_mgfx_binaries(showcase_demo)
-  configure_emscripten_target(showcase_demo)
+add_executable(showcase_demo
+    showcase/main.cpp
+    showcase/showcase_demo.cpp
+    showcase/showcase_demo.h
+)
+target_link_libraries(showcase_demo PRIVATE mgfx glm::glm example_common)
+set_target_properties(showcase_demo PROPERTIES CXX_STANDARD 20)
+target_treat_all_warnings_as_errors(showcase_demo)
+target_copy_webgpu_binaries(showcase_demo)
+target_copy_sdl3_binaries(showcase_demo)
+target_copy_mgfx_binaries(showcase_demo)
+configure_emscripten_target(showcase_demo)
 
-  # Embed shaders for showcase
-  mgfx_embed_resources(TARGET showcase_demo
-      BASE_DIR shader/shaders
-      RESOURCES
-          neon_plasma.sksl
-          star_nest.sksl
-          metaballs.sksl
-          mandelbrot.sksl
-          plasma.sksl
-  )
+# Embed shaders for showcase
+mgfx_embed_resources(TARGET showcase_demo
+    BASE_DIR shader/shaders
+    RESOURCES
+        neon_plasma.sksl
+        star_nest.sksl
+        metaballs.sksl
+        mandelbrot.sksl
+        plasma.sksl
+)
 
-  # Embed SVG for 3D scene
-  mgfx_embed_resources(TARGET showcase_demo
-      BASE_DIR offscreen3d/resources
-      RESOURCES
-          webgpu.svg
-  )
-endif()
+# Embed SVG for 3D scene
+mgfx_embed_resources(TARGET showcase_demo
+    BASE_DIR offscreen3d/resources
+    RESOURCES
+        webgpu.svg
+)
 
 # JSON-driven Showcase demo (requires Graphite + JS + Markdown)
-if(SKIA_USE_GRAPHITE)
-  add_executable(showcase_json_demo
-      showcase_json/main.cpp
-      showcase_json/showcase_config.cpp
-      showcase_json/showcase_config.h
-      showcase_json/showcase_slide.h
-      showcase_json/showcase_slides.cpp
-      showcase_json/showcase_slides.h
-      showcase_json/showcase_player.cpp
-      showcase_json/showcase_player.h
-  )
-  target_link_libraries(showcase_json_demo PRIVATE mgfx example_common)
-  target_include_directories(showcase_json_demo PRIVATE ${CHOC_INCLUDE_DIR})
-  set_target_properties(showcase_json_demo PROPERTIES CXX_STANDARD 20)
-  target_treat_all_warnings_as_errors(showcase_json_demo)
-  target_copy_webgpu_binaries(showcase_json_demo)
-  target_copy_sdl3_binaries(showcase_json_demo)
-  target_copy_mgfx_binaries(showcase_json_demo)
-  configure_emscripten_target(showcase_json_demo)
+add_executable(showcase_json_demo
+    showcase_json/main.cpp
+    showcase_json/showcase_config.cpp
+    showcase_json/showcase_config.h
+    showcase_json/showcase_slide.h
+    showcase_json/showcase_slides.cpp
+    showcase_json/showcase_slides.h
+    showcase_json/showcase_player.cpp
+    showcase_json/showcase_player.h
+)
+target_link_libraries(showcase_json_demo PRIVATE mgfx example_common)
+target_include_directories(showcase_json_demo PRIVATE ${CHOC_INCLUDE_DIR})
+set_target_properties(showcase_json_demo PROPERTIES CXX_STANDARD 20)
+target_treat_all_warnings_as_errors(showcase_json_demo)
+target_copy_webgpu_binaries(showcase_json_demo)
+target_copy_sdl3_binaries(showcase_json_demo)
+target_copy_mgfx_binaries(showcase_json_demo)
+configure_emscripten_target(showcase_json_demo)
 
-  # Embed default showcase config and content
-  mgfx_embed_resources(TARGET showcase_json_demo
-      BASE_DIR showcase_json/resources
-      RESOURCES
-          showcase.json
-          slides/intro.md
-          slides/features.md
-  )
+# Embed default showcase config and content
+mgfx_embed_resources(TARGET showcase_json_demo
+    BASE_DIR showcase_json/resources
+    RESOURCES
+        showcase.json
+        slides/intro.md
+        slides/features.md
+)
 
-  # Embed sample shaders (reuse from shader_demo)
-  mgfx_embed_resources(TARGET showcase_json_demo
-      BASE_DIR shader/shaders
-      RESOURCES
-          neon_plasma.sksl
-          star_nest.sksl
-          metaballs.sksl
-  )
+# Embed sample shaders (reuse from shader_demo)
+mgfx_embed_resources(TARGET showcase_json_demo
+    BASE_DIR shader/shaders
+    RESOURCES
+        neon_plasma.sksl
+        star_nest.sksl
+        metaballs.sksl
+)
 
-  # Embed JavaScript slides
-  mgfx_embed_resources(TARGET showcase_json_demo
-      BASE_DIR js_canvas/scripts
-      RESOURCES
-          skia_logo.js
-          synth_pd84.js
-  )
-endif()
+# Embed JavaScript slides
+mgfx_embed_resources(TARGET showcase_json_demo
+    BASE_DIR js_canvas/scripts
+    RESOURCES
+        skia_logo.js
+        synth_pd84.js
+)
 
 # Offscreen 3D to Skia example (requires Graphite)
-if(SKIA_USE_GRAPHITE)
-  add_executable(offscreen3d_demo
-      offscreen3d/main.cpp
-  )
-  target_link_libraries(offscreen3d_demo PRIVATE mgfx glm::glm example_common)
-  set_target_properties(offscreen3d_demo PROPERTIES CXX_STANDARD 20)
-  target_treat_all_warnings_as_errors(offscreen3d_demo)
-  target_copy_webgpu_binaries(offscreen3d_demo)
-  target_copy_sdl3_binaries(offscreen3d_demo)
-  target_copy_mgfx_binaries(offscreen3d_demo)
-  configure_emscripten_target(offscreen3d_demo)
+add_executable(offscreen3d_demo
+    offscreen3d/main.cpp
+)
+target_link_libraries(offscreen3d_demo PRIVATE mgfx glm::glm example_common)
+set_target_properties(offscreen3d_demo PROPERTIES CXX_STANDARD 20)
+target_treat_all_warnings_as_errors(offscreen3d_demo)
+target_copy_webgpu_binaries(offscreen3d_demo)
+target_copy_sdl3_binaries(offscreen3d_demo)
+target_copy_mgfx_binaries(offscreen3d_demo)
+configure_emscripten_target(offscreen3d_demo)
 
-  # Embed SVG resource into executable
-  mgfx_embed_resources(TARGET offscreen3d_demo
-      BASE_DIR offscreen3d/resources
-      RESOURCES
-          webgpu.svg
-  )
-endif()
+# Embed SVG resource into executable
+mgfx_embed_resources(TARGET offscreen3d_demo
+    BASE_DIR offscreen3d/resources
+    RESOURCES
+        webgpu.svg
+)
 
 # IOSurface bridge demo (Apple only, requires Graphite for Skia compositing)
-if(APPLE AND SKIA_USE_GRAPHITE)
+if(APPLE)
   add_executable(iosurface_demo
       iosurface/main.mm
   )
@@ -822,7 +786,7 @@ if(MGFX_ENABLE_WEBVIEW)
 endif()
 
 # WebView SubView demo example (requires both webview and Graphite for Skia background)
-if(MGFX_ENABLE_WEBVIEW AND SKIA_USE_GRAPHITE)
+if(MGFX_ENABLE_WEBVIEW)
   add_executable(webview_subview_demo
       webview_subview/main.cpp
   )
@@ -843,7 +807,7 @@ if(MGFX_ENABLE_WEBVIEW AND SKIA_USE_GRAPHITE)
 endif()
 
 # Monaco Editor demo (requires WebView, JS, and Graphite)
-if(MGFX_ENABLE_WEBVIEW AND MGFX_ENABLE_JS AND SKIA_USE_GRAPHITE)
+if(MGFX_ENABLE_WEBVIEW AND MGFX_ENABLE_JS)
   add_executable(monaco_editor_demo
       monaco_editor/main.cpp
   )
@@ -872,7 +836,7 @@ if(MGFX_ENABLE_WEBVIEW AND MGFX_ENABLE_JS AND SKIA_USE_GRAPHITE)
 endif()
 
 # Native audiovisual demos driven by the audio playback clock
-if(MGFX_ENABLE_PLAYER AND SKIA_USE_GRAPHITE AND NOT EMSCRIPTEN)
+if(MGFX_ENABLE_PLAYER AND NOT EMSCRIPTEN)
   foreach(piece IN ITEMS infinite rotor signal vortex)
     set(demo ${piece}_demo)
     add_executable(${demo}
@@ -894,7 +858,7 @@ if(MGFX_ENABLE_PLAYER AND SKIA_USE_GRAPHITE AND NOT EMSCRIPTEN)
 endif()
 
 # Audio Visualizer demo (requires AudioPlayer, Graphite, and ImGui)
-if(MGFX_ENABLE_PLAYER AND SKIA_USE_GRAPHITE AND MGFX_ENABLE_IMGUI)
+if(MGFX_ENABLE_PLAYER AND MGFX_ENABLE_IMGUI)
   add_executable(audio_visualizer
       audio_visualizer/main.cpp
   )
@@ -908,7 +872,7 @@ if(MGFX_ENABLE_PLAYER AND SKIA_USE_GRAPHITE AND MGFX_ENABLE_IMGUI)
 endif()
 
 # JS Audio Visualizer (requires AudioPlayer, JS, and Graphite)
-if(MGFX_ENABLE_PLAYER AND MGFX_ENABLE_JS AND SKIA_USE_GRAPHITE)
+if(MGFX_ENABLE_PLAYER AND MGFX_ENABLE_JS)
   add_executable(js_audio_visualizer js_audio_visualizer/main.cpp)
   target_link_libraries(js_audio_visualizer PRIVATE mgfx example_common)
   set_target_properties(js_audio_visualizer PROPERTIES CXX_STANDARD 20)
@@ -1022,7 +986,7 @@ endif()
 
 # Chladni plate demo: GPU modal synthesis + sand simulation
 # (requires Skia for the UI, ImGui for controls, SFX for SDL audio)
-if(SKIA_USE_GRAPHITE AND MGFX_ENABLE_SFX AND MGFX_ENABLE_IMGUI)
+if(MGFX_ENABLE_SFX AND MGFX_ENABLE_IMGUI)
   add_executable(chladni_demo
       chladni/main.cpp
       chladni/chladni_demo.cpp
@@ -1049,7 +1013,7 @@ if(SKIA_USE_GRAPHITE AND MGFX_ENABLE_SFX AND MGFX_ENABLE_IMGUI)
 endif()
 
 # Aether: 2M-particle choreography with a synthesized score (port of the Swift/Metal app)
-if(MGFX_ENABLE_PLAYER AND SKIA_USE_GRAPHITE)
+if(MGFX_ENABLE_PLAYER)
   add_executable(aether_demo
       aether/main.cpp
       aether/aether_demo.cpp
@@ -1122,40 +1086,35 @@ elseif(MSVC)
 endif()
 
 # Waveform demo example
-if(SKIA_USE_GRAPHITE)
-  add_executable(waveform_demo
-      waveform/main.cpp
-      waveform/waveform_demo.cpp
-      waveform/waveform_demo.h
-  )
-  target_link_libraries(waveform_demo PRIVATE mgfx example_common)
-  target_include_directories(waveform_demo PRIVATE ${PROJECT_SOURCE_DIR}/modules/choc)
-  set_target_properties(waveform_demo PROPERTIES CXX_STANDARD 20)
-  target_treat_all_warnings_as_errors(waveform_demo)
-  target_copy_webgpu_binaries(waveform_demo)
-  target_copy_sdl3_binaries(waveform_demo)
-  target_copy_mgfx_binaries(waveform_demo)
-  configure_emscripten_target(waveform_demo)
-endif()
+add_executable(waveform_demo
+    waveform/main.cpp
+    waveform/waveform_demo.cpp
+    waveform/waveform_demo.h
+)
+target_link_libraries(waveform_demo PRIVATE mgfx example_common)
+target_include_directories(waveform_demo PRIVATE ${PROJECT_SOURCE_DIR}/modules/choc)
+set_target_properties(waveform_demo PROPERTIES CXX_STANDARD 20)
+target_treat_all_warnings_as_errors(waveform_demo)
+target_copy_webgpu_binaries(waveform_demo)
+target_copy_sdl3_binaries(waveform_demo)
+target_copy_mgfx_binaries(waveform_demo)
+configure_emscripten_target(waveform_demo)
 
 # Node editor demo example
-if(SKIA_USE_GRAPHITE)
-  add_executable(node_editor_demo
-      node_editor_demo/node_editor_demo.cpp
-  )
-  target_link_libraries(node_editor_demo PRIVATE mgfx example_common)
-  set_target_properties(node_editor_demo PROPERTIES CXX_STANDARD 20)
-  target_treat_all_warnings_as_errors(node_editor_demo)
-  target_copy_webgpu_binaries(node_editor_demo)
-  target_copy_sdl3_binaries(node_editor_demo)
-  target_copy_mgfx_binaries(node_editor_demo)
-  configure_emscripten_target(node_editor_demo)
-endif()
+add_executable(node_editor_demo
+    node_editor_demo/node_editor_demo.cpp
+)
+target_link_libraries(node_editor_demo PRIVATE mgfx example_common)
+set_target_properties(node_editor_demo PROPERTIES CXX_STANDARD 20)
+target_treat_all_warnings_as_errors(node_editor_demo)
+target_copy_webgpu_binaries(node_editor_demo)
+target_copy_sdl3_binaries(node_editor_demo)
+target_copy_mgfx_binaries(node_editor_demo)
+configure_emscripten_target(node_editor_demo)
 
 # AURA 3D Wavetable Synthesizer plugin UI demo (requires Graphite)
 # (the sources are not in the repository: built only where they exist)
-if(SKIA_USE_GRAPHITE
-   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/wavetable_synth/main.cpp")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/wavetable_synth/main.cpp")
   add_executable(wavetable_synth_demo
       wavetable_synth/main.cpp
       wavetable_synth/wavetable_synth_demo.cpp
@@ -1174,8 +1133,7 @@ endif()
 
 # CLARITY Studio Parametric EQ & Stereo Field Suite demo (requires Graphite)
 # (the sources are not in the repository: built only where they exist)
-if(SKIA_USE_GRAPHITE
-   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/parametric_eq/main.cpp")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/parametric_eq/main.cpp")
   add_executable(parametric_eq_demo
       parametric_eq/main.cpp
       parametric_eq/parametric_eq_demo.cpp
@@ -1193,8 +1151,7 @@ endif()
 
 # CYMATICS Audio-Reactive 131K GPU Compute Particle Visualizer (requires Graphite)
 # (the sources are not in the repository: built only where they exist)
-if(SKIA_USE_GRAPHITE
-   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cymatics_gpu/main.cpp")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cymatics_gpu/main.cpp")
   add_executable(cymatics_gpu_demo
       cymatics_gpu/main.cpp
       cymatics_gpu/cymatics_gpu_demo.cpp

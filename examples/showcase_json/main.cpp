@@ -69,12 +69,10 @@ int main(int argc, char* argv[]) {
         player.onEvent(event);
     });
 
-#ifdef MGFX_HAS_GRAPHITE
     // Set up Skia render callback
     window->setSkiaRenderCallback([&](SkCanvas* canvas) {
         player.render(canvas);
     });
-#endif
 
 #ifdef MGFX_HAS_IMGUI
     // Set up ImGui callback for debug overlay

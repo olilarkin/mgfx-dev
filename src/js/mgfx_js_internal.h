@@ -35,11 +35,9 @@
 #include "mgfx_sfx.h"
 #endif
 
-#ifdef MGFX_HAS_GRAPHITE
 #include "mgfx_postprocess.h"
 #include "mgfx_framecapture.h"
 #include "mgfx_offscreen3d.h"
-#endif
 #ifdef MGFX_HAS_WEBVIEW
 #include "mgfx_webview.h"
 #endif
@@ -282,7 +280,6 @@ struct JsContext::Impl {
     std::unique_ptr<SfxEngine> sfxEngine;
 #endif
 
-#ifdef MGFX_HAS_GRAPHITE
     // Post-processing pipeline
     std::unique_ptr<PostProcessPipeline> postProcessPipeline;
 
@@ -301,7 +298,6 @@ struct JsContext::Impl {
         std::unique_ptr<Offscreen3DTexture> texture;
         sk_sp<SkImage> currentImage;  // Cached SkImage from makeImage()
     };
-#endif
 
     // WebGPU object registry (for WebGPU JS bindings)
     WebGPURegistry webgpuRegistry;
@@ -380,13 +376,11 @@ struct JsContext::Impl {
 #ifdef MGFX_HAS_CLAY
     void registerClayBindings();
 #endif
-#ifdef MGFX_HAS_GRAPHITE
     jsengine::Value createFrameCaptureObject(jsengine::Context& c, FrameCaptureInfo* info);
     jsengine::Value createOffscreen3DObject(jsengine::Context& c, Offscreen3DInfo* info);
     void registerPostProcessBindings();
     void registerOverlayCanvasBindings();
     void registerOffscreen3DBindings();
-#endif
 #ifdef MGFX_HAS_IMGUI
     void registerImGuiBindings();
 #endif
@@ -403,9 +397,7 @@ struct JsContext::Impl {
     jsengine::Value createCameraObject(jsengine::Context& c, CameraInfo* info);
     void registerCameraBindings();
 #endif
-#ifdef MGFX_HAS_GRAPHITE
     void registerFrameCaptureBindings();
-#endif
 #ifdef MGFX_HAS_SFX
     jsengine::Value createSoundObject(jsengine::Context& c, SoundEffect* sfx);
     void registerSfxBindings();

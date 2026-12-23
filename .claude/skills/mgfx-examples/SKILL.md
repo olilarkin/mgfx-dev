@@ -28,7 +28,7 @@ Choose the right render callback and includes based on what the example does:
 
 | Category | Render Callback | Key Includes | CMake Guard |
 |----------|----------------|--------------|-------------|
-| Skia 2D | `setSkiaRenderCallback([](SkCanvas*)` | `SkCanvas.h`, `SkPaint.h` | `SKIA_USE_GRAPHITE` (optional) |
+| Skia 2D | `setSkiaRenderCallback([](SkCanvas*)` | `SkCanvas.h`, `SkPaint.h` | None |
 | WebGPU | `setRenderCallback([](WGPURenderPassEncoder)` | `<webgpu/webgpu.h>` | None |
 | Canvas API | `setSkiaRenderCallback` + `mgfx::Canvas` | `mgfx_canvas.h` | None |
 | JavaScript | Single `main.cpp` only | `mgfx_js.h` | `MGFX_ENABLE_JS` |
@@ -120,9 +120,7 @@ private:
 #include "include/core/SkPaint.h"
 
 {ClassName}::{ClassName}(mgfx::Context& ctx) : window_(ctx.windows()[0]) {
-#ifdef MGFX_HAS_GRAPHITE
     window_->setSkiaRenderCallback([this](SkCanvas* canvas) { onRender(canvas); });
-#endif
     window_->setEventCallback([this](const mgfx::Event& event) { onEvent(event); });
 }
 
@@ -242,7 +240,7 @@ endif()
 
 | Feature | Guard Variable |
 |---------|---------------|
-| Skia Graphite | `SKIA_USE_GRAPHITE` |
+| Skia Graphite | None (always available) |
 | JavaScript | `MGFX_ENABLE_JS` |
 | Camera | `MGFX_ENABLE_CAMERA` |
 | Paragraph/rich text | `MGFX_ENABLE_SKPARAGRAPH` |

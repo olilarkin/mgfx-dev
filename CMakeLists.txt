@@ -33,9 +33,11 @@ if(MGFX_BUILD_CLI)
 endif()
 option(MGFX_STATIC "Build with static linking (for plugin distribution)" OFF)
 option(MGFX_ENABLE_IMGUI "Enable Dear ImGui integration" ON)
-option(SKIA_USE_GRAPHITE "Use Skia Graphite GPU backend with Dawn" ON)
+if(DEFINED SKIA_USE_GRAPHITE AND NOT SKIA_USE_GRAPHITE)
+  message(FATAL_ERROR "SKIA_USE_GRAPHITE=OFF is not supported: MGFX always renders with Skia Graphite")
+endif()
 option(MGFX_ENABLE_SVG "Enable SVG support (requires libsvg.a from Skia)" ON)
-option(MGFX_ENABLE_SKPARAGRAPH "Enable SkParagraph rich text layout (requires SKIA_USE_GRAPHITE)" ON)
+option(MGFX_ENABLE_SKPARAGRAPH "Enable SkParagraph rich text layout" ON)
 option(MGFX_ENABLE_JS "Enable JavaScript support for scripting (uses QuickJS via jsengine)" ON)
 option(MGFX_ENABLE_LABSOUND "Enable native Web Audio bindings for JavaScript via LabSound" OFF)
 option(MGFX_ENABLE_WEBGL "Enable experimental WebGL for JavaScript via ANGLE (Windows and macOS)" OFF)
@@ -76,8 +78,8 @@ if(MGFX_BUILD_SCREENSAVER OR (MGFX_BUILD_CLI AND CMAKE_SYSTEM_NAME STREQUAL "Dar
   elseif(NOT WIN32)
     message(FATAL_ERROR "MGFX_BUILD_SCREENSAVER requires macOS or Windows")
   endif()
-  if(NOT MGFX_STATIC OR NOT MGFX_ENABLE_JS OR NOT SKIA_USE_GRAPHITE)
-    message(FATAL_ERROR "The screen saver requires MGFX_STATIC, MGFX_ENABLE_JS and SKIA_USE_GRAPHITE")
+  if(NOT MGFX_STATIC OR NOT MGFX_ENABLE_JS)
+    message(FATAL_ERROR "The screen saver requires MGFX_STATIC and MGFX_ENABLE_JS")
   endif()
 endif()
 
@@ -399,25 +401,23 @@ list(APPEND MGFX_SOURCES
 )
 
 # Graphite backend (Graphite/Dawn)
-if(SKIA_USE_GRAPHITE)
-  list(APPEND MGFX_SOURCES
-    src/graphics/mgfx_skia_graphite.h
-    src/graphics/mgfx_skia_graphite.cpp
-    include/mgfx/mgfx_graphite.h
-    src/graphics/mgfx_graphite.cpp
-    include/mgfx/mgfx_canvas.h
-    src/canvas/mgfx_canvas.cpp
-    src/canvas/mgfx_path.cpp
-    include/mgfx/mgfx_resources.h
-    src/resources/mgfx_resources.cpp
-    src/resources/mgfx_resources_bundle.h
-    include/mgfx/mgfx_framecapture.h
-    src/media/mgfx_framecapture.cpp
-  )
-endif()
+list(APPEND MGFX_SOURCES
+  src/graphics/mgfx_skia_graphite.h
+  src/graphics/mgfx_skia_graphite.cpp
+  include/mgfx/mgfx_graphite.h
+  src/graphics/mgfx_graphite.cpp
+  include/mgfx/mgfx_canvas.h
+  src/canvas/mgfx_canvas.cpp
+  src/canvas/mgfx_path.cpp
+  include/mgfx/mgfx_resources.h
+  src/resources/mgfx_resources.cpp
+  src/resources/mgfx_resources_bundle.h
+  include/mgfx/mgfx_framecapture.h
+  src/media/mgfx_framecapture.cpp
+)
 
 # macOS/iOS bundle resource support (for GPU builds)
-if(SKIA_USE_GRAPHITE AND APPLE)
+if(APPLE)
   list(APPEND MGFX_SOURCES src/resources/mgfx_resources_mac.mm)
 endif()
 
@@ -435,7 +435,7 @@ if(APPLE)
 endif()
 
 # SVG support (optional, requires libsvg.a from Skia GPU build)
-if(MGFX_ENABLE_SVG AND SKIA_USE_GRAPHITE)
+if(MGFX_ENABLE_SVG)
   list(APPEND MGFX_SOURCES
     include/mgfx/mgfx_svg.h
     src/canvas/mgfx_svg.cpp
@@ -443,7 +443,7 @@ if(MGFX_ENABLE_SVG AND SKIA_USE_GRAPHITE)
 endif()
 
 # SkParagraph rich text support (optional)
-if(MGFX_ENABLE_SKPARAGRAPH AND SKIA_USE_GRAPHITE)
+if(MGFX_ENABLE_SKPARAGRAPH)
   list(APPEND MGFX_SOURCES
     include/mgfx/mgfx_paragraph.h
     src/text/mgfx_paragraph.cpp
@@ -451,7 +451,7 @@ if(MGFX_ENABLE_SKPARAGRAPH AND SKIA_USE_GRAPHITE)
 endif()
 
 # Markdown rendering support (optional, requires SkParagraph and cmark)
-if(MGFX_ENABLE_MARKDOWN AND MGFX_ENABLE_SKPARAGRAPH AND SKIA_USE_GRAPHITE)
+if(MGFX_ENABLE_MARKDOWN AND MGFX_ENABLE_SKPARAGRAPH)
   list(APPEND MGFX_SOURCES
     include/mgfx/mgfx_markdown.h
     src/text/mgfx_markdown.cpp
@@ -465,78 +465,74 @@ list(APPEND MGFX_SOURCES
 )
 
 # Post-processing pipeline and effects (requires WebGPU)
-if(SKIA_USE_GRAPHITE)
-  list(APPEND MGFX_SOURCES
-    include/mgfx/mgfx_postprocess.h
-    src/graphics/mgfx_postprocess.cpp
-    include/mgfx/mgfx_postprocess_effects.h
-    src/graphics/mgfx_postprocess_effects.cpp
-  )
-endif()
+list(APPEND MGFX_SOURCES
+  include/mgfx/mgfx_postprocess.h
+  src/graphics/mgfx_postprocess.cpp
+  include/mgfx/mgfx_postprocess_effects.h
+  src/graphics/mgfx_postprocess_effects.cpp
+)
 
 # Runtime shader support (SkSL)
-if(SKIA_USE_GRAPHITE)
-  list(APPEND MGFX_SOURCES
-    include/mgfx/mgfx_shader.h
-    src/graphics/mgfx_shader.cpp
-  )
+list(APPEND MGFX_SOURCES
+  include/mgfx/mgfx_shader.h
+  src/graphics/mgfx_shader.cpp
+)
 
-  # Font enumeration support
-  list(APPEND MGFX_SOURCES
-    include/mgfx/mgfx_fonts.h
-    src/text/mgfx_fonts.cpp
-  )
+# Font enumeration support
+list(APPEND MGFX_SOURCES
+  include/mgfx/mgfx_fonts.h
+  src/text/mgfx_fonts.cpp
+)
 
-  # Text editor support (based on Skia's skplaintexteditor)
-  list(APPEND MGFX_SOURCES
-    src/texteditor/editor.h
-    src/texteditor/editor.cpp
-    src/texteditor/stringslice.h
-    src/texteditor/stringslice.cpp
-    src/texteditor/stringview.h
-    src/texteditor/shape.h
-    src/texteditor/shape.cpp
-    src/texteditor/word_boundaries.h
-    src/texteditor/word_boundaries.cpp
-    include/mgfx/mgfx_textinput.h
-    src/text/mgfx_textinput.cpp
-  )
-  # Enable ICU for word boundary detection (uses Skia's bundled ICU). The web
-  # Skia uses libgrapheme instead, selected by the defines in its metadata.
-  if(NOT EMSCRIPTEN)
-    set_source_files_properties(src/texteditor/word_boundaries.cpp
-      PROPERTIES COMPILE_DEFINITIONS "SK_UNICODE_ICU_IMPLEMENTATION")
-  endif()
-
-  # Offscreen 3D to Skia integration
-  list(APPEND MGFX_SOURCES
-    include/mgfx/mgfx_offscreen3d.h
-    src/graphics/mgfx_offscreen3d.cpp
-  )
-
-  # IOSurface bridge — Apple-only, lets a third-party renderer
-  # write into a CVPixelBuffer/IOSurface that MGFX/Skia/Dawn samples without copies.
-  if(APPLE)
-    list(APPEND MGFX_SOURCES
-      include/mgfx/mgfx_iosurface_texture.h
-      src/graphics/mgfx_iosurface_texture.mm
-    )
-    set_source_files_properties(src/graphics/mgfx_iosurface_texture.mm PROPERTIES
-        COMPILE_FLAGS "-fobjc-arc")
-  endif()
-
-  # Waveform editor
-  list(APPEND MGFX_SOURCES
-    include/mgfx/mgfx_waveform.h
-    src/waveform/mgfx_waveform.cpp
-    include/mgfx/mgfx_waveform_data.h
-    src/waveform/mgfx_waveform_cache.h
-    src/waveform/mgfx_waveform_cache.cpp
-    src/waveform/mgfx_waveform_render.h
-    src/waveform/mgfx_waveform_render.cpp
-    src/waveform/mgfx_waveform_shaders.h
-  )
+# Text editor support (based on Skia's skplaintexteditor)
+list(APPEND MGFX_SOURCES
+  src/texteditor/editor.h
+  src/texteditor/editor.cpp
+  src/texteditor/stringslice.h
+  src/texteditor/stringslice.cpp
+  src/texteditor/stringview.h
+  src/texteditor/shape.h
+  src/texteditor/shape.cpp
+  src/texteditor/word_boundaries.h
+  src/texteditor/word_boundaries.cpp
+  include/mgfx/mgfx_textinput.h
+  src/text/mgfx_textinput.cpp
+)
+# Enable ICU for word boundary detection (uses Skia's bundled ICU). The web
+# Skia uses libgrapheme instead, selected by the defines in its metadata.
+if(NOT EMSCRIPTEN)
+  set_source_files_properties(src/texteditor/word_boundaries.cpp
+    PROPERTIES COMPILE_DEFINITIONS "SK_UNICODE_ICU_IMPLEMENTATION")
 endif()
+
+# Offscreen 3D to Skia integration
+list(APPEND MGFX_SOURCES
+  include/mgfx/mgfx_offscreen3d.h
+  src/graphics/mgfx_offscreen3d.cpp
+)
+
+# IOSurface bridge — Apple-only, lets a third-party renderer
+# write into a CVPixelBuffer/IOSurface that MGFX/Skia/Dawn samples without copies.
+if(APPLE)
+  list(APPEND MGFX_SOURCES
+    include/mgfx/mgfx_iosurface_texture.h
+    src/graphics/mgfx_iosurface_texture.mm
+  )
+  set_source_files_properties(src/graphics/mgfx_iosurface_texture.mm PROPERTIES
+      COMPILE_FLAGS "-fobjc-arc")
+endif()
+
+# Waveform editor
+list(APPEND MGFX_SOURCES
+  include/mgfx/mgfx_waveform.h
+  src/waveform/mgfx_waveform.cpp
+  include/mgfx/mgfx_waveform_data.h
+  src/waveform/mgfx_waveform_cache.h
+  src/waveform/mgfx_waveform_cache.cpp
+  src/waveform/mgfx_waveform_render.h
+  src/waveform/mgfx_waveform_render.cpp
+  src/waveform/mgfx_waveform_shaders.h
+)
 
 # JavaScript support
 if(MGFX_ENABLE_JS)
@@ -636,7 +632,7 @@ if(MGFX_ENABLE_WEBVIEW)
       src/webview/mgfx_webview_win.h
       src/webview/mgfx_webview_win.cpp
     )
-  elseif(UNIX AND NOT ANDROID AND NOT EMSCRIPTEN AND SKIA_USE_GRAPHITE)
+  elseif(UNIX AND NOT ANDROID AND NOT EMSCRIPTEN)
     # WebKitGTK, rendered offscreen and drawn by MGFX (see mgfx_webview_linux.h)
     find_package(PkgConfig QUIET)
     if(PkgConfig_FOUND)
@@ -800,12 +796,10 @@ if(MGFX_ENABLE_IMGUI)
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_IMGUI)
 endif()
 
-# Skia backend compile definitions
-if(SKIA_USE_GRAPHITE)
-  target_compile_definitions(mgfx PUBLIC MGFX_HAS_GRAPHITE)
-endif()
+# Always defined: MGFX itself no longer checks it, but apps built on it may
+target_compile_definitions(mgfx PUBLIC MGFX_HAS_GRAPHITE)
 
-if(MGFX_ENABLE_SVG AND SKIA_USE_GRAPHITE)
+if(MGFX_ENABLE_SVG)
   target_compile_definitions(mgfx PUBLIC MGFX_HAS_SVG)
 endif()
 if(MGFX_ENABLE_SKPARAGRAPH)
@@ -841,8 +835,8 @@ if(MGFX_ENABLE_JS)
   endif()
 endif()
 if(MGFX_ENABLE_VIDEO)
-  if(EMSCRIPTEN OR ANDROID OR NOT SKIA_USE_GRAPHITE)
-    message(FATAL_ERROR "MGFX_ENABLE_VIDEO requires Skia Graphite on desktop or iOS")
+  if(EMSCRIPTEN OR ANDROID)
+    message(FATAL_ERROR "MGFX_ENABLE_VIDEO requires desktop or iOS")
   endif()
   if(MGFX_VIDEO_BACKEND STREQUAL "avfoundation")
     if(NOT APPLE)
@@ -966,35 +960,33 @@ set(MGFX_PUBLIC_HEADERS
 )
 
 # Graphite-dependent headers
-if(SKIA_USE_GRAPHITE)
-    list(APPEND MGFX_PUBLIC_HEADERS
-        include/mgfx/mgfx_graphite.h
-        include/mgfx/mgfx_skia.h
-        include/mgfx/mgfx_postprocess.h
-        include/mgfx/mgfx_postprocess_effects.h
-        include/mgfx/mgfx_canvas.h
-        include/mgfx/mgfx_shader.h
-        include/mgfx/mgfx_fonts.h
-        include/mgfx/mgfx_textinput.h
-        include/mgfx/mgfx_offscreen3d.h
-        include/mgfx/mgfx_resources.h
-        include/mgfx/mgfx_bloom.h
-        include/mgfx/mgfx_framecapture.h
-        include/mgfx/mgfx_waveform.h
-        include/mgfx/mgfx_waveform_data.h
-    )
-    if(MGFX_ENABLE_SVG)
-        list(APPEND MGFX_PUBLIC_HEADERS include/mgfx/mgfx_svg.h include/mgfx/mgfx_controls_svg.h)
+list(APPEND MGFX_PUBLIC_HEADERS
+    include/mgfx/mgfx_graphite.h
+    include/mgfx/mgfx_skia.h
+    include/mgfx/mgfx_postprocess.h
+    include/mgfx/mgfx_postprocess_effects.h
+    include/mgfx/mgfx_canvas.h
+    include/mgfx/mgfx_shader.h
+    include/mgfx/mgfx_fonts.h
+    include/mgfx/mgfx_textinput.h
+    include/mgfx/mgfx_offscreen3d.h
+    include/mgfx/mgfx_resources.h
+    include/mgfx/mgfx_bloom.h
+    include/mgfx/mgfx_framecapture.h
+    include/mgfx/mgfx_waveform.h
+    include/mgfx/mgfx_waveform_data.h
+)
+if(MGFX_ENABLE_SVG)
+    list(APPEND MGFX_PUBLIC_HEADERS include/mgfx/mgfx_svg.h include/mgfx/mgfx_controls_svg.h)
+endif()
+if(MGFX_ENABLE_SKPARAGRAPH)
+    list(APPEND MGFX_PUBLIC_HEADERS include/mgfx/mgfx_paragraph.h)
+    if(MGFX_ENABLE_MARKDOWN)
+        list(APPEND MGFX_PUBLIC_HEADERS include/mgfx/mgfx_markdown.h)
     endif()
-    if(MGFX_ENABLE_SKPARAGRAPH)
-        list(APPEND MGFX_PUBLIC_HEADERS include/mgfx/mgfx_paragraph.h)
-        if(MGFX_ENABLE_MARKDOWN)
-            list(APPEND MGFX_PUBLIC_HEADERS include/mgfx/mgfx_markdown.h)
-        endif()
-    endif()
-    if(APPLE)
-        list(APPEND MGFX_PUBLIC_HEADERS include/mgfx/mgfx_iosurface_texture.h)
-    endif()
+endif()
+if(APPLE)
+    list(APPEND MGFX_PUBLIC_HEADERS include/mgfx/mgfx_iosurface_texture.h)
 endif()
 
 # Optional module headers
@@ -1051,7 +1043,7 @@ install(FILES ${MGFX_PUBLIC_HEADERS}
 )
 
 option(MGFX_BUILD_TESTS "Build native MGFX tests" OFF)
-if(MGFX_BUILD_TESTS AND SKIA_USE_GRAPHITE AND NOT EMSCRIPTEN AND NOT IOS)
+if(MGFX_BUILD_TESTS AND NOT EMSCRIPTEN AND NOT IOS)
   enable_testing()
   # A separate translation unit per installed header catches missing includes
   # that the umbrella header or a previous include would otherwise hide.

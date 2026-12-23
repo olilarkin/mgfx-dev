@@ -24,7 +24,6 @@
 #include <random>
 #include <algorithm>
 
-#ifdef MGFX_HAS_GRAPHITE
 #include "include/core/SkPath.h"
 #include "include/core/SkPathBuilder.h"
 #include "include/core/SkPathMeasure.h"
@@ -36,7 +35,6 @@
 #include "include/utils/SkParsePath.h"
 #include "include/utils/SkTextUtils.h"
 #include <mgfx/mgfx_fonts.h>
-#endif
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -327,7 +325,6 @@ public:
     // color: r,g,b for the shape (0-1)
     // depth: extrude amount in Z (0 = flat)
     std::string setSVGShape(const std::string& pathData, float cr = 1.0f, float cg = 1.0f, float cb = 1.0f, float depth = 0.0f) {
-#ifdef MGFX_HAS_GRAPHITE
         // Parse all paths and measure total length
         struct Contour {
             SkPath path;
@@ -456,10 +453,6 @@ public:
 
         uploadTargets();
         return "";
-#else
-        (void)pathData; (void)cr; (void)cg; (void)cb; (void)depth;
-        return "SVG support requires Skia Graphite";
-#endif
     }
 
     // Set shape from text string using Skia font glyph outlines
@@ -474,7 +467,6 @@ public:
                              float fontSize = 64.0f,
                              float cr = 1.0f, float cg = 1.0f, float cb = 1.0f,
                              float depth = 0.0f, bool filled = false) {
-#ifdef MGFX_HAS_GRAPHITE
         if (text.empty()) return "Text is empty";
 
         auto fontMgr = mgfx::getFontManager();
@@ -683,11 +675,6 @@ public:
 
         uploadTargets();
         return "";
-#else
-        (void)text; (void)fontFamily; (void)fontSize;
-        (void)cr; (void)cg; (void)cb; (void)depth; (void)filled;
-        return "Text shape requires Skia Graphite";
-#endif
     }
 
     void onImGui() {

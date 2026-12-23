@@ -26,15 +26,13 @@
 #include <mgfx/mgfx_canvas.h>
 #endif
 
-#ifdef MGFX_HAS_GRAPHITE
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkFont.h"
 #include "include/core/SkShader.h"
 #include <mgfx/mgfx_shader.h>
-#endif
 
-#if defined(MGFX_HAS_WEBVIEW) && defined(MGFX_HAS_JS) && defined(MGFX_HAS_GRAPHITE)
+#if defined(MGFX_HAS_WEBVIEW) && defined(MGFX_HAS_JS)
 namespace {
 
 // Read file content
@@ -121,11 +119,10 @@ std::string extractJsonString(const std::string& json, const std::string& key) {
 #endif
 
 int main([[maybe_unused]] int argc, [[maybe_unused]] char* argv[]) {
-#if !defined(MGFX_HAS_WEBVIEW) || !defined(MGFX_HAS_JS) || !defined(MGFX_HAS_GRAPHITE)
+#if !defined(MGFX_HAS_WEBVIEW) || !defined(MGFX_HAS_JS)
     std::cerr << "This example requires:\n";
     std::cerr << "  - MGFX_ENABLE_WEBVIEW=ON\n";
     std::cerr << "  - MGFX_ENABLE_JS=ON\n";
-    std::cerr << "  - SKIA_USE_GRAPHITE=ON\n";
     return 1;
 #else
     mgfx::ArgParser args("monaco_editor_demo", "Monaco Editor + JS Canvas with Hot Reload");

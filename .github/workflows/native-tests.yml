@@ -1,9 +1,19 @@
 name: Native regression tests
 
+# Changes to documentation only do not start a run. Not '**.md': some examples
+# embed Markdown files.
 on:
   pull_request:
+    paths-ignore:
+      - '*.md'
+      - 'docs/**'
+      - '.claude/**'
   push:
     branches: [main]
+    paths-ignore:
+      - '*.md'
+      - 'docs/**'
+      - '.claude/**'
   workflow_dispatch:
 
 permissions:

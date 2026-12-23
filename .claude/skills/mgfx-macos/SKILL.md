@@ -1,3 +1,8 @@
+---
+name: mgfx-macos
+description: Bundle MGFX apps as macOS .app bundles with an Info.plist. Use for app bundling on macOS, bundle metadata, or camera and microphone permission prompts that fail or never appear.
+---
+
 # mgfx-macos Skill
 
 Use this skill when the user asks about macOS app bundles, Info.plist, camera/microphone permissions, or bundling apps for macOS.
@@ -82,12 +87,6 @@ open ./build/release/my_app.app
 ./build/release/my_app.app/Contents/MacOS/my_app
 ```
 
-## MGFX Examples with Bundles
-
-These examples are automatically built as bundles when `MGFX_ENABLE_CAMERA=ON`:
-- `camera_demo.app` - Camera capture demo
-- `js_canvas_demo.app` - JavaScript canvas with camera support
-
 ## Troubleshooting
 
 ### "Camera not working"
@@ -129,5 +128,3 @@ codesign -dv MyApp.app
 # List bundle contents
 ls -la MyApp.app/Contents/
 ```
-
-See [docs/MACOS_APP_BUNDLES.md](docs/MACOS_APP_BUNDLES.md) for complete documentation.

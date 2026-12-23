@@ -66,11 +66,9 @@ LygiaDemo::LygiaDemo(mgfx::Context& ctx, mgfx::ResourceManager& resources,
     }
 
     // Set up the Skia render callback
-#ifdef MGFX_HAS_GRAPHITE
     window_->setSkiaRenderCallback([this](SkCanvas* canvas) {
         onRender(canvas);
     });
-#endif
 
     // Set up event callback
     window_->setEventCallback([this](const mgfx::Event& event) {

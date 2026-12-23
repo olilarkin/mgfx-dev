@@ -8,7 +8,6 @@
  * for all applications:
  * - **JavaScript scripting** - QuickJS integration (`MGFX_ENABLE_JS=ON`)
  * - **Camera capture** - SDL3 camera support (`MGFX_ENABLE_CAMERA=ON`)
- * - **Clay UI** - Clay layout library (`MGFX_ENABLE_CLAY=ON`)
  *
  * @see mgfx::JsContext
  * @see mgfx::Camera

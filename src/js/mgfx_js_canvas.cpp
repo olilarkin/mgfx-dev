@@ -11,7 +11,6 @@
 #include "mgfx_controls_meters.h"
 #include "mgfx_controls_svg.h"
 #include <SDL3/SDL.h>
-#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -22,7 +21,6 @@
 #include "include/core/SkRect.h"
 #include "include/core/SkShader.h"
 #include "include/core/SkSurface.h"
-#ifdef MGFX_HAS_GRAPHITE
 #include "mgfx_postprocess_effects.h"
 #include "mgfx_graphite.h"
 #include "include/gpu/graphite/BackendTexture.h"
@@ -30,7 +28,6 @@
 #include "include/gpu/graphite/Recorder.h"
 #include "include/gpu/graphite/dawn/DawnGraphiteTypes.h"
 #include "include/core/SkColorSpace.h"
-#endif
 #ifdef MGFX_HAS_IMGUI
 #include <imgui.h>
 #endif
@@ -1918,7 +1915,6 @@ void JsContext::Impl::registerClayBindings()
 }
 #endif
 
-#ifdef MGFX_HAS_GRAPHITE
 // Helper to create a new FrameCapture JS object with private data
 jsengine::Value JsContext::Impl::createFrameCaptureObject(jsengine::Context& c, FrameCaptureInfo* info) {
     auto obj = c.newInstance(frameCaptureClass);
@@ -1978,7 +1974,7 @@ void JsContext::Impl::registerPostProcessBindings()
         return c.boolean(false);
     });
 
-    // Add the effect before the JS wrapper applies its options.
+    // Add effect by name. The JS wrapper sets the parameters.
     registerFunc(ctx, "_postprocess_addEffect", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         auto name = getArgStr(args, 0, "");
         if (name.empty()) return c.boolean(false);
@@ -2036,11 +2032,7 @@ void JsContext::Impl::registerPostProcessBindings()
 
         if (!effectName.empty() && !paramName.empty() && postProcessPipeline) {
             auto* effect = postProcessPipeline->getEffect(effectName);
-            if (!effect || !std::isfinite(value)) return c.undefined();
-            if (effectName == "bloom" && paramName == "blurPasses") {
-                // Clamp before converting so even very large JS numbers are safe.
-                effect->setInt(paramName, static_cast<int>(std::clamp(value, 1.0, 10.0)));
-            } else {
+            if (effect && std::isfinite(value)) {
                 effect->setFloat(paramName, static_cast<float>(value));
             }
         }
@@ -2685,7 +2677,6 @@ void JsContext::Impl::registerOffscreen3DBindings()
             return c.undefined();
         });
 }
-#endif
 
 #ifdef MGFX_HAS_IMGUI
 void JsContext::Impl::registerImGuiBindings()
@@ -4222,15 +4213,13 @@ const postprocess = {
      * - bloom: threshold (0-1), intensity, blurPasses (int)
      */
     addEffect(name, params = {}) {
-        if (typeof _postprocess_addEffect !== 'function' || !_postprocess_addEffect(name)) {
-            return false;
+        if (typeof _postprocess_addEffect === 'function') {
+            if (!_postprocess_addEffect(name)) return false;
+            for (const [param, value] of Object.entries(params ?? {}))
+                this.setEffectParam(name, param, value);
+            return true;
         }
-        for (const [key, value] of Object.entries(params ?? {})) {
-            if (typeof value === 'number' || typeof value === 'boolean') {
-                _postprocess_setEffectParam(name, key, Number(value));
-            }
-        }
-        return true;
+        return false;
     },
 
     /**
@@ -4260,7 +4249,7 @@ const postprocess = {
      */
     setEffectParam(effectName, paramName, value) {
         if (typeof _postprocess_setEffectParam === 'function') {
-            _postprocess_setEffectParam(effectName, paramName, value);
+            _postprocess_setEffectParam(effectName, paramName, Number(value));
         }
     },
 

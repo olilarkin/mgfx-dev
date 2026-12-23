@@ -20,11 +20,9 @@
 #include <mgfx/mgfx_webview_subview.h>
 #endif
 
-#ifdef MGFX_HAS_GRAPHITE
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkFont.h"
-#endif
 
 namespace {
 
@@ -46,11 +44,6 @@ int main(int argc, char* argv[]) {
     std::cerr << "WebView support not enabled. Build with -DMGFX_ENABLE_WEBVIEW=ON\n";
     return 1;
 #else
-#ifndef MGFX_HAS_GRAPHITE
-    std::cerr << "Skia Graphite support not enabled. Build with -DSKIA_USE_GRAPHITE=ON\n";
-    return 1;
-#else
-
     // Create MGFX context
     mgfx::Config config;
     config.title = "MGFX WebView SubView Demo";
@@ -189,6 +182,5 @@ int main(int argc, char* argv[]) {
     ctx->run(args.toRunOptions());
 
     return 0;
-#endif // MGFX_HAS_GRAPHITE
 #endif // MGFX_HAS_WEBVIEW
 }

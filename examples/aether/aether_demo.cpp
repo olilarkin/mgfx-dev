@@ -42,6 +42,9 @@ namespace aether {
 struct ScoreJob {
     std::atomic<bool> done{false};
     mgfx::AudioData audio;
+#ifdef __EMSCRIPTEN__
+    ScoreSynthesis synthesis;
+#endif
 };
 
 namespace {
@@ -57,10 +60,12 @@ Transport::Transport(bool muted) : muted_(muted) {
         return;
     }
     job_ = std::make_shared<ScoreJob>();
+#ifndef __EMSCRIPTEN__
     std::thread([job = job_]() {
         job->audio = synthesizeScore();
         job->done.store(true, std::memory_order_release);
     }).detach();
+#endif
 }
 
 Transport::~Transport() = default;
@@ -100,6 +105,19 @@ void Transport::toggleMute() {
 }
 
 void Transport::update(double now) {
+#ifdef __EMSCRIPTEN__
+    // The web build has no threads: synthesize for a few milliseconds per frame.
+    if (job_ && !job_->done) {
+        using Clock = std::chrono::steady_clock;
+        const auto deadline = Clock::now() + std::chrono::milliseconds(11);
+        bool more = true;
+        while (more && Clock::now() < deadline) more = job_->synthesis.step();
+        if (!more) {
+            job_->audio = job_->synthesis.take();
+            job_->done = true;
+        }
+    }
+#endif
     if (job_ && job_->done.load(std::memory_order_acquire)) {
         if (player_->loadFromAudioData(job_->audio)) {
             loaded_ = true;

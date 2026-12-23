@@ -975,18 +975,7 @@ void NodeCanvas::onMouseMove(float x, float y, Modifiers mods) {
         mHoveredLink = kInvalidLinkId;
     }
 
-    // Update cursor
-    if (mHoveredSlot.nodeId != kInvalidNodeId) {
-        setCursor(CursorType::Crosshair);
-    } else if (mSpaceHeld) {
-        setCursor(CursorType::Move);
-    } else if (mHoveredNode != kInvalidNodeId) {
-        setCursor(CursorType::Hand);
-    } else if (mHoveredLink != kInvalidLinkId) {
-        setCursor(CursorType::Hand);
-    } else {
-        setCursor(CursorType::Arrow);
-    }
+    updateHoverCursor();
 
     if (mHoveredNode != oldHovered || mHoveredLink != oldHoveredLink) {
         setDirty();
@@ -1113,12 +1102,34 @@ bool NodeCanvas::onKeyDown(WidgetKey key, Modifiers mods) {
     return false;
 }
 
+void NodeCanvas::updateHoverCursor() {
+    if (mHoveredSlot.nodeId != kInvalidNodeId) {
+        setCursor(CursorType::Crosshair);
+    } else if (mSpaceHeld) {
+        setCursor(CursorType::Move);
+    } else if (mHoveredNode != kInvalidNodeId) {
+        setCursor(CursorType::Hand);
+    } else if (mHoveredLink != kInvalidLinkId) {
+        setCursor(CursorType::Hand);
+    } else {
+        setCursor(CursorType::Arrow);
+    }
+}
+
+bool NodeCanvas::onKeyUp(WidgetKey key, Modifiers) {
+    if (key != WidgetKey::Space) return false;
+    mSpaceHeld = false;
+    updateHoverCursor();
+    return true;
+}
+
 void NodeCanvas::onFocusGained() {
     setDirty();
 }
 
 void NodeCanvas::onFocusLost() {
     mSpaceHeld = false;
+    setCursor(CursorType::Arrow);
     mState = State::None;
     setDirty();
 }

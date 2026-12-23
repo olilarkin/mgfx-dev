@@ -78,10 +78,11 @@ mgfx::BufferSender<512, 2, 16> samples;     // buffer size, channels, capacity
 
 ### 2. AudioDataBridge (`mgfx_audio.h`)
 
-Use the bridge to expose the latest data to JavaScript. Keep reads,
-writes and swaps on one thread. The atomic index publishes a buffer,
-but a later write can reuse it while an earlier reader still holds
-a borrowed span. Finish reading before the next update.
+One audio producer and one UI consumer exchange preallocated buffers. The producer
+can publish repeatedly while the UI reads a complete frame. Poll `hasNewData()`
+or `frameCounter()` before each UI update. Either selects the latest frame and
+keeps all subsequent views stable until the next poll. If you never poll, each
+read selects the latest frame and the previous view expires.
 
 ```cpp
 // Set up on the UI thread before starting playback.
@@ -93,7 +94,7 @@ bridge.writeFFT(magnitudes, 512, 0);     // channel 0
 bridge.writeWaveform(samples, 512, 0);
 bridge.swapBuffers();                     // atomic, makes writes visible
 
-// Consume the borrowed spans immediately on the same thread.
+// On the UI thread. The spans stay valid until the next poll.
 if (bridge.hasNewData()) {
     auto fft = bridge.readFFT(0);         // std::span<const float>
     auto wave = bridge.readWaveform(0);
@@ -205,5 +206,5 @@ Preallocate the buffers the callback uses before playback.
 | `include/mgfx/mgfx_sender.h` | `Sender<T>`, `PeakSender`, `SpectrumSender`, `BufferSender`, `SimpleFFT` |
 | `include/mgfx/mgfx_window_function.h` | `WindowType` enum and `computeWindow()` |
 | `include/mgfx/mgfx_spectral_history.h` | `SpectralHistory<NumBins, HistorySize>` ring buffer |
-| `include/mgfx/mgfx_audio.h`, `src/audio/mgfx_audio.cpp` | `AudioDataBridge` (double-buffered, optional JS bindings) |
+| `include/mgfx/mgfx_audio.h`, `src/audio/mgfx_audio.cpp` | `AudioDataBridge` (triple-buffered, optional JS bindings) |
 | `include/mgfx/mgfx_controls_meters.h`, `src/widgets/mgfx_controls_meters.cpp` | Meter and visualization widgets |

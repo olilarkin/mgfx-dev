@@ -1,10 +1,11 @@
-# CLAUDE.md
+# AGENTS.md
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 ## Build Commands
 
 ```bash
+# Initialize dependencies as described in README.md before building.
 # Using Makefile (recommended - includes FetchContent caching)
 make screensaver # Build the macOS or Windows JavaScript screen saver in build/screensaver
 make release    # Configure and build release
@@ -16,8 +17,8 @@ cmake --preset release        # Configure release build
 cmake --build --preset release # Build
 
 # Manual configuration (from project root)
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build
+cmake -B build/manual-ninja -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build/manual-ninja
 ```
 
 ## CMake Presets
@@ -45,7 +46,7 @@ The `minsizerel` preset enables additional size optimizations:
 - Dead code stripping (`-Wl,-dead_strip`)
 - Symbol stripping (`-Wl,-x`)
 
-All presets use Ninja generator and ccache for fast rebuilds.
+The version 6 presets require CMake 3.25+, Ninja and ccache.
 
 ```bash
 # Run examples (path varies by preset, e.g., build/release/, build/minsizerel/)
@@ -62,7 +63,10 @@ All presets use Ninja generator and ccache for fast rebuilds.
 ./build/release/offscreen3d_demo   # 3D rendering to texture
 ./build/release/js_canvas_demo     # JavaScript canvas scripting
 ./build/release/wgpu_demo          # WebGPU example browser
-./build/release/camera_demo        # Camera capture to WebGPU texture
+# On macOS after make release CAMERA=1
+./build/release/camera_demo.app/Contents/MacOS/camera_demo
+./build/release/js_canvas_demo.app/Contents/MacOS/js_canvas_demo
+# On other desktop platforms use the unbundled camera_demo and js_canvas_demo
 ./build/release/chladni_demo       # Chladni plate: GPU modal synthesis + sand simulation
 ./build/release/aether_demo        # Aether: 2M-particle choreography in ten scenes with a synthesized score
 ./build/release/postprocess_demo   # Post-processing effects demo
@@ -85,7 +89,7 @@ MGFX is a multi-window WebGPU graphics framework using SDL3 for window managemen
 - `mgfx::dialogs::DialogContext` - Native dialogs attached to a parent window
 - `mgfx::ResourceManager` - Unified resource loading with virtual paths and caching
 - `mgfx::RuntimeShader` - Compiles and manages SkSL runtime shaders
-- `mgfx::Canvas` - HTML5-like 2D drawing API
+- `mgfx::Canvas2D` - HTML5-like 2D drawing API
 - `mgfx::Paragraph` - Rich text layout and rendering
 - `mgfx::Camera` - Camera capture with WebGPU texture output
 - `mgfx::PostProcessPipeline` - Chainable post-processing effects
@@ -97,7 +101,7 @@ When adding features, check for existing MGFX modules first:
 | Need | Use |
 |------|-----|
 | File/folder dialogs | `mgfx::dialogs` |
-| 2D graphics | `mgfx::Canvas` |
+| 2D graphics | `mgfx::Canvas2D` |
 | Rich text | `mgfx::Paragraph` |
 | Custom shaders | `mgfx::RuntimeShader` or `ResourceManager::loadShader()` |
 | Camera capture | `mgfx::Camera` |
@@ -114,8 +118,8 @@ When adding features, check for existing MGFX modules first:
 
 **Run Modes:**
 - `run()` - Blocking event loop for standalone apps (main thread, required on macOS)
-- `start()`/`stop()` - Non-blocking threaded mode for plugins (vsync-driven)
-- `postUpdate()` - Thread-safe queue for cross-thread updates (e.g., audio→UI)
+- `start()` returns immediately. In embedded mode, the host calls `pollEvents()` on the UI thread and `stop()` to join the render worker.
+- **Cross-thread updates** - `postUpdate()` takes a lock and may allocate. Use a preallocated single-producer, single-consumer sender for real-time audio.
 
 **Dependencies (git submodules in `modules/`):**
 - SDL (`modules/SDL`) - SDL3 window/event handling
@@ -123,38 +127,40 @@ When adding features, check for existing MGFX modules first:
 - imgui - Optional Dear ImGui integration
 - glm - OpenGL Mathematics library for 3D examples
 - lygia - LYGIA shader library
-- choc - CHOC library (provides QuickJS integration)
-- quickjs - QuickJS JavaScript engine
+- choc - CHOC library (file watching)
+- jsengine (`modules/jsengine`) - JavaScript engine abstraction
+- QuickJS (`modules/jsengine/third_party/quickjs-ng`) - Default engine, initialized recursively
 - Skia - 2D graphics with Graphite GPU backend and bundled Dawn (fetched via CMake)
 
 ## Multi-Window API
 
 ```cpp
-auto ctx = mgfx::Context::Create();  // nullptr on failure
+#include <mgfx/mgfx.h>
 
-// Create windows
-auto* win1 = ctx->createWindow({.title = "Main", .width = 800, .height = 600});
-auto* win2 = ctx->createWindow({.title = "Secondary", .width = 400, .height = 300});
-
-// Per-window callbacks
-win1->setRenderCallback([](WGPURenderPassEncoder e) { /* render */ });
-win1->setEventCallback([](const mgfx::Event& e) { /* handle */ });
-
-ctx->run();
+int main() {
+    auto ctx = mgfx::Context::Create();
+    if (!ctx) return 1;
+    auto* win1 = ctx->createWindow({.title = "Main", .width = 800, .height = 600});
+    auto* win2 = ctx->createWindow({.title = "Secondary", .width = 400, .height = 300});
+    if (!win1 || !win2) return 1;
+    win1->setRenderCallback([](WGPURenderPassEncoder) { /* render */ });
+    win1->setEventCallback([](const mgfx::Event&) { /* handle */ });
+    ctx->run();
+}
 ```
 
 For JavaScript scripting documentation, see the **mgfx-js** skill.
 
 ## Build Options
 
-- `MGFX_STATIC` - Static linking for plugins and self-contained apps (default: OFF). On Windows: one `.exe` that depends only on system DLLs, plus `icudtl.dat` next to it when SkParagraph is used (`make release STATIC=1` → `build/release-static/`; see `Documentation/README.md`, "Distributing a Windows App")
+- `MGFX_STATIC` - Link MGFX statically (default OFF). See [Windows runtime and asset requirements](docs/README.md#distributing-a-windows-app).
 - `MGFX_ENABLE_IMGUI` - Enable Dear ImGui integration (default: ON)
 - `SKIA_USE_GRAPHITE` - Use Skia Graphite GPU backend with Dawn (default: ON)
 - `MGFX_ENABLE_SVG` - Enable SVG support (default: ON)
 - `MGFX_ENABLE_SKPARAGRAPH` - Enable SkParagraph rich text layout (default: ON)
 - `MGFX_ENABLE_JS` - Enable JavaScript support via QuickJS (default: ON)
 - `MGFX_ENABLE_WEBGL` - Enable experimental WebGL for scripts (Three.js `WebGLRenderer`, p5.js `WEBGL`) via ANGLE on macOS, Windows and Linux (default: OFF, or `make release WEBGL=1`). macOS and Linux build ANGLE from source (`cmake/FetchANGLE.cmake`); see `examples/three_js/README.md`
-- `MGFX_ENABLE_CAMERA` - Enable camera capture via SDL3 (default: OFF; `make CAMERA=1` turns it on, the web make targets always do)
+- `MGFX_ENABLE_CAMERA` - Enable SDL3 camera capture with `make release CAMERA=1`. Native builds default to OFF. Web Make targets enable it automatically.
 - `MGFX_ENABLE_SFX` - Enable simple sound effects via SDL3 audio (default: ON)
 - `MGFX_ENABLE_TRACING` - Enable Perfetto tracing for performance profiling (default: OFF)
 - `MGFX_ENABLE_WEBVIEW` - Enable WebView support (WKWebView on macOS; WebKitGTK on Linux when `webkit2gtk-4.1` is installed, rendered offscreen and drawn by MGFX) (default: ON)
@@ -315,7 +321,7 @@ if (!args.parse(argc, argv)) return args.help() ? 0 : 1;
 | Method | Description |
 |--------|-------------|
 | `args.applyToConfig(config)` | Set config.width/height if provided |
-| `args.toRunOptions()` | Convert to RunOptions for ctx.run() |
+| `args.toRunOptions()` | Convert to RunOptions for `ctx->run()` |
 | `args.startTracing()` | Start Perfetto trace if --trace specified |
 | `args.stopTracing()` | Stop trace and save file |
 

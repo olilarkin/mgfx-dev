@@ -19,23 +19,26 @@ Skia provides multiple levels of text rendering APIs, each with different capabi
 The lowest-level text API uses `SkFont` with `SkCanvas` drawing methods:
 
 ```cpp
-#include "include/core/SkFont.h"
+#include <mgfx/mgfx_fonts.h>
 #include "include/core/SkCanvas.h"
+#include "include/core/SkFont.h"
+#include "include/core/SkFontMgr.h"
+#include "include/core/SkFontStyle.h"
+#include "include/core/SkPaint.h"
+#include "include/core/SkTypeface.h"
 
-// Create a font from a typeface
-sk_sp<SkTypeface> typeface = SkTypeface::MakeFromName("Arial", SkFontStyle::Normal());
-SkFont font(typeface, 24.0f);
-font.setSubpixel(true);
-font.setEdging(SkFont::Edging::kSubpixelAntiAlias);
-
-// Draw text
-SkPaint paint;
-paint.setColor(SK_ColorWHITE);
-canvas->drawString("Hello World", 100, 100, font, paint);
-
-// Other drawing methods:
-// canvas->drawSimpleText(text, byteLength, encoding, x, y, font, paint);
-// canvas->drawGlyphs(count, glyphs, positions, origin, font, paint);
+void drawGreeting(SkCanvas* canvas) {
+    auto manager = mgfx::getFontManager();
+    if (!manager) return;
+    auto face = manager->matchFamilyStyle("Arial", SkFontStyle::Normal());
+    if (!face) return;  // Choose an installed family on this system.
+    SkFont font(face, 24.0f);
+    font.setSubpixel(true);
+    font.setEdging(SkFont::Edging::kSubpixelAntiAlias);
+    SkPaint paint;
+    paint.setColor(SK_ColorWHITE);
+    canvas->drawString("Hello World", 100, 100, font, paint);
+}
 ```
 
 ### Characteristics
@@ -169,45 +172,37 @@ size_t lines = paragraph->lineCount();
 
 ### Font Collection Architecture
 
-SkParagraph uses a `FontCollection` that manages font fallback:
+[Paragraph initialization](../src/text/mgfx_paragraph.cpp) sets the
+collection's default manager to the process-wide `mgfx::getFontManager()`
+and uses its default family when available. It installs a separate asset
+provider for registered typefaces and calls `enableFontFallback()` so
+SkParagraph can search for missing glyphs.
 
-```cpp
-// From mgfx_paragraph.cpp - initialization
-void initCollection() {
-    collection_ = sk_make_sp<skia::textlayout::FontCollection>();
-
-    // System fonts (includes emoji fonts)
-#if defined(__APPLE__)
-    auto fontMgr = SkFontMgr_New_CoreText(nullptr);
-#elif defined(_WIN32)
-    auto fontMgr = SkFontMgr_New_DirectWrite();
-#else
-    auto fontMgr = SkFontMgr_New_Custom_Empty();
-#endif
-    collection_->setDefaultFontManager(fontMgr);
-
-    // Enable automatic fallback - THIS IS THE KEY
-    collection_->enableFontFallback();
-}
-```
-
-The `enableFontFallback()` call is critical - it tells SkParagraph to search the system font manager for fonts containing missing glyphs.
+The [shared font manager](../src/text/mgfx_fonts.cpp) uses CoreText on Apple
+platforms, DirectWrite on Windows and Fontconfig with FreeType on Linux
+(with an empty manager if setup fails). Web builds use embedded fonts.
+Fallback depends on the faces available to those managers.
 
 ## Why Emojis Fail with Basic SkFont
 
 ### The Problem
 
-When you try to render emojis with basic `SkFont`:
+With the headers from the basic example, try a single typeface for mixed text.
 
 ```cpp
-SkFont font(SkTypeface::MakeFromName("Arial", SkFontStyle::Normal()), 24);
-canvas->drawString("Hello 😀", 100, 100, font, paint);
-//                       ^^-- This renders as a box or nothing
+auto manager = mgfx::getFontManager();
+if (manager) {
+    auto face = manager->matchFamilyStyle("Arial", SkFontStyle::Normal());
+    if (face) {
+        SkFont font(face, 24);
+        canvas->drawString("Hello 😀", 100, 100, font, paint);
+    }
+}
 ```
 
 ### Root Cause
 
-1. **Missing Glyphs**: The emoji codepoint (U+1F600 for 😀) doesn't exist in Arial's glyph table
+1. **Missing glyphs** occur when the selected face lacks a character such as U+1F600 (😀).
 2. **No Fallback**: SkFont doesn't search other fonts - it only uses the specified typeface
 3. **Color Font Formats**: Emojis use special color font formats (COLR, CBDT, sbix) that require explicit support
 

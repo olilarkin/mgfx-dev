@@ -25,14 +25,14 @@ The MGFX WebGPU JS API closely follows the [W3C WebGPU specification](https://ww
 | `Offscreen3DTexture` | ❌ | ✅ | MGFX extension for Skia integration |
 | Query sets | ✅ | ❌ | Not implemented |
 | Indirect draw/dispatch | ✅ | ❌ | Not implemented |
-| Render bundles | ✅ | ❌ | Not implemented |
-| `requestAnimationFrame` | ✅ | ✅ | Implemented identically |
+| Render bundles | ✅ | Partial | Records and replays JavaScript commands. Indirect draws are unsupported. |
+| `requestAnimationFrame` | ✅ | ✅ | Callbacks run when the MGFX host advances a frame. |
 
 ### Key Differences from Browser WebGPU
 
 1. **Shared Device**: MGFX uses a single shared WebGPU device (Dawn) for the entire application. The `requestAdapter()` and `requestDevice()` calls return handles to this shared instance.
 
-2. **Synchronous Mapping**: `buffer.mapAsync()` completes synchronously in MGFX (Dawn's immediate mode), but the API remains Promise-based for compatibility.
+2. **Buffer mapping** returns a Promise on both platforms. Native builds complete the mapping synchronously. Emscripten builds poll for completion. Await `buffer.mapAsync()` before reading the mapped range.
 
 3. **Device limits**: MGFX exposes `maxTextureDimension2D`, `maxComputeWorkgroupsPerDimension` and `maxUniformBufferBindingSize` on the adapter and device.
 
@@ -814,13 +814,19 @@ See `examples/js_canvas/scripts/` for Canvas 2D + WebGPU integration:
 
 ## Running WebGPU Scripts
 
-```bash
-# Run in wgpu_demo (pure WebGPU mode)
-./build/release/wgpu_demo -e spinning_cube
+These commands assume a default native release build with JavaScript.
+On macOS with camera or LabSound enabled, use
+`./build/release/js_canvas_demo.app/Contents/MacOS/js_canvas_demo`
+for the script commands.
 
-# Run in js_canvas_demo (Canvas 2D + WebGPU)
+```bash
+# Run JavaScript examples from the repository root
+./build/release/js_canvas_demo examples/webgpu_js_demo/spinning_cube.js
 ./build/release/js_canvas_demo examples/js_canvas/scripts/offscreen3d_test.js
 
-# Headless screenshot
-./build/release/wgpu_demo -e triangle --headless --screenshot output.png --frames 1
+# Capture a JavaScript frame
+./build/release/js_canvas_demo examples/webgpu_js_demo/triangle.js --headless --screenshot output.png --frames 1
+
+# The separate C++ example browser takes a display name
+./build/release/wgpu_demo -e "Spinning Cube"
 ```

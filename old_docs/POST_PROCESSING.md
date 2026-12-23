@@ -42,7 +42,8 @@ requestAnimationFrame(draw);
 
 **C++:**
 ```cpp
-window->setOverlayRenderCallback([](SkCanvas* canvas) {
+// Capture an initialized SkFont by value for the callback.
+window->setOverlayRenderCallback([font](SkCanvas* canvas) {
     // Render crisp HUD elements here
     SkPaint paint;
     paint.setColor(SK_ColorWHITE);
@@ -72,7 +73,7 @@ See the JavaScript scripting documentation for full overlay canvas and ImGui API
 #include <mgfx/mgfx_postprocess.h>
 #include <mgfx/mgfx_postprocess_effects.h>
 
-// Create pipeline
+// Keep the pipeline alive while attached to the window.
 auto pipeline = mgfx::PostProcessPipeline::Create(
     window->device(),
     window->queue(),
@@ -233,7 +234,7 @@ Adds animated film grain texture.
 Creates a glow around bright areas.
 - `threshold` (0-1): Brightness cutoff for glow
 - `intensity` (0-3): Glow strength
-- `blurPasses` (1-10): Blur iterations (more = softer)
+- `blurPasses` (1-10, default 3): Blur iterations (more = softer). Set it with `setInt` in C++.
 
 ## Performance Considerations
 
@@ -241,7 +242,7 @@ Creates a glow around bright areas.
 
 2. **Bloom Performance**: Bloom uses multiple render passes. Reduce `blurPasses` for better performance.
 
-3. **Resolution**: Post-processing operates at full resolution. Consider window size for performance-critical applications.
+3. **Resolution** affects the cost of the full-size output and intermediate passes. Bloom uses half-resolution textures for its blur.
 
 4. **Disable When Not Needed**: Use `pipeline->setEnabled(false)` to bypass all processing when effects aren't needed.
 

@@ -24,12 +24,18 @@ This works because macOS modal operations run their own nested run loop that inc
 
 ## How It Works
 
-1. When `Context::run()` starts, it creates an `NSTimer` firing at ~60fps
-2. The timer is added to the run loop with `NSRunLoopCommonModes`
-3. The timer callback renders all windows
-4. When `run()` exits, the timer is invalidated
+`Context::run()` schedules an `NSTimer` at approximately 60 Hz in
+`NSRunLoopCommonModes` and invalidates it when the loop exits. Each
+tick checks whether the main loop needs help. It skips rendering when
+any of the following conditions holds.
 
-During normal operation, both the main loop and the timer render frames. Vsync prevents any issues from this overlap. During modal operations, only the timer renders - keeping animations smooth.
+- A frame finished less than 20 ms ago.
+- A resize render occurred less than 200 ms ago.
+- Rendering or a user callback is already in progress.
+
+Otherwise the timer renders all open windows and records the completion
+time. This lets animations continue while a modal loop stalls ordinary
+frames. See the [timer callback](../src/core/mgfx_context.cpp).
 
 ## Implementation Details
 

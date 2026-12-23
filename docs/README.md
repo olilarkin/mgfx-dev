@@ -100,8 +100,9 @@ ctest --test-dir <build> -R 'embedded_events|embedded_editors|objc_plugins' --ou
 
 Create a context and its windows on the platform UI thread. The context owns
 each window at a fixed address. A pointer returned by `createWindow()` or
-`windowById()` is borrowed. The vector returned by `windows()` is a live view.
-Do not retain its iterators across callbacks or changes to the window list.
+`windowById()` is borrowed. `windows()` returns a snapshot by value. Iterators
+belong to your copy, but destroying a window invalidates its pointer even in
+an older snapshot. Call `windows()` again to see membership changes.
 
 Use `mgfx::WindowRef` on the owner thread to keep a reference across frames.
 It becomes null when teardown begins. For a close request from another thread,
@@ -209,24 +210,21 @@ The MGFX API is organized into the following modules:
 | @ref Text | Text rendering and input |
 | @ref Resources | Resource management (images, fonts, SVG) |
 | @ref Dialogs | Native file dialogs, message boxes, menus |
-| @ref Optional | Optional modules (JavaScript, Camera, Clay) |
+| @ref Optional | Optional modules (JavaScript and camera capture) |
 
 ## Topic Documentation
 
 - [MIDI and Ableton Link](midi-and-link.md)
 - [Video playback](video.md)
 - [JavaScript and TypeScript CLI](../tools/cli/README.md)
-- @ref widgets.md "Widget System Guide"
-- @ref widget_controls.md "Widget Controls Reference"
-- @ref resources.md "Resource Management"
 
 ## Features
 
 ### Core Framework
 - **Multi-window support** - Create and manage multiple windows with independent rendering
 - **WebGPU rendering** - Modern GPU API with Dawn (via Skia Graphite)
-- **Dual run modes** - Blocking `run()` for standalone apps; non-blocking `start()`/`stop()` for plugins
-- **Thread-safe updates** - `postUpdate()` queue for safe cross-thread communication
+- **Run modes** - `run()` blocks in standalone apps. In plugins, `start()` returns immediately and the host's `stop()` waits for the render thread to finish.
+- **Cross-thread updates** - `postUpdate()` takes a lock and may allocate. Use a preallocated single-producer, single-consumer sender for real-time audio.
 
 ### 2D Graphics (Skia Graphite)
 - **Canvas2D API** - Paths, images, text, clipping, transforms, shadows and compositing
@@ -238,7 +236,7 @@ The MGFX API is organized into the following modules:
 - **Resources** - Load and cache images, fonts and shaders with `res://` paths, including HiDPI images and embedded assets
 
 ### Widget System
-- **Base Widget class** - Focus, animation, accessibility support
+- **Base Widget class** - Focus and animation
 - **Container layouts** - FlexRow, FlexColumn, Manual positioning
 - **Control widgets** - Knobs, sliders, switches, meters, text input
 - **Vector, Bitmap, SVG controls** - Multiple rendering approaches
@@ -264,7 +262,8 @@ The MGFX API is organized into the following modules:
 ## Building
 
 The [Makefile](../Makefile) uses Ninja and automatically uses ccache when
-available. On macOS, install both with `brew install ninja ccache`.
+available. On macOS, install both with `brew install ninja ccache`. The
+presets require CMake 3.25+, Ninja and ccache. The manual build needs no ccache.
 To build directly with CMake, choose one of the following approaches.
 
 ```bash
@@ -273,8 +272,8 @@ cmake --preset release
 cmake --build --preset release
 
 # Manual
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build
+cmake -B build/manual-ninja -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build/manual-ninja
 ```
 
 When [linking the mgfx target](../README.md#cmake-integration), use
@@ -293,13 +292,13 @@ Optional headers depend on the enabled features.
 |--------|---------|-------------|
 | `MGFX_BUILD_CLI` | OFF | Build the [JavaScript CLI](../tools/cli/README.md) with static linking. |
 | `MGFX_BUILD_SCREENSAVER` | OFF | Build the [macOS and Windows screen saver template](../tools/cli/screensaver/README.md) with static linking, JavaScript and Graphite. |
-| `MGFX_STATIC` | OFF | Static linking: self-contained apps and plugins (see below) |
+| `MGFX_STATIC` | OFF | Link MGFX statically. See the [Windows runtime requirements](#distributing-a-windows-app) below. |
 | `MGFX_ENABLE_IMGUI` | ON | Enable Dear ImGui integration |
 | `SKIA_USE_GRAPHITE` | ON | Use Skia Graphite GPU backend with Dawn |
 | `MGFX_ENABLE_JS` | ON | Enable JavaScript scripting via QuickJS |
 | `MGFX_ENABLE_WEBGL` | OFF | Enable experimental WebGL for scripts via ANGLE (macOS, Windows and Linux) |
 | `MGFX_ENABLE_VIDEO` | OFF | [Movie playback](video.md) on macOS, iOS, Windows and Linux: AVFoundation on Apple, libmpv elsewhere (`make release VIDEO=1`). |
-| `MGFX_ENABLE_CAMERA` | OFF | Enable SDL3 camera capture with `make CAMERA=1`. Web Make targets enable it automatically. |
+| `MGFX_ENABLE_CAMERA` | OFF | Enable SDL3 camera capture with `make release CAMERA=1`. Web Make targets enable it automatically. |
 | `MGFX_ENABLE_MIDI` | OFF | Enable [MIDI device input and output](midi-and-link.md#midi-for-standalone-apps-and-plugins) via libremidi (`make release MIDI=1`). |
 | `MGFX_ENABLE_LINK` | OFF | Enable [Ableton Link](midi-and-link.md#shared-beat-clock-and-ableton-link) for tempo, phase and optional start/stop sync (`make release ABLETON_LINK=1`). |
 | `MGFX_ENABLE_WEBVIEW` | ON | Embed WKWebView on macOS, WebView2 on Windows or WebKitGTK on Linux |
@@ -332,8 +331,9 @@ cmake --build build/release --target webview_test
 
 ## Distributing a Windows App
 
-A Windows app can ship as a single `.exe`, plus `icudtl.dat` if it lays out
-text with SkParagraph.
+A static app can ship as a single executable if all its assets and
+non-system dependencies are embedded or linked in. Check each enabled
+feature before distributing the app.
 
 The default build is shared: it produces `mgfx.dll` and `SDL3.dll`, and copies
 them next to each example. For distribution, configure with `MGFX_STATIC=ON`:
@@ -353,15 +353,17 @@ static by default (`/MT`), so users don't need the Visual C++ Redistributable.
 (`KERNEL32`, `USER32`, `GDI32`, `ole32`, `SHELL32`, `SETUPAPI` and so on).
 Dawn loads Direct3D 12 at run time from the system as well.
 
-The [MGFX CLI](../tools/cli/README.md) embeds ICU data and delay-loads the two
-embedded ANGLE DLLs on first WebGL use. For other Windows apps, ship these
-files next to the exe as needed:
+The default [Windows CLI](../tools/cli/README.md) embeds ICU data and loads the
+embedded ANGLE DLLs on first WebGL use. The Windows CI package also
+embeds libmpv and its Vulkan loader. For other Windows apps, check the
+following files when preparing the distribution.
 
 | File | When | Why |
 |------|------|-----|
 | `libEGL.dll` and `libGLESv2.dll` | Scripts with `MGFX_ENABLE_WEBGL=ON` | The Windows ANGLE backend is distributed as DLLs even with static MGFX. |
 | `icudtl.dat` (~10 MB) | The app uses `Paragraph`, Markdown, or Canvas `fillText` (C++ or scripts), all of which go through SkParagraph | Skia's ICU text support reads it from the exe's folder. Without it, SkParagraph stops with `fatal error: "check(fUnicode)"`. The build copies it into the build folder. |
-| `v8.dll` | Only with `MGFX_ENABLE_JS_V8=ON` and a shared V8 (`lib/v8.dll`) | The v8-builder prebuilt (`v8_monolith.lib`) is static, with the startup snapshot built in and no ICU, so it needs no extra files. QuickJS, the default, is static too. |
+| `libmpv-2.dll` | [Video playback](video.md) linked to shared libmpv | Include the runtime matching the import library. |
+| `v8.dll` | Shared V8 with `MGFX_ENABLE_JS_V8=ON` | The static `v8_monolith.lib` build and default QuickJS need no engine DLL. |
 | Assets the app loads from disk | Scripts, images, fonts not embedded | Embed them as `res://` resources (`mgfx_embed_resources`) to keep them out of the folder. |
 
 An app that draws text only with `SkFont`/`drawString`, and doesn't use
@@ -369,8 +371,15 @@ SkParagraph, needs no `icudtl.dat`. To leave SkParagraph out of the build
 entirely, set `MGFX_ENABLE_SKPARAGRAPH=OFF` and `MGFX_ENABLE_MARKDOWN=OFF`.
 
 To check a build, run `dumpbin /nologo /dependents app.exe` from a
-Developer Command Prompt. Then copy the exe (and `icudtl.dat`, if the app
-needs it) to an empty folder and run it from there.
+Developer Command Prompt. Copy the executable and the files required by
+its enabled features to an empty folder and exercise each feature there.
+
+## Generating API documentation
+
+Run `cd docs && doxygen Doxyfile` from the repository root.
+Doxygen writes HTML under `docs/html` and replaces
+`docs/doxygen_warnings.txt` with diagnostics for that run.
+The checked-in historical log refers to the former source layout.
 
 ## License
 

@@ -17,8 +17,10 @@ scripts/benchmark-fullscreen.*
 # Submodules that only the examples use (also dropped from .gitmodules)
 modules/cgltf
 modules/colormap-shaders
+modules/glm
 modules/lygia
 modules/nanovg
+modules/signalsmith-linear
 modules/stb
 
 # The release tooling itself

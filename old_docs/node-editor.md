@@ -278,10 +278,11 @@ graph.deserialize(buffer.str(), [](const std::string& type) {
 });
 ```
 
-The quick start produces the following JSON. Both nodes and their link
-survive a save and reload. **The number value does not.** `serialize()`
-omits node-specific state, so the example's `42` becomes `0` after
-deserialization. Save those values separately and reapply them after loading.
+The quick start produces the following JSON. Both nodes, their link and the
+number's value survive a save and reload. `NumberNode` stores its value in the
+optional `state` string. To save data in your own nodes, override `saveState()`
+to return a string and `loadState()` to restore it. If `loadState()` returns
+false, `deserialize()` fails. Graphs saved without `state` keep each node's defaults.
 
 ```json
 {
@@ -297,6 +298,7 @@ deserialization. Save those values separately and reapply them after loading.
       "bgColor": 4281685301,
       "titleBgColor": 4282729797,
       "collapsed": false,
+      "state": "42",
       "inputs": [
       ],
       "outputs": [

@@ -1,5 +1,8 @@
 # MGFX CLI
 
+On a Mac you can [install the CLI with Homebrew](../../README.md#install-the-cli).
+To build it from source, read on.
+
 First [install the tools and clone the submodules](../../README.md#building).
 The CLI requires Ninja.
 

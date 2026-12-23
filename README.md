@@ -9,9 +9,24 @@ You can also write JavaScript and TypeScript sketches and package them as
 native apps with the [MGFX CLI](tools/cli/README.md), including support for 
 three.js and p5.js.
 
-[Run a sketch](#javascript-cli) · [Build a C++ app](#cmake-integration) · [Embed a plugin editor](docs/README.md#plugin-integration) · [Agent skills](#skills-for-coding-agents) · [Guides](#guides)
+[Install the CLI](#install-the-cli) · [Run a sketch](#javascript-cli) · [Build a C++ app](#cmake-integration) · [Embed a plugin editor](docs/README.md#plugin-integration) · [Agent skills](#skills-for-coding-agents) · [Guides](#guides)
+
+## Install the CLI
+
+To write sketches you only need the `mgfx` command, not this repository.
+
+On a Mac with Apple silicon and macOS 26 or later, install it with
+[Homebrew](https://brew.sh).
+
+```sh
+brew install olilarkin/tap/mgfx
+```
+
+On other systems, [build it from source](#building). Then [run a sketch](#javascript-cli).
 
 ## Building
+
+You need this to build C++ apps, or the CLI from source.
 
 Install Git, a C++20 compiler, CMake 3.25+ and Ninja. The macOS and Linux
 commands also use Make. The first build downloads Skia and Dawn.
@@ -33,16 +48,17 @@ to build MGFX as part of your app.
 
 ### JavaScript CLI
 
-From the repository root, create a sketch and run it with live reload.
+Create a sketch and run it with live reload. If you built the CLI yourself,
+use `build/cli/mgfx` in place of `mgfx`.
 
 ```sh
-build/cli/mgfx init my-sketch
-build/cli/mgfx run my-sketch/sketch.js --watch
+mgfx init my-sketch
+mgfx run my-sketch/sketch.js --watch
 ```
 
 Edit `my-sketch/sketch.js` and save to see your changes. Press **Esc** to quit.
 To [package the sketch](tools/cli/README.md#package) as a native executable, run
-`build/cli/mgfx compile my-sketch/sketch.js -o my-sketch/app`.
+`mgfx compile my-sketch/sketch.js -o my-sketch/app`.
 
 ### CMake integration
 
@@ -111,7 +127,7 @@ to the [release](https://github.com/olilarkin/mgfx/tags) you want, and any
 include(FetchContent)
 FetchContent_Declare(mgfx
   GIT_REPOSITORY https://github.com/olilarkin/mgfx.git
-  GIT_TAG v0.1.0)
+  GIT_TAG v0.0.1)
 set(MGFX_BUILD_EXAMPLES OFF CACHE BOOL "")
 FetchContent_MakeAvailable(mgfx)
 ```

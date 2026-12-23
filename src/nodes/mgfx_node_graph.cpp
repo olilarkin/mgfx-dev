@@ -1,3 +1,4 @@
+#include <charconv>
 #include "mgfx_node_graph.h"
 
 #include <algorithm>
@@ -425,6 +426,10 @@ std::string NodeGraph::serialize() const {
         json << "      \"titleBgColor\": " << node.titleBgColor() << ",\n";
         json << "      \"collapsed\": " << (node.isCollapsed() ? "true" : "false") << ",\n";
 
+        if (auto state = node.saveState()) {
+            json << "      \"state\": \"" << escapeJson(*state) << "\",\n";
+        }
+
         // Inputs
         json << "      \"inputs\": [\n";
         for (size_t j = 0; j < node.inputCount(); ++j) {
@@ -509,6 +514,23 @@ bool NodeGraph::deserialize(const std::string& jsonStr,
             if (jsonStr[pos] == '\\' && pos + 1 < jsonStr.size()) {
                 pos++;
                 switch (jsonStr[pos]) {
+                    case 'u': {
+                        // escapeJson emits \u00xx for otherwise unescaped control bytes.
+                        if (jsonStr.compare(pos + 1, 2, "00") == 0 && pos + 4 < jsonStr.size()) {
+                            unsigned byte = 0;
+                            auto first = jsonStr.data() + pos + 3;
+                            if (std::from_chars(first, first + 2, byte, 16).ptr == first + 2 &&
+                                byte < 0x20) {
+                                result += static_cast<char>(byte);
+                                pos += 4;
+                                break;
+                            }
+                        }
+                        result += 'u';
+                        break;
+                    }
+                    case 'b': result += '\b'; break;
+                    case 'f': result += '\f'; break;
                     case 'n': result += '\n'; break;
                     case 't': result += '\t'; break;
                     case 'r': result += '\r'; break;
@@ -565,6 +587,7 @@ bool NodeGraph::deserialize(const std::string& jsonStr,
 
                 NodeId oldId = kInvalidNodeId;
                 std::string type, title;
+                std::optional<std::string> state;
                 float x = 0, y = 0, width = 140, height = 80;
                 uint32_t bgColor = 0xFF353535, titleBgColor = 0xFF454545;
                 bool collapsed = false;
@@ -580,6 +603,7 @@ bool NodeGraph::deserialize(const std::string& jsonStr,
 
                     if (propKey == "id") oldId = static_cast<NodeId>(parseNumber());
                     else if (propKey == "type") type = parseString();
+                    else if (propKey == "state") state = parseString();
                     else if (propKey == "title") title = parseString();
                     else if (propKey == "x") x = static_cast<float>(parseNumber());
                     else if (propKey == "y") y = static_cast<float>(parseNumber());
@@ -636,6 +660,7 @@ bool NodeGraph::deserialize(const std::string& jsonStr,
                         }
                     }
 
+                    if (state && !node->loadState(*state)) return false;
                     NodeId newId = addNode(std::move(node));
                     oldToNewId[oldId] = newId;
                     if (oldId > maxNodeId) maxNodeId = oldId;

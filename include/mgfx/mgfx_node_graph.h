@@ -207,6 +207,12 @@ public:
     // Execution (override in custom nodes)
     // ─────────────────────────────────────────────────────────────────────────
 
+    /// Optional node-specific text stored as a JSON string. Omit transient execution data.
+    virtual std::optional<std::string> saveState() const { return std::nullopt; }
+
+    /// Called only for saved state, after factory construction. Return false for invalid state.
+    virtual bool loadState(const std::string&) { return true; }
+
     /// Called when the graph executes. Override to implement node logic.
     virtual void onExecute() {}
 

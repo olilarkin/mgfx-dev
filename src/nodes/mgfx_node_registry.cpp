@@ -4,7 +4,11 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <format>
+#include <limits>
+#include <locale>
 #include <map>
+#include <sstream>
 #include <set>
 
 namespace mgfx::nodes {
@@ -185,6 +189,27 @@ NumberNode::NumberNode() {
 
 void NumberNode::setValue(double v) {
     mValue = v;
+}
+
+std::optional<std::string> NumberNode::saveState() const {
+    return std::format("{}", mValue);
+}
+
+bool NumberNode::loadState(const std::string& state) {
+    if (state == "inf" || state == "-inf") {
+        setValue(std::copysign(std::numeric_limits<double>::infinity(), state[0] == '-' ? -1 : 1));
+        return true;
+    }
+    if (state == "nan" || state == "-nan") {
+        setValue(std::numeric_limits<double>::quiet_NaN());
+        return true;
+    }
+    std::istringstream input(state);
+    input.imbue(std::locale::classic());
+    double value;
+    if (!(input >> value) || !input.eof()) return false;
+    setValue(value);
+    return true;
 }
 
 void NumberNode::onExecute() {

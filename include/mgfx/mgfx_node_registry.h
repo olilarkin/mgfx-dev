@@ -109,6 +109,8 @@ public:
 
     double value() const { return mValue; }
     void setValue(double v);
+    std::optional<std::string> saveState() const override;
+    bool loadState(const std::string& state) override;
 
     void onExecute() override;
     void drawContent(Canvas2D& canvas, float x, float y, float w, float h,

@@ -34,7 +34,7 @@ mgfx run sketch.js --headless --frames 10 --screenshot part.png --region 100,100
 | Option | Description |
 |--------|-------------|
 | `--screenshot <path>` | Output file (.jpg or .png) |
-| `--quality <1-100>` | JPEG quality (default 90; the 70 in `--help` applies to the example apps). Don't shorten it: in `mgfx run`, `-q` means quiet |
+| `--quality <1-100>` | JPEG quality (default 90). Don't shorten it: in `mgfx run`, `-q` means quiet |
 | `--frames <n>` | Exit after N frames |
 | `--screenshot-frame <n>` | Frame to capture. With `--frames N`, the default is frame N-1 |
 | `--region <x,y,w,h>` | Crop, in image pixels |

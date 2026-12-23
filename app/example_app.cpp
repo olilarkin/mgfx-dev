@@ -342,6 +342,15 @@ void ArgParser::applyTheme() const {
     }
 }
 
+void ArgParser::setDefaultQuality(int quality) {
+    quality_ = quality;
+    for (auto& arg : args_) {
+        if (arg.longName == "quality") {
+            arg.description = "JPEG quality 1-100 (default: " + std::to_string(quality) + ")";
+        }
+    }
+}
+
 RunOptions ArgParser::toRunOptions() const {
     RunOptions opts;
     opts.maxFrames = frames_;
@@ -369,8 +378,12 @@ RunOptions ArgParser::toRunOptions() const {
 
 void ArgParser::startTracing() {
     if (!trace_.empty()) {
+#ifdef MGFX_ENABLE_TRACING
         trace::initialize();
         trace::startSession(trace_.c_str());
+#else
+        log::warn("--trace needs a build with MGFX_ENABLE_TRACING=ON. No trace will be written.");
+#endif
     }
 }
 

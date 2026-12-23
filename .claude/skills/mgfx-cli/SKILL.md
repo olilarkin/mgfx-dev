@@ -81,7 +81,7 @@ requestAnimationFrame(draw);
   `measureText()` returns undefined.
 - Set the font, colors and transform you need in every frame, for the reason below.
 - Take motion from `ms`, not a fixed step per frame, so speed is the same at any refresh
-  rate and in `mgfx render` video. (`mgfx run --video` is different: see references/cli.md.) Cap the difference between frames, because the first frames
+  rate and in exported video. Cap the difference between frames, because the first frames
   can take long. For an exact loop, skip the accumulator and compute the position from `ms`.
 - Coordinates are logical pixels, and `canvas.width` is too. Don't multiply by
   `devicePixelRatio`; HiDPI is handled for you.

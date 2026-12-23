@@ -47,7 +47,8 @@ open https://ui.perfetto.dev
 # Drag and drop the .pftrace file
 ```
 
-`mgfx run` accepts `--trace` too, but does not start a session yet, so it writes no file.
+An `mgfx` command built with tracing takes the same option: `mgfx run sketch.js --trace trace.pftrace --frames 100`.
+Without tracing in the build, `--trace` prints a warning and writes no file.
 
 ## Programmatic Usage
 
@@ -108,6 +109,7 @@ MGFX instruments these areas automatically:
 | `mgfx.events` | Event processing |
 | `mgfx.gpu` | WebGPU/Dawn operations |
 | `mgfx.skia` | Skia Graphite rendering |
+| `mgfx.postprocess` | Post-processing effects |
 | `mgfx.imgui` | ImGui overlay rendering |
 | `mgfx.updates` | Cross-thread update queue |
 

@@ -43,7 +43,13 @@ An example app in an MGFX checkout that calls `args.startTracing()` before `run(
 | `-t, --trace <path>` | Output trace file (.pftrace) |
 | `-f, --frames <n>` | Run for N frames then exit |
 
-`mgfx run` accepts `--trace` too, but does not start a session yet, so it writes no file.
+An `mgfx` command built with tracing takes the same options:
+
+```bash
+mgfx run sketch.js --trace trace.pftrace --frames 100
+```
+
+Without tracing in the build, `--trace` prints a warning and writes no file.
 
 ## Viewing Traces
 
@@ -60,6 +66,7 @@ An example app in an MGFX checkout that calls `args.startTracing()` before `run(
 | `mgfx.events` | Event processing |
 | `mgfx.gpu` | WebGPU/Dawn operations |
 | `mgfx.skia` | Skia Graphite rendering |
+| `mgfx.postprocess` | Post-processing effects |
 | `mgfx.imgui` | ImGui overlay |
 | `mgfx.updates` | Cross-thread update queue |
 

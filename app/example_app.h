@@ -100,6 +100,10 @@ public:
         if (auto* arg = findArgByShort(name)) arg->shortName = '\0';
     }
 
+    // Change the JPEG quality used when --quality is not given, and the default
+    // shown by --help. Call before parse().
+    void setDefaultQuality(int quality);
+
     // Parse command-line arguments
     // Returns true if program should continue, false if it should exit (--help or error)
     bool parse(int argc, char* argv[], bool rejectUnknown = false);

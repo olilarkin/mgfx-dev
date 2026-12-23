@@ -50,6 +50,27 @@ void printJsCanvasUsage(const char* progName) {
     std::cerr << "  " << progName << " -s output.jpg --screenshot-frame 60 -q 95 js_canvas_scripts/animation.js\n";
 }
 
+#ifdef MGFX_HAS_JS
+// Video frames are rendered at whatever speed the GPU manages, so a recording
+// gets a clock that advances by one video frame per rendered frame. Dates keep
+// today's date and advance with it. Audio keeps its own clock.
+constexpr auto recordingClock = R"JS(
+{
+    const start = Date.now();
+    const NativeDate = Date;
+    const now = () => Math.floor(start + _performance_now());
+    globalThis.performance = {now: () => _performance_now(), timeOrigin: start};
+    NativeDate.now = now;
+    globalThis.Date = new Proxy(NativeDate, {
+        apply() { return new NativeDate(now()).toString(); },
+        construct(target, args, ctor) {
+            return Reflect.construct(target, args.length ? args : [now()], ctor);
+        }
+    });
+}
+)JS";
+#endif
+
 #ifdef MGFX_HAS_GRAPHITE
 void drawLauncherUI(SkCanvas* canvas, float width, float height, bool isDragOver) {
     // Dark background
@@ -141,6 +162,8 @@ int main(int argc, char* argv[]) {
     bool noHighDPI = false;
     args.addFlag("no-hidpi", '\0', "Use physical pixel dimensions for reproducible captures", &noHighDPI);
 
+    args.setDefaultQuality(90);  // Higher default for scripts
+
     // Add --engine flag for JavaScript engine selection
     std::string engineName;
     args.addString("engine", 'e', "JavaScript engine: quickjs, v8 or jsc (default: the one this build has)", &engineName);
@@ -191,11 +214,7 @@ int main(int argc, char* argv[]) {
         scriptPath = args.positionalArgs()[0];
     }
 
-    // Build RunOptions with js_canvas-specific quality default
     mgfx::RunOptions runOptions = args.toRunOptions();
-    if (!args.wasProvided("quality")) {
-        runOptions.jpegQuality = 90;  // Higher default for js_canvas
-    }
 
 #ifdef MGFX_CLI_SINGLE
     // The JSC adapter prints a module fallback notice and echoes every
@@ -224,6 +243,11 @@ int main(int argc, char* argv[]) {
     bool launcherMode = scriptPath.empty();
     bool isDragOver = false;
     std::filesystem::path currentScriptPath;
+
+    // While recording, the time scripts see is that of the video frame
+    const bool recording = !runOptions.videoPath.empty();
+    const double videoFrameMs = 1000.0 / (runOptions.videoFPS > 0 ? runOptions.videoFPS : 60);
+    int64_t videoFrame = 0;
 
     // Create MGFX context and window
     mgfx::Config config;
@@ -355,6 +379,11 @@ int main(int argc, char* argv[]) {
             }
         });
 #endif
+
+        if (recording) {
+            jsCtx->setVirtualTime(static_cast<double>(videoFrame) * videoFrameMs);
+            jsCtx->executeScript(recordingClock, "recording-clock");
+        }
 
         // Load the module
         const bool loaded = mode == ScriptMode::Module
@@ -673,11 +702,18 @@ int main(int argc, char* argv[]) {
             return;
         }
 
+        // Get current timestamp in milliseconds
+        double timestamp;
+        if (recording) {
+            timestamp = static_cast<double>(videoFrame++) * videoFrameMs;
+            jsCtx->setVirtualTime(timestamp);
+        } else {
+            timestamp = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - startTime).count();
+        }
+
         // WebGPU JS mode: skip Skia rendering, let WebGPU handle it
-        if (jsCtx && jsCtx->isWebGPUModeActive()) {
-            // Get current timestamp in milliseconds
-            auto now = std::chrono::steady_clock::now();
-            double timestamp = std::chrono::duration<double, std::milli>(now - startTime).count();
+        if (jsCtx->isWebGPUModeActive()) {
 
             // Process timers and animation frames (WebGPU rendering happens here)
             jsCtx->processTimers();
@@ -695,10 +731,6 @@ int main(int argc, char* argv[]) {
 
         // Set the canvas for JS to use
         jsCtx->setCurrentCanvas(&canvas);
-
-        // Get current timestamp in milliseconds
-        auto now = std::chrono::steady_clock::now();
-        double timestamp = std::chrono::duration<double, std::milli>(now - startTime).count();
 
         // Process timers (setTimeout, setInterval)
         jsCtx->processTimers();
@@ -750,7 +782,9 @@ int main(int argc, char* argv[]) {
 #ifdef MGFX_CLI_SINGLE
     if (scriptFailed && mgfx_cli::jsonDiagnostics() && !watch) return 1;
 #endif
+    args.startTracing();
     ctx->run(runOptions);
+    args.stopTracing();
 #ifdef MGFX_CLI_SINGLE
     if (scriptFailed && mgfx_cli::jsonDiagnostics()) return 1;
     if (jsCtx && !preset.save(*jsCtx)) return 1;

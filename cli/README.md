@@ -170,7 +170,8 @@ picker. Ctrl+R or Cmd+R reloads manually. `--watch` (`-w`) watches the entry
 file. `--quiet` (`-q`) suppresses stdout. Use the long options `--width` and
 `--quality`. On macOS the runtime carries an embedded Info.plist
 (`cli/Info.plist`) with the camera and microphone usage descriptions, so
-installed and packaged copies can ask for those permissions. Video recording needs ffmpeg. For p5 sketches, pass `--p5` or
+installed and packaged copies can ask for those permissions. Video recording needs ffmpeg; script time then advances by one video frame per
+rendered frame, so animations keep their speed. For p5 sketches, pass `--p5` or
 `--p5-sound` and supply the corresponding p5.js libraries beside the sketch.
 
 ## Render Canvas2D without a display

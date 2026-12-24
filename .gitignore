@@ -5,3 +5,5 @@ build-*
 !.claude/skills/
 imgui.ini
 docs/html
+/.build/
+/.swiftpm/

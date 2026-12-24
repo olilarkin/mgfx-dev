@@ -6,11 +6,29 @@ them out of the published sources. `make release` builds them into
 
 ```bash
 ./build/release/triangle_demo      # WebGPU triangle with drag-to-move, scroll-to-zoom
+./build/release/honey_demo         # Pour honey with a draggable dipper (WebGPU compute)
 ./build/release/skia_demo          # Skia 2D graphics demo
 ./build/release/event_viewer       # Event testing/debugging
 ./build/release/dialogs_test       # Native dialog testing
 ./build/release/multiwindow_demo   # Multi-window support demo
 ```
+
+## Honey
+
+Run `./build/release/honey_demo` and drag the dipper to draw a ribbon of honey.
+Release it to resume the automatic pour. Right-drag through the pool to stir.
+Press **1**, **2**, or **3** for runny, classic, or thick honey. **P** stops or
+restarts the pour, **Space** pauses, **R** resets the fluid, **F** toggles
+fullscreen and **Esc** quits.
+
+The [WebGPU compute shader](honey/resources/fluid.wgsl) transfers mass and momentum
+between 65,536 particles and a 3D grid at 120 steps per simulated second. The
+oldest particles return to the dipper so the pour can run indefinitely. The
+[renderer](honey/resources/honey.wgsl) traces a smooth surface through the density
+field and uses the distance light travels through the honey to colour it.
+
+To watch the stream break away and settle, run `./build/release/honey_demo --no-pour`.
+Use `--viscosity 1`, `2` or `3` to choose the starting viscosity.
 
 ## Web examples
 

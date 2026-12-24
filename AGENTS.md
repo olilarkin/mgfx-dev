@@ -68,6 +68,7 @@ The version 6 presets require CMake 3.25+, Ninja and ccache.
 ./build/release/js_canvas_demo.app/Contents/MacOS/js_canvas_demo
 # On other desktop platforms use the unbundled camera_demo and js_canvas_demo
 ./build/release/chladni_demo       # Chladni plate: GPU modal synthesis + sand simulation
+./build/release/honey_demo         # WebGPU fluid simulation with a draggable honey dipper
 ./build/release/aether_demo        # Aether: 2M-particle choreography in ten scenes with a synthesized score
 ./build/release/postprocess_demo   # Post-processing effects demo
 ./build/release/gamepad_demo       # Game controllers: input, rumble, light bar, touchpad, motion (--virtual: no hardware needed)

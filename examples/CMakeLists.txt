@@ -985,6 +985,26 @@ if(MGFX_ENABLE_SFX AND MGFX_ENABLE_IMGUI)
   configure_emscripten_target(wgpu_synth)
 endif()
 
+# Honey: 3D particle-in-cell fluid simulation and volume rendering
+add_executable(honey_demo
+    honey/main.cpp
+    honey/honey_demo.cpp
+    honey/honey_demo.h
+)
+target_link_libraries(honey_demo PRIVATE mgfx example_common)
+set_target_properties(honey_demo PROPERTIES CXX_STANDARD 20)
+target_treat_all_warnings_as_errors(honey_demo)
+target_copy_webgpu_binaries(honey_demo)
+target_copy_sdl3_binaries(honey_demo)
+target_copy_mgfx_binaries(honey_demo)
+configure_emscripten_target(honey_demo)
+mgfx_embed_resources(TARGET honey_demo
+    BASE_DIR honey/resources
+    RESOURCES
+        fluid.wgsl
+        honey.wgsl
+)
+
 # Chladni plate demo: GPU modal synthesis + sand simulation
 # (requires Skia for the UI, ImGui for controls, SFX for SDL audio)
 if(MGFX_ENABLE_SFX AND MGFX_ENABLE_IMGUI)

@@ -29,15 +29,16 @@ EM_JS(void, mgfxAudioInstall, (), {
     const graphs = new Map();
     const microphones = new Map();  // id -> {owner, stream}
     const owners = new Set();       // script contexts that are alive
-    const requests = new Map();     // token -> undefined while pending, or {error, text, buffers}
+    const requests = new Map();     // token -> {owner, result: {error, text, buffers} once settled}
     let next = 1;
 
-    // Results of promises are kept until the script asks for them.
-    const track = (promise) => {
+    // Results of promises are kept until the script asks for them, or ends.
+    const track = (owner, promise) => {
         const token = next++;
-        requests.set(token, undefined);
-        promise.then((value) => requests.set(token, value),
-                     (e) => requests.set(token, {error: String(e && e.message || e)}));
+        const request = {owner, result: undefined};
+        requests.set(token, request);
+        promise.then((value) => { request.result = value; },
+                     (e) => { request.result = {error: String(e && e.message || e)}; });
         return token;
     };
 
@@ -45,9 +46,9 @@ EM_JS(void, mgfxAudioInstall, (), {
     // script sees its events in the next frame, after the browser handler has
     // returned, so also try from within the handlers until it has started.
     const gestures = ["pointerdown", "pointerup", "click", "touchend", "keydown"];
-    const createGraph = () => {
+    const createGraph = (owner) => {
         const context = new AudioContext({sampleRate: rate, latencyHint: "interactive"});
-        const graph = {context, nodes: [context.destination], state: new Map(), wanted: false};
+        const graph = {owner, context, nodes: [context.destination], state: new Map(), wanted: false};
         graph.unlock = () => {
             if (graph.wanted && context.state === "suspended") context.resume().catch(() => {});
         };
@@ -125,7 +126,7 @@ EM_JS(void, mgfxAudioInstall, (), {
                 const url = location.protocol === "file:"
                     ? "data:text/javascript;charset=utf-8," + encodeURIComponent(key)
                     : URL.createObjectURL(new Blob([key], {type: "text/javascript"}));
-                return track(context.audioWorklet.addModule(url)
+                return track(graph.owner, context.audioWorklet.addModule(url)
                     .then(() => ({}))
                     .finally(() => URL.revokeObjectURL(url)));
             }
@@ -232,32 +233,35 @@ EM_JS(void, mgfxAudioInstall, (), {
                     stream.getTracks().forEach((t) => t.stop());
                     microphones.delete(mic);
                 }
+                for (const [token, request] of requests) {
+                    if (request.owner === owner) requests.delete(token);
+                }
                 return 1;
-            case "createGraph": return createGraph();
+            case "createGraph": return createGraph(owner);
             case "result": {
                 if (!requests.has(id)) return {text: JSON.stringify({error: "Unknown request"}), buffers: []};
-                const result = requests.get(id);
+                const {result} = requests.get(id);
                 if (!result) return;
                 requests.delete(id);
                 const {error, text, buffers} = result;
                 return {text: JSON.stringify({error, text}), buffers: buffers || []};
             }
             case "decode":
-                return track(new OfflineAudioContext(1, 1, rate).decodeAudioData(data[0]).then((pcm) => {
+                return track(owner, new OfflineAudioContext(1, 1, rate).decodeAudioData(data[0]).then((pcm) => {
                     if (pcm.numberOfChannels > 2) throw Error("Expected mono or stereo audio");
                     const buffers = [];
                     for (let i = 0; i < pcm.numberOfChannels; i++) buffers.push(pcm.getChannelData(i).slice().buffer);
                     return {buffers};
                 }));
             case "devices":
-                return track((async () => {
+                return track(owner, (async () => {
                     const devices = await navigator.mediaDevices.enumerateDevices();
                     const inputs = devices.filter((d) => d.kind === "audioinput")
                         .map(({kind, deviceId, label}) => ({kind, deviceId, label: label || "Microphone"}));
                     return {text: JSON.stringify(inputs)};
                 })());
             case "openMicrophone":
-                return track((async () => {
+                return track(owner, (async () => {
                     const audio = key ? {deviceId: {exact: key}} : true;
                     const stream = await navigator.mediaDevices.getUserMedia({audio});
                     if (!owners.has(owner)) {

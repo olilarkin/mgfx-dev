@@ -1,6 +1,9 @@
 """Integration tests for the installed mgfx CLI. No display or GPU required."""
+import base64
+import gzip
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 import subprocess
@@ -218,6 +221,55 @@ class Tools(unittest.TestCase):
         start = frame(0)
         self.assertNotEqual(start, frame(6))
         self.assertEqual(start, frame(24))
+
+    def test_web_export(self):
+        features = json.loads(self.cli("capabilities", "--json").stdout)["features"]
+        if not features["webExport"]:
+            self.assertNotIn("MGFX_TEST_WEB", ENV, "expected a CLI with the browser runtime")
+            error = self.cli("compile", "main.js", "-o", "page.html", status=1)
+            self.assertIn("no browser runtime", error.stderr)
+            self.assertFalse((self.root / "page.html").exists())
+            return
+        (self.root / "data").mkdir()
+        self.write("lib.js", "export const text = '</script><!--';")
+        self.write("a & b.js", "import {text} from './lib.js'; console.log(text);")
+        self.write("data/tëst.json", "{}")
+        args = ["compile", "a & b.js", "--include", "data"]
+        files = {"a & b.js", "lib.js", "data/tëst.json"}
+
+        def project(page):
+            data = re.search(r'<script type="application/json" id="project">(.*?)</script>', page, re.S)
+            return json.loads(data[1])
+
+        self.cli(*args, "--web")  # a single page is the default
+        page = (self.root / "a & b.html").read_text(encoding="utf-8")
+        self.assertIn("<title>a &amp; b</title>", page)
+        self.assertNotIn("@RUNTIME@", page)
+        self.assertEqual(page.count("</script>"), 3)
+        bundle = project(page)
+        self.assertEqual(bundle["entry"], "a & b.js")
+        self.assertEqual(set(bundle["files"]), files)
+        for name, data in bundle["files"].items():
+            self.assertEqual(base64.b64decode(data), (self.root / name).read_bytes())
+        wasm = gzip.decompress(base64.b64decode(bundle["wasm"]))
+        self.assertEqual(wasm[:4], b"\0asm")
+
+        site = self.root / "site"
+        for _ in range(2):  # the second replaces the first, and keeps other files
+            self.cli(*args, "--web", "-o", "site/")
+            (site / "CNAME").write_text("example.com")
+            (site / "project/stale.js").write_text("")
+        self.cli(*args, "--web", "-o", "site")
+        self.assertEqual((site / "CNAME").read_text(), "example.com")
+        self.assertEqual({p.relative_to(site / "project").as_posix()
+                          for p in (site / "project").rglob("*") if p.is_file()}, files)
+        self.assertEqual((site / "mgfx.wasm").read_bytes(), wasm)
+        self.assertEqual(set(project((site / "index.html").read_text(encoding="utf-8"))["files"]), files)
+
+        self.cli(*args, "--web", "-o", "data", status=1)  # not an export: left alone
+        self.assertTrue((self.root / "data/tëst.json").exists())
+        for bad in ("--bundle-only", "--screensaver", "--upx"):
+            self.cli(*args, "--web", bad, status=1)
 
     def test_discovery(self):
         symbols = json.loads(self.cli("docs", "--json").stdout)["symbols"]

@@ -13,7 +13,7 @@
 namespace mgfx {
 using namespace js_detail;
 
-#ifdef MGFX_HAS_LABSOUND
+#if defined(MGFX_HAS_LABSOUND) || defined(__EMSCRIPTEN__)
 void registerWebAudioBindings(jsengine::Context&);
 #endif
 
@@ -184,7 +184,7 @@ void JsContext::Impl::initContext()
     if (window) registerWebGLBindings(*jsContext, &currentCanvas, presentWebGL);
 #endif
     registerFetchBindings(*jsContext, &resourceManager, &basePath_);
-#ifdef MGFX_HAS_LABSOUND
+#if defined(MGFX_HAS_LABSOUND) || defined(__EMSCRIPTEN__)
     registerWebAudioBindings(*jsContext);
 #endif
 }

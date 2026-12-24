@@ -118,6 +118,8 @@ Unknown names and out-of-range values fail. `render` and `test` accept `--params
 ```sh
 mgfx compile sketch.js --include assets -o MySketch            # standalone app
 mgfx compile sketch.js --include assets --bundle-only -o my.bundle   # small, run with mgfx
+mgfx compile sketch.js --include assets -o sketch.html        # one web page, about 6 MB
+mgfx compile sketch.js --include assets --web -o site         # folder for a web server
 ```
 
 - Static `import`s are packaged automatically. **Images, sounds, JSON and dynamically

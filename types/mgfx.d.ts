@@ -745,7 +745,7 @@ declare class Audio {
     unload(): void;
 }
 
-// Web Audio in LabSound builds.
+// Web Audio in LabSound builds and in browsers.
 declare class AudioContext {
     constructor(options?: { sampleRate?: 48000 });
     readonly sampleRate: number;

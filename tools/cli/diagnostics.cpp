@@ -1,4 +1,5 @@
 #include "diagnostics.h"
+#include "web.h"
 #include "typescript.h"
 #include "../../src/js/mgfx_json.h"
 #include <mgfx/mgfx_js.h>
@@ -25,6 +26,7 @@ void printCapabilities(bool json) {
     // These describe the installed binary. No device discovery or permissions.
     const struct { const char* name; bool enabled; } features[] = {
         {"canvas2d", true}, {"webgpu", true}, {"webgl", MGFX_CLI_WEBGL},
+        {"webExport", hasWebRuntime()},
         {"webAudio", MGFX_CLI_LABSOUND}, {"camera", MGFX_CLI_CAMERA},
         {"midi", MGFX_CLI_MIDI}, {"abletonLink", MGFX_CLI_LINK},
         {"svg", MGFX_CLI_SVG}, {"paragraph", MGFX_CLI_SKPARAGRAPH},

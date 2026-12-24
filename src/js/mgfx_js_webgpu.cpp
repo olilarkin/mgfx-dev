@@ -1158,8 +1158,8 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
     });
     registerFunc(jsContext, "_gpuContext_configure",
         [&registry, canvasClass](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            registry.contextConfigured = true;
             if (!getArg<bool>(args, 1, false)) {
+                registry.surfaceConfigured = true;
                 registry.configuredFormat = stringToTextureFormat(getArgStr(args, 0, "bgra8unorm"));
                 return c.null();
             }
@@ -1168,6 +1168,18 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             auto obj = c.newInstance(canvasClass);
             obj.setPrivateData(new CanvasHandle(std::move(target)));
             return obj;
+        });
+
+    registerFunc(jsContext, "_gpuContext_unconfigure",
+        [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (args.empty() || args[0].isNullOrUndefined()) {
+                releaseSurfaceTextureView(registry);
+                registry.surfaceConfigured = false;
+            } else if (auto* handle = args[0].getPrivateData<CanvasHandle>()) {
+                // Stop presenting this canvas immediately, even before JS garbage collection.
+                handle->reset();
+            }
+            return c.undefined();
         });
 
     registerFunc(jsContext, "_gpuContext_getCurrentTexture",
@@ -1180,7 +1192,7 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             auto* handle = args[0].getPrivateData<CanvasHandle>();
             const int width = getArg<int>(args, 1, 0);
             const int height = getArg<int>(args, 2, 0);
-            if (!handle || width <= 0 || height <= 0) return c.null();
+            if (!handle || !*handle || width <= 0 || height <= 0) return c.null();
             auto& target = (*handle)->pipeline;
             const auto format = getArgStr(args, 3, "bgra8unorm");
             const auto nativeFormat = stringToTextureFormat(format);
@@ -1253,6 +1265,11 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             if (window && window->device() && wgpuDeviceGetLimits(window->device(), &limits) == WGPUStatus_Success) {
                 result.setProperty("maxComputeWorkgroupsPerDimension", c.number(limits.maxComputeWorkgroupsPerDimension));
                 result.setProperty("maxTextureDimension2D", c.number(limits.maxTextureDimension2D));
+                result.setProperty("maxSampledTexturesPerShaderStage", c.number(limits.maxSampledTexturesPerShaderStage));
+                result.setProperty("maxSamplersPerShaderStage", c.number(limits.maxSamplersPerShaderStage));
+                result.setProperty("minUniformBufferOffsetAlignment", c.number(limits.minUniformBufferOffsetAlignment));
+                result.setProperty("maxBufferSize", c.number(static_cast<double>(limits.maxBufferSize)));
+                result.setProperty("maxStorageBufferBindingSize", c.number(static_cast<double>(limits.maxStorageBufferBindingSize)));
                 result.setProperty("maxUniformBufferBindingSize", c.number(static_cast<double>(limits.maxUniformBufferBindingSize)));
             }
             return result;
@@ -3290,10 +3307,20 @@ class GPUQueue {
             const start = ((y + (source.flipY ? height - 1 - row : row)) * image.width + x) * 4;
             pixels.set(image.data.subarray(start, start + width * 4), row * width * 4);
         }
-        if (destination.premultipliedAlpha) {
+        // ImageBitmap and Skia pixel reads are RGBA. writeTexture takes raw
+        // bytes in the destination format, often BGRA for a canvas texture.
+        const bgra = destination.texture.format.startsWith('bgra8');
+        if (bgra || destination.premultipliedAlpha) {
             for (let i = 0; i < pixels.length; i += 4) {
-                const alpha = pixels[i + 3] / 255;
-                for (let j = 0; j < 3; j++) pixels[i+j] = Math.round(pixels[i+j] * alpha);
+                if (bgra) {
+                    const red = pixels[i];
+                    pixels[i] = pixels[i + 2];
+                    pixels[i + 2] = red;
+                }
+                if (destination.premultipliedAlpha) {
+                    const alpha = pixels[i + 3] / 255;
+                    for (let j = 0; j < 3; j++) pixels[i+j] = Math.round(pixels[i+j] * alpha);
+                }
             }
         }
         this.writeTexture(destination, pixels, {bytesPerRow: width * 4}, size);
@@ -3350,7 +3377,13 @@ class GPUDevice {
         this.queue = new GPUQueue();
         this.limits = _gpu_getLimits();
         this.features = features;
-        this.lost = new Promise(() => {});
+        this.lost = new Promise(resolve => { this._lose = resolve; });
+    }
+    destroy() {
+        // Only the JS handle belongs to the caller. The native device is
+        // shared with the host and other windows for the Context's lifetime.
+        this.queue = null;
+        this._lose({reason: 'destroyed', message: 'Device destroyed'});
     }
     pushErrorScope(filter) {
         if (filter !== 'validation' && filter !== 'out-of-memory' && filter !== 'internal')
@@ -3601,7 +3634,13 @@ class GPUCanvasContext {
         this._texture = null;
         this._configured = true;
     }
+    unconfigure() {
+        if (this._configured) _gpuContext_unconfigure(this._target);
+        this._target = this._texture = null;
+        this._configured = false;
+    }
     getCurrentTexture() {
+        if (!this._configured) throw new Error('WebGPU canvas is not configured');
         const {width, height} = this.canvas;
         if (this._target && this._texture?.width === width && this._texture.height === height)
             return this._texture;
@@ -3728,6 +3767,7 @@ globalThis.VideoFrame = class VideoFrame {
 
 // A browser canvas may request a different resolution from the SDL surface.
 const _canvasPrototype = {
+    get isConnected() { return this === _surfaceCanvas || _attachedCanvases.has(this); },
     get width() { return this._width ?? _gpu_getCanvasWidth(); },
     set width(value) { this._width = Math.max(1, Math.floor(value)); },
     get height() { return this._height ?? _gpu_getCanvasHeight(); },
@@ -3774,7 +3814,8 @@ const _canvasPrototype = {
     getRootNode() { return document; },
     setPointerCapture(id) { this._capture = id; },
     hasPointerCapture(id) { return this._capture === id; },
-    releasePointerCapture(id) { if (this._capture === id) delete this._capture; }
+    releasePointerCapture(id) { if (this._capture === id) delete this._capture; },
+    dispatchEvent: canvas.dispatchEvent
 };
 function _createDocumentCanvas() {
     return Object.assign(Object.create(_canvasPrototype), {style: {}});
@@ -3803,6 +3844,7 @@ globalThis.document = {
         return selector === 'canvas' ? (_attachedCanvases.values().next().value ?? _surfaceCanvas) : null;
     },
     addEventListener: canvas.addEventListener,
+    dispatchEvent: canvas.dispatchEvent,
     removeEventListener: canvas.removeEventListener
 };
 _canvasPrototype.ownerDocument = window.document = document;

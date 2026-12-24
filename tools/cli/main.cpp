@@ -353,7 +353,8 @@ void compile(const fs::path& self, const Args& args, std::string& entryFile) {
         auto js = temp->path / (input.filename().string() + ".js");
         if (overlapsOutput(output, project.entry))
             throw std::runtime_error("Output overlaps TypeScript entry");
-        mgfx_cli::transpile(input, js, project.root, output);
+        auto pixi = mgfx_cli::transpile(input, js, project.root, output);
+        if (!pixi.empty()) project.addPixi(pixi);
         project.files.erase("project/" + entry);
         entry += ".js";
         if (!project.files.emplace("project/" + entry, js).second ||

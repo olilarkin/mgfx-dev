@@ -1,0 +1,16 @@
+{
+  "name": "mgfx-pixi-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test.mjs",
+    "test:render": "node --test --test-name-pattern=raster native.test.mjs",
+    "test:gpu": "node --test native.test.mjs"
+  },
+  "dependencies": {
+    "pixi.js": "8.24.0"
+  },
+  "devDependencies": {
+    "pngjs": "7.0.0"
+  }
+}

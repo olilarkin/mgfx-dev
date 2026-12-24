@@ -246,6 +246,43 @@ the sketch when its entry changes. Without `--live`, `mgfx.state()` retains
 values only within the current JS context. State lives in memory and is
 discarded on exit.
 
+## PixiJS
+
+Install the tested version with `npm install --save-exact pixi.js@8.24.0`.
+Save this as `main.js` and run `mgfx run main.js`. The same import works in
+TypeScript with esbuild. No HTML page or extra command-line flag is needed.
+
+```js
+import { Application, Graphics } from 'pixi.js';
+
+const app = new Application();
+await app.init({ resizeTo: window, background: 0x132142 });
+const star = app.stage.addChild(new Graphics().star(0, 0, 5, 48).fill(0xffcf60));
+app.ticker.add(ticker => {
+    star.position.set(app.screen.width / 2, app.screen.height / 2);
+    star.rotation += 0.02 * ticker.deltaTime;
+});
+```
+
+MGFX looks for `node_modules/pixi.js` beside the entry file and in its parent
+directories. Import from `'pixi.js'` so MGFX can connect Pixi's renderer, text
+canvases, events and asset loader to the native window. The window already
+displays `app.canvas`. Use `Assets.load('art/fleet.json')` for a local sprite
+atlas, with its PNG relative to the JSON file.
+
+- `Application` and `autoDetectRenderer` prefer WebGPU. To require WebGL 2
+  in an ANGLE build, pass `preference: ['webgl']` to `app.init`.
+- `mgfx render` and `mgfx run --backend raster` use Pixi's Canvas renderer.
+  Use `app.render()` after setting up the scene for a still at time zero.
+  GPU-specific effects need a GPU run.
+- The default QuickJS CLI packages the Pixi distribution and license for a
+  static import. Keep the installed package under `--root` and include files
+  loaded at runtime, e.g. `mgfx compile main.js --include art -o game`.
+
+This adapter targets PixiJS 8 games with a single display canvas. Browser
+layout, HTML video, workers and compressed texture detection are unavailable.
+The MGFX source tree includes a playable game in `examples/pixi_js`.
+
 ## Render Canvas2D without a display
 
 Use `--backend raster` for screenshots and scripted tests on machines without

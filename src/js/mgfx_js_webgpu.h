@@ -124,8 +124,8 @@ struct WebGPURegistry {
     // Configured format for canvas context
     WGPUTextureFormat configuredFormat = WGPUTextureFormat_BGRA8Unorm;
 
-    // Flag to track if WebGPU context was configured (indicates WebGPU JS mode)
-    bool contextConfigured = false;
+    // The direct SDL surface is configured independently of document canvases.
+    bool surfaceConfigured = false;
 
     // A context owns its drawing buffer. Presentation must not keep discarded
     // document canvases alive.

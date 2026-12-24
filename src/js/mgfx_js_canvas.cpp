@@ -295,12 +295,21 @@ void JsContext::Impl::registerCanvasBindings()
             auto metrics = currentCanvas->measureText(text.c_str());
             auto result = c.object();
             result.setProperty("width", c.number(metrics.width));
+            result.setProperty("actualBoundingBoxLeft", c.number(metrics.actualBoundingBoxLeft));
+            result.setProperty("actualBoundingBoxRight", c.number(metrics.actualBoundingBoxRight));
+            result.setProperty("actualBoundingBoxAscent", c.number(metrics.actualBoundingBoxAscent));
+            result.setProperty("actualBoundingBoxDescent", c.number(metrics.actualBoundingBoxDescent));
             return result;
         }
         return c.undefined();
     });
 
     // Style setters
+    registerFunc(ctx, "_canvas_imageSmoothing", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (currentCanvas && !args.empty()) currentCanvas->setImageSmoothingEnabled(getArg<bool>(args, 0, true));
+        return c.boolean(!currentCanvas || currentCanvas->imageSmoothingEnabled());
+    });
+
     registerFunc(ctx, "_canvas_setFillStyle", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (currentCanvas) {
             auto styleType = getArgStr(args, 0, "color");
@@ -3618,6 +3627,9 @@ class CanvasRenderingContext2D {
     }
 
     // Images
+    get imageSmoothingEnabled() { return _canvas_imageSmoothing(); }
+    set imageSmoothingEnabled(value) { _canvas_imageSmoothing(!!value); }
+
     drawImage(image, ...args) {
         // Handle Offscreen3DTexture
         if (typeof Offscreen3DTexture !== 'undefined' && image instanceof Offscreen3DTexture) {

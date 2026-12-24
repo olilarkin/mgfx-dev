@@ -36,7 +36,7 @@ ANGLE renders into an offscreen buffer. Presentation reads pixels back to the CP
 
 ## Run your own WebGPU scene
 
-Install `three@0.180.0` in your project and pass its entry script to `js_canvas_demo`. MGFX looks for `node_modules/three` beside that script and in parent directories. The supported import names are `three/webgpu`, `three/tsl`, `three/addons/...` and `three`. This resolver is specific to Three.js. It does not interpret HTML import maps or install other npm packages.
+Install `three@0.180.0` in your project and pass its entry script to `js_canvas_demo`. MGFX looks for `node_modules/three` beside that script and in parent directories. The supported Three.js imports are `three/webgpu`, `three/tsl`, `three/addons/...` and `three`. MGFX also recognizes [PixiJS](../pixi_js/README.md). It does not interpret HTML import maps or install npm packages.
 
 ```js
 import * as THREE from 'three/webgpu';

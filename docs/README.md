@@ -244,7 +244,7 @@ The MGFX API is organized into the following modules:
 
 ### JavaScript and TypeScript
 - **Scripting** - QuickJS, ES modules, Canvas2D, WebGPU, input events and live reload
-- **Libraries** - Run p5.js sketches with `mgfx run --p5 sketch.js` or use Three.js and TypeGPU with WebGPU
+- **Libraries** - Run p5.js sketches with `mgfx run --p5 sketch.js` or use [PixiJS](../tools/cli/README.md#pixijs), Three.js and TypeGPU with WebGPU
 - **Packaging** - Build native executables, portable bundles and screen savers with the [CLI](../tools/cli/README.md#package)
 
 ### Event System

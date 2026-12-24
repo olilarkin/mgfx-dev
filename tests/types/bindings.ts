@@ -20,6 +20,8 @@ const shader = new RuntimeShader("half4 main(float2 p) { return half4(1); }");
 shader.setUniform("time", performance.now()).drawFullscreen();
 ctx.fillWithShader(shader, path);
 const image = new Image();
+ctx.imageSmoothingEnabled = false;
+const ascent: number = ctx.measureText("Sailing").actualBoundingBoxAscent;
 ctx.drawImage(image, 0, 0);
 ctx.drawImage(image, 0, 0, 40, 30);
 ctx.drawImage(image, 0, 0, 40, 30, 0, 0, 80, 60);
@@ -38,6 +40,7 @@ const handle = canvas.addEventListener("keydown", event => {
     console.log(event.clientX);
 });
 canvas.removeEventListener("keydown", handle);
+document.dispatchEvent(new MouseEvent("mousedown", {clientX: 12, clientY: 16, button: 0}));
 canvas.addEventListener("wheel", event => ctx.rotate(event.deltaY / 100));
 window.addEventListener("gamepadbuttondown", event => event.gamepad?.setLED(0, 0, 255));
 navigator.attachVirtualGamepad()?.setAxis("leftx", 0.5);

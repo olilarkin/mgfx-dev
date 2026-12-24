@@ -1,0 +1,3 @@
+interface:
+  icon_small: "./assets/favicon.svg"
+  icon_large: "./assets/icon.png"

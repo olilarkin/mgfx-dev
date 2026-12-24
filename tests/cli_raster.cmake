@@ -19,6 +19,22 @@ function(check expected)
   set(errors "${stderr}" PARENT_SCOPE)
 endfunction()
 
+file(WRITE "${work}/dispatch.js" [=[
+let first, second;
+canvas.addEventListener('mousedown', event => {
+    first = event;
+    event.preventDefault();
+});
+canvas.addEventListener('mousedown', event => {
+    second = event;
+    if (!event.defaultPrevented) throw Error('lost cancellation between listeners');
+});
+const accepted = canvas.dispatchEvent({type: 'mousedown', clientX: 1, clientY: 2, button: 0});
+if (accepted !== false || !(first instanceof MouseEvent) || first !== second)
+    throw Error('expected one shared, cancelled mouse event');
+]=])
+check(0 run dispatch.js --backend raster)
+
 file(WRITE "${work}/colour.js" "export const red = '#ff0000';")
 # JavaScriptCore's C API evaluates a classic script without ES modules.
 check(0 capabilities --json)

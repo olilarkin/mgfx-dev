@@ -61,6 +61,9 @@ class JsContext;
 class BeatClock;
 class WidgetContext;
 
+// Older XCFrameworks support only one active widget binding per process.
+#define MGFX_HAS_CONTEXT_LOCAL_WIDGETS 1
+
 // Forward declaration for friend function (must match MGFX_API declaration in mgfx_widget.h)
 MGFX_API void registerWidgetBindings(JsContext& js, WidgetContext& ctx);
 

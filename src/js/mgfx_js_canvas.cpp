@@ -4630,38 +4630,55 @@ void JsContext::callImGuiRender()
 // Widget System JS Bindings
 // ─────────────────────────────────────────────────────────────────────────────
 
-namespace {
-    // Map of widget IDs to widget pointers (for JS access)
-    std::map<int, Widget*> gWidgetRegistry;
-    int gNextWidgetId = 1;
-    WidgetContext* gCurrentWidgetContext = nullptr;
-
-    // For onValueChange callbacks
-    std::map<int, std::string> gWidgetCallbacks;  // Widget ID -> JS callback function name
-    JsContext* gCurrentJsContext = nullptr;
-
-    int registerWidget(Widget* widget) {
-        int id = gNextWidgetId++;
-        gWidgetRegistry[id] = widget;
-        return id;
-    }
-
-    Widget* getWidgetById(int id) {
-        auto it = gWidgetRegistry.find(id);
-        return (it != gWidgetRegistry.end()) ? it->second : nullptr;
-    }
-}
-
 void registerWidgetBindings(JsContext& js, WidgetContext& widgetCtx)
 {
-    gCurrentWidgetContext = &widgetCtx;
-    gCurrentJsContext = &js;
     auto& ctx = *js.impl_->jsContext;
 
-    // Helper to get widget ID from JS argument (handles both int and float)
-    // JavaScript numbers are always floats, so we need to accept both types
-    auto getWidgetIdArg = [](const jsengine::Value& arg) -> int {
-        return static_cast<int>(arg.toNumber());
+    // Native functions in this JS context own the registry. IDs and callbacks
+    // belong to this sketch, even when another sketch uses the same IDs.
+    struct Bindings {
+        explicit Bindings(WidgetContext& context) : widgets(context) {}
+
+        WidgetContext& widgets;
+        std::vector<Widget*> registry{nullptr}; // IDs start at 1
+        std::map<int, std::string> callbacks;
+
+        int add(Widget* widget) {
+            registry.push_back(widget);
+            return static_cast<int>(registry.size() - 1);
+        }
+
+        int idFor(Widget* widget) {
+            if (!widget) return -1;
+            auto it = std::find(registry.begin(), registry.end(), widget);
+            return it == registry.end() ? add(widget) : static_cast<int>(it - registry.begin());
+        }
+
+        Widget* get(int id) const {
+            return id > 0 && static_cast<size_t>(id) < registry.size() ? registry[id] : nullptr;
+        }
+    };
+    auto bindings = std::make_shared<Bindings>(widgetCtx);
+    auto getWidget = [bindings](const jsengine::Value& arg) {
+        return bindings->get(static_cast<int>(arg.toNumber()));
+    };
+    auto addControl = [bindings, impl = js.impl_.get()](Widget* widget) {
+        const int id = bindings->add(widget);
+        // Native controls can outlive their script during reload or teardown.
+        widget->setActionFunc([weak = std::weak_ptr(bindings), impl, id](Widget* control) {
+            const auto state = weak.lock();
+            if (!state) return;
+            auto it = state->callbacks.find(id);
+            if (it == state->callbacks.end()) return;
+            auto* param = dynamic_cast<ParameterWidget*>(control);
+            const double value = param ? param->value() : 1.0; // Button activation
+            try {
+                impl->evalCallback(it->second + "(" + std::to_string(id) + "," + std::to_string(value) + ")");
+            } catch (const std::exception& e) {
+                impl->reportError(e.what());
+            }
+        });
+        return id;
     };
 
     // Rect creation helper
@@ -4681,10 +4698,9 @@ void registerWidgetBindings(JsContext& js, WidgetContext& widgetCtx)
     });
 
     // Widget property accessors
-    registerFunc(ctx, "_widget_getBounds", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_getBounds", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.empty()) return c.undefined();
-        int id = getWidgetIdArg(args[0]);
-        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        Widget* widget = getWidget(args[0]);
         if (!widget) return c.undefined();
 
         const Rect& r = widget->bounds();
@@ -4698,10 +4714,9 @@ void registerWidgetBindings(JsContext& js, WidgetContext& widgetCtx)
         return result;
     });
 
-    registerFunc(ctx, "_widget_setBounds", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_setBounds", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.size() < 5) return c.undefined();
-        int id = getWidgetIdArg(args[0]);
-        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        Widget* widget = getWidget(args[0]);
         if (!widget) return c.undefined();
 
         float x = static_cast<float>(args[1].toNumber());
@@ -4712,112 +4727,96 @@ void registerWidgetBindings(JsContext& js, WidgetContext& widgetCtx)
         return c.undefined();
     });
 
-    registerFunc(ctx, "_widget_getTag", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_getTag", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.empty()) return c.number(-1);
-        int id = getWidgetIdArg(args[0]);
-        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        Widget* widget = getWidget(args[0]);
         if (!widget) return c.number(-1);
         return c.number(static_cast<int>(widget->tag()));
     });
 
-    registerFunc(ctx, "_widget_setTag", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_setTag", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.size() < 2) return c.undefined();
-        int id = getWidgetIdArg(args[0]);
-        int tag = getWidgetIdArg(args[1]);  // Tag is also a number
-        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
-        if (widget) widget->setTag(tag);
+        Widget* widget = getWidget(args[0]);
+        if (widget) widget->setTag(static_cast<int>(args[1].toNumber()));
         return c.undefined();
     });
 
-    registerFunc(ctx, "_widget_getName", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_getName", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.empty()) return c.string("");
-        int id = getWidgetIdArg(args[0]);
-        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        Widget* widget = getWidget(args[0]);
         if (!widget) return c.string("");
         return c.string(std::string(widget->name()));
     });
 
-    registerFunc(ctx, "_widget_setName", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_setName", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.size() < 2 || !args[1].isString()) return c.undefined();
-        int id = getWidgetIdArg(args[0]);
-        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        Widget* widget = getWidget(args[0]);
         if (widget) widget->setName(args[1].toString());
         return c.undefined();
     });
 
-    registerFunc(ctx, "_widget_isHidden", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_isHidden", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.empty()) return c.boolean(false);
-        int id = getWidgetIdArg(args[0]);
-        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        Widget* widget = getWidget(args[0]);
         return c.boolean(widget ? widget->isHidden() : false);
     });
 
-    registerFunc(ctx, "_widget_setHidden", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_setHidden", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.size() < 2) return c.undefined();
-        int id = getWidgetIdArg(args[0]);
-        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        Widget* widget = getWidget(args[0]);
         if (widget) widget->setHidden(args[1].toBoolean());
         return c.undefined();
     });
 
-    registerFunc(ctx, "_widget_isDisabled", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_isDisabled", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.empty()) return c.boolean(false);
-        int id = getWidgetIdArg(args[0]);
-        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        Widget* widget = getWidget(args[0]);
         return c.boolean(widget ? widget->isDisabled() : false);
     });
 
-    registerFunc(ctx, "_widget_setDisabled", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_setDisabled", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.size() < 2) return c.undefined();
-        int id = getWidgetIdArg(args[0]);
-        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        Widget* widget = getWidget(args[0]);
         if (widget) widget->setDisabled(args[1].toBoolean());
         return c.undefined();
     });
 
-    registerFunc(ctx, "_widget_setDirty", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_setDirty", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.empty()) return c.undefined();
-        int id = getWidgetIdArg(args[0]);
-        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        Widget* widget = getWidget(args[0]);
         if (widget) widget->setDirty();
         return c.undefined();
     });
 
     // Parameter widget value access
-    registerFunc(ctx, "_widget_getValue", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_getValue", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.empty()) return c.number(0.0);
-        int id = getWidgetIdArg(args[0]);
-        if (id < 0) return c.number(0.0);
-        Widget* widget = getWidgetById(id);
+        Widget* widget = getWidget(args[0]);
         auto* paramWidget = dynamic_cast<ParameterWidget*>(widget);
         if (!paramWidget) return c.number(0.0);
         return c.number(paramWidget->value());
     });
 
-    registerFunc(ctx, "_widget_setValue", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_setValue", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.size() < 2) return c.undefined();
-        int id = getWidgetIdArg(args[0]);
-        if (id < 0) return c.undefined();
-        Widget* widget = getWidgetById(id);
+        Widget* widget = getWidget(args[0]);
         auto* paramWidget = dynamic_cast<ParameterWidget*>(widget);
         if (paramWidget) paramWidget->setValue(args[1].toNumber());
         return c.undefined();
     });
 
-    registerFunc(ctx, "_widget_getParamIndex", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_getParamIndex", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.empty()) return c.number(-1);
-        int id = getWidgetIdArg(args[0]);
-        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        Widget* widget = getWidget(args[0]);
         auto* paramWidget = dynamic_cast<ParameterWidget*>(widget);
         if (!paramWidget) return c.number(-1);
         return c.number(paramWidget->paramIndex());
     });
 
     // Style getter - returns object with fgColor, bgColor, frameColor, roundness
-    registerFunc(ctx, "_widget_getStyle", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_getStyle", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.empty()) return c.undefined();
-        int id = getWidgetIdArg(args[0]);
-        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        Widget* widget = getWidget(args[0]);
         if (!widget) return c.undefined();
 
         auto result = c.object();
@@ -4876,10 +4875,9 @@ void registerWidgetBindings(JsContext& js, WidgetContext& widgetCtx)
     });
 
     // Style setter - accepts object with fgColor, bgColor, frameColor, roundness
-    registerFunc(ctx, "_widget_setStyle", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_setStyle", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.size() < 2 || !args[1].isObject()) return c.undefined();
-        int id = getWidgetIdArg(args[0]);
-        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        Widget* widget = getWidget(args[0]);
         if (!widget) return c.undefined();
 
         auto styleObj = args[1];
@@ -4946,22 +4944,22 @@ void registerWidgetBindings(JsContext& js, WidgetContext& widgetCtx)
     });
 
     // Callback registration for onValueChange
-    registerFunc(ctx, "_widget_setOnValueChange", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_setOnValueChange", [bindings](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.size() < 2) return c.undefined();
-        int widgetId = getWidgetIdArg(args[0]);
-        if (widgetId < 0) return c.undefined();
+        int widgetId = static_cast<int>(args[0].toNumber());
+        if (!bindings->get(widgetId)) return c.undefined();
 
         if (args[1].isString()) {
-            gWidgetCallbacks[widgetId] = args[1].toString();
+            bindings->callbacks[widgetId] = args[1].toString();
         } else {
-            gWidgetCallbacks.erase(widgetId);
+            bindings->callbacks.erase(widgetId);
         }
         return c.undefined();
     });
 
     // Widget creation
-    registerFunc(ctx, "_widget_createVectorKnob", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-        if (!gCurrentWidgetContext || args.size() < 4) return c.number(-1);
+    registerFunc(ctx, "_widget_createVectorKnob", [bindings, addControl](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 4) return c.number(-1);
 
         float x = static_cast<float>(args[0].toNumber());
         float y = static_cast<float>(args[1].toNumber());
@@ -4969,27 +4967,14 @@ void registerWidgetBindings(JsContext& js, WidgetContext& widgetCtx)
         float h = static_cast<float>(args[3].toNumber());
         int paramIdx = args.size() > 4 ? static_cast<int>(args[4].toNumber()) : ParameterWidget::kNoParameter;
 
-        Container* root = gCurrentWidgetContext->root();
+        Container* root = bindings->widgets.root();
         auto* knob = root->createChild<VectorKnob>(Rect(x, y, x + w, y + h), paramIdx);
-        int widgetId = registerWidget(knob);
-
-        // Set up action callback to invoke JS callback
-        knob->setActionFunc([widgetId](Widget* w) {
-            auto it = gWidgetCallbacks.find(widgetId);
-            if (it != gWidgetCallbacks.end() && gCurrentJsContext) {
-                auto* paramWidget = dynamic_cast<ParameterWidget*>(w);
-                double value = paramWidget ? paramWidget->value() : 0.0;
-                std::string code = it->second + "(" + std::to_string(widgetId) + "," + std::to_string(value) + ")";
-                gCurrentJsContext->run(code);
-            }
-        });
-
-        return c.number(widgetId);
+        return c.number(addControl(knob));
     });
 
 #ifdef MGFX_HAS_SVG
-    registerFunc(ctx, "_widget_createSVGKnob", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-        if (!gCurrentWidgetContext || args.size() < 6) return c.number(-1);
+    registerFunc(ctx, "_widget_createSVGKnob", [bindings, addControl](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 6) return c.number(-1);
 
         float x = static_cast<float>(args[0].toNumber());
         float y = static_cast<float>(args[1].toNumber());
@@ -5000,49 +4985,33 @@ void registerWidgetBindings(JsContext& js, WidgetContext& widgetCtx)
         auto* doc = args[5].getPrivateData<SVGDocument>();
         if (!doc) return c.number(-1);
 
-        Container* root = gCurrentWidgetContext->root();
+        Container* root = bindings->widgets.root();
         auto* knob = root->createChild<SVGKnob>(Rect(x, y, x + w, y + h), paramIdx);
         knob->setSVG(std::shared_ptr<SVGDocument>(doc, [](SVGDocument*){}));
 
         if (args.size() > 6) knob->setRotationRange(static_cast<float>(args[6].toNumber()));
         if (args.size() > 7) knob->setStartAngle(static_cast<float>(args[7].toNumber()));
 
-        int widgetId = registerWidget(knob);
-
-        knob->setActionFunc([widgetId](Widget* w) {
-            auto it = gWidgetCallbacks.find(widgetId);
-            if (it != gWidgetCallbacks.end() && gCurrentJsContext) {
-                auto* paramWidget = dynamic_cast<ParameterWidget*>(w);
-                double value = paramWidget ? paramWidget->value() : 0.0;
-                std::string code = it->second + "(" + std::to_string(widgetId) + "," + std::to_string(value) + ")";
-                gCurrentJsContext->run(code);
-            }
-        });
-
-        return c.number(widgetId);
+        return c.number(addControl(knob));
     });
 
-    registerFunc(ctx, "_widget_svgKnobSetRotationRange", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_svgKnobSetRotationRange", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.size() < 2) return c.undefined();
-        int widgetId = getWidgetIdArg(args[0]);
-        if (widgetId < 0) return c.undefined();
-        auto* knob = dynamic_cast<SVGKnob*>(getWidgetById(widgetId));
+        auto* knob = dynamic_cast<SVGKnob*>(getWidget(args[0]));
         if (knob) knob->setRotationRange(static_cast<float>(args[1].toNumber()));
         return c.undefined();
     });
 
-    registerFunc(ctx, "_widget_svgKnobSetStartAngle", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_svgKnobSetStartAngle", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.size() < 2) return c.undefined();
-        int widgetId = getWidgetIdArg(args[0]);
-        if (widgetId < 0) return c.undefined();
-        auto* knob = dynamic_cast<SVGKnob*>(getWidgetById(widgetId));
+        auto* knob = dynamic_cast<SVGKnob*>(getWidget(args[0]));
         if (knob) knob->setStartAngle(static_cast<float>(args[1].toNumber()));
         return c.undefined();
     });
 #endif // MGFX_HAS_SVG
 
-    registerFunc(ctx, "_widget_createVectorSlider", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-        if (!gCurrentWidgetContext || args.size() < 4) return c.number(-1);
+    registerFunc(ctx, "_widget_createVectorSlider", [bindings, addControl](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 4) return c.number(-1);
 
         float x = static_cast<float>(args[0].toNumber());
         float y = static_cast<float>(args[1].toNumber());
@@ -5050,25 +5019,13 @@ void registerWidgetBindings(JsContext& js, WidgetContext& widgetCtx)
         float h = static_cast<float>(args[3].toNumber());
         int paramIdx = args.size() > 4 ? static_cast<int>(args[4].toNumber()) : ParameterWidget::kNoParameter;
 
-        Container* root = gCurrentWidgetContext->root();
+        Container* root = bindings->widgets.root();
         auto* slider = root->createChild<VectorSlider>(Rect(x, y, x + w, y + h), paramIdx);
-        int widgetId = registerWidget(slider);
-
-        slider->setActionFunc([widgetId](Widget* w) {
-            auto it = gWidgetCallbacks.find(widgetId);
-            if (it != gWidgetCallbacks.end() && gCurrentJsContext) {
-                auto* paramWidget = dynamic_cast<ParameterWidget*>(w);
-                double value = paramWidget ? paramWidget->value() : 0.0;
-                std::string code = it->second + "(" + std::to_string(widgetId) + "," + std::to_string(value) + ")";
-                gCurrentJsContext->run(code);
-            }
-        });
-
-        return c.number(widgetId);
+        return c.number(addControl(slider));
     });
 
-    registerFunc(ctx, "_widget_createVectorButton", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-        if (!gCurrentWidgetContext || args.size() < 4) return c.number(-1);
+    registerFunc(ctx, "_widget_createVectorButton", [bindings, addControl](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 4) return c.number(-1);
 
         float x = static_cast<float>(args[0].toNumber());
         float y = static_cast<float>(args[1].toNumber());
@@ -5078,23 +5035,13 @@ void registerWidgetBindings(JsContext& js, WidgetContext& widgetCtx)
         if (args.size() > 4 && args[4].isString())
             label = args[4].toString();
 
-        Container* root = gCurrentWidgetContext->root();
+        Container* root = bindings->widgets.root();
         auto* button = root->createChild<VectorButton>(Rect(x, y, x + w, y + h), label);
-        int widgetId = registerWidget(button);
-
-        button->setActionFunc([widgetId](Widget*) {
-            auto it = gWidgetCallbacks.find(widgetId);
-            if (it != gWidgetCallbacks.end() && gCurrentJsContext) {
-                std::string code = it->second + "(" + std::to_string(widgetId) + ",1)";
-                gCurrentJsContext->run(code);
-            }
-        });
-
-        return c.number(widgetId);
+        return c.number(addControl(button));
     });
 
-    registerFunc(ctx, "_widget_createVectorSwitch", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-        if (!gCurrentWidgetContext || args.size() < 4) return c.number(-1);
+    registerFunc(ctx, "_widget_createVectorSwitch", [bindings, addControl](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 4) return c.number(-1);
 
         float x = static_cast<float>(args[0].toNumber());
         float y = static_cast<float>(args[1].toNumber());
@@ -5103,83 +5050,70 @@ void registerWidgetBindings(JsContext& js, WidgetContext& widgetCtx)
         int paramIdx = args.size() > 4 ? static_cast<int>(args[4].toNumber()) : ParameterWidget::kNoParameter;
         int numStates = args.size() > 5 ? static_cast<int>(args[5].toNumber()) : 2;
 
-        Container* root = gCurrentWidgetContext->root();
+        Container* root = bindings->widgets.root();
         auto* sw = root->createChild<VectorSwitch>(Rect(x, y, x + w, y + h), paramIdx, numStates);
-        int widgetId = registerWidget(sw);
-
-        sw->setActionFunc([widgetId](Widget* w) {
-            auto it = gWidgetCallbacks.find(widgetId);
-            if (it != gWidgetCallbacks.end() && gCurrentJsContext) {
-                auto* paramWidget = dynamic_cast<ParameterWidget*>(w);
-                double value = paramWidget ? paramWidget->value() : 0.0;
-                std::string code = it->second + "(" + std::to_string(widgetId) + "," + std::to_string(value) + ")";
-                gCurrentJsContext->run(code);
-            }
-        });
-
-        return c.number(widgetId);
+        return c.number(addControl(sw));
     });
 
     // ─────────────────────────────────────────────────────────────────────────
     // Meter / Visualization Widget Creation
     // ─────────────────────────────────────────────────────────────────────────
 
-    registerFunc(ctx, "_widget_createVectorScope", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-        if (!gCurrentWidgetContext || args.size() < 4) return c.number(-1);
+    registerFunc(ctx, "_widget_createVectorScope", [bindings](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 4) return c.number(-1);
         float x = static_cast<float>(args[0].toNumber());
         float y = static_cast<float>(args[1].toNumber());
         float w = static_cast<float>(args[2].toNumber());
         float h = static_cast<float>(args[3].toNumber());
         size_t bufferSize = args.size() > 4 ? static_cast<size_t>(args[4].toNumber()) : 1024;
-        Container* root = gCurrentWidgetContext->root();
+        Container* root = bindings->widgets.root();
         auto* scope = root->createChild<VectorScope>(Rect(x, y, x + w, y + h), bufferSize);
-        return c.number(registerWidget(scope));
+        return c.number(bindings->add(scope));
     });
 
-    registerFunc(ctx, "_widget_createVectorSpectrum", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-        if (!gCurrentWidgetContext || args.size() < 4) return c.number(-1);
+    registerFunc(ctx, "_widget_createVectorSpectrum", [bindings](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 4) return c.number(-1);
         float x = static_cast<float>(args[0].toNumber());
         float y = static_cast<float>(args[1].toNumber());
         float w = static_cast<float>(args[2].toNumber());
         float h = static_cast<float>(args[3].toNumber());
         size_t numBins = args.size() > 4 ? static_cast<size_t>(args[4].toNumber()) : 256;
-        Container* root = gCurrentWidgetContext->root();
+        Container* root = bindings->widgets.root();
         auto* spectrum = root->createChild<VectorSpectrum>(Rect(x, y, x + w, y + h), numBins);
-        return c.number(registerWidget(spectrum));
+        return c.number(bindings->add(spectrum));
     });
 
-    registerFunc(ctx, "_widget_createVectorLEDMeter", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-        if (!gCurrentWidgetContext || args.size() < 4) return c.number(-1);
+    registerFunc(ctx, "_widget_createVectorLEDMeter", [bindings](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 4) return c.number(-1);
         float x = static_cast<float>(args[0].toNumber());
         float y = static_cast<float>(args[1].toNumber());
         float w = static_cast<float>(args[2].toNumber());
         float h = static_cast<float>(args[3].toNumber());
         int numSegments = args.size() > 4 ? static_cast<int>(args[4].toNumber()) : 12;
-        Container* root = gCurrentWidgetContext->root();
+        Container* root = bindings->widgets.root();
         auto* meter = root->createChild<VectorLEDMeter>(Rect(x, y, x + w, y + h), numSegments);
-        return c.number(registerWidget(meter));
+        return c.number(bindings->add(meter));
     });
 
-    registerFunc(ctx, "_widget_createVectorDisplay", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-        if (!gCurrentWidgetContext || args.size() < 4) return c.number(-1);
+    registerFunc(ctx, "_widget_createVectorDisplay", [bindings](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.size() < 4) return c.number(-1);
         float x = static_cast<float>(args[0].toNumber());
         float y = static_cast<float>(args[1].toNumber());
         float w = static_cast<float>(args[2].toNumber());
         float h = static_cast<float>(args[3].toNumber());
         size_t historySize = args.size() > 4 ? static_cast<size_t>(args[4].toNumber()) : 256;
-        Container* root = gCurrentWidgetContext->root();
+        Container* root = bindings->widgets.root();
         auto* display = root->createChild<VectorDisplay>(Rect(x, y, x + w, y + h), historySize);
-        return c.number(registerWidget(display));
+        return c.number(bindings->add(display));
     });
 
     // ─────────────────────────────────────────────────────────────────────────
     // Meter / Visualization Data Feeding
     // ─────────────────────────────────────────────────────────────────────────
 
-    registerFunc(ctx, "_widget_scopePushSamples", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_scopePushSamples", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.size() < 2) return c.undefined();
-        int id = getWidgetIdArg(args[0]);
-        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        Widget* widget = getWidget(args[0]);
         auto* scope = dynamic_cast<VectorScope*>(widget);
         if (!scope) return c.undefined();
         size_t byteSize = 0;
@@ -5190,10 +5124,9 @@ void registerWidgetBindings(JsContext& js, WidgetContext& widgetCtx)
         return c.undefined();
     });
 
-    registerFunc(ctx, "_widget_scopePushSamplesStereo", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_scopePushSamplesStereo", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.size() < 3) return c.undefined();
-        int id = getWidgetIdArg(args[0]);
-        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        Widget* widget = getWidget(args[0]);
         auto* scope = dynamic_cast<VectorScope*>(widget);
         if (!scope) return c.undefined();
         size_t leftSize = 0, rightSize = 0;
@@ -5207,10 +5140,9 @@ void registerWidgetBindings(JsContext& js, WidgetContext& widgetCtx)
         return c.undefined();
     });
 
-    registerFunc(ctx, "_widget_spectrumSetData", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_spectrumSetData", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.size() < 2) return c.undefined();
-        int id = getWidgetIdArg(args[0]);
-        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        Widget* widget = getWidget(args[0]);
         auto* spectrum = dynamic_cast<VectorSpectrum*>(widget);
         if (!spectrum) return c.undefined();
         size_t byteSize = 0;
@@ -5221,10 +5153,9 @@ void registerWidgetBindings(JsContext& js, WidgetContext& widgetCtx)
         return c.undefined();
     });
 
-    registerFunc(ctx, "_widget_meterSetValue", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_meterSetValue", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.size() < 2) return c.undefined();
-        int id = getWidgetIdArg(args[0]);
-        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        Widget* widget = getWidget(args[0]);
         if (auto* meter = dynamic_cast<VectorLEDMeter*>(widget)) {
             meter->setValueFromAudio(args[1].toNumber());
         } else if (auto* vmeter = dynamic_cast<VectorMeter*>(widget)) {
@@ -5233,10 +5164,9 @@ void registerWidgetBindings(JsContext& js, WidgetContext& widgetCtx)
         return c.undefined();
     });
 
-    registerFunc(ctx, "_widget_displayPushValue", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_displayPushValue", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.size() < 2) return c.undefined();
-        int id = getWidgetIdArg(args[0]);
-        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        Widget* widget = getWidget(args[0]);
         auto* display = dynamic_cast<VectorDisplay*>(widget);
         if (display) display->pushValue(args[1].toNumber());
         return c.undefined();
@@ -5247,141 +5177,110 @@ void registerWidgetBindings(JsContext& js, WidgetContext& widgetCtx)
     // ─────────────────────────────────────────────────────────────────────────
 
     // VectorScope configuration
-    registerFunc(ctx, "_widget_scopeSetShowGrid", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_scopeSetShowGrid", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.size() < 2) return c.undefined();
-        int id = getWidgetIdArg(args[0]);
-        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        Widget* widget = getWidget(args[0]);
         if (auto* scope = dynamic_cast<VectorScope*>(widget)) scope->setShowGrid(args[1].toBoolean());
         return c.undefined();
     });
 
-    registerFunc(ctx, "_widget_scopeSetLineColor", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_scopeSetLineColor", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.size() < 2) return c.undefined();
-        int id = getWidgetIdArg(args[0]);
-        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        Widget* widget = getWidget(args[0]);
         if (auto* scope = dynamic_cast<VectorScope*>(widget)) scope->setLineColor(static_cast<uint32_t>(args[1].toNumber()));
         return c.undefined();
     });
 
-    registerFunc(ctx, "_widget_scopeSetMode", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_scopeSetMode", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.size() < 2) return c.undefined();
-        int id = getWidgetIdArg(args[0]);
-        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        Widget* widget = getWidget(args[0]);
         if (auto* scope = dynamic_cast<VectorScope*>(widget)) scope->setMode(static_cast<VectorScope::Mode>(static_cast<int>(args[1].toNumber())));
         return c.undefined();
     });
 
     // VectorSpectrum configuration
-    registerFunc(ctx, "_widget_spectrumSetFreqScale", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_spectrumSetFreqScale", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.size() < 2) return c.undefined();
-        int id = getWidgetIdArg(args[0]);
-        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        Widget* widget = getWidget(args[0]);
         if (auto* spectrum = dynamic_cast<VectorSpectrum*>(widget)) spectrum->setFrequencyScale(static_cast<VectorSpectrum::Scale>(static_cast<int>(args[1].toNumber())));
         return c.undefined();
     });
 
-    registerFunc(ctx, "_widget_spectrumSetRangeDB", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_spectrumSetRangeDB", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.size() < 3) return c.undefined();
-        int id = getWidgetIdArg(args[0]);
-        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        Widget* widget = getWidget(args[0]);
         if (auto* spectrum = dynamic_cast<VectorSpectrum*>(widget)) spectrum->setRangeDB(static_cast<float>(args[1].toNumber()), static_cast<float>(args[2].toNumber()));
         return c.undefined();
     });
 
-    registerFunc(ctx, "_widget_spectrumSetPeakHold", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_spectrumSetPeakHold", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.size() < 2) return c.undefined();
-        int id = getWidgetIdArg(args[0]);
-        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        Widget* widget = getWidget(args[0]);
         if (auto* spectrum = dynamic_cast<VectorSpectrum*>(widget)) spectrum->setPeakHoldEnabled(args[1].toBoolean());
         return c.undefined();
     });
 
-    registerFunc(ctx, "_widget_spectrumSetDisplayStyle", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_spectrumSetDisplayStyle", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.size() < 2) return c.undefined();
-        int id = getWidgetIdArg(args[0]);
-        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        Widget* widget = getWidget(args[0]);
         if (auto* spectrum = dynamic_cast<VectorSpectrum*>(widget)) spectrum->setDisplayStyle(static_cast<VectorSpectrum::DisplayStyle>(static_cast<int>(args[1].toNumber())));
         return c.undefined();
     });
 
-    registerFunc(ctx, "_widget_spectrumSetGradient", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_spectrumSetGradient", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.size() < 3) return c.undefined();
-        int id = getWidgetIdArg(args[0]);
-        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        Widget* widget = getWidget(args[0]);
         if (auto* spectrum = dynamic_cast<VectorSpectrum*>(widget)) spectrum->setGradient(static_cast<uint32_t>(args[1].toNumber()), static_cast<uint32_t>(args[2].toNumber()));
         return c.undefined();
     });
 
     // MeterBase configuration (shared by VectorMeter, VectorLEDMeter, VectorPeakAvgMeter)
-    registerFunc(ctx, "_widget_meterSetRange", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_meterSetRange", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.size() < 3) return c.undefined();
-        int id = getWidgetIdArg(args[0]);
-        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        Widget* widget = getWidget(args[0]);
         if (auto* meter = dynamic_cast<MeterBase*>(widget)) meter->setRange(args[1].toNumber(), args[2].toNumber());
         return c.undefined();
     });
 
-    registerFunc(ctx, "_widget_meterSetDirection", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_meterSetDirection", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.size() < 2) return c.undefined();
-        int id = getWidgetIdArg(args[0]);
-        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        Widget* widget = getWidget(args[0]);
         if (auto* meter = dynamic_cast<MeterBase*>(widget)) meter->setDirection(static_cast<MeterBase::Direction>(static_cast<int>(args[1].toNumber())));
         return c.undefined();
     });
 
-    registerFunc(ctx, "_widget_ledMeterSetThresholds", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_ledMeterSetThresholds", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.size() < 3) return c.undefined();
-        int id = getWidgetIdArg(args[0]);
-        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        Widget* widget = getWidget(args[0]);
         if (auto* meter = dynamic_cast<VectorLEDMeter*>(widget)) meter->setThresholds(args[1].toNumber(), args[2].toNumber());
         return c.undefined();
     });
 
     // VectorDisplay configuration
-    registerFunc(ctx, "_widget_displaySetRange", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_displaySetRange", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.size() < 3) return c.undefined();
-        int id = getWidgetIdArg(args[0]);
-        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        Widget* widget = getWidget(args[0]);
         if (auto* display = dynamic_cast<VectorDisplay*>(widget)) display->setRange(args[1].toNumber(), args[2].toNumber());
         return c.undefined();
     });
 
-    registerFunc(ctx, "_widget_displaySetFilled", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+    registerFunc(ctx, "_widget_displaySetFilled", [getWidget](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
         if (args.size() < 2) return c.undefined();
-        int id = getWidgetIdArg(args[0]);
-        Widget* widget = (id >= 0) ? getWidgetById(id) : nullptr;
+        Widget* widget = getWidget(args[0]);
         if (auto* display = dynamic_cast<VectorDisplay*>(widget)) display->setFilled(args[1].toBoolean());
         return c.undefined();
     });
 
     // Context access
-    registerFunc(ctx, "_widget_getRootId", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
-        if (!gCurrentWidgetContext) return c.number(-1);
-        Container* root = gCurrentWidgetContext->root();
-
-        // Check if root is already registered
-        for (const auto& [id, widget] : gWidgetRegistry) {
-            if (widget == root) return c.number(id);
-        }
-
-        return c.number(registerWidget(root));
+    registerFunc(ctx, "_widget_getRootId", [bindings](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
+        return c.number(bindings->idFor(bindings->widgets.root()));
     });
 
-    registerFunc(ctx, "_widget_getByTag", [getWidgetIdArg](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-        if (!gCurrentWidgetContext || args.empty())
-            return c.number(-1);
-        int tag = getWidgetIdArg(args[0]);
+    registerFunc(ctx, "_widget_getByTag", [bindings](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        if (args.empty()) return c.number(-1);
+        int tag = static_cast<int>(args[0].toNumber());
         if (tag < 0) return c.number(-1);
-
-        Widget* widget = gCurrentWidgetContext->widgetWithTag(tag);
-        if (!widget) return c.number(-1);
-
-        // Check if widget is already registered
-        for (const auto& [id, w] : gWidgetRegistry) {
-            if (w == widget) return c.number(id);
-        }
-
-        return c.number(registerWidget(widget));
+        return c.number(bindings->idFor(bindings->widgets.widgetWithTag(tag)));
     });
 
     // JavaScript wrapper API

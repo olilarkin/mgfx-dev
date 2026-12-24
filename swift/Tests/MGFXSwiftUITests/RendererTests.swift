@@ -88,6 +88,60 @@ struct RendererTests {
         withExtendedLifetime(window) {}
     }
 
+    @Test func widgetKeyboardInputWithAnotherView() throws {
+        let window = makeWindow()
+        let view = try #require(window.contentView)
+        let renderer = MGFXRenderer(javaScript: """
+            const knob = mgfx.root.createKnob();
+            let changes = 0, presses = 0;
+            knob.onValueChange = () => ++changes;
+            setTimeout(() => {
+                const button = mgfx.root.createButton({ x: 90 });
+                button.onValueChange = () => ++presses;
+            }, 10);
+            setTimeout(() => {
+                if (changes !== 1 || knob.value <= 0 || presses !== 1)
+                    throw Error('Unexpected widget input ' + [changes, knob.value, presses]);
+            }, 20);
+            setTimeout(() => {
+                if (presses !== 2) throw Error('Lost widget callback after teardown');
+            }, 30);
+            """, baseURL: Bundle.main.bundleURL)
+        try #require(renderer.draw(in: view, atTime: 0) == nil)
+        let child = try #require(view.subviews.first)
+        try #require(window.makeFirstResponder(child))
+
+        func press(_ code: UInt16, _ text: String) throws {
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                let event = try #require(NSEvent.keyEvent(
+                    with: type, location: .zero, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, characters: text, charactersIgnoringModifiers: text,
+                    isARepeat: false, keyCode: code))
+                if type == .keyDown { child.keyDown(with: event) }
+                else { child.keyUp(with: event) }
+            }
+        }
+
+        do {
+            let otherWindow = makeWindow()
+            let other = MGFXRenderer(javaScript: "requestAnimationFrame(() => ctx.fillRect(0, 0, 10, 10));", baseURL: Bundle.main.bundleURL)
+            let otherView = try #require(otherWindow.contentView)
+            try #require(other.draw(in: otherView, atTime: 0) == nil)
+            try #require(renderer.draw(in: view, atTime: 10) == nil)
+            try press(48, "\t") // Root
+            try press(48, "\t") // Knob
+            try press(124, "\u{F703}") // Right arrow
+            try press(48, "\t") // Button
+            try press(49, " ")
+            try #require(renderer.draw(in: view, atTime: 20) == nil)
+            withExtendedLifetime((otherWindow, other)) {}
+        }
+        try press(36, "\r")
+        #expect(renderer.draw(in: view, atTime: 30) == nil)
+        withExtendedLifetime((window, renderer)) {}
+    }
+
     @Test func errorsAndCleanRestart() throws {
         let window = makeWindow()
         let view = try #require(window.contentView)

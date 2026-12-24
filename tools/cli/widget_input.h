@@ -1,24 +1,26 @@
 #pragma once
 
 #include <mgfx/mgfx_widget_context.h>
-#include <SDL3/SDL_keycode.h>
 
 namespace js_canvas {
 
-inline mgfx::WidgetKey sdlToWidgetKey(int32_t keycode) {
+// Event exposes SDL3 keycodes, but the XCFramework does not ship SDL headers.
+// Non-printable navigation keys use the SDL scancode mask plus a USB HID usage.
+inline constexpr mgfx::WidgetKey sdlToWidgetKey(int32_t keycode) {
+    constexpr int32_t scancodeMask = 1 << 30;
     switch (keycode) {
-        case SDLK_TAB: return mgfx::WidgetKey::Tab;
-        case SDLK_RETURN: return mgfx::WidgetKey::Enter;
-        case SDLK_SPACE: return mgfx::WidgetKey::Space;
-        case SDLK_ESCAPE: return mgfx::WidgetKey::Escape;
-        case SDLK_UP: return mgfx::WidgetKey::Up;
-        case SDLK_DOWN: return mgfx::WidgetKey::Down;
-        case SDLK_LEFT: return mgfx::WidgetKey::Left;
-        case SDLK_RIGHT: return mgfx::WidgetKey::Right;
-        case SDLK_HOME: return mgfx::WidgetKey::Home;
-        case SDLK_END: return mgfx::WidgetKey::End;
-        case SDLK_PAGEUP: return mgfx::WidgetKey::PageUp;
-        case SDLK_PAGEDOWN: return mgfx::WidgetKey::PageDown;
+        case '\t': return mgfx::WidgetKey::Tab;
+        case '\r': return mgfx::WidgetKey::Enter;
+        case ' ': return mgfx::WidgetKey::Space;
+        case 0x1b: return mgfx::WidgetKey::Escape;
+        case scancodeMask | 82: return mgfx::WidgetKey::Up;
+        case scancodeMask | 81: return mgfx::WidgetKey::Down;
+        case scancodeMask | 80: return mgfx::WidgetKey::Left;
+        case scancodeMask | 79: return mgfx::WidgetKey::Right;
+        case scancodeMask | 74: return mgfx::WidgetKey::Home;
+        case scancodeMask | 77: return mgfx::WidgetKey::End;
+        case scancodeMask | 75: return mgfx::WidgetKey::PageUp;
+        case scancodeMask | 78: return mgfx::WidgetKey::PageDown;
         default: return mgfx::WidgetKey::Unknown;
     }
 }

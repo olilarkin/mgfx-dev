@@ -1,12 +1,32 @@
-// Mouse events have no modifier field: widgets in scripts get the modifiers of
-// the last key event, until the window loses the focus.
+// Input routing and JS widget lifetime across independent script hosts.
 #include "../tools/cli/widget_input.h"
 
 #include <mgfx/mgfx_controls_vector.h>
+#ifdef MGFX_HAS_JS
+#include <mgfx/mgfx_js.h>
+#endif
+#include <SDL3/SDL_keycode.h>
 
 #include <cstdio>
 
 using namespace mgfx;
+
+// Keep the header-only translation in sync with SDL, including in hosts
+// that consume the binary framework without installing SDL headers.
+using js_canvas::sdlToWidgetKey;
+static_assert(sdlToWidgetKey(SDLK_TAB) == WidgetKey::Tab);
+static_assert(sdlToWidgetKey(SDLK_RETURN) == WidgetKey::Enter);
+static_assert(sdlToWidgetKey(SDLK_SPACE) == WidgetKey::Space);
+static_assert(sdlToWidgetKey(SDLK_ESCAPE) == WidgetKey::Escape);
+static_assert(sdlToWidgetKey(SDLK_UP) == WidgetKey::Up);
+static_assert(sdlToWidgetKey(SDLK_DOWN) == WidgetKey::Down);
+static_assert(sdlToWidgetKey(SDLK_LEFT) == WidgetKey::Left);
+static_assert(sdlToWidgetKey(SDLK_RIGHT) == WidgetKey::Right);
+static_assert(sdlToWidgetKey(SDLK_HOME) == WidgetKey::Home);
+static_assert(sdlToWidgetKey(SDLK_END) == WidgetKey::End);
+static_assert(sdlToWidgetKey(SDLK_PAGEUP) == WidgetKey::PageUp);
+static_assert(sdlToWidgetKey(SDLK_PAGEDOWN) == WidgetKey::PageDown);
+static_assert(sdlToWidgetKey(SDLK_UNKNOWN) == WidgetKey::Unknown);
 
 struct Probe : Widget {
     using Widget::Widget;
@@ -34,7 +54,41 @@ static int failures = 0;
         ++failures; \
     }
 
+#ifdef MGFX_HAS_JS
+static void checkWidgetBindings() {
+    WidgetContext first(nullptr), second(nullptr);
+    JsContext a(nullptr);
+    registerWidgetBindings(a, first);
+    const char* script = R"(
+        const knob = mgfx.root.createKnob();
+        knob.tag = 7;
+        let changes = 0;
+        knob.onValueChange = () => ++changes;
+    )";
+    CHECK(a.executeScript(script));
+    {
+        JsContext b(nullptr);
+        registerWidgetBindings(b, second);
+        CHECK(b.executeScript(script));
+        CHECK(a.executeScript("mgfx.root.createButton().tag = 8; knob.value = 0.5;"));
+        CHECK(first.widgetWithTag(8) != nullptr);
+        CHECK(second.widgetWithTag(8) == nullptr);
+        CHECK(a.executeScript("if (changes !== 1 || mgfx.getWidgetByTag(7).value !== 0.5) throw Error('first');"));
+        CHECK(b.executeScript("if (changes !== 0 || knob.value !== 0) throw Error('second');"));
+    }
+    // The second tree outlives its engine. Its old callback must be inert,
+    // while the first tree must still be usable.
+    auto* oldKnob = second.widgetWithTag(7);
+    CHECK(oldKnob != nullptr);
+    if (oldKnob) oldKnob->setDirty();
+    CHECK(a.executeScript("knob.value = 0.75; if (changes !== 2) throw Error('survivor');"));
+}
+#endif
+
 int main() {
+#ifdef MGFX_HAS_JS
+    checkWidgetBindings();
+#endif
     WidgetContext ctx(nullptr);
     ctx.root()->setBounds({0, 0, 200, 100});
     auto* probe = ctx.root()->createChild<Probe>(Rect(0, 0, 80, 80));
@@ -76,6 +130,7 @@ int main() {
     };
     using Type = Event::Type;
 
+    // Pointer events use the last key modifiers until the window loses focus.
     key(Type::KeyDown, KeyMod::LAlt | KeyMod::RShift, &ctx);
     button(Type::MouseButtonDown, 10, 10);
     move(20, 20);

@@ -5,7 +5,7 @@
 #include <mgfx/mgfx_context.h>
 #include <mgfx/mgfx_js.h>
 #include <mgfx/mgfx_resources.h>
-#include <mgfx/mgfx_widget_context.h>
+#include "../../../tools/cli/widget_input.h"
 
 namespace {
 int rounded(CGFloat value) {
@@ -19,7 +19,8 @@ struct Sketch {
     std::unique_ptr<mgfx::Context> context;
     mgfx::WindowRef window;
     std::unique_ptr<mgfx::ResourceManager> resources;
-    std::unique_ptr<mgfx::WidgetContext> widgets;
+    std::shared_ptr<mgfx::WidgetContext> widgets;
+    js_canvas::WidgetInput widgetInput;
     std::unique_ptr<mgfx::JsContext> js;
     double time = 0;
 
@@ -46,18 +47,17 @@ struct Sketch {
         resize(view);
 
         resources = std::make_unique<mgfx::ResourceManager>(base.string());
-        widgets = std::make_unique<mgfx::WidgetContext>(window);
         js = std::make_unique<mgfx::JsContext>(context.get(), window);
         js->setBasePath(base);
         js->setResourceManager(resources.get());
         js->setVirtualTime(0);
-        mgfx::registerWidgetBindings(*js, *widgets);
         js->setErrorCallback([this](const std::string& message, const std::string& stack) {
             if (error.empty()) error = stack.empty() ? message : message + "\n" + stack;
         });
 
+        bindWidgets();
         window->setEventCallback([this](const mgfx::Event& event) {
-            dispatchWidgetInput(event);
+            widgetInput.dispatch(widgets.get(), event);
             js->dispatchEvent(event);
         });
         window->setSkiaRenderCallback([this](SkCanvas *surface) {
@@ -127,44 +127,33 @@ struct Sketch {
         } else {
             js->setCurrentCanvas(&canvas);
             advance();
-            widgets->drawAll(canvas);
+            if (widgets) widgets->drawAll(canvas);
             js->setCurrentCanvas(nullptr);
         }
         target.restore();
     }
 
-    mgfx::Modifiers modifiers;
-    void dispatchWidgetInput(const mgfx::Event& event) {
-        using Type = mgfx::Event::Type;
-        switch (event.type) {
-            case Type::KeyDown:
-            case Type::KeyUp:
-                modifiers = mgfx::Modifiers::fromSDL(static_cast<uint16_t>(event.key.mod));
-                break;
-            case Type::WindowFocusLost:
-                modifiers = {};
-                break;
-            case Type::MouseMotion:
-                widgets->dispatchMouseMove(event.motion.x, event.motion.y, modifiers);
-                break;
-            case Type::MouseButtonDown:
-            case Type::MouseButtonUp: {
-                const auto& b = event.button;
-                if (b.button < 1 || b.button > 5) break;
-                auto button = static_cast<mgfx::MouseButton>(1u << (b.button - 1));
-                if (event.type == Type::MouseButtonDown)
-                    widgets->dispatchMouseDown(b.x, b.y, button, modifiers);
-                else
-                    widgets->dispatchMouseUp(b.x, b.y, button, modifiers);
-                break;
-            }
-            case Type::MouseWheel:
-                widgets->dispatchMouseWheel(event.wheel.mouseX, event.wheel.mouseY,
-                                            event.wheel.x, event.wheel.y, modifiers);
-                break;
-            default:
-                break;
+    void bindWidgets() {
+#ifndef MGFX_HAS_CONTEXT_LOCAL_WIDGETS
+        // v0.0.3 routes every widget to the most recently registered sketch.
+        // On the main actor, reserve its one binding until the owner is gone.
+        static std::weak_ptr<mgfx::WidgetContext> owner;
+        if (!owner.expired()) {
+            js->run(R"(
+                mgfx.getWidgetByTag = () => {
+                    throw Error("Multiple widget views require an MGFX build with context-local widgets.");
+                };
+                Object.defineProperty(mgfx, "root", { get: mgfx.getWidgetByTag });
+                mgfx.rect = (x, y, w, h) => ({left: x, top: y, right: x + w, bottom: y + h});
+            )");
+            return;
         }
+#endif
+        widgets = std::make_shared<mgfx::WidgetContext>(window);
+#ifndef MGFX_HAS_CONTEXT_LOCAL_WIDGETS
+        owner = widgets;
+#endif
+        mgfx::registerWidgetBindings(*js, *widgets);
     }
 };
 } // namespace

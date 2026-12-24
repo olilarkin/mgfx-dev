@@ -50,9 +50,15 @@ MGFXView(javaScript: """
 
 Each view owns an embedded MGFX context. Changing the URL or source starts a fresh context. Pausing suspends the animation clock and JS timers. An error stops rendering and calls `onError` with diagnostics. Use trusted scripts because JavaScript runs on the app's main thread with the host's permissions. The [MGFX JavaScript API](https://github.com/olilarkin/mgfx/blob/v0.0.3/types/mgfx.d.ts) depends on the features in each binary slice.
 
+### Native widgets
+
+The view forwards keyboard and pointer events to widgets before JavaScript event listeners run. Use Tab or Shift-Tab to move focus, arrow keys to adjust controls, and Space or Return to activate a button.
+
+The published v0.0.3 binary has one process-wide widget binding. The first view to start holds it until that view is released, even if its script only draws to the canvas. Other views can draw concurrently, but accessing `mgfx.root` or `mgfx.getWidgetByTag` in those views reports an error. To use native widgets in multiple views, build the XCFramework from this branch and select it as shown below. Each sketch then owns its widget IDs and callbacks.
+
 ## Development
 
-Run `swift test` from the MGFX root on a Mac with a display and Metal. The tests cover the SwiftUI lifecycle, module imports, timers, resizing, frame pixels and error recovery.
+Run `swift test` from the MGFX root on a Mac with a display and Metal. The tests cover the SwiftUI lifecycle, module imports, timers, resizing, frame pixels, keyboard input, multi-view teardown and error recovery.
 
 To test changes to the native library, build the XCFramework and set `MGFX_LOCAL_XCFRAMEWORK` to a path relative to the package root.
 

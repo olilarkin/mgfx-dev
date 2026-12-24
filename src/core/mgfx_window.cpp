@@ -1,6 +1,7 @@
 #include "mgfx_cursor.h"
 #include "mgfx_window.h"
 #include "mgfx_context.h"
+#include "mgfx_pointer_lock.h"
 #include "mgfx_trace.h"
 
 #define SDL_MAIN_HANDLED
@@ -9,6 +10,7 @@
 #include "sdl3webgpu.h"
 #include <thread>
 #include <chrono>
+#include <utility>
 
 #ifdef MGFX_HAS_IMGUI
 #include <imgui.h>
@@ -77,6 +79,16 @@ struct Window::Impl {
     // State
     std::atomic<bool> shouldClose_{false};
     CursorType currentCursor_ = CursorType::Arrow;
+
+    // Pointer lock, in logical units
+    std::unique_ptr<detail::PointerLock> pointerLock_;
+    float pointerX_ = 0.0f;  // Position in the last mouse event
+    float pointerY_ = 0.0f;
+    float lockedX_ = 0.0f;   // Virtual position while locked
+    float lockedY_ = 0.0f;
+    bool lockedWithButton_ = false;       // The primary button was down when locking
+    bool pointerUnlocked_ = false;        // Report the real position again
+    bool ignoreNextRelease_ = false;      // A missing release was already delivered
     std::atomic<bool> isDirty_{true};  // Start dirty for initial draw
     bool isRenderingFrame_ = false;  // True while inside renderFrame()
     bool pendingResize_ = false;  // True if setSize() was called during renderFrame()
@@ -1020,6 +1032,11 @@ Window* Window::fromSdlWindow(SDL_Window* sdlWindow) {
 
 Window::~Window() {
     lifetime_.reset();
+    // Never leave the user with a frozen or invisible pointer
+    if (impl_) {
+        impl_->pointerLock_.reset();
+        if (impl_->currentCursor_ == CursorType::Hidden) setCursor(CursorType::Arrow);
+    }
     // Layers can outlive the window (e.g. a WebView kept after its window
     // closed): tell them before it goes
     if (impl_) {
@@ -1357,6 +1374,103 @@ void Window::warpPointer(float x, float y) {
         const float s = impl_->sdlUnitsPerLogical();
         SDL_WarpMouseInWindow(impl_->window, x * s, y * s);
     }
+}
+
+bool Window::setPointerLocked(bool locked) {
+    if (locked == pointerLocked()) return true;
+    if (!locked) {
+        impl_->pointerLock_.reset();
+        impl_->pointerUnlocked_ = true;
+        return true;
+    }
+#if (defined(__APPLE__) && !TARGET_OS_IPHONE) || defined(_WIN32)
+    impl_->pointerLock_ = detail::PointerLock::create();
+#endif
+    if (!impl_->pointerLock_) return false;
+    impl_->lockedX_ = impl_->pointerX_;
+    impl_->lockedY_ = impl_->pointerY_;
+    impl_->lockedWithButton_ = impl_->pointerLock_->isPrimaryButtonDown();
+    impl_->pointerUnlocked_ = false;
+    return true;
+}
+
+bool Window::pointerLocked() const {
+    return impl_->pointerLock_ != nullptr;
+}
+
+bool Window::applyPointerLock(Event& event) {
+    const bool isButton = event.type == Event::Type::MouseButtonDown ||
+                          event.type == Event::Type::MouseButtonUp;
+    if (!isButton && event.type != Event::Type::MouseMotion) return true;
+
+    if (isButton && event.button.button == SDL_BUTTON_LEFT && std::exchange(impl_->ignoreNextRelease_, false) &&
+        event.type == Event::Type::MouseButtonUp) {
+        return false;
+    }
+
+    if (pointerLocked()) {
+        // pumpPointerLock() reports the movement
+        if (!isButton) return false;
+        // Movement made before the click comes first
+        dispatchLockedMotion();
+        event.button.x = impl_->lockedX_;
+        event.button.y = impl_->lockedY_;
+        return true;
+    }
+
+    impl_->pointerX_ = isButton ? event.button.x : event.motion.x;
+    impl_->pointerY_ = isButton ? event.button.y : event.motion.y;
+    return true;
+}
+
+void Window::pumpPointerLock() {
+    dispatchLockedMotion();
+
+    if (pointerLocked() && impl_->lockedWithButton_ && !impl_->pointerLock_->isPrimaryButtonDown()) {
+        impl_->lockedWithButton_ = false;
+        impl_->ignoreNextRelease_ = true;  // It may just be late
+        Event event = {};
+        event.type = Event::Type::MouseButtonUp;
+        event.button.button = SDL_BUTTON_LEFT;
+        event.button.clicks = 1;
+        event.button.x = impl_->lockedX_;
+        event.button.y = impl_->lockedY_;
+        dispatchPointerEvent(event);
+    }
+
+    if (!pointerLocked() && std::exchange(impl_->pointerUnlocked_, false)) {
+        Event event = {};
+        event.type = Event::Type::MouseMotion;
+        event.motion.state = static_cast<MouseButton>(SDL_GetMouseState(nullptr, nullptr));
+        event.motion.x = impl_->pointerX_;
+        event.motion.y = impl_->pointerY_;
+        dispatchPointerEvent(event);
+    }
+}
+
+void Window::dispatchLockedMotion() {
+    if (!pointerLocked()) return;
+    const auto delta = impl_->pointerLock_->takeDelta();
+    if (delta.x == 0.0f && delta.y == 0.0f) return;
+
+    const float s = impl_->sdlUnitsPerLogical();
+    impl_->lockedX_ += delta.x / s;
+    impl_->lockedY_ += delta.y / s;
+    Event event = {};
+    event.type = Event::Type::MouseMotion;
+    event.motion.state = static_cast<MouseButton>(SDL_GetMouseState(nullptr, nullptr));
+    event.motion.x = impl_->lockedX_;
+    event.motion.y = impl_->lockedY_;
+    event.motion.xrel = delta.x / s;
+    event.motion.yrel = delta.y / s;
+    dispatchPointerEvent(event);
+}
+
+void Window::dispatchPointerEvent(const Event& source) {
+    Event event = source;
+    event.windowID = id();
+    event.timestamp = SDL_GetTicksNS();
+    if (!dispatchEventToLayers(event) && hasEventCallback()) dispatchEvent(event);
 }
 
 SDL_Window* Window::sdlWindow() const {

@@ -1662,6 +1662,8 @@ struct Context::Impl {
                 }
             }
 
+            if (targetWindow && !targetWindow->applyPointerLock(event)) shouldDispatch = false;
+
 #ifdef MGFX_HAS_IMGUI
             // Rebuild ImGui fonts when display scale changes (for HiDPI support)
             if (event.type == Event::Type::WindowDisplayScaleChanged && targetWindow && targetWindow->imguiEnabled()) {
@@ -1719,6 +1721,14 @@ struct Context::Impl {
                 event.type == Event::Type::GamepadRemoved) {
                 detail::gamepadsSync();
             }
+        }
+
+        {
+#ifdef __APPLE__
+            ScopedBusy busy(mainThreadBusy);
+#endif
+            WindowScope scope(*this);
+            scope.forEachOpen([](Window* w) { w->pumpPointerLock(); });
         }
     }
 

@@ -371,6 +371,13 @@ void WidgetContext::updateMouseOver(float x, float y) {
 }
 
 bool WidgetContext::dispatchMouseDown(float x, float y, MouseButton button, Modifiers mods) {
+    // Another button doesn't end or take over a drag
+    if (mMouseButtonDown && mCapturedWidget && button != mPressedButton) {
+        float localX = x, localY = y;
+        windowToLocal(mCapturedWidget, localX, localY);
+        return mCapturedWidget->onMouseDown(localX, localY, button, mods);
+    }
+
     mLastMouseX = x;
     mLastMouseY = y;
     mMouseButtonDown = true;
@@ -398,6 +405,12 @@ bool WidgetContext::dispatchMouseDown(float x, float y, MouseButton button, Modi
 }
 
 bool WidgetContext::dispatchMouseUp(float x, float y, MouseButton button, Modifiers mods) {
+    if (mMouseButtonDown && mCapturedWidget && button != mPressedButton) {
+        float localX = x, localY = y;
+        windowToLocal(mCapturedWidget, localX, localY);
+        return mCapturedWidget->onMouseUp(localX, localY, button, mods);
+    }
+
     mMouseButtonDown = false;
 
     bool handled = false;

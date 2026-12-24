@@ -53,6 +53,10 @@ existing cache settings, so explicitly set
 `MGFX_ENABLE_CAMERA`, `MGFX_ENABLE_WEBGL` and `MGFX_ENABLE_LABSOUND` to `ON`
 when reusing a build configured without them.
 
+`make cli WEB=1` also builds the browser runtime and embeds it for
+`compile --web`. In a CMake build, run `make web-runtime` and set
+`MGFX_CLI_WEB_RUNTIME` to `build/web-lib-release/web`. It adds about 5 MB.
+
 ## TypeScript and JavaScript editors
 
 Run `mgfx types > mgfx.d.ts` in your sketch directory. The CLI writes its
@@ -136,7 +140,7 @@ checks. Version 1 has these fields.
 Feature keys are `canvas2d`, `webgpu`, `webgl`, `webAudio`, `camera`, `midi`,
 `abletonLink`, `svg`, `paragraph`, `sfx`, `videoPlayback`, `webview`, `imgui`,
 `animationExport`, `screensaver`, `visualTests`, `typescriptTranspilation`, `parameters`,
-`stdioServer`, `discovery`, `deterministicRender`, `inputReplay` and
+`webExport`, `stdioServer`, `discovery`, `deterministicRender`, `inputReplay` and
 `staticImports`. The last two indicate support for raster `--events` and
 automatic discovery of static imports during `compile`.
 Backend restrictions still apply. For example, WebGPU requires the GPU backend.
@@ -259,6 +263,9 @@ mgfx run dist/game.bundle --headless --frames 2 --screenshot check.png
   executing the program. Include dynamically loaded modules, p5 libraries
   and assets explicitly. Alternate engine builds without QuickJS require
   explicit includes for JavaScript dependencies. TypeScript entries use esbuild.
+- `compile` warns when a script has the path of an existing file in quotes, such as
+  `Audio.load('sounds/shoot.wav')`, and the file is not included. It cannot see
+  paths that a script puts together at run time.
 - A standalone executable contains the host, runtime files and project for
   the build platform. At launch it extracts them to a private temporary
   folder, waits for the host to exit and removes the folder. Store persistent
@@ -278,6 +285,30 @@ Run the end-to-end test from the repository root with
 WebGL pixel readback from a script and a compiled app.
 It needs a graphics adapter and compares headless captures from source,
 a bundle and an independently launched executable.
+
+### Web pages
+
+```sh
+mgfx compile sketch.ts --include assets -o sketch.html   # one file, about 6 MB
+mgfx compile sketch.ts --include assets --web -o site    # a folder for a web server
+```
+
+An output ending in `.html`, or `--web` without `-o`, gives a single file with
+the runtime and the project inside. It also opens straight from disk. Any other
+`--web` output is a folder with `index.html`, `mgfx.js`, `mgfx.wasm` and
+`project/`. Prefer it for hosting: browsers cache the runtime and compile it as
+it downloads, and the server can compress it. An existing folder must be empty
+or an earlier export, whose files are replaced.
+
+- Files are collected as for other outputs, so `--include` what the script loads.
+- The browser needs WebGPU. Hosted pages need HTTPS, except on localhost.
+- Web Audio runs on the browser's own `AudioContext`, worklets and microphone
+  included. Browsers keep it silent, with `currentTime` at 0, until the first
+  click or key press, even though `resume()` has already returned.
+- WebGL, video playback, MIDI, Ableton Link, webviews, native dialogs, extra
+  windows, `--p5` and `--params` are not available in the page.
+- Script errors appear at the bottom of the page. For TypeScript they give
+  positions in the generated JavaScript.
 
 ### UPX compression on Windows
 

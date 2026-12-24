@@ -63,8 +63,10 @@ MIDI_ARGS = -DMGFX_ENABLE_MIDI=$(if $(filter 1,$(MIDI)),ON,OFF)
 ABLETON_LINK_ARGS = -DMGFX_ENABLE_LINK=$(if $(filter 1,$(ABLETON_LINK)),ON,OFF)
 .PHONY: debug release cli
 
-cli: ## Build the mgfx CLI (build/cli)
-	cmake -B build/cli $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_NATIVE) -DCMAKE_BUILD_TYPE=Release -DMGFX_BUILD_CLI=ON -DMGFX_STATIC=ON -DMGFX_BUILD_EXAMPLES=OFF -DJSENGINE_BUILD_TESTS=OFF
+# WEB=1 embeds the browser runtime, for compile --web
+CLI_WEB_RUNTIME = $(if $(filter 1,$(WEB)),$(CURDIR)/build/web-lib-release/web)
+cli: $(if $(filter 1,$(WEB)),web-runtime) ## Build the mgfx CLI (build/cli; WEB=1 for compile --web)
+	cmake -B build/cli $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_NATIVE) -DCMAKE_BUILD_TYPE=Release -DMGFX_BUILD_CLI=ON -DMGFX_STATIC=ON -DMGFX_CLI_WEB_RUNTIME="$(CLI_WEB_RUNTIME)" -DMGFX_BUILD_EXAMPLES=OFF -DJSENGINE_BUILD_TESTS=OFF
 	cmake --build build/cli --target mgfx_cli
 
 debug: ## Configure and build debug

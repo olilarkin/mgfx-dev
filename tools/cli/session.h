@@ -5,6 +5,7 @@
 #include "example_app.h"
 #include "widget_input.h"
 #include <mgfx/mgfx_js.h>
+#include <SDL3/SDL_keycode.h>
 #include <include/core/SkBitmap.h>
 #include <include/core/SkCanvas.h>
 

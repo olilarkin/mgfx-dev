@@ -9,7 +9,7 @@ You can also write JavaScript and TypeScript sketches and package them as
 native apps with the [MGFX CLI](tools/cli/README.md), including support for 
 three.js and p5.js.
 
-[Install the CLI](#install-the-cli) · [Run a sketch](#javascript-cli) · [Build a C++ app](#cmake-integration) · [Embed a plugin editor](docs/README.md#plugin-integration) · [Agent skills](#skills-for-coding-agents) · [Guides](#guides)
+[Install the CLI](#install-the-cli) · [Run a sketch](#javascript-cli) · [Use SwiftUI](#swiftui) · [Build a C++ app](#cmake-integration) · [Embed a plugin editor](docs/README.md#plugin-integration) · [Agent skills](#skills-for-coding-agents) · [Guides](#guides)
 
 ## Install the CLI
 
@@ -59,6 +59,22 @@ mgfx run my-sketch/sketch.js --watch
 Edit `my-sketch/sketch.js` and save to see your changes. Press **Esc** to quit.
 To [package the sketch](tools/cli/README.md#package) as a native executable, run
 `mgfx compile my-sketch/sketch.js -o my-sketch/app`.
+
+### SwiftUI
+
+Add the MGFX repository root as a Swift package in Xcode and link
+`MGFXSwiftUI`. The package downloads a prebuilt XCFramework for macOS,
+iOS and visionOS.
+
+```swift
+import MGFXSwiftUI
+
+// Inside a SwiftUI view, with a local JavaScript module URL
+MGFXView(scriptURL: url)
+```
+
+See the [SwiftUI guide](swift/README.md) for inline scripts, pause and
+reload controls, error handling and local builds.
 
 ### CMake integration
 

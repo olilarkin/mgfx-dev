@@ -10,13 +10,8 @@
 #include <vector>
 
 namespace mgfx_cli {
+thread_local SourceMap activeSourceMap;
 namespace {
-struct SourceMap {
-    fs::path directory;
-    std::string generated, mappings;
-    std::vector<std::string> sources;
-};
-thread_local SourceMap active;
 
 auto readMap(const fs::path& script) {
     std::ifstream in(script.string() + ".map");
@@ -73,6 +68,7 @@ std::string findNpmEsbuild() {
 }
 
 bool mapLocation(std::string& file, int& line, int& column) {
+    const auto& active = activeSourceMap;
     if (active.generated.empty() || fs::path(file).filename() != active.generated || !line) return false;
     int row = 1, col = 0, index = 0, original = 0, offset = 0;
     std::string_view text = active.mappings;
@@ -172,6 +168,7 @@ void transpile(const fs::path& input, const fs::path& output, const fs::path& ro
 }
 
 bool loadSketch(mgfx::JsContext& js, const fs::path& path) {
+    auto& active = activeSourceMap;
     active = {};
     auto script = path;
     std::optional<bundle::TempDirectory> temp;

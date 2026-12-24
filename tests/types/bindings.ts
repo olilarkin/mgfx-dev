@@ -1,5 +1,11 @@
 // Compile only. Each @ts-expect-error must trigger an error in strict mode.
 const rate = mgfx.param("rate", { default: 2, min: 1, max: 4 });
+const simulation = mgfx.state("simulation", () => ({ positions: new Float32Array(10) }));
+simulation.positions[0] = rate.value;
+// @ts-expect-error the return type is inferred from the initializer
+simulation.positions = "bad";
+// @ts-expect-error state needs a lazy initializer
+mgfx.state("simulation", {});
 mgfx.params.apply({rate: rate.value});
 // @ts-expect-error numeric parameters require numbers
 rate.value = "bad";

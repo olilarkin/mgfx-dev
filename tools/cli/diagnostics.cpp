@@ -36,7 +36,7 @@ void printCapabilities(bool json) {
         {"screensaver", true},
         {"visualTests", true},
         {"typescriptTranspilation", true},
-        {"parameters", true},
+        {"parameters", true}, {"liveReload", true},
         {"stdioServer", true},
         {"discovery", true},
         {"deterministicRender", true}, {"inputReplay", true}, {"staticImports", staticImports}

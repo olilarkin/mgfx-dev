@@ -183,6 +183,7 @@ struct JsContext::Impl {
     JsErrorCallback errorCallback;
     std::filesystem::path basePath_;
     std::string entryModulePath_;
+    std::vector<std::filesystem::path> moduleFiles_;
 
     // Mutex for thread-safe JS access (JS context is not thread-safe)
     std::recursive_mutex jsMutex;

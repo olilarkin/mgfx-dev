@@ -15,7 +15,8 @@ mgfx run sketch.js --headless --frames 10 --screenshot out.png --diagnostics=jso
 
 | Option | Effect |
 |---|---|
-| `-w`, `--watch` | Reload when the entry file changes |
+| `--live` | Watch source and imports, preserving parameter values and `mgfx.state()` data |
+| `-w`, `--watch` | Start fresh when the entry file changes |
 | `--fullscreen` | Start full screen |
 | `--headless` | Hidden window. Still needs a GPU and display session |
 | `--frames N` | Exit after N frames |

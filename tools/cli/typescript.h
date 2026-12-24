@@ -1,9 +1,18 @@
 #pragma once
 #include <filesystem>
 #include <string>
+#include <vector>
 
 namespace mgfx { class JsContext; }
 namespace mgfx_cli {
+struct SourceMap {
+    std::filesystem::path directory;
+    std::string generated, mappings;
+    std::vector<std::string> sources;
+};
+// Keep diagnostics paired with the running sketch across speculative reloads.
+extern thread_local SourceMap activeSourceMap;
+
 void transpile(const std::filesystem::path& input, const std::filesystem::path& output,
                const std::filesystem::path& root = {},
                const std::filesystem::path& package = {});

@@ -388,6 +388,9 @@ const console = {
 globalThis.mgfx = globalThis.mgfx || {};
 (() => {
     const registry = new Map();
+    const states = new Map();
+    let previous = new Map();
+    let savedParams = new Map();
     let pending = Object.create(null);
     const object = values => {
         if (!values || typeof values !== "object" || Array.isArray(values))
@@ -408,6 +411,9 @@ globalThis.mgfx = globalThis.mgfx || {};
         if (Object.prototype.hasOwnProperty.call(pending, name)) {
             current = check(spec, pending[name]);
             delete pending[name];
+        } else if (savedParams.has(name)) {
+            current = Math.max(min, Math.min(max, savedParams.get(name)));
+            savedParams.delete(name);
         }
         const handle = Object.freeze({...spec,
             get value() { return current; },
@@ -437,6 +443,85 @@ globalThis.mgfx = globalThis.mgfx || {};
         const unknown = Object.keys(pending);
         if (unknown.length) throw Error("Unknown parameter: " + unknown[0]);
     };
+    mgfx.state = (name, init) => {
+        if (typeof name !== "string" || !name.length || typeof init !== "function")
+            throw TypeError("Expected mgfx.state(name, initializer)");
+        if (!states.has(name)) {
+            states.set(name, previous.has(name) ? unpack(previous.get(name)) : init());
+            previous.delete(name);
+        }
+        return states.get(name);
+    };
+
+    // Only live reload copies data between engines. Use a table of references so
+    // particles can share objects and typed views can share their backing store.
+    function pack(value) {
+        const ids = new Map(), nodes = [];
+        function encode(v) {
+            if (typeof v === "undefined") return ["undefined"];
+            if (typeof v === "number" && (!Number.isFinite(v) || Object.is(v, -0)))
+                return [Object.is(v, -0) ? "-0" : String(v)];
+            if (v === null || typeof v === "string" || typeof v === "boolean" ||
+                typeof v === "number") return v;
+            if (ids.has(v)) return [ids.get(v)];
+            const id = nodes.length;
+            ids.set(v, id);
+            nodes.push(null);
+            if (v instanceof ArrayBuffer) {
+                nodes[id] = ["buffer", _assetBase64(v)];
+            } else if (ArrayBuffer.isView(v)) {
+                const type = Object.prototype.toString.call(v).slice(8, -1);
+                if (type !== "DataView" && !globalThis[type]?.BYTES_PER_ELEMENT)
+                    throw TypeError("Unknown typed array");
+                nodes[id] = ["view", type, encode(v.buffer), v.byteOffset,
+                             v instanceof DataView ? v.byteLength : v.length];
+            } else if (Array.isArray(v) || (typeof v === "object" &&
+                       [Object.prototype, null].includes(Object.getPrototypeOf(v)))) {
+                const kind = Array.isArray(v) ? "array" : Object.getPrototypeOf(v) ? "object" : "dict";
+                nodes[id] = [kind, Object.keys(v).map(k => [k, encode(v[k])]),
+                             kind === "array" ? v.length : 0];
+            } else {
+                throw TypeError("Expected plain data or a typed array");
+            }
+            return [id];
+        }
+        return [encode(value), nodes];
+    }
+    function unpack([root, nodes]) {
+        const objects = [];
+        function decode(v) {
+            if (!Array.isArray(v)) return v;
+            const [id] = v;
+            if (typeof id === "string") return id === "undefined" ? undefined : Number(id);
+            if (objects[id] !== undefined) return objects[id];
+            const [kind, data, extra, offset, length] = nodes[id];
+            if (kind === "buffer") return objects[id] = _assetBase64(data);
+            if (kind === "view")
+                return objects[id] = new globalThis[data](decode(extra), offset, length);
+            const out = objects[id] = kind === "array" ? new Array(extra) :
+                                      kind === "dict" ? Object.create(null) : {};
+            for (const [k, item] of data) {
+                Object.defineProperty(out, k, {value: decode(item), writable: true,
+                                             enumerable: true, configurable: true});
+            }
+            return out;
+        }
+        return decode(root);
+    }
+    globalThis._mgfxSaveLive = () => {
+        const saved = [];
+        for (const [name, value] of states) {
+            try { saved.push([name, pack(value)]); }
+            catch (e) { console.warn("Resetting mgfx.state " + name + " on reload: " + e); }
+        }
+        return JSON.stringify({params: mgfx.params.values(), states: saved});
+    };
+    globalThis._mgfxRestoreLive = ({params, states}) => {
+        savedParams = new Map(Object.entries(params));
+        previous = new Map(states);
+    };
+)JS"
+R"JS(
     globalThis._mgfxDrawParams = () => {
         if (!mgfx.params.visible || !registry.size || typeof imgui === "undefined") return;
         if (imgui.begin("Parameters")) {
@@ -778,7 +863,8 @@ JsContext::~JsContext()
 {
     // Clear window's post-process pipeline before destroying impl
     // (otherwise window holds a dangling pointer after impl is destroyed)
-    if (impl_ && impl_->window) {
+    if (impl_ && impl_->window && impl_->postProcessPipeline &&
+        impl_->window->postProcessPipeline() == impl_->postProcessPipeline.get()) {
         impl_->window->setPostProcessPipeline(nullptr);
     }
 }
@@ -801,6 +887,7 @@ bool JsContext::loadModule(const std::filesystem::path& path)
     }
 
     impl_->entryModulePath_ = fullPath.string();
+    impl_->moduleFiles_ = {fullPath};
 
     auto content = readFile(fullPath);
     if (! content) {
@@ -815,8 +902,11 @@ bool JsContext::loadModule(const std::filesystem::path& path)
         impl_->jsContext->evalModule(
             *content,
             fullPath.filename().string().c_str(),
-            [moduleDir](std::string_view specifier) -> std::optional<std::string> {
-                return resolveModule(moduleDir, specifier, readFile);
+            [moduleDir, impl = impl_.get()](std::string_view specifier) {
+                return resolveModule(moduleDir, specifier, [impl](const std::filesystem::path& file) {
+                    impl->moduleFiles_.push_back(file);
+                    return readFile(file);
+                });
             }
         );
         // Check for exceptions after module evaluation
@@ -830,6 +920,11 @@ bool JsContext::loadModule(const std::filesystem::path& path)
         impl_->reportError(e.what());
         return false;
     }
+}
+
+const std::vector<std::filesystem::path>& JsContext::moduleFiles() const
+{
+    return impl_->moduleFiles_;
 }
 
 bool JsContext::executeScript(const std::string& code, const std::string& filename)

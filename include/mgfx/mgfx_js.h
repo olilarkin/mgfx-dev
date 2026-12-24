@@ -121,6 +121,8 @@ public:
     // Module loading
     bool loadModule(const std::string& path);
     bool loadModule(const std::filesystem::path& path);
+    /// Files read or requested by the most recent module load, including missing imports.
+    const std::vector<std::filesystem::path>& moduleFiles() const;
 
     // Script execution (for inline scripts, REPL, etc.)
     bool executeScript(const std::string& code, const std::string& filename = "<script>");

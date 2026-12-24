@@ -500,7 +500,7 @@ jobs:
           test -x "$work/game$exe"
           cmake -DCLI="$cli" -DVIDEO=ON -DLINK=ON -DMIDI=ON -P tests/cli_diagnostics.cmake
           cmake -DCLI="$cli" -P tests/cli_raster.cmake
-          if [ "$RUNNER_OS" = Linux ]; then
+          if [ "$RUNNER_OS" = Linux ] || [ "$RUNNER_OS" = macOS ]; then
             npm install --prefix "$work" --ignore-scripts esbuild@0.28.2
             export MGFX_ESBUILD="$work/node_modules/.bin/esbuild"
           fi
@@ -516,6 +516,7 @@ jobs:
           fi
           if [ "$RUNNER_OS" = macOS ]; then
             cmake -DCLI="$cli" -P tests/cli.cmake
+            python3 tests/cli_live.py "$cli"
           fi
           mv build/cli-moved build/cli
 

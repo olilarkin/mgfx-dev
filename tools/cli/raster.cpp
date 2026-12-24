@@ -153,7 +153,7 @@ int render(const std::filesystem::path& script, const RenderOptions& options) {
 
 int runRaster(const std::filesystem::path& script, const mgfx::ArgParser& args,
               const mgfx::RunOptions& options, const std::string& events, const Preset& preset) {
-    for (const char* flag : {"watch", "video", "fullscreen", "benchmark", "trace", "p5", "p5-sound"}) {
+    for (const char* flag : {"watch", "live", "video", "fullscreen", "benchmark", "trace", "p5", "p5-sound"}) {
         if (args.wasProvided(flag)) {
             report("usage", std::string("--") + flag + " is unavailable with --backend raster");
             return 1;

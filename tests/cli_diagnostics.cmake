@@ -72,6 +72,7 @@ foreach(key canvas2d webgpu webgl webAudio camera midi abletonLink svg paragraph
 endforeach()
 expect("${features}" canvas2d ON)
 expect("${features}" inputReplay ON)
+expect("${features}" liveReload ON)
 foreach(option CAMERA WEBGL LABSOUND VIDEO LINK MIDI)
   if(DEFINED ${option})
     string(TOLOWER "${option}" key)
@@ -100,6 +101,8 @@ file(WRITE "${work}/good.js" "console.log('normal output');")
 file(MAKE_DIRECTORY "${work}/src")
 file(WRITE "${work}/src/broken.js" "const first = 1;\nconst bad = ;")
 file(WRITE "${work}/bad.bundle" "invalid")
+failure(usage run good.js --live --backend raster --frames 1)
+failure(usage run bad.bundle --live)
 file(WRITE "${work}/bad.events" "# input\n2 invalid")
 file(WRITE "${work}/throw.js" [=[
 requestAnimationFrame(() => requestAnimationFrame(() => {

@@ -19,6 +19,7 @@
 
 #include "mgfx_param.h"
 #include "mgfx_widget.h"
+#include "mgfx_window.h"
 
 #include <vector>
 
@@ -130,6 +131,13 @@ protected:
     /// Called when value changes (for subclass notification).
     virtual void onValueChanged(int valIdx) { (void)valIdx; }
 
+    /// Hide the pointer for a drag that starts at (x, y), and lock it in place
+    /// where the platform supports that.
+    void beginHiddenDrag(float x, float y);
+
+    /// Show the pointer again, where the drag started. Harmless if not hidden.
+    void endHiddenDrag();
+
     /// Send current value to host.
     void sendValueToHost(int valIdx = 0);
 
@@ -142,6 +150,11 @@ protected:
     double mGearing = kDefaultGearing;
     bool mIsEditing = false;
     bool mShowValueOnHover = true;
+
+private:
+    WindowRef mHiddenDragWindow;
+    float mHiddenDragX = 0.f;  // in window coordinates
+    float mHiddenDragY = 0.f;
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -166,7 +179,8 @@ public:
     Direction direction() const { return mDirection; }
     void setDirection(Direction dir) { mDirection = dir; }
 
-    /// Whether to hide cursor during drag (true by default on desktop).
+    /// Whether to hide the cursor and hold it in place during drag (true by
+    /// default). Where it can't be held, it is moved back after the drag.
     bool hideCursorOnDrag() const { return mHideCursor; }
     void setHideCursorOnDrag(bool hide) { mHideCursor = hide; }
 
@@ -187,7 +201,6 @@ public:
 protected:
     Direction mDirection = Direction::Vertical;
     bool mHideCursor = true;
-    bool mCursorWasHidden = false;
     float mSensitivity = 200.f;  // pixels for full value range
     double mDragStartValue = 0.0;
     float mDragStartX = 0.f;
@@ -219,7 +232,8 @@ public:
     float handleSize() const { return mHandleSize; }
     void setHandleSize(float size) { mHandleSize = size; }
 
-    /// Whether to hide cursor during drag (true by default on desktop).
+    /// Whether to hide the cursor and hold it in place during drag (true by
+    /// default). Where it can't be held, it is moved back after the drag.
     bool hideCursorOnDrag() const { return mHideCursor; }
     void setHideCursorOnDrag(bool hide) { mHideCursor = hide; }
 
@@ -251,7 +265,6 @@ protected:
     float mHandleSize = 20.f;
     bool mDraggingHandle = false;
     bool mHideCursor = true;
-    bool mCursorWasHidden = false;
     float mDragStartX = 0.f;
     float mDragStartY = 0.f;
 };

@@ -423,9 +423,11 @@ endif()
 
 # macOS-only platform cursor support (iOS/visionOS have no cursor)
 if(APPLE AND NOT IOS AND NOT VISIONOS)
-  list(APPEND MGFX_SOURCES src/core/mgfx_window_mac.mm)
-  set_source_files_properties(src/core/mgfx_window_mac.mm src/dialogs/mgfx_dialogs_mac.mm
+  list(APPEND MGFX_SOURCES src/core/mgfx_window_mac.mm src/core/mgfx_pointer_lock_mac.mm)
+  set_source_files_properties(src/core/mgfx_window_mac.mm src/core/mgfx_pointer_lock_mac.mm src/dialogs/mgfx_dialogs_mac.mm
     src/webview/mgfx_webview_mac.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+elseif(WIN32)
+  list(APPEND MGFX_SOURCES src/core/mgfx_pointer_lock_win.cpp)
 endif()
 
 # macOS modal timer for rendering during menu tracking
@@ -1150,7 +1152,7 @@ if(MGFX_BUILD_TESTS AND NOT EMSCRIPTEN AND NOT IOS)
   if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     set(mgfx_cocoa_tests embedded_editors)
     if(MGFX_STATIC)
-      # The mouse test replaces CGWarpMouseCursorPosition() at link time.
+      # The mouse test replaces the CoreGraphics pointer functions at link time.
       list(APPEND mgfx_cocoa_tests embedded_mouse)
     endif()
     foreach(test_name IN LISTS mgfx_cocoa_tests)

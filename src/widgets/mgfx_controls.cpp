@@ -21,7 +21,37 @@ ParameterWidget::ParameterWidget(const Rect& bounds, int paramIdx)
     mValues.push_back({paramIdx, 0.0});
 }
 
-ParameterWidget::~ParameterWidget() = default;
+ParameterWidget::~ParameterWidget()
+{
+    endHiddenDrag();
+}
+
+void ParameterWidget::beginHiddenDrag(float x, float y)
+{
+    mHiddenDragWindow = mContext ? mContext->window() : nullptr;
+    if (!mHiddenDragWindow)
+        return;
+
+    localToWindow(x, y);
+    mHiddenDragX = x;
+    mHiddenDragY = y;
+    mHiddenDragWindow->setCursor(CursorType::Hidden);
+    mHiddenDragWindow->setPointerLocked(true);
+}
+
+void ParameterWidget::endHiddenDrag()
+{
+    // Not through mContext: the widget may have been removed during the drag
+    if (auto* window = mHiddenDragWindow.get()) {
+        if (window->pointerLocked()) {
+            window->setPointerLocked(false);
+        } else {
+            window->warpPointer(mHiddenDragX, mHiddenDragY);
+        }
+        window->setCursor(CursorType::Arrow);
+    }
+    mHiddenDragWindow = nullptr;
+}
 
 void ParameterWidget::setParamIndex(int idx)
 {
@@ -164,8 +194,7 @@ bool KnobBase::onMouseDown(float x, float y, MouseButton btn, Modifiers mods)
 
     // Hide cursor during drag
     if (mHideCursor) {
-        setCursor(CursorType::Hidden);
-        mCursorWasHidden = true;
+        beginHiddenDrag(x, y);
     }
 
     return true;
@@ -180,18 +209,7 @@ bool KnobBase::onMouseUp(float x, float y, MouseButton btn, Modifiers /*mods*/)
 
     endEdit();
 
-    // Restore cursor and warp back to start position
-    if (mCursorWasHidden) {
-        setCursor(CursorType::Arrow);
-        if (mContext && mContext->window()) {
-            // Convert local coordinates to window coordinates
-            float windowX = mDragStartX;
-            float windowY = mDragStartY;
-            localToWindow(windowX, windowY);
-            mContext->window()->warpPointer(windowX, windowY);
-        }
-        mCursorWasHidden = false;
-    }
+    endHiddenDrag();
 
     return true;
 }
@@ -364,8 +382,7 @@ bool SliderBase::onMouseDown(float x, float y, MouseButton btn, Modifiers /*mods
 
     // Hide cursor during drag
     if (mHideCursor) {
-        setCursor(CursorType::Hidden);
-        mCursorWasHidden = true;
+        beginHiddenDrag(x, y);
     }
 
     return true;
@@ -381,14 +398,7 @@ bool SliderBase::onMouseUp(float x, float y, MouseButton btn, Modifiers /*mods*/
     mDraggingHandle = false;
     endEdit();
 
-    // Restore cursor and position
-    if (mCursorWasHidden) {
-        setCursor(CursorType::Arrow);
-        if (mContext && mContext->window()) {
-            mContext->window()->warpPointer(mDragStartX, mDragStartY);
-        }
-        mCursorWasHidden = false;
-    }
+    endHiddenDrag();
 
     return true;
 }

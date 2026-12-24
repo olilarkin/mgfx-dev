@@ -124,6 +124,16 @@ public:
     /// Move the pointer to window-local (logical) coordinates — e.g. warping
     /// it back to a knob after a hidden-cursor drag.
     void warpPointer(float x, float y);
+    /// Hold the pointer still, so that a drag isn't stopped by the edge of the
+    /// screen. Until it is unlocked, mouse motion and button events carry a
+    /// virtual position that keeps moving, beyond the window if need be. If
+    /// the primary button is down when locking and its release goes missing
+    /// (e.g. another app takes over), a MouseButtonUp is delivered for it.
+    /// This doesn't hide the pointer: see setCursor(). UI thread only.
+    /// Returns whether the pointer is now in the requested state: locking is
+    /// supported on macOS and Windows.
+    bool setPointerLocked(bool locked);
+    bool pointerLocked() const;
 
     // Platform handles
     SDL_Window* sdlWindow() const;
@@ -136,6 +146,8 @@ public:
     bool handleResize();  // Returns true if the surface was reconfigured (size changed)
     void renderFrame();
     void dispatchEvent(const Event& event);
+    bool applyPointerLock(Event& event);  // Returns false if the event must be dropped
+    void pumpPointerLock();  // Deliver movement made while the pointer is locked
     bool hasEventCallback() const;
     void setPresentsWithTransaction(bool enabled);  // macOS: toggle smooth resize mode
     bool inLiveResize() const;  // macOS: true while the user drags a window edge/corner
@@ -230,6 +242,8 @@ public:
 #endif
 
 private:
+    void dispatchLockedMotion();
+    void dispatchPointerEvent(const Event& event);
     friend class Context;
     friend class WindowRef;
     void setRunCaptureCallback(PostRenderCallback callback);

@@ -463,6 +463,9 @@ declare const mgfx: {
     /** Optional JSON-serializable state for stdio inspection. */
     inspect?: () => unknown;
     param(name: string, options: { default: number; min?: number; max?: number }): MgfxParameter;
+    /** Initialise once per key. With mgfx run --live, plain data and typed arrays
+     * survive reloads. Change the key to start with a new data layout. */
+    state<T>(name: string, init: () => T): T;
     readonly params: {
         visible: boolean;
         list(): (MgfxParameterSpec & { value: number })[];

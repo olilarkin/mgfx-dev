@@ -53,10 +53,12 @@ use `build/cli/mgfx` in place of `mgfx`.
 
 ```sh
 mgfx init my-sketch
-mgfx run my-sketch/sketch.js --watch
+mgfx run my-sketch/sketch.js --live
 ```
 
-Edit `my-sketch/sketch.js` and save to see your changes. Press **Esc** to quit.
+Edit `my-sketch/sketch.js` and save to see your changes. [Live reload](tools/cli/README.md#live-reload)
+keeps slider values and data registered with `mgfx.state()`. Use `--watch` for
+a fresh start on each entry file edit. Press **Esc** to quit.
 To [package the sketch](tools/cli/README.md#package) as a native executable, run
 `mgfx compile my-sketch/sketch.js -o my-sketch/app`.
 

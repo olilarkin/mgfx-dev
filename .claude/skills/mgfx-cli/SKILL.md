@@ -43,10 +43,12 @@ a rendered image before you call a sketch finished.
    Keep `--diagnostics=json`. Without it, a GPU run prints errors thrown while drawing but still exits 0.
    ImGui panels, including the param sliders, never appear in screenshots or recorded
    video. Tell the user you couldn't see them rather than hunting for a fault.
-7. **Hand it over** with the command to run it: `mgfx run sketch.js --watch` reloads when
-   the entry file is saved (not when an imported file changes; press Ctrl+R or Cmd+R for
-   that). A plain `mgfx run` stays open until the window is closed, so when working
-   unattended always pass `--headless --frames N`.
+7. **Hand it over** with the command to run it. If `features.liveReload` is true, use
+   `mgfx run sketch.js --live` to keep parameter values and named simulation data across
+   edits. For example, `const sim = mgfx.state("sim", () => ({x: 0}))` keeps changes to
+   `sim.x`. Use plain data or typed arrays and rebuild listeners and resources on load.
+   For a fresh start on entry edits, use `--watch`. Use `--headless --frames N` for
+   unattended checks.
 
 ## Skeleton
 

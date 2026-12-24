@@ -136,6 +136,21 @@ class Tools(unittest.TestCase):
         self.write("pond.ts", "let x: = 3;")
         error = self.cli("compile", "pond.ts", "--diagnostics=json", status=1)
         self.assertEqual(json.loads(error.stderr)["line"], 1)
+    def test_state(self):
+        self.write("state.js", """
+            const a = mgfx.state('sim', () => ({x: 1}));
+            a.x++;
+            const b = mgfx.state('sim', () => { throw Error('ran twice') });
+            if (a !== b || b.x !== 2) throw Error('identity');
+            if (mgfx.state('__proto__', () => 0) !== 0) throw Error('key');
+            for (const args of [['', () => 1], [42, () => 1], ['x', 2]]) {
+                let rejected = false;
+                try { mgfx.state(...args); } catch (e) { rejected = e instanceof TypeError; }
+                if (!rejected) throw Error('invalid state arguments');
+            }
+        """)
+        self.cli("run", "state.js", "--backend", "raster", "--frames", "1", "--diagnostics=json")
+
     def test_params(self):
         self.write("tunable.js", """
             const p = mgfx.param("speed", { default: 1, min: 0, max: 4 });

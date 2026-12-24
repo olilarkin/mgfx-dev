@@ -195,6 +195,10 @@ if(MGFX_BUILD_TESTS)
   if(Python3_Interpreter_FOUND)
     add_test(NAME mgfx_cli_tools COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_tools.py" "$<TARGET_FILE:mgfx_cli>")
+    if(TARGET qjs)
+      add_test(NAME mgfx_cli_live COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_live.py" "$<TARGET_FILE:mgfx_cli>")
+    endif()
   endif()
   add_test(NAME mgfx_cli_diagnostics COMMAND ${CMAKE_COMMAND} "-DCLI=$<TARGET_FILE:mgfx_cli>"
     "-DCAMERA=${MGFX_ENABLE_CAMERA}" "-DWEBGL=${MGFX_ENABLE_WEBGL}" "-DLABSOUND=${MGFX_ENABLE_LABSOUND}"

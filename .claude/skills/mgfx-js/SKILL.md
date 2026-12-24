@@ -11,12 +11,19 @@ no browser or Node around them, and the API is a subset of a browser's.
 ## Running Scripts
 
 ```bash
-mgfx run path/to/script.js --watch    # reloads when the file is saved
+mgfx run path/to/script.js --live     # keep parameter values and mgfx.state() data
+mgfx run path/to/script.js --watch    # start fresh on entry edits
 mgfx run path/to/script.js --headless --frames 10 --screenshot out.png    # check it without a window
 ```
 
 Press `Cmd+R` (Mac) or `Ctrl+R` to reload by hand. In an MGFX checkout, `make cli` builds the
 executable as `build/cli/mgfx`.
+
+When `features.liveReload` is available, `--live` also follows loaded imports. It preserves
+`mgfx.param()` values by name. Store simulation data in a named object such as
+`const sim = mgfx.state("sim", () => ({positions: new Float32Array(512)}))`. Mutate the
+returned data in place. A reload copies plain data and typed arrays into a fresh JS context,
+so rebuild native resources and callbacks. Change the key to reset the simulation.
 
 The same scripts run in C++ apps through `mgfx::JsContext` (`mgfx/mgfx_js.h`, with
 `MGFX_ENABLE_JS=ON`) and in the browser runtime (`make web-serve`).

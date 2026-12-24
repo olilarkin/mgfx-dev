@@ -69,8 +69,9 @@ or `mgfx compile sketch.ts` with esbuild on PATH or set `MGFX_ESBUILD` to its
 executable. No automatic downloads. The CLI bundles static dependencies to
 ES2022, keeps resources relative to the entry, and includes a source map
 in packages so runtime diagnostics point back to TypeScript. The stack field
-retains generated locations. Packaged sketches run without esbuild. Watch
-reloads when the entry changes. Use tsc separately for type checking.
+retains generated locations. Packaged sketches run without esbuild. Use
+`--live` to watch the entry and sources in the esbuild source map, or
+`--watch` for just the entry. Use tsc separately for type checking.
 
 To precompile with `tsc` as an alternative to direct execution with esbuild,
 save this as `tsconfig.json` alongside `sketch.ts`.
@@ -140,7 +141,7 @@ checks. Version 1 has these fields.
 Feature keys are `canvas2d`, `webgpu`, `webgl`, `webAudio`, `camera`, `midi`,
 `abletonLink`, `svg`, `paragraph`, `sfx`, `videoPlayback`, `webview`, `imgui`,
 `animationExport`, `screensaver`, `visualTests`, `typescriptTranspilation`, `parameters`,
-`webExport`, `stdioServer`, `discovery`, `deterministicRender`, `inputReplay` and
+`liveReload`, `webExport`, `stdioServer`, `discovery`, `deterministicRender`, `inputReplay` and
 `staticImports`. The last two indicate support for raster `--events` and
 automatic discovery of static imports during `compile`.
 Backend restrictions still apply. For example, WebGPU requires the GPU backend.
@@ -186,6 +187,64 @@ file. `--quiet` (`-q`) suppresses stdout. Use the long options `--width` and
 installed and packaged copies can ask for those permissions. Video recording needs ffmpeg; script time then advances by one video frame per
 rendered frame, so animations keep their speed. For p5 sketches, pass `--p5` or
 `--p5-sound` and supply the corresponding p5.js libraries beside the sketch.
+
+### Live reload
+
+Run `mgfx run sketch.js --live` and edit the sketch while the window stays open.
+MGFX checks the entry, JavaScript imports resolved at load time and TypeScript
+sources listed by esbuild every 250 ms. Use Cmd+R or Ctrl+R to reload manually,
+including after changing an asset. Both kinds of reload keep the animation
+timestamp and apply the following rules.
+
+- `mgfx.param()` restores the current value by name before setup reads it. A
+  narrower range clamps the value. New parameters use their defaults and removed
+  ones disappear. Reset uses the new defaults. `--params` supplies the startup
+  values and `--save-params` writes the final parameter values on exit.
+- `mgfx.state(name, init)` calls the initializer once per key and returns the same
+  value on repeated calls. On reload, the next sketch gets a copy of each
+  requested value. Mutate fields on the returned object to save progress.
+  Change the key to reset that part of the simulation, for example when the
+  shape of an array changes.
+- Use plain objects, arrays, numbers, strings, booleans, null, ArrayBuffers
+  and typed arrays. Shared references within a key survive. Keep functions,
+  native handles and class instances outside the saved data. An unsupported
+  value resets that key with a warning.
+
+Try changing the colour below after moving the speed slider. The dot should
+keep its position and speed.
+
+```js
+const speed = mgfx.param("speed", {default: 1, min: 0, max: 5});
+const sim = mgfx.state("orbit", () => ({angle: 0, last: 0}));
+
+function draw(ms) {
+    sim.angle += Math.min((ms - sim.last) / 1000, 0.05) * speed.value;
+    sim.last = ms;
+    ctx.fillStyle = "#112233";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#ffcc66";
+    ctx.beginPath();
+    ctx.arc(canvas.width / 2 + 100 * Math.cos(sim.angle),
+            canvas.height / 2 + 100 * Math.sin(sim.angle), 10, 0, 2 * Math.PI);
+    ctx.fill();
+    requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+```
+
+Each edit runs in a fresh JavaScript context. Recreate listeners, timers and
+graphics resources during setup. After a successful startup, syntax errors,
+build errors and uncaught exceptions during setup or the first frame bring
+back the previous sketch. After an edit passes the first frame, the CLI prints
+`Reloaded: <path>` on stdout unless `--quiet` is set. Use `--diagnostics=json`
+to read errors on stderr.
+Later exceptions and external effects such as resizing a window are outside
+this rollback. Copying large simulations or running esbuild can pause rendering.
+
+Live reload requires a source file and the GPU runner. `--watch` still resets
+the sketch when its entry changes. Without `--live`, `mgfx.state()` retains
+values only within the current JS context. State lives in memory and is
+discarded on exit.
 
 ## Render Canvas2D without a display
 

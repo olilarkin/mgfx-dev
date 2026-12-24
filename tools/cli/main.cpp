@@ -232,10 +232,11 @@ void help() {
   mgfx compile <entry.js> --web [-o page.html|folder]
   mgfx --version
 
-Run options include --watch (-w), --quiet (-q), --title, --width, --height,
+Run options include --live, --watch (-w), --quiet (-q), --title, --width, --height,
 --headless, --frames, --screenshot, --video, --p5 and --p5-sound.
 Use --backend raster for Canvas2D without a display or GPU, optionally with --events.
 Use mgfx run --help for all runtime options.
+Use --live to reload source edits with preserved parameters and mgfx.state() data.
 Use --params preset.json and --save-params values.json with run, render or test.
 Use .ts entries with run, render, test and compile (requires esbuild).
 Add --diagnostics=json for JSON Lines on stderr.
@@ -395,7 +396,12 @@ int launch(const fs::path& self, Args args, std::string_view& stage, std::string
             ++it;
         }
     }
+    auto checkBundleOptions = [&] {
+        if (std::find(args.begin(), args.end(), "--live") != args.end())
+            throw std::runtime_error("--live requires a source file");
+    };
     if (bundle::hasFooter(self)) {
+        checkBundleOptions();
         stage = "bundle";
         bundle::TempDirectory temp(fs::temp_directory_path());
         auto entry = bundle::extract(self, temp.path, true);
@@ -469,6 +475,7 @@ int launch(const fs::path& self, Args args, std::string_view& stage, std::string
         if (args.empty()) throw std::runtime_error("Expected a JavaScript file or bundle");
         file = args.front();
         if (fs::path(args.front()).extension() == ".bundle" || bundle::hasFooter(args.front())) {
+            checkBundleOptions();
             stage = "bundle";
             bundle::TempDirectory temp(fs::temp_directory_path());
             args.front() = bundle::extract(args.front(), temp.path, false).string();

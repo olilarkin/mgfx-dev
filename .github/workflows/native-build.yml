@@ -241,9 +241,54 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  # The browser runtime that the CLI embeds for "compile --web". One build
+  # serves all platforms. It uses the caches that web-examples.yml saves.
+  web-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CMAKE_BUILD_PARALLEL_LEVEL: 3
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Fetch submodules over HTTPS
+        run: |
+          git -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1 -- modules
+          git -C modules/jsengine -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --depth 1
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ccache ninja-build
+          echo "WEB_CACHE=$(realpath -m ../mgfx-cache/web)" >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@v5
+        with:
+          path: |
+            ${{ env.WEB_CACHE }}/emsdk
+            ${{ env.WEB_CACHE }}/*-src
+            ${{ env.WEB_CACHE }}/*-subbuild
+          key: web-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Makefile', 'cmake/FetchSkia.cmake', 'cmake/FetchCmark.cmake') }}
+          restore-keys: web-deps-${{ runner.os }}-${{ runner.arch }}-
+      - uses: actions/cache/restore@v5
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: web-objects-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: web-objects-${{ runner.os }}-${{ runner.arch }}-
+      - run: make web-runtime
+      - uses: actions/upload-artifact@v5
+        with:
+          name: web-runtime
+          path: |
+            build/web-lib-release/web/mgfx.js
+            build/web-lib-release/web/mgfx.wasm
+          retention-days: 14
+          if-no-files-found: error
+
   # The mgfx CLI is configured on its own (MGFX_BUILD_CLI: static MGFX,
   # camera, ANGLE WebGL and LabSound) with video playback, Link and MIDI.
   cli:
+    needs: web-runtime
     name: cli (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
@@ -368,6 +413,11 @@ jobs:
       - name: Reset ccache statistics
         run: ccache --zero-stats
 
+      - uses: actions/download-artifact@v5
+        with:
+          name: web-runtime
+          path: dist/web-runtime
+
       - name: Configure and build (macOS, Linux)
         if: runner.os != 'Windows'
         shell: bash
@@ -380,6 +430,7 @@ jobs:
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DFETCHCONTENT_BASE_DIR="$DEPS_CACHE" \
             -DMGFX_ENABLE_VIDEO=ON -DMGFX_ENABLE_LINK=ON -DMGFX_ENABLE_MIDI=ON \
+            -DMGFX_CLI_WEB_RUNTIME="$PWD/dist/web-runtime" \
             -DMGFX_BUILD_CLI=ON -DMGFX_BUILD_EXAMPLES=OFF \
             -DBUILD_TESTING=OFF -DJSENGINE_BUILD_TESTS=OFF "${extra[@]}"
           cmake --build build/cli --target mgfx_cli
@@ -402,6 +453,7 @@ jobs:
             -DMPV_INCLUDE_DIR="%MPV_INCLUDE_DIR%" -DMPV_LIBRARY="%CD%\mpv.lib" -DMGFX_CLI_MPV_DLL="%MPV_DLL%" ^
             -DMGFX_CLI_VULKAN_RUNTIME="%MPV_VULKAN_RUNTIME%" ^
             -DMGFX_ENABLE_VIDEO=ON -DMGFX_ENABLE_LINK=ON -DMGFX_ENABLE_MIDI=ON ^
+            -DMGFX_CLI_WEB_RUNTIME="%GITHUB_WORKSPACE:\=/%/dist/web-runtime" ^
             -DMGFX_BUILD_CLI=ON -DMGFX_STATIC=ON -DMGFX_BUILD_EXAMPLES=OFF ^
             -DBUILD_TESTING=OFF -DJSENGINE_BUILD_TESTS=OFF || exit /b 1
           cmake --build build/cli --target mgfx_cli || exit /b 1
@@ -452,7 +504,7 @@ jobs:
             npm install --prefix "$work" --ignore-scripts esbuild@0.28.2
             export MGFX_ESBUILD="$work/node_modules/.bin/esbuild"
           fi
-          python3 tests/cli_tools.py "$cli"
+          MGFX_TEST_WEB=1 python3 tests/cli_tools.py "$cli"
           if [ "$RUNNER_OS" = Linux ]; then
             npx --yes --package typescript@5.9.3 tsc -p tests/types
           fi

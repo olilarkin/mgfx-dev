@@ -6,7 +6,7 @@ if(NOT MGFX_STATIC)
 endif()
 
 set(p5_adapters host.js sound.js)
-add_executable(mgfx_cli tools/cli/main.cpp tools/cli/server.cpp tools/cli/typescript.cpp tools/cli/diagnostics.cpp tools/cli/raster.cpp tools/cli/script_runner.cpp)
+add_executable(mgfx_cli tools/cli/main.cpp tools/cli/server.cpp tools/cli/typescript.cpp tools/cli/diagnostics.cpp tools/cli/raster.cpp tools/cli/script_runner.cpp tools/cli/web.cpp)
 target_compile_definitions(mgfx_cli PRIVATE MGFX_CLI_SINGLE MGFX_CLI_RUNTIME)
 
 # The p5 adapters, which js_canvas_demo reads beside it, as C++ strings.
@@ -56,6 +56,50 @@ if(TARGET qjs)
 endif()
 if(MGFX_ENABLE_WEBGL)
   target_compile_definitions(mgfx_cli PRIVATE MGFX_HAS_WEBGL)
+endif()
+
+# The browser runtime for compile's web output: a folder with the mgfx.js and
+# mgfx.wasm of a web build ("make web-runtime"). It is the same for all platforms.
+set(MGFX_CLI_WEB_RUNTIME "" CACHE PATH "Optional folder with mgfx.js and mgfx.wasm to embed in the CLI")
+if(MGFX_CLI_WEB_RUNTIME)
+  set(web_page "${CMAKE_CURRENT_SOURCE_DIR}/tools/wasm/page.html")
+  foreach(file IN ITEMS mgfx.js mgfx.wasm)
+    set(source "${MGFX_CLI_WEB_RUNTIME}/${file}")
+    if(NOT EXISTS "${source}")
+      message(FATAL_ERROR "MGFX_CLI_WEB_RUNTIME: ${source} does not exist (run make web-runtime)")
+    endif()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
+    file(ARCHIVE_CREATE OUTPUT "${generated}/${file}.gz" PATHS "${source}"
+      FORMAT raw COMPRESSION GZip COMPRESSION_LEVEL 9)
+  endforeach()
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${web_page}")
+  set(web_inputs "${web_page}" "${generated}/mgfx.js.gz" "${generated}/mgfx.wasm.gz")
+  target_compile_definitions(mgfx_cli PRIVATE MGFX_CLI_WEB)
+  if(NOT WIN32)  # Windows has them as resources, below
+    file(SIZE "${web_page}" web_page_size)
+    file(SIZE "${generated}/mgfx.js.gz" web_js_size)
+    file(SIZE "${generated}/mgfx.wasm.gz" web_wasm_size)
+    file(CONFIGURE OUTPUT "${generated}/web_runtime.h" CONTENT [=[#pragma once
+#include <cstddef>
+inline constexpr std::size_t webPageSize = @web_page_size@, webJsSize = @web_js_size@, webWasmSize = @web_wasm_size@;
+]=] @ONLY)
+    file(CONFIGURE OUTPUT "${generated}/web_runtime.c" CONTENT [=[#ifdef __APPLE__
+#define SECTION ".section __TEXT,__const\n"
+#define SYMBOL(name) "_" name
+#else
+#define SECTION ".section .rodata\n"
+#define SYMBOL(name) name
+#endif
+#define EMBED(name, file) __asm__(SECTION ".globl " SYMBOL(name) "\n.balign 16\n" \
+    SYMBOL(name) ":\n.incbin \"" file "\"\n.byte 0\n.text\n")
+EMBED("mgfx_web_page", "@web_page@");
+EMBED("mgfx_web_js", "@generated@/mgfx.js.gz");
+EMBED("mgfx_web_wasm", "@generated@/mgfx.wasm.gz");
+]=] @ONLY)
+    set_source_files_properties("${generated}/web_runtime.c" PROPERTIES
+      OBJECT_DEPENDS "${web_inputs}" COMPILE_OPTIONS "-Wno-pedantic" SKIP_PRECOMPILE_HEADERS ON)
+    target_sources(mgfx_cli PRIVATE "${generated}/web_runtime.c")
+  endif()
 endif()
 
 target_link_libraries(mgfx_cli PRIVATE example_common)
@@ -130,6 +174,11 @@ if(WIN32)
   if(MGFX_ENABLE_WEBGL OR (MGFX_ENABLE_VIDEO AND MGFX_CLI_MPV_DLL))
     target_compile_definitions(mgfx_cli PRIVATE MGFX_CLI_EMBED_DLLS)
     target_link_libraries(mgfx_cli PRIVATE delayimp)
+  endif()
+  if(MGFX_CLI_WEB_RUNTIME)
+    list(APPEND resource_inputs ${web_inputs})
+    string(APPEND resources "WEB_PAGE RCDATA \"${web_page}\"\n"
+      "WEB_JS RCDATA \"${generated}/mgfx.js.gz\"\nWEB_WASM RCDATA \"${generated}/mgfx.wasm.gz\"\n")
   endif()
   if(resources)
     file(CONFIGURE OUTPUT "${generated}/runtime.rc" CONTENT "${resources}")

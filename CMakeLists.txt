@@ -817,6 +817,8 @@ if(MGFX_ENABLE_JS)
     target_sources(mgfx PRIVATE src/js/mgfx_js_webaudio.cpp)
     target_link_libraries(mgfx PRIVATE LabSound)
     target_compile_definitions(mgfx PRIVATE MGFX_HAS_LABSOUND)
+  elseif(EMSCRIPTEN)
+    target_sources(mgfx PRIVATE src/js/mgfx_js_webaudio_web.cpp)  # the browser's Web Audio
   endif()
   if(WIN32)
     target_link_libraries(mgfx PRIVATE winhttp)

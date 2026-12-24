@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>@TITLE@</title>
+  <link rel="icon" href="data:,">
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #14141c; color: #ddd; font: 14px system-ui, sans-serif; }
+    #stage { position: absolute; inset: 0; }
+    /* Fills the stage. Given a size of its own (see layout), it is centred. */
+    #canvas { position: absolute; inset: 0; margin: auto; width: 100%; height: 100%; display: block; outline: none; touch-action: none; }
+    #message { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 14px; background: #1f1f2be0; white-space: pre-wrap; }
+    #message.error { color: #ff8a8a; }
+    #message[hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <div id="stage"><canvas id="canvas" tabindex="0"></canvas></div>
+  <div id="message" role="status">Loading…</div>
+  <!-- Written by mgfx compile. In a single page, "files" and "wasm" hold the contents as base64. -->
+  <script type="application/json" id="project">@PROJECT@</script>
+  @RUNTIME@
+  <script type="module">
+    const canvas = document.getElementById('canvas');
+    const stage = document.getElementById('stage');
+    const message = document.getElementById('message');
+    const show = (text, isError = false) => {
+      message.textContent = text;
+      message.classList.toggle('error', isError);
+      message.hidden = !text;
+    };
+    const bytes = (base64) => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    const gunzip = async (data) =>
+      new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+
+    try {
+      const project = JSON.parse(document.getElementById('project').textContent);
+      const single = 'wasm' in project;
+      if (!single && location.protocol === 'file:')
+        throw new Error('Open this page from a web server, or compile the sketch to a single .html file.');
+      if (!navigator.gpu) {
+        throw new Error(isSecureContext ? 'This page needs a browser with WebGPU.'
+                                        : 'WebGPU is only available on pages served over https (or from localhost).');
+      }
+
+      const mgfx = await MgfxModule(single ? { wasmBinary: await gunzip(bytes(project.wasm)) } : {});
+      delete project.wasm;
+      window.mgfx = mgfx;  // for the console
+      mgfx.setErrorCallback((text, stack) => {
+        console.error(text, stack);
+        show(text, true);
+      });
+
+      const size = () => [Math.max(1, stage.clientWidth), Math.max(1, stage.clientHeight)];
+      if (!mgfx.init(...size(), '#canvas')) throw new Error(mgfx.getLastError());
+
+      // The canvas fills the page, unless the script gives its window a size
+      // of its own (window.width = ...). Then it is a box of that size in the
+      // middle: smaller, in proportion, if the page is.
+      let scriptSize = null;
+      const layout = () => {
+        const [stageWidth, stageHeight] = size();
+        let [width, height] = scriptSize ?? [stageWidth, stageHeight];
+        const fit = Math.min(1, stageWidth / width, stageHeight / height);
+        width = Math.max(1, Math.round(width * fit));
+        height = Math.max(1, Math.round(height * fit));
+        canvas.style.width = scriptSize ? `${width}px` : '';
+        canvas.style.height = scriptSize ? `${height}px` : '';
+        if (mgfx.getWidth() !== width || mgfx.getHeight() !== height) mgfx.resize(width, height);
+      };
+      mgfx.setWindowSizeCallback((width, height) => {
+        scriptSize = [width, height];
+        layout();
+      });
+      new ResizeObserver(layout).observe(stage);
+
+      if (single) {
+        for (const [path, data] of Object.entries(project.files)) mgfx.writeFile(path, bytes(data));
+      } else {
+        await Promise.all(project.files.map(async (path) => {
+          const url = 'project/' + path.split('/').map(encodeURIComponent).join('/');
+          const response = await fetch(url, { cache: 'no-cache' });
+          if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
+          mgfx.writeFile(path, await response.arrayBuffer());
+        }));
+      }
+
+      show('');
+      canvas.focus();  // the runtime's keys come from its canvas
+      mgfx.run();
+      mgfx.loadModule(project.entry);
+    } catch (e) {
+      console.error(e);
+      show(e.message, true);
+    }
+  </script>
+</body>
+</html>

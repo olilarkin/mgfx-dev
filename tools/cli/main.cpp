@@ -10,6 +10,9 @@
 #include "raster.h"
 #include "tool.h"
 #include "typescript.h"
+#include "unpacked.h"
+#include "web.h"
+#include <mgfx/mgfx_log.h>
 #include <algorithm>
 #include <cctype>
 #include <optional>
@@ -226,6 +229,7 @@ void help() {
   mgfx run <entry.js|app.bundle> [options]
   mgfx compile <entry.js> [--include path]... [--root dir] [-o output] [--bundle-only | --upx]
   mgfx compile <entry.js> --screensaver [-o output] [--backend auto|gpu|raster]
+  mgfx compile <entry.js> --web [-o page.html|folder]
   mgfx --version
 
 Run options include --watch (-w), --quiet (-q), --title, --width, --height,
@@ -240,14 +244,22 @@ Compile packages the entry and included files relative to --root (default cwd).
 --out, --output and -o set the destination. --bundle-only omits the native runtime.
 An output ending in .saver (macOS) or .scr (Windows) also selects --screensaver.
 On Linux, --screensaver writes an executable for XScreenSaver or an idle daemon.
+--web writes a page for browsers with WebGPU: a single file if the output ends in
+.html (the default), otherwise a folder to put on a web server.
 --upx compresses Windows .exe and .scr launchers with UPX (MGFX_UPX, beside mgfx.exe or on PATH).
 )";
+}
+
+// What Finder and Explorer leave in folders
+bool isSystemFile(const fs::path& path) {
+    const auto name = path.filename();
+    return name == ".DS_Store" || name == "Thumbs.db" || name == "desktop.ini";
 }
 
 void compile(const fs::path& self, const Args& args, std::string& entryFile) {
     fs::path root = fs::current_path(), output, input;
     std::vector<fs::path> includes;
-    bool dataOnly = false, quiet = false, saver = false;
+    bool dataOnly = false, quiet = false, saver = false, web = false;
     bool upx = false;
     std::string backend;
     for (size_t i = 0; i < args.size(); ++i) {
@@ -262,6 +274,7 @@ void compile(const fs::path& self, const Args& args, std::string& entryFile) {
         else if (arg == "--root") root = value();
         else if (arg == "--bundle-only") dataOnly = true;
         else if (arg == "--screensaver") saver = true;
+        else if (arg == "--web") web = true;
         else if (arg == "--upx") upx = true;
         else if (arg == "--backend") backend = value();
         else if (arg == "-q" || arg == "--quiet") quiet = true;
@@ -281,8 +294,15 @@ void compile(const fs::path& self, const Args& args, std::string& entryFile) {
     }
     auto ext = output.extension().string();
     for (auto& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-    const bool scr = ext == ".scr";
-    const bool macSaver = ext == ".saver";
+    web = web || ext == ".html";
+    if (web) {
+        if (dataOnly || saver || upx || !backend.empty())
+            throw std::runtime_error("--web cannot be combined with --bundle-only, --screensaver, --upx or --backend");
+        if (!mgfx_cli::hasWebRuntime())
+            throw std::runtime_error("This build of mgfx has no browser runtime (see MGFX_CLI_WEB_RUNTIME)");
+    }
+    const bool scr = !web && ext == ".scr";
+    const bool macSaver = !web && ext == ".saver";
     saver = saver || scr || macSaver;
     if (saver) {
 #ifndef _WIN32
@@ -303,21 +323,25 @@ void compile(const fs::path& self, const Args& args, std::string& entryFile) {
 #ifdef MGFX_CLI_QUICKJS
     if (input.extension() != ".ts") project.collectImports();
 #endif
-    if (output.empty()) output = input.stem();
+    if (output.empty()) {
+        output = input.stem();
+        if (web) output += ".html";
+    }
     if (dataOnly && !output.has_extension()) output += ".bundle";
 #ifdef _WIN32
     if (saver && !scr) output += ".scr";
-    else if (!saver && !dataOnly && output.extension() != ".exe") output += ".exe";
+    else if (!saver && !dataOnly && !web && output.extension() != ".exe") output += ".exe";
 #elif defined(__APPLE__)
     if (saver && !macSaver) output += ".saver";
 #endif
     output = fs::absolute(output).lexically_normal();
+    if (!output.has_filename()) output = output.parent_path();  // a folder with a slash at the end
     for (const auto& path : includes) {
         if (fs::is_directory(path)) {
             for (auto it = fs::recursive_directory_iterator(path); it != fs::recursive_directory_iterator{}; ++it) {
                 if (fs::absolute(it->path()).lexically_normal() == output)
                     it.disable_recursion_pending();
-                else if (it->is_regular_file())
+                else if (it->is_regular_file() && !isSystemFile(it->path()))
                     project.add(it->path());
             }
         } else project.add(path);
@@ -334,6 +358,15 @@ void compile(const fs::path& self, const Args& args, std::string& entryFile) {
         if (!project.files.emplace("project/" + entry, js).second ||
             !project.files.emplace("project/" + entry + ".map", js.string() + ".map").second)
             throw std::runtime_error("Included files collide with TypeScript output");
+    }
+    for (const auto& message : describeUnpacked(findUnpacked(project, output), project.entry))
+        mgfx::log::diagnostic("warning", "compile",
+                              (mgfx_cli::jsonDiagnostics() ? "" : "mgfx: warning: ") + message);
+    if (web) {
+        project.files.erase("project/" + entry + ".map");  // the page does not map errors
+        mgfx_cli::writeWeb(output, entry, input.stem().string(), project.files);
+        if (!quiet) std::cout << "Wrote " << output << "\n";
+        return;
     }
 #ifdef __APPLE__
     if (saver) {

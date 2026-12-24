@@ -10,7 +10,9 @@
 #include "raster.h"
 #include "tool.h"
 #include "typescript.h"
+#include "unpacked.h"
 #include "web.h"
+#include <mgfx/mgfx_log.h>
 #include <algorithm>
 #include <cctype>
 #include <optional>
@@ -248,6 +250,12 @@ On Linux, --screensaver writes an executable for XScreenSaver or an idle daemon.
 )";
 }
 
+// What Finder and Explorer leave in folders
+bool isSystemFile(const fs::path& path) {
+    const auto name = path.filename();
+    return name == ".DS_Store" || name == "Thumbs.db" || name == "desktop.ini";
+}
+
 void compile(const fs::path& self, const Args& args, std::string& entryFile) {
     fs::path root = fs::current_path(), output, input;
     std::vector<fs::path> includes;
@@ -333,7 +341,7 @@ void compile(const fs::path& self, const Args& args, std::string& entryFile) {
             for (auto it = fs::recursive_directory_iterator(path); it != fs::recursive_directory_iterator{}; ++it) {
                 if (fs::absolute(it->path()).lexically_normal() == output)
                     it.disable_recursion_pending();
-                else if (it->is_regular_file())
+                else if (it->is_regular_file() && !isSystemFile(it->path()))
                     project.add(it->path());
             }
         } else project.add(path);
@@ -351,6 +359,9 @@ void compile(const fs::path& self, const Args& args, std::string& entryFile) {
             !project.files.emplace("project/" + entry + ".map", js.string() + ".map").second)
             throw std::runtime_error("Included files collide with TypeScript output");
     }
+    for (const auto& message : describeUnpacked(findUnpacked(project, output), project.entry))
+        mgfx::log::diagnostic("warning", "compile",
+                              (mgfx_cli::jsonDiagnostics() ? "" : "mgfx: warning: ") + message);
     if (web) {
         project.files.erase("project/" + entry + ".map");  // the page does not map errors
         mgfx_cli::writeWeb(output, entry, input.stem().string(), project.files);

@@ -123,7 +123,8 @@ mgfx compile sketch.js --include assets --web -o site         # folder for a web
 ```
 
 - Static `import`s are packaged automatically. **Images, sounds, JSON and dynamically
-  imported files are not**, and leaving one out is no compile error, so list each file or
+  imported files are not**. Leaving one out is no error, and `compile` only warns about paths
+  written out in quotes, so list each file or
   folder with `--include` and then test the result from another folder:
   `./MySketch --headless --frames 5 --screenshot check.png --diagnostics=json`.
 - Paths are relative to the current folder, and everything must be inside `--root` (default:

@@ -222,6 +222,27 @@ class Tools(unittest.TestCase):
         self.assertNotEqual(start, frame(6))
         self.assertEqual(start, frame(24))
 
+    def test_unpacked_files(self):
+        for name in ("sounds/a.wav", "sounds/b.wav", "sounds/.DS_Store", "my logo.png", "unused.png"):
+            (self.root / name).parent.mkdir(exist_ok=True)
+            self.write(name, "x")
+        self.write("lib.js", "export const logo = `./my logo.png`;")
+        self.write("game.js", """
+            import {logo} from './lib.js';  // don't trip over this apostrophe
+            const files = ['sounds/a.wav', "res://sounds/b.wav", 'sounds/none.wav', 'game.js', 'x.y'];
+        """)
+        args = ["compile", "game.js", "--bundle-only", "-o", "game.bundle"]
+        lines = self.cli(*args).stderr.splitlines()
+        self.assertEqual(lines, [
+            'mgfx: warning: game.js uses my logo.png, not included (add --include "my logo.png")',
+            "mgfx: warning: game.js uses sounds/a.wav, sounds/b.wav, not included (add --include sounds)"])
+        record = json.loads(self.cli(*args, "--diagnostics=json").stderr.splitlines()[0])
+        self.assertEqual((record["severity"], record["code"]), ("warning", "compile"))
+        self.assertEqual(self.cli(*args, "--include", "sounds", "--include", "my logo.png").stderr, "")
+        bundle = (self.root / "game.bundle").read_bytes()
+        self.assertIn(b"sounds/a.wav", bundle)
+        self.assertNotIn(b".DS_Store", bundle)
+
     def test_web_export(self):
         features = json.loads(self.cli("capabilities", "--json").stdout)["features"]
         if not features["webExport"]:

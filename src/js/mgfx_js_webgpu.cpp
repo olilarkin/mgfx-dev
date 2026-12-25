@@ -3333,6 +3333,18 @@ class GPUOutOfMemoryError extends GPUError {}
 class GPUInternalError extends GPUError {}
 Object.assign(globalThis, {GPUError, GPUValidationError, GPUOutOfMemoryError, GPUInternalError});
 
+// Live reload pauses all wrappers sharing this runtime's native scope stack.
+// Save pop tokens without starting JS jobs in the suspended runtime. On
+// rollback, reopen filters in order and preserve the first captured error.
+const _gpuScopes = [];
+globalThis._mgfxSuspendGPUScopes = () => {
+    for (let i = _gpuScopes.length - 1; i >= 0; --i)
+        _gpuScopes[i].saved.push(_device_popErrorScope());
+};
+globalThis._mgfxResumeGPUScopes = () => {
+    for (const scope of _gpuScopes) _device_pushErrorScope(scope.filter);
+};
+
 class GPUDevice {
     constructor(features) {
         this.queue = new GPUQueue();
@@ -3344,20 +3356,26 @@ class GPUDevice {
         if (filter !== 'validation' && filter !== 'out-of-memory' && filter !== 'internal')
             throw new TypeError('Invalid WebGPU error filter');
         if (!_device_pushErrorScope(filter)) throw new Error('WebGPU device unavailable');
+        _gpuScopes.push({filter, saved: []});
     }
     async popErrorScope() {
-        const id = _device_popErrorScope();
-        if (id === null)
+        const scope = _gpuScopes.pop();
+        if (!scope)
             throw Object.assign(new Error('No WebGPU error scope to pop'), {name: 'OperationError'});
-        let result;
-        while ((result = _device_takeErrorScope(id)) === undefined)
-            await new Promise(resolve => setTimeout(resolve, 0));
-        if (result === null) return null;
-        switch (result.type) {
-            case 'validation': return new GPUValidationError(result.message);
-            case 'out-of-memory': return new GPUOutOfMemoryError(result.message);
-            case 'internal': return new GPUInternalError(result.message);
-            default: throw Object.assign(new Error(result.message || 'WebGPU error scope failed'), {name: 'OperationError'});
+        scope.saved.push(_device_popErrorScope());
+        let first = null;
+        for (const id of scope.saved) {
+            let result;
+            while ((result = _device_takeErrorScope(id)) === undefined)
+                await new Promise(resolve => setTimeout(resolve, 0));
+            first ??= result;
+        }
+        if (first === null) return null;
+        switch (first.type) {
+            case 'validation': return new GPUValidationError(first.message);
+            case 'out-of-memory': return new GPUOutOfMemoryError(first.message);
+            case 'internal': return new GPUInternalError(first.message);
+            default: throw Object.assign(new Error(first.message || 'WebGPU error scope failed'), {name: 'OperationError'});
         }
     }
     createShaderModule(descriptor) {

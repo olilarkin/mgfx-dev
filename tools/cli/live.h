@@ -28,6 +28,9 @@ public:
     bool begin(Sketch& sketch, mgfx::Window& window) {
         if (pending()) return false;
         if (!sketch.js->evaluateString("_mgfxSaveLive()", snapshot_)) return false;
+        // The two runtimes share a native device. Unwind the old scopes before
+        // the candidate can push any, even when it fails during startup.
+        if (!sketch.js->executeScript("_mgfxSuspendGPUScopes()")) return false;
         previous_ = std::move(sketch);
         sourceMap_ = std::move(activeSourceMap);
         pipeline_ = window.postProcessPipeline();
@@ -47,7 +50,8 @@ public:
     // Finish between frames, after all the new sketch's drawing callbacks.
     void finish(Sketch& sketch) {
         if (!pending()) return;
-        if (sketch.failed) {
+        const bool rollback = sketch.failed;
+        if (rollback) {
             std::swap(sketch, previous_);
             activeSourceMap = std::move(sourceMap_);
             if (auto* window = sketch.js->window()) window->setPostProcessPipeline(pipeline_);
@@ -56,6 +60,7 @@ public:
         }
         // Destroy JS before its widget context and resource manager.
         previous_.js.reset();
+        if (rollback) sketch.js->executeScript("_mgfxResumeGPUScopes()");
         previous_ = {};
         sourceMap_ = {};
         pipeline_ = nullptr;

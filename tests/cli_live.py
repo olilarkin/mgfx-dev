@@ -70,6 +70,45 @@ class Live(unittest.TestCase):
             if item["severity"] == "error":
                 self.fail(item)
 
+    def test_webgpu_scopes(self):
+        # The old and candidate runtimes share a native device during --live.
+        setup = """
+            const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+            device.pushErrorScope('validation');
+        """
+        self.edit("main.js", setup + """
+            device.createShaderModule({code: 'invalid WGSL'});
+            device.pushErrorScope('out-of-memory');
+            const save = globalThis._mgfxSaveLive;
+            globalThis._mgfxSaveLive = () => {
+                requestAnimationFrame(async () => {
+                    if (await device.popErrorScope() !== null ||
+                        !(await device.popErrorScope() instanceof GPUValidationError))
+                        throw Error('lost scopes on rollback');
+                    device.pushErrorScope('validation');
+                    console.warn('rolled back');
+                });
+                return save();
+            };
+            requestAnimationFrame(() => console.warn('original'));
+        """)
+        self.launch("main.js", "--live")
+        self.expect("original")
+        self.edit("main.js", setup + "throw Error('reject edit');")
+        self.expect("reject edit", "javascript")
+        self.expect("rolled back")
+        self.edit("main.js", setup + """
+            device.createShaderModule({code: 'invalid WGSL'});
+            requestAnimationFrame(() => requestAnimationFrame(async () => {
+                if (!(await device.popErrorScope() instanceof GPUValidationError))
+                    throw Error('lost replacement scope');
+                console.warn('replacement');
+                window.close();
+            }));
+        """)
+        self.expect("replacement")
+        self.assertEqual(self.proc.wait(5), 0)
+
     def test_live(self):
         self.edit("preset.json", '{"speed": 2, "removed": 1}')
         self.edit("lib.js", "export const value = 12;")

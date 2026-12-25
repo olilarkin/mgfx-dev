@@ -108,6 +108,11 @@ if(NOT log MATCHES "Shared Three.js modules")
   message(FATAL_ERROR "Failed to resolve Three.js modules in bundle: ${log}")
 endif()
 
+check(0 "${CLI}" run "${CMAKE_CURRENT_LIST_DIR}/webgpu_attachments.js" --headless --frames 10 --diagnostics=json)
+if(NOT log MATCHES "WebGPU attachment tests passed")
+  message(FATAL_ERROR "WebGPU attachment tests did not complete: ${log}")
+endif()
+
 check(0 "${CLI}" run "${CMAKE_CURRENT_LIST_DIR}/webgpu_targets.js" --headless --frames 10 --diagnostics=json)
 if(NOT log MATCHES "WebGPU color targets passed")
   message(FATAL_ERROR "WebGPU color target tests did not complete: ${log}")
@@ -121,6 +126,16 @@ endif()
 check(0 "${CLI}" run "${CMAKE_CURRENT_LIST_DIR}/webgpu_error_scopes.js" --headless --frames 10 --diagnostics=json)
 if(NOT log MATCHES "WebGPU error scopes passed")
   message(FATAL_ERROR "WebGPU scope promises did not complete: ${log}")
+endif()
+
+if(WEBGL)
+  # Multiple document elements can still use the shared WebGL drawing buffer.
+  file(WRITE "${work}/gl-canvases.js" [=[
+const a = document.createElement("canvas");
+const b = document.createElementNS(null, "canvas");
+if (!a.getContext("webgl2") || !b.getContext("webgl2")) throw Error("Missing WebGL context");
+]=])
+  check(0 "${CLI}" run gl-canvases.js ${options} --diagnostics=json)
 endif()
 
 if(WIN32 AND WEBGL)

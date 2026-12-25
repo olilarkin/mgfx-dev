@@ -16,6 +16,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <vector>
 #include <jsengine/jsengine.h>
 
 namespace jsengine {
@@ -126,7 +127,12 @@ struct WebGPURegistry {
     // Flag to track if WebGPU context was configured (indicates WebGPU JS mode)
     bool contextConfigured = false;
 
-    std::unique_ptr<PostProcessPipeline> canvasTarget;
+    // A context owns its drawing buffer. Presentation must not keep discarded
+    // document canvases alive.
+    struct CanvasTarget {
+        std::unique_ptr<PostProcessPipeline> pipeline;
+    };
+    std::vector<std::weak_ptr<CanvasTarget>> canvasTargets;
     void finishFrame(Window* window);
     ~WebGPURegistry() { cleanup(); }
 

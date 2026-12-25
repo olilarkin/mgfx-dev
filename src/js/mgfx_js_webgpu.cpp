@@ -25,6 +25,7 @@
 
 #include <jsengine/jsengine.h>
 #include <choc/text/choc_JSON.h>
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <iostream>
@@ -424,7 +425,6 @@ WGPUTextureView resolveTextureView(GPUTextureViewInfo* info, WebGPURegistry& reg
     if (!info) return nullptr;
     // nullptr view means surface texture view
     if (info->view) return info->view;
-    if (registry.canvasTarget) return registry.canvasTarget->sceneTextureView();
     return registry.currentSurfaceTextureView;
 }
 
@@ -433,14 +433,20 @@ WGPUTextureView resolveTextureView(GPUTextureViewInfo* info, WebGPURegistry& reg
 void WebGPURegistry::cleanup()
 {
     releaseSurfaceTextureView(*this);
-    canvasTarget.reset();
+    canvasTargets.clear();
 }
 
 // A document canvas retains its pixels between frames, including when the
 // application renders just once. Present it at the SDL surface resolution.
 void WebGPURegistry::finishFrame(Window* window)
 {
-    if (window && canvasTarget) {
+    std::erase_if(canvasTargets, [](const auto& target) { return target.expired(); });
+    uint64_t totalWidth = 0;
+    for (const auto& ref : canvasTargets) {
+        if (auto target = ref.lock(); target && target->pipeline)
+            totalWidth += target->pipeline->width();
+    }
+    if (window && totalWidth) {
         updateCurrentSurfaceTexture(*this, window->surface());
         if (!currentSurfaceTexture) return;
         currentSurfaceTextureView = wgpuTextureCreateView(currentSurfaceTexture, nullptr);
@@ -458,7 +464,23 @@ void WebGPURegistry::finishFrame(Window* window)
         desc.colorAttachmentCount = 1;
         desc.colorAttachments = &attachment;
         auto pass = wgpuCommandEncoderBeginRenderPass(encoder, &desc);
-        canvasTarget->process(pass);
+        // MGFX has a single window and no CSS layout engine. Tile document
+        // canvases horizontally in proportion to their drawing buffer widths.
+        const auto width = wgpuTextureGetWidth(currentSurfaceTexture);
+        const auto height = wgpuTextureGetHeight(currentSurfaceTexture);
+        uint64_t offset = 0;
+        uint32_t left = 0;
+        for (const auto& ref : canvasTargets) {
+            auto target = ref.lock();
+            if (!target || !target->pipeline) continue;
+            offset += target->pipeline->width();
+            const auto right = static_cast<uint32_t>(offset * width / totalWidth);
+            if (right == left) continue;
+            wgpuRenderPassEncoderSetViewport(pass, static_cast<float>(left), 0,
+                static_cast<float>(right - left), static_cast<float>(height), 0, 1);
+            target->pipeline->process(pass);
+            left = right;
+        }
         wgpuRenderPassEncoderEnd(pass);
         wgpuRenderPassEncoderRelease(pass);
         auto commands = wgpuCommandEncoderFinish(encoder, nullptr);
@@ -943,14 +965,15 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             for (uint32_t i = 0; i < attachmentsValue.size(); ++i) {
                 auto att = attachmentsValue[i];
                 WGPURenderPassColorAttachment colorAttachment{};
-                colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
-
                 // A null entry leaves this color target unused
                 if (att.isVoid() || (att.isObject() && att.hasObjectMember("unused"))) {
+                    colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
                     colorAttachments.push_back(colorAttachment);
                     continue;
                 }
 
+                colorAttachment.depthSlice = static_cast<uint32_t>(
+                    att["depthSlice"].getWithDefault<int64_t>(WGPU_DEPTH_SLICE_UNDEFINED));
                 colorAttachment.view = viewAt(att["viewIndex"].getWithDefault<int64_t>(i));  // default to index i
                 if (!colorAttachment.view) {
                     log::error("beginRenderPassMRT: view not found for attachment {}", i);
@@ -1129,96 +1152,76 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
 
     // ---- Canvas Context ----
 
-    // _gpuContext_configure(format) - configures the canvas context
+    using CanvasHandle = std::shared_ptr<WebGPURegistry::CanvasTarget>;
+    const auto canvasClass = jsContext.registerClass("GPUCanvasContext", [](void* data) {
+        delete static_cast<CanvasHandle*>(data);
+    });
     registerFunc(jsContext, "_gpuContext_configure",
-        [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto formatStr = getArgStr(args, 0, "bgra8unorm");
-            registry.configuredFormat = stringToTextureFormat(formatStr);
-            registry.contextConfigured = true;  // Mark WebGPU mode as active
-            return c.undefined();
-        });
-
-    // _gpuContext_getCurrentTexture(width, height, retain) -> surface marker
-    registerFunc(jsContext, "_gpuContext_getCurrentTexture",
-        [window, &registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            if (window) {
-                int width = getArg<int>(args, 0, 0);
-                int height = getArg<int>(args, 1, 0);
-                auto& target = registry.canvasTarget;
-                if (width > 0 && height > 0 && getArg<bool>(args, 2, false)) {
-                    if (!target || target->format() != registry.configuredFormat) {
-                        target = PostProcessPipeline::Create(window->device(), window->queue(),
-                                                             width, height, registry.configuredFormat);
-                    } else if (target->width() != width || target->height() != height) {
-                        if (!target->resize(width, height)) target.reset();
-                    }
-                    if (target) return c.number(0);
-                } else {
-                    target.reset();
-                }
-            }
-            // Update current surface texture
-            if (window) {
-                updateCurrentSurfaceTexture(registry, window->surface());
-            }
-            // Return 0 as special marker for surface texture
-            return c.number(0);
-        });
-
-    // _texture_createView(textureId) -> GPUTextureView object with private data (surface only)
-    // For surface texture (textureId == 0), returns an object with view = nullptr (marker for surface view)
-    registerFunc(jsContext, "_texture_createView",
-        [window, &registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int textureId = getArg<int>(args, 0, -1);
-
-            WGPUTexture texture = nullptr;
-            if (textureId == 0) {
-                if (registry.canvasTarget) {
-                    auto* info = new GPUTextureViewInfo();
-                    auto obj = c.newInstance(gpuTextureViewClassId);
-                    obj.setPrivateData(info);
-                    return obj;
-                }
-                texture = registry.currentSurfaceTexture;
-            }
-            // TODO: Add support for user-created textures
-
-            if (!texture) {
+        [&registry, canvasClass](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            registry.contextConfigured = true;
+            if (!getArg<bool>(args, 1, false)) {
+                registry.configuredFormat = stringToTextureFormat(getArgStr(args, 0, "bgra8unorm"));
                 return c.null();
             }
+            auto target = std::make_shared<WebGPURegistry::CanvasTarget>();
+            registry.canvasTargets.emplace_back(target);
+            auto obj = c.newInstance(canvasClass);
+            obj.setPrivateData(new CanvasHandle(std::move(target)));
+            return obj;
+        });
 
-            // Create texture view
+    registerFunc(jsContext, "_gpuContext_getCurrentTexture",
+        [window, &registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (!window) return c.null();
+            if (args.empty() || args[0].isNullOrUndefined()) {
+                updateCurrentSurfaceTexture(registry, window->surface());
+                return c.number(0); // direct SDL surface marker
+            }
+            auto* handle = args[0].getPrivateData<CanvasHandle>();
+            const int width = getArg<int>(args, 1, 0);
+            const int height = getArg<int>(args, 2, 0);
+            if (!handle || width <= 0 || height <= 0) return c.null();
+            auto& target = (*handle)->pipeline;
+            const auto format = getArgStr(args, 3, "bgra8unorm");
+            const auto nativeFormat = stringToTextureFormat(format);
+            if (!target || target->format() != nativeFormat) {
+                target = PostProcessPipeline::Create(window->device(), window->queue(), width, height,
+                                                     nativeFormat, window->surfaceFormat());
+            } else if (target->width() != width || target->height() != height) {
+                if (!target->resize(width, height)) target.reset();
+            }
+            if (!target) return c.null();
+
+            // Views and copies refer to the acquired texture even if another
+            // canvas is acquired or resized before commands are submitted.
+            auto* info = new GPUTextureInfo();
+            info->texture = target->sceneTexture();
+            wgpuTextureAddRef(info->texture);
+            info->width = static_cast<uint32_t>(width);
+            info->height = static_cast<uint32_t>(height);
+            info->format = format;
+            info->isSurface = true;
+            auto obj = c.newInstance(gpuTextureClassId);
+            obj.setPrivateData(info);
+            return obj;
+        });
+
+    registerFunc(jsContext, "_texture_createView",
+        [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
+            if (!registry.currentSurfaceTexture) return c.null();
             WGPUTextureViewDescriptor viewDesc{};
             viewDesc.format = registry.configuredFormat;
             viewDesc.dimension = WGPUTextureViewDimension_2D;
-            viewDesc.baseMipLevel = 0;
             viewDesc.mipLevelCount = 1;
-            viewDesc.baseArrayLayer = 0;
             viewDesc.arrayLayerCount = 1;
             viewDesc.aspect = WGPUTextureAspect_All;
-
-            WGPUTextureView view = wgpuTextureCreateView(texture, &viewDesc);
+            auto view = wgpuTextureCreateView(registry.currentSurfaceTexture, &viewDesc);
             if (!view) return c.null();
-
-            // For surface texture, store in special slot and return object with nullptr marker
-            if (textureId == 0) {
-                if (registry.currentSurfaceTextureView) {
-                    wgpuTextureViewRelease(registry.currentSurfaceTextureView);
-                }
-                registry.currentSurfaceTextureView = view;
-                // Return object with nullptr to indicate "use currentSurfaceTextureView"
-                auto* info = new GPUTextureViewInfo();
-                info->view = nullptr;  // nullptr = surface texture view marker
-                auto obj = c.newInstance(gpuTextureViewClassId);
-                obj.setPrivateData(info);
-                return obj;
-            }
-
-            // For user textures, return object with actual view
-            auto* info = new GPUTextureViewInfo();
-            info->view = view;
+            if (registry.currentSurfaceTextureView)
+                wgpuTextureViewRelease(registry.currentSurfaceTextureView);
+            registry.currentSurfaceTextureView = view;
             auto obj = c.newInstance(gpuTextureViewClassId);
-            obj.setPrivateData(info);
+            obj.setPrivateData(new GPUTextureViewInfo());
             return obj;
         });
 
@@ -2568,8 +2571,6 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             auto texture = [&](size_t i) {
                 WGPUTexelCopyTextureInfo info{};
                 if (args[i].isNumber()) {
-                    if (registry.canvasTarget) info.texture = registry.canvasTarget->sceneTexture();
-                    else
                     info.texture = registry.currentSurfaceTexture;
                 } else if (auto* tex = args[i].getPrivateData<GPUTextureInfo>()) {
                     info.texture = tex->texture;
@@ -2854,8 +2855,8 @@ class GPUTexture {
         this.dimension = '2d';
     }
     createView(descriptor = {}) {
-        if (this._isSurface) {
-            // Surface texture uses special view creation (ID-based for surface)
+        if (this._isSurface && this._native === 0) {
+            // Only the direct SDL surface uses a late-bound view.
             const native = _texture_createView(0);  // 0 = surface texture marker
             return new GPUTextureView(native);
         } else {
@@ -2863,7 +2864,7 @@ class GPUTexture {
             // User-created texture with full descriptor support
             // Parameters: format, dimension, baseMipLevel, mipLevelCount, baseArrayLayer, arrayLayerCount, aspect
             const format = descriptor.format || this.format;
-            const dimension = descriptor.dimension || '2d';
+            const dimension = descriptor.dimension || this.dimension;
             const baseMipLevel = descriptor.baseMipLevel || 0;
             const mipLevelCount = descriptor.mipLevelCount ?? (this.mipLevelCount - baseMipLevel);
             const baseArrayLayer = descriptor.baseArrayLayer || 0;
@@ -3093,26 +3094,33 @@ class GPUCommandBuffer {
         this._native = native;
     }
 }
-
+)JS"
+// Keep each part of the preamble below MSVC's 16 KiB literal limit.
+R"JS(
 class GPUCommandEncoder {
     constructor(native) {
         this._native = native;
     }
     beginRenderPass(descriptor) {
         if (!this._native) return null;
-        // Check for multiple render targets
-        if (descriptor.colorAttachments.length > 1) {
+        // The general descriptor path carries a depth slice per color target,
+        // including slice zero and passes with a separate depth attachment.
+        if (descriptor.colorAttachments.length > 1 || descriptor.colorAttachments[0]?.depthSlice !== undefined) {
             // Pass views, resolve targets and the depth view as separate args;
             // the JSON refers to them by index
             const views = [];
             const addView = v => (views.push(v._native), views.length - 1);
             const colorAttachments = descriptor.colorAttachments.map(att => {
                 if (!att) return { unused: true };
+                if (att.depthSlice !== undefined &&
+                    (!Number.isInteger(att.depthSlice) || att.depthSlice < 0 || att.depthSlice >= 0xffffffff))
+                    throw new TypeError('Invalid WebGPU depthSlice');
                 const cv = att.clearValue;
                 const c = Array.isArray(cv) ? {r: cv[0], g: cv[1], b: cv[2], a: cv[3]}
                     : cv || { r: 0, g: 0, b: 0, a: 1 };
                 return {
                     viewIndex: addView(att.view),
+                    depthSlice: att.depthSlice,
                     resolveIndex: att.resolveTarget ? addView(att.resolveTarget) : -1,
                     clearR: c.r, clearG: c.g, clearB: c.b, clearA: c.a,
                     loadOp: att.loadOp || 'clear',
@@ -3571,13 +3579,18 @@ class GPUCanvasContext {
     }
     configure(config) {
         this._format = config.format || 'bgra8unorm';
-        _gpuContext_configure(this._format);
+        if (!this._target) this._target = _gpuContext_configure(this._format, this._retain);
+        this._texture = null;
         this._configured = true;
     }
     getCurrentTexture() {
         const {width, height} = this.canvas;
-        const textureId = _gpuContext_getCurrentTexture(width, height, this._retain);
-        return new GPUTexture(textureId, width, height, this._format, true);
+        if (this._target && this._texture?.width === width && this._texture.height === height)
+            return this._texture;
+        const native = _gpuContext_getCurrentTexture(this._target, width, height, this._format);
+        if (native === null) throw new Error('WebGPU canvas texture unavailable');
+        this._texture = new GPUTexture(native, width, height, this._format, true);
+        return this._texture;
     }
     getPreferredFormat() {
         return _gpu_getSurfaceFormat();
@@ -3696,8 +3709,7 @@ globalThis.VideoFrame = class VideoFrame {
 };
 
 // A browser canvas may request a different resolution from the SDL surface.
-const _surfaceCanvas = {
-    style: {},
+const _canvasPrototype = {
     get width() { return this._width ?? _gpu_getCanvasWidth(); },
     set width(value) { this._width = Math.max(1, Math.floor(value)); },
     get height() { return this._height ?? _gpu_getCanvasHeight(); },
@@ -3708,7 +3720,15 @@ const _surfaceCanvas = {
         return {left: 0, top: 0, width: this.clientWidth, height: this.clientHeight,
                 right: this.clientWidth, bottom: this.clientHeight, x: 0, y: 0};
     },
-    getContext(type) { return type === 'webgpu' ? _documentContext : canvas.getContext(type); },
+    getContext(type, options) {
+        if (type !== 'webgpu' || !navigator.gpu) return canvas.getContext.call(this, type, options);
+        if (!this._context) {
+            this._context = new GPUCanvasContext();
+            this._context.canvas = this;
+            this._context._retain = true;
+        }
+        return this._context;
+    },
     addEventListener(type, cb) {
         if (type !== 'wheel') return canvas.addEventListener(type, cb);
         // SDL reports wheel steps with positive Y upward. Browser clients
@@ -3738,28 +3758,36 @@ const _surfaceCanvas = {
     hasPointerCapture(id) { return this._capture === id; },
     releasePointerCapture(id) { if (this._capture === id) delete this._capture; }
 };
-const _documentContext = new GPUCanvasContext();
-_documentContext.canvas = _surfaceCanvas;
-_documentContext._retain = true;
+function _createDocumentCanvas() {
+    return Object.assign(Object.create(_canvasPrototype), {style: {}});
+}
+const _surfaceCanvas = _createDocumentCanvas();
+const _attachedCanvases = new Set();
 _webgpuContext.canvas = _surfaceCanvas;
 globalThis.HTMLImageElement = Image;
 globalThis.document = {
-    body: { appendChild(element) { return element; } },
+    body: { appendChild(element) {
+        if (_canvasPrototype.isPrototypeOf(element)) _attachedCanvases.add(element);
+        return element;
+    } },
     createElement(tag) {
         if (tag.toLowerCase() === 'img') return new Image();
-        if (tag.toLowerCase() === 'canvas') return _surfaceCanvas;
+        if (tag.toLowerCase() === 'canvas') return _createDocumentCanvas();
         throw new Error('Unsupported element: ' + tag);
     },
     createElementNS(ns, tag) { return this.createElement(tag); },
-    getElementById(id) { return id === (_surfaceCanvas.id || 'canvas') ? _surfaceCanvas : null; },
+    getElementById(id) {
+        for (const el of _attachedCanvases) if (el.id === id) return el;
+        return id === (_surfaceCanvas.id || 'canvas') ? _surfaceCanvas : null;
+    },
     querySelector(selector) {
         if (selector.startsWith('#')) return this.getElementById(selector.slice(1));
-        return selector === 'canvas' ? _surfaceCanvas : null;
+        return selector === 'canvas' ? (_attachedCanvases.values().next().value ?? _surfaceCanvas) : null;
     },
     addEventListener: canvas.addEventListener,
     removeEventListener: canvas.removeEventListener
 };
-_surfaceCanvas.ownerDocument = window.document = document;
+_canvasPrototype.ownerDocument = window.document = document;
 // The document has one layout box. Its physical size follows SDL, independent
 // of changes to the canvas drawing buffer made inside a resize callback.
 globalThis.ResizeObserver = window.ResizeObserver = class ResizeObserver {
@@ -3767,8 +3795,9 @@ globalThis.ResizeObserver = window.ResizeObserver = class ResizeObserver {
         this._callback = callback;
     }
     observe(target) {
-        if (target !== _surfaceCanvas) throw new TypeError('Expected the document canvas');
+        if (!_canvasPrototype.isPrototypeOf(target)) throw new TypeError('Expected a document canvas');
         if (this._listener) return;
+        this._target = target;
         const notify = () => {
             if (this._pending != null) return;
             this._pending = requestAnimationFrame(() => {
@@ -3789,12 +3818,12 @@ globalThis.ResizeObserver = window.ResizeObserver = class ResizeObserver {
         notify();
     }
     unobserve(target) {
-        if (target === _surfaceCanvas) this.disconnect();
+        if (target === this._target) this.disconnect();
     }
     disconnect() {
         if (this._listener) window.removeEventListener('resize', this._listener);
         if (this._pending != null) cancelAnimationFrame(this._pending);
-        this._listener = this._pending = this._size = null;
+        this._target = this._listener = this._pending = this._size = null;
     }
 };
 globalThis.self = globalThis;

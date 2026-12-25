@@ -1006,8 +1006,16 @@ interface GPUQueue {
     writeTexture(dest: MGFX.TextureCopy, data: ArrayBuffer | ArrayBufferView, layout: MGFX.DataLayout, size: MGFX.Extent): void;
     copyExternalImageToTexture(source: object, dest: MGFX.TextureCopy, size: MGFX.Extent): void;
 }
+interface GPURenderPassColorAttachment {
+    view: GPUTextureView;
+    depthSlice?: number;
+    resolveTarget?: GPUTextureView;
+    clearValue?: number[] | { r: number; g: number; b: number; a: number };
+    loadOp?: "clear" | "load";
+    storeOp?: "store" | "discard";
+}
 interface GPUCommandEncoder {
-    beginRenderPass(descriptor: { colorAttachments: (object | null)[]; depthStencilAttachment?: object; label?: string }): GPURenderPassEncoder;
+    beginRenderPass(descriptor: { colorAttachments: (GPURenderPassColorAttachment | null)[]; depthStencilAttachment?: object; label?: string }): GPURenderPassEncoder;
     beginComputePass(descriptor?: object): GPUComputePassEncoder;
     copyTextureToTexture(source: MGFX.TextureCopy, dest: MGFX.TextureCopy, size: MGFX.Extent): void;
     copyTextureToBuffer(source: MGFX.TextureCopy, dest: MGFX.DataLayout & { buffer: GPUBuffer }, size: MGFX.Extent): void;

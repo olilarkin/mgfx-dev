@@ -133,9 +133,16 @@ std::unique_ptr<PostProcessPipeline> PostProcessPipeline::Create(
     int height,
     WGPUTextureFormat format)
 {
+    return Create(device, queue, width, height, format, format);
+}
+
+std::unique_ptr<PostProcessPipeline> PostProcessPipeline::Create(
+    WGPUDevice device, WGPUQueue queue, int width, int height,
+    WGPUTextureFormat format, WGPUTextureFormat outputFormat)
+{
     auto pipeline = std::unique_ptr<PostProcessPipeline>(
         new PostProcessPipeline(device, queue, width, height, format));
-    if (!pipeline->initialize()) {
+    if (!pipeline->initialize(outputFormat)) {
         return nullptr;
     }
     return pipeline;
@@ -156,9 +163,9 @@ PostProcessPipeline::~PostProcessPipeline() {
     releaseTextures();
 }
 
-bool PostProcessPipeline::initialize() {
+bool PostProcessPipeline::initialize(WGPUTextureFormat outputFormat) {
     if (!createTextures(false)) return false;
-    if (!createBlitPipeline()) return false;
+    if (!createBlitPipeline(outputFormat)) return false;
     return true;
 }
 
@@ -217,7 +224,7 @@ void PostProcessPipeline::releaseTextures() {
     if (pongTexture_) { wgpuTextureRelease(pongTexture_); pongTexture_ = nullptr; }
 }
 
-bool PostProcessPipeline::createBlitPipeline() {
+bool PostProcessPipeline::createBlitPipeline(WGPUTextureFormat outputFormat) {
     // Create shader module
     WGPUShaderSourceWGSL wgslSource = {};
     wgslSource.chain.sType = WGPUSType_ShaderSourceWGSL;
@@ -246,7 +253,7 @@ bool PostProcessPipeline::createBlitPipeline() {
 
     // Create pipeline
     blitPipeline_ = PostProcessEffect::createFullscreenPipeline(
-        device_, shaderModule, blitLayout_, format_);
+        device_, shaderModule, blitLayout_, outputFormat);
 
     // Create sampler
     blitSampler_ = PostProcessEffect::createLinearSampler(device_);

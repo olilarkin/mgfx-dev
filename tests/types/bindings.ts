@@ -91,6 +91,12 @@ async function optionalFeatures() {
         if (target) ctx.drawImage(target, 0, 0);
         const encoder = device.createCommandEncoder();
         target?.beginRenderPass(encoder)?.end();
+        const volume = device.createTexture({
+            size: [4, 4, 3], dimension: "3d", format: "rgba8unorm", usage: GPUTextureUsage.RENDER_ATTACHMENT
+        });
+        if (volume) encoder.beginRenderPass({colorAttachments: [
+            {view: volume.createView(), depthSlice: 0, loadOp: "clear", storeOp: "store"}
+        ]}).end();
         device.queue.submit([encoder.finish()]);
         const error = await device.popErrorScope();
         if (error instanceof GPUValidationError) console.log(error.message);

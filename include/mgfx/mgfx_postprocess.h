@@ -75,6 +75,11 @@ public:
         int height,
         WGPUTextureFormat format = WGPUTextureFormat_BGRA8Unorm);
 
+    // A retained canvas can use a different format from the presentation surface.
+    static std::unique_ptr<PostProcessPipeline> Create(
+        WGPUDevice device, WGPUQueue queue, int width, int height,
+        WGPUTextureFormat format, WGPUTextureFormat outputFormat);
+
     ~PostProcessPipeline();
 
     // Non-copyable
@@ -121,10 +126,10 @@ public:
 private:
     PostProcessPipeline(WGPUDevice device, WGPUQueue queue, int width, int height, WGPUTextureFormat format);
 
-    bool initialize();
+    bool initialize(WGPUTextureFormat outputFormat);
     bool createTextures(bool needIntermediates);
     void releaseTextures();
-    bool createBlitPipeline();
+    bool createBlitPipeline(WGPUTextureFormat outputFormat);
     void releaseBlitPipeline();
 
     WGPUDevice device_ = nullptr;

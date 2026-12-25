@@ -89,7 +89,8 @@ For custom loaders, use `await fetch('res://models/mesh.bin')`, check `response.
 - For depth-only rendering, pair an empty `fragment.targets` array with `colorAttachments: []` and a depth/stencil attachment. The fragment shader still runs, so it can discard fragments or write depth.
 - Use `await shaderModule.getCompilationInfo()` for WGSL diagnostics. Each entry in `messages` includes the severity, message and source location. Offsets and lengths use JavaScript UTF-16 code units. Pipeline validation can fail even when the shader has no compilation messages.
 - In builds without WebGL, MGFX aliases `WebGLRenderer` from `three` to Three's `WebGPURenderer`. Initialization is asynchronous. Calling `render()` before initialization can log a Three.js warning. GLSL materials require the WebGL build.
-- One document canvas fills the native window. Its drawing buffer can have a different size from the window. Set its size on resize as in [main.js](main.js). MGFX's existing global `canvas` retains its logical dimensions for 2D scripts.
+- For a 3D render target, use a 3D view and set `depthSlice` on each color attachment. Use `0` for the first slice. For a 2D array, select the layer on the view and omit `depthSlice`.
+- Document canvases have independent WebGPU drawing buffers. One fills the native window. MGFX presents multiple buffers side by side in configuration order, with widths proportional to their pixel widths. This layout does not interpret CSS. Set each buffer size on resize as in [main.js](main.js). WebGL still shares one drawing buffer. The global `canvas` retains its logical dimensions for 2D scripts.
 - The runtime provides canvas and image creation, mouse-backed pointer events, wheel input and animation frames. General HTML layout, Web Workers and video decoding remain unavailable. Models requiring worker-based Draco or KTX2 decoders need further integration. Device loss notifications are unavailable.
 
 ## Native checks

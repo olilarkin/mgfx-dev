@@ -217,17 +217,19 @@ R"JS(
         active = gl;
         return gl;
     };
-    for (const el of [canvas,document.createElement('canvas')]) {
-        const original = el.getContext;
-        el.getContext = function(type,options) {
-            if (!isGL(type)) return original.call(this,type,options);
-            const gl = _createWebGL(this,type,options);
-            if (gl) {
-                globalThis._presentWebGL = () => gl._present(window.innerWidth,window.innerHeight);
-                native('autoPresent');
-            }
-            return gl;
-        };
-    }
+    // Document canvases have independent WebGPU targets, but ANGLE still
+    // provides a single shared drawing buffer for document WebGL clients.
+    let documentCanvas;
+    const original = canvas.getContext;
+    canvas.getContext = function(type,options) {
+        if (!isGL(type)) return original.call(this,type,options);
+        const element = this === canvas ? canvas : (documentCanvas ??= this);
+        const gl = _createWebGL(element,type,options);
+        if (gl) {
+            globalThis._presentWebGL = () => gl._present(window.innerWidth,window.innerHeight);
+            native('autoPresent');
+        }
+        return gl;
+    };
 })();
 )JS"

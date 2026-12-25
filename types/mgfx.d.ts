@@ -939,10 +939,20 @@ interface GPUCanvasContext {
     getCurrentTexture(): GPUTexture;
     getPreferredFormat(): string;
 }
+type GPUErrorFilter = "validation" | "out-of-memory" | "internal";
+declare abstract class GPUError {
+    readonly message: string;
+    protected constructor(message: string);
+}
+declare class GPUValidationError extends GPUError { constructor(message: string) }
+declare class GPUOutOfMemoryError extends GPUError { constructor(message: string) }
+declare class GPUInternalError extends GPUError { constructor(message: string) }
 interface GPUDevice {
     readonly queue: GPUQueue;
     readonly limits: Record<string, number>;
     readonly features: Set<string>;
+    pushErrorScope(filter: GPUErrorFilter): void;
+    popErrorScope(): Promise<GPUError | null>;
     createShaderModule(descriptor: { code: string; label?: string }): GPUShaderModule;
     createRenderPipeline(descriptor: MGFX.RenderPipeline): GPURenderPipeline;
     createRenderPipelineAsync(descriptor: MGFX.RenderPipeline): Promise<GPURenderPipeline>;

@@ -25,6 +25,7 @@
 
 #include <jsengine/jsengine.h>
 #include <choc/text/choc_JSON.h>
+#include <atomic>
 #include <cstring>
 #include <iostream>
 #include <memory>
@@ -35,6 +36,39 @@
 namespace mgfx {
 
 namespace {
+
+// Dawn may complete a pop immediately, on another thread, or after the
+// script has been unloaded. Never retain JS values in the callback.
+struct ScopeResult {
+    std::atomic<bool> ready{false};
+    WGPUPopErrorScopeStatus status{};
+    WGPUErrorType type{};
+    std::string message;
+};
+
+struct ErrorScopes {
+    WGPUDevice device = nullptr;
+    size_t depth = 0;
+    uint32_t nextId = 0;
+    std::unordered_map<uint32_t, std::shared_ptr<ScopeResult>> pending;
+
+    void pop(WGPUPopErrorScopeCallbackInfo callback) {
+        wgpuDevicePopErrorScope(device, callback);
+        if (--depth == 0) {
+            wgpuDeviceRelease(device);
+            device = nullptr;
+        }
+    }
+
+    ~ErrorScopes() {
+        // A failed script must not leave the shared device capturing errors
+        // across reloads. Outstanding pops own their callback state separately.
+        WGPUPopErrorScopeCallbackInfo discard{};
+        discard.mode = WGPUCallbackMode_AllowSpontaneous;
+        discard.callback = [](WGPUPopErrorScopeStatus, WGPUErrorType, WGPUStringView, void*, void*) {};
+        while (depth) pop(discard);
+    }
+};
 
 #ifdef __EMSCRIPTEN__
 // Buffer maps that _buffer_mapAsync() started: 0 (pending), 1 (mapped), 2 (failed)
@@ -557,6 +591,77 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
     registerFunc(jsContext, "_gpu_requestDevice", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
         return c.number(1);
     });
+
+    // ---- Error scopes (one shared device per script runtime) ----
+    auto scopes = std::make_shared<ErrorScopes>();
+    registerFunc(jsContext, "_device_pushErrorScope",
+        [window, scopes](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (!window || !window->device()) return c.boolean(false);
+            const auto filter = getArgStr(args, 0);
+            WGPUErrorFilter nativeFilter;
+            if (filter == "validation") nativeFilter = WGPUErrorFilter_Validation;
+            else if (filter == "out-of-memory") nativeFilter = WGPUErrorFilter_OutOfMemory;
+            else if (filter == "internal") nativeFilter = WGPUErrorFilter_Internal;
+            else return c.boolean(false);
+            if (scopes->depth == 0) {
+                scopes->device = window->device();
+                wgpuDeviceAddRef(scopes->device);
+            }
+            wgpuDevicePushErrorScope(scopes->device, nativeFilter);
+            ++scopes->depth;
+            return c.boolean(true);
+        });
+
+    registerFunc(jsContext, "_device_popErrorScope",
+        [scopes](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
+            if (!scopes->depth) return c.null();
+            do { ++scopes->nextId; } while (scopes->pending.contains(scopes->nextId));
+            const auto id = scopes->nextId;
+            auto result = std::make_shared<ScopeResult>();
+            scopes->pending.emplace(id, result);
+            WGPUPopErrorScopeCallbackInfo callback{};
+            callback.mode = WGPUCallbackMode_AllowSpontaneous;
+            callback.userdata1 = new std::shared_ptr<ScopeResult>(result);
+            callback.callback = [](WGPUPopErrorScopeStatus status, WGPUErrorType type,
+                                   WGPUStringView message, void* data, void*) {
+                std::unique_ptr<std::shared_ptr<ScopeResult>> owner(static_cast<std::shared_ptr<ScopeResult>*>(data));
+                auto& out = **owner;
+                out.status = status;
+                out.type = type;
+                if (message.data) {
+                    if (message.length == WGPU_STRLEN) out.message = message.data;
+                    else out.message.assign(message.data, message.length);
+                }
+                out.ready.store(true, std::memory_order_release);
+            };
+            scopes->pop(callback);
+            return c.number(id);
+        });
+
+    registerFunc(jsContext, "_device_takeErrorScope",
+        [scopes](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            const auto it = scopes->pending.find(static_cast<uint32_t>(getArg<int>(args, 0, 0)));
+            if (it == scopes->pending.end()) return c.object();
+            const auto& result = *it->second;
+            if (!result.ready.load(std::memory_order_acquire)) return c.undefined();
+            const char* type = "operation";
+            if (result.status == WGPUPopErrorScopeStatus_Success) {
+                switch (result.type) {
+                    case WGPUErrorType_NoError:
+                        scopes->pending.erase(it);
+                        return c.null();
+                    case WGPUErrorType_Validation: type = "validation"; break;
+                    case WGPUErrorType_OutOfMemory: type = "out-of-memory"; break;
+                    case WGPUErrorType_Internal: type = "internal"; break;
+                    default: break;
+                }
+            }
+            auto out = c.object();
+            out.setProperty("type", c.string(type));
+            out.setProperty("message", c.string(result.message));
+            scopes->pending.erase(it);
+            return out;
+        });
 
     // ---- Shader Module ----
 
@@ -3223,12 +3328,42 @@ class GPUQueue {
     }
 }
 
+class GPUError {
+    constructor(message) {
+        Object.defineProperty(this, 'message', {value: String(message), enumerable: true});
+    }
+}
+class GPUValidationError extends GPUError {}
+class GPUOutOfMemoryError extends GPUError {}
+class GPUInternalError extends GPUError {}
+Object.assign(globalThis, {GPUError, GPUValidationError, GPUOutOfMemoryError, GPUInternalError});
+
 class GPUDevice {
     constructor() {
         this.queue = new GPUQueue();
         this.limits = _gpu_getLimits();
         this.features = new Set();
         this.lost = new Promise(() => {});
+    }
+    pushErrorScope(filter) {
+        if (filter !== 'validation' && filter !== 'out-of-memory' && filter !== 'internal')
+            throw new TypeError('Invalid WebGPU error filter');
+        if (!_device_pushErrorScope(filter)) throw new Error('WebGPU device unavailable');
+    }
+    async popErrorScope() {
+        const id = _device_popErrorScope();
+        if (id === null)
+            throw Object.assign(new Error('No WebGPU error scope to pop'), {name: 'OperationError'});
+        let result;
+        while ((result = _device_takeErrorScope(id)) === undefined)
+            await new Promise(resolve => setTimeout(resolve, 0));
+        if (result === null) return null;
+        switch (result.type) {
+            case 'validation': return new GPUValidationError(result.message);
+            case 'out-of-memory': return new GPUOutOfMemoryError(result.message);
+            case 'internal': return new GPUInternalError(result.message);
+            default: throw Object.assign(new Error(result.message || 'WebGPU error scope failed'), {name: 'OperationError'});
+        }
     }
     createShaderModule(descriptor) {
         const native = _device_createShaderModule(descriptor.code);

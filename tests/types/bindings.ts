@@ -73,11 +73,16 @@ async function optionalFeatures() {
     }
     if (navigator.gpu) {
         const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+        device.pushErrorScope("validation");
+        // @ts-expect-error Unsupported error filter.
+        device.pushErrorScope("warning");
         const target = createOffscreen3DTexture(256, 256);
         if (target) ctx.drawImage(target, 0, 0);
         const encoder = device.createCommandEncoder();
         target?.beginRenderPass(encoder)?.end();
         device.queue.submit([encoder.finish()]);
+        const error = await device.popErrorScope();
+        if (error instanceof GPUValidationError) console.log(error.message);
     }
     if (typeof AudioContext !== "undefined") {
         const audio = new AudioContext();

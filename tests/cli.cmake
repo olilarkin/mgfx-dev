@@ -86,6 +86,33 @@ endif()
 if(NOT source STREQUAL bundle OR NOT source STREQUAL app)
   message(FATAL_ERROR "Rendered images differ")
 endif()
+
+# Model the shared nodes module used by Three.js r188, without downloading npm
+# dependencies. A bundled copy must work even after the source tree is moved.
+set(three "${work}/three/node_modules/three/build")
+file(MAKE_DIRECTORY "${three}")
+file(WRITE "${three}/three.core.js" "export const core = {};")
+file(WRITE "${three}/three.nodes.js" "export { core } from './three.core.js'; export const nodes = {};")
+file(WRITE "${three}/three.webgpu.js" "export { core } from './three.core.js'; export { nodes } from './three.nodes.js';")
+file(WRITE "${three}/three.tsl.js" "export { core, nodes } from './three.nodes.js';")
+file(WRITE "${work}/three/main.js" [=[
+import * as gpu from 'three/webgpu';
+import * as tsl from 'three/tsl';
+if (gpu.core !== tsl.core || gpu.nodes !== tsl.nodes) throw Error('Duplicate Three.js modules');
+console.log('Shared Three.js modules');
+]=])
+check(0 "${CLI}" compile three/main.js --root three --bundle-only -o dist/three.bundle)
+file(RENAME "${work}/three" "${work}/three-hidden")
+check(0 "${CLI}" run dist/three.bundle ${options} --diagnostics=json)
+if(NOT log MATCHES "Shared Three.js modules")
+  message(FATAL_ERROR "Failed to resolve Three.js modules in bundle: ${log}")
+endif()
+
+check(0 "${CLI}" run "${CMAKE_CURRENT_LIST_DIR}/webgpu_error_scopes.js" --headless --frames 10 --diagnostics=json)
+if(NOT log MATCHES "WebGPU error scopes passed")
+  message(FATAL_ERROR "WebGPU scope promises did not complete: ${log}")
+endif()
+
 if(WIN32 AND WEBGL)
   # Exercise the delay loader and catch accidental linkage to desktop GL.
   file(WRITE "${work}/gl.js" [=[

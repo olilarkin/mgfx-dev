@@ -20,13 +20,14 @@ std::optional<std::string> resolveModule(const std::filesystem::path& moduleDir,
     }
 
     // QuickJS normalizes relative imports against the public module
-    // name, so ./three.core.js inside three/webgpu is three/three.core.js.
+    // name. Both three/webgpu and three/tsl import ./three.nodes.js in r188.
     constexpr std::string_view addons = "three/addons/";
+    const bool sibling = specifier == "three/three.core.js" || specifier == "three/three.nodes.js";
     if (specifier == "three" || specifier == "three/webgpu" ||
 #ifdef MGFX_HAS_WEBGL
         specifier == "three/webgl" ||
 #endif
-        specifier == "three/tsl" || specifier == "three/three.core.js" ||
+        specifier == "three/tsl" || sibling ||
         specifier.starts_with(addons)) {
         // Keep a single module identity across add-ons and application imports.
         if (specifier == "three")
@@ -47,8 +48,8 @@ std::optional<std::string> resolveModule(const std::filesystem::path& moduleDir,
                     return readFile(package / "examples/jsm" / specifier.substr(addons.size()));
                 if (specifier == "three/tsl")
                     return readFile(package / "build/three.tsl.js");
-                if (specifier == "three/three.core.js")
-                    return readFile(package / "build/three.core.js");
+                if (sibling)
+                    return readFile(package / "build" / importPath.filename());
                 return readFile(package / "build/three.webgpu.js");
             }
             if (dir == dir.parent_path()) break;

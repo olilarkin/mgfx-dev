@@ -104,6 +104,44 @@ For custom loaders, use `await fetch('res://models/mesh.bin')`, check `response.
 
 Check for `Three.js smoke test passed` and no JavaScript or WebGPU errors. The test verifies module identity and buffer readback. Its screenshot should show a textured cube after one draw. The second capture should show a lit cyan knot against a dark blue background.
 
+## Three.js r188 CLI regression suite
+
+The [r188 baseline](benchmark/r188/baseline.json) records each of the 620 examples from Three.js `0fe7e6bb91025073059da5e532e569a2e0f377a0` on macOS arm64 with MGFX `51c2578` from [PR #127](https://github.com/olilarkin/mgfx-dev/pull/127). The original r180 example and visual benchmark remain available below.
+
+Use Node.js 22.11 or newer, Git, a GPU session with symlink support and a QuickJS CLI with WebGL and WebGPU enabled. The harness executes code from a trusted local Three.js checkout, including the upstream image comparator. It verifies the commit and checks for tracked changes. Use a separate worktree if your development checkout has moved.
+
+```sh
+# From the MGFX repository root
+make cli
+npm ci --prefix examples/three_js
+npm test --prefix examples/three_js
+
+# If needed, create a pinned worktree from a local clone containing the commit
+git -C ../three.js worktree add --detach "$PWD/build/three-r188-source" 0fe7e6bb91025073059da5e532e569a2e0f377a0
+THREE="$PWD/build/three-r188-source"
+
+# Eleven representative WebGL and WebGPU examples, then the full suite
+npm run benchmark:r188 --prefix examples/three_js -- --source "$THREE" --smoke
+npm run benchmark:r188 --prefix examples/three_js -- --source "$THREE"
+
+# Repeat selected cases on one worker
+npm run benchmark:r188 --prefix examples/three_js -- --source "$THREE" --jobs 1 webgpu_mrt_mask webgpu_depth_texture
+```
+
+Set `THREE` to an existing absolute checkout path to skip the worktree step. Use `--exe PATH` for another CLI or `--output DIR` to change the report parent. npm resolves relative paths inside `examples/three_js`. Each run creates a fresh folder under `build/three-r188/` by default. Open `index.html` to filter regressions and compare captures, references, differences and logs. The folder also contains `changes.json`, `results.json`, `matrix.csv` and an API presence probe in `surface.json`. Generated files stay local.
+
+| Mode | Baseline draws | Baseline visual matches |
+| --- | ---: | ---: |
+| Stock inline modules with draw instrumentation | 46 | Timing varies, informational only |
+| Adapted modules with deterministic timing and page stand-ins | 344 | 202 |
+| WebGPU subset of adapted modules (256 cases) | 158 | 111 |
+
+Both modes run all selected examples, including upstream exceptions, in separate processes with four workers by default (`--jobs 1` through `6`). Each process has 20 seconds to capture eight frames at 800×500. A draw needs a graphics draw call, a WebGPU submission when applicable, a capture and no detected errors. Adapted mode also supplies local import aliases, basic containers, inline shader text and replacements for GUI, stats and inspector panels. It leaves the graphics implementations intact. For visual checks the upstream box filter reduces opaque RGB to 400×250. A match needs a non-flat frame with fewer than 100 pixels over the 0.1 distance threshold.
+
+The suite exits nonzero for lost draws, lost adapted matches, newly flat adapted draws, WebGPU device errors, new timeouts, crashes, capture or harness failures and incomplete results. The known adapted `webgpu_custom_fog` timeout stays visible. Two light-probe smoke cases still hit the GUI adapter’s missing `debounce()` method. They check for the return of GPU validation errors before that point. Improvements never offset regressions. Stock screenshots, failure categories and API presence are diagnostic. Short native runs cannot establish browser or interactive parity.
+
+To review a change, repeat the affected cases and inspect the logs and images on comparable hardware. Keep the saved baseline unchanged during diagnosis. When adopting a new baseline, review the full run, update the affected expectations and commit ID in `baseline.json` and adjust the counts in this document and `regression.test.mjs` together.
+
 ## Upstream visual regression tests
 
 Build the current `js_canvas_demo` in `build/release` and install the example dependencies as above. The harness requires Node.js 22 or later, curl and tar. The first run downloads the [r180 source archive](https://github.com/mrdoob/three.js/tree/r180), checks its SHA-256 digest and extracts the examples, assets and upstream test configuration under `build/three-benchmark`. Allow about 2 GB of free space. Later runs use the cached archive.

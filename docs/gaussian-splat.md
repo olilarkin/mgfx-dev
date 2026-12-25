@@ -80,16 +80,40 @@ Keep the renderer and matrix alive while the callback is installed. Release the
 renderer before destroying the device. Decoding returns an empty vector and
 creation returns a null pointer on failure. Both populate the error string.
 
+## Depth sorting
+
+The default mode chooses CPU sorting below 65,536 splats. Larger clouds use
+WebGPU compute when the device supports the required workgroup and buffer
+limits. This threshold is a heuristic. To compare on your hardware, choose
+a backend when constructing the renderer.
+
+| API | Select a backend | Read the selected backend |
+| --- | --- | --- |
+| JavaScript | Third argument to `new GaussianSplatRenderer(data, format, "gpu")` accepts `"auto"`, `"cpu"` or `"gpu"` | `cloud.sortMode` |
+| C++ | Final argument to `Create` accepts `mgfx::GaussianSplatSort::Auto`, `CPU` or `GPU` | `renderer->sortMode()` |
+
+Both paths use a stable, back-to-front 32-bit radix sort. Equal keys retain
+model order. Floating-point rounding can change the order of nearly coincident
+centers. Stationary cameras and translations reuse the last ordering when
+the linear part of the clip Z row stays the same.
+
+The GPU path computes keys from the resident centers and writes the final
+indices directly into the render binding. It uses two 8-byte key/index records
+per splat for scratch space and about one more byte per splat for histograms.
+It submits compute work on the same queue before the drawing commands, with
+no CPU readback or wait. In C++, `renderer->sort({m[2], m[6], m[10]})` can
+queue this work explicitly for a flat column-major matrix. The returned index
+buffer belongs to the renderer. Submit draws or copies that consume it before
+changing the sort direction.
+
 ## Rendering and file conventions
 
 - Supply a column-major model-to-clip matrix with WebGPU depth from 0 at the
   near plane to 1 at the far plane. Width and height are physical pixels.
   Use one single-sampled blendable color attachment with no depth attachment.
-- The CPU sorts centers back to front using a stable radix sort. Only a change
-  in the matrix's depth direction requires a new sort. The GPU projects the
-  rotated ellipsoids, compensates for subpixel filtering and blends premultiplied
-  fragments. One model uses 48 bytes per splat in a single storage binding,
-  plus 4 bytes per sorted index. The device's storage binding limit applies.
+- The GPU projects the rotated ellipsoids, compensates for subpixel filtering
+  and blends premultiplied fragments. One model uses 48 bytes per splat in
+  a single storage binding, plus 4 bytes per sorted index. The device's storage binding limit applies.
 - Submit the command buffer before drawing a different view with the same
   renderer. Sorting is per renderer. Combine overlapping models in one array
   when their splats must interleave.

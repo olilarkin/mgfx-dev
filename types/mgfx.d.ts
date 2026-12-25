@@ -1044,7 +1044,8 @@ interface GPUComputePassEncoder {
 /** A static Gaussian cloud for a single-sample, color-only WebGPU pass. */
 declare class GaussianSplatRenderer {
     /** PLY or .splat bytes, or 14 floats per splat (xyz, standard deviations, wxyz, RGBA). */
-    constructor(data: ArrayBuffer | Float32Array, format?: string);
+    constructor(data: ArrayBuffer | Float32Array, format?: string, sort?: "auto" | "cpu" | "gpu");
+    readonly sortMode: "cpu" | "gpu" | undefined;
     readonly count: number;
     /** Column-major matrix, depth 0..1, viewport in pixels. Submit between views. */
     draw(pass: GPURenderPassEncoder, modelToClip: Float32Array, width: number, height: number,

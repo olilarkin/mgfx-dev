@@ -740,6 +740,9 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             if (!window || args.size() < 3) return c.string("Expected a GPU window and splat data");
             const auto format = stringToTextureFormat(args[2].toString());
             const auto kind = args[1].toString();
+            const auto mode = getArgStr(args, 3, "auto");
+            const auto sort = mode == "cpu" ? GaussianSplatSort::CPU :
+                              mode == "gpu" ? GaussianSplatSort::GPU : GaussianSplatSort::Auto;
             size_t length = 0;
             auto* bytes = static_cast<const uint8_t*>(args[0].getArrayBufferData(&length));
             if (!bytes || !length) return c.string("Empty Gaussian splat data");
@@ -755,10 +758,12 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
                 model = decodeGaussianSplats({bytes, length}, source, error);
                 if (model.empty()) return c.string(error);
             }
-            auto renderer = GaussianSplatRenderer::Create(window->device(), format, model, error);
+            auto renderer = GaussianSplatRenderer::Create(window->device(), format, model, error, sort);
             if (!renderer) return c.string(error);
             auto obj = c.newInstance(splatClass);
             obj.setProperty("count", c.number(static_cast<double>(model.size())));
+            const bool gpu = renderer->sortMode() == GaussianSplatSort::GPU;
+            obj.setProperty("sortMode", c.string(gpu ? "gpu" : "cpu"));
             obj.setPrivateData(renderer.release());
             return obj;
         });
@@ -3089,7 +3094,8 @@ class GPURenderBundleEncoder {
 
 globalThis.GaussianSplatRenderer = class GaussianSplatRenderer {
     #native;
-    constructor(data, format = navigator.gpu.getPreferredCanvasFormat()) {
+    constructor(data, format = navigator.gpu.getPreferredCanvasFormat(), sort = 'auto') {
+        if (!['auto', 'cpu', 'gpu'].includes(sort)) throw TypeError('Invalid splat sort mode');
         if (!['bgra8unorm', 'rgba8unorm', 'bgra8unorm-srgb', 'rgba8unorm-srgb',
               'rgba16float'].includes(format)) throw TypeError('Invalid splat target format');
         let kind;
@@ -3103,11 +3109,12 @@ globalThis.GaussianSplatRenderer = class GaussianSplatRenderer {
         } else {
             throw TypeError('Expected PLY or .splat bytes, or a Float32Array');
         }
-        const result = _gpu_createSplats(data, kind, format);
+        const result = _gpu_createSplats(data, kind, format, sort);
         if (typeof result === 'string') throw Error(result);
         this.#native = result;
     }
     get count() { return this.#native?.count ?? 0; }
+    get sortMode() { return this.#native?.sortMode; }
     draw(pass, modelToClip, width, height, scale = 1, opacity = 1) {
         if (!this.#native) throw Error('GaussianSplatRenderer was destroyed');
         if (!(pass instanceof GPURenderPassEncoder) || !pass._native ||

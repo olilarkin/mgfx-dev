@@ -37,6 +37,14 @@ add_executable(gaussian_splat_demo
     gaussian_splat/gaussian_splat_demo.cpp
     gaussian_splat/gaussian_splat_demo.h
 )
+if(NOT EMSCRIPTEN)
+  target_sources(gaussian_splat_demo PRIVATE gaussian_splat/benchmark.cpp)
+  if(MGFX_BUILD_TESTS AND NOT IOS)
+    add_test(NAME gaussian_splat_sort COMMAND gaussian_splat_demo
+      --compare-sorts --count 4099 --frames 2)
+    set_tests_properties(gaussian_splat_sort PROPERTIES TIMEOUT 60)
+  endif()
+endif()
 target_link_libraries(gaussian_splat_demo PRIVATE mgfx example_common glm::glm)
 set_target_properties(gaussian_splat_demo PROPERTIES CXX_STANDARD 20)
 target_treat_all_warnings_as_errors(gaussian_splat_demo)

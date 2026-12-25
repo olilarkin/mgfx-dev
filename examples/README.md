@@ -31,6 +31,30 @@ The [JavaScript galaxy](webgpu_js_demo/gaussian_splat.js) creates its own
 splats. See [the renderer guide](../docs/gaussian-splat.md) for matrix and
 file conventions.
 
+### Comparing the depth sorters
+
+Use `--sort auto` (default), `--sort cpu` or `--sort gpu` in the viewer.
+Run the native comparison offscreen with a scan or seeded synthetic data.
+
+```bash
+./build/release/gaussian_splat_demo --compare-sorts --model scan.splat --frames 72
+./build/release/gaussian_splat_demo --compare-sorts --count 1000000 --frames 72
+```
+
+The comparison checks the full index order against the CPU path for three
+axis directions and an all-tied case. It then warms up both backends and
+times five orbits per backend, alternating which runs first. Each orbit uses
+the same camera matrices, with a new direction every frame. `--frames` sets
+views per orbit (default 48, minimum 2). The reported pixel dimensions include
+display scaling.
+
+The first timing covers sorting through availability of the index buffer,
+including the CPU backend's upload. The second includes offscreen rendering.
+Both report the median elapsed milliseconds per frame across batches and
+wait for queue completion at batch boundaries. Presentation, model loading,
+pipeline creation and validation readback are outside the timed interval.
+See [benchmark results on Apple M5 Max](gaussian_splat/benchmark.md).
+
 ## Honey
 
 Run `./build/release/honey_demo` and drag the dipper to draw a ribbon of honey.

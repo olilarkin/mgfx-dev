@@ -1,4 +1,5 @@
 #include "mgfx_gaussian_splat_internal.h"
+#include "mgfx_gaussian_splat_sort.h"
 
 #include <algorithm>
 #include <bit>
@@ -156,6 +157,8 @@ struct GaussianSplatRenderer::Impl {
     WGPURenderPipeline pipeline = nullptr;
     WGPUBindGroup group = nullptr;
     std::array<WGPUBuffer, 3> buffers{};
+    uint32_t count = 0;
+    std::unique_ptr<detail::SplatGpuSort> gpu;
     std::vector<Vec3> centers;
     std::vector<uint32_t> keys, order, scratch;
     std::optional<Vec3> lastDirection;
@@ -170,13 +173,12 @@ struct GaussianSplatRenderer::Impl {
     // Sort far to near. Translation adds the same constant to every clip Z.
     // The sign transform orders IEEE floats (including negative world depths)
     // as unsigned keys. Stable passes preserve source order for ties.
-    void sort(Vec3 direction) {
-        if (lastDirection == direction) return;
-        lastDirection = direction;
+    void sortCPU(Vec3 direction) {
         for (uint32_t i = 0; i < centers.size(); ++i) {
             const auto& c = centers[i];
             float z = direction[0] * c[0] + direction[1] * c[1] + direction[2] * c[2];
             uint32_t bits = std::bit_cast<uint32_t>(z);
+            if ((bits & 0x7fffffffu) == 0) bits = 0;  // +0 and -0 tie
             keys[i] = bits & 0x80000000u ? bits : bits ^ 0x7fffffffu;
             order[i] = i;
         }
@@ -202,7 +204,7 @@ GaussianSplatRenderer::~GaussianSplatRenderer() = default;
 
 std::unique_ptr<GaussianSplatRenderer> GaussianSplatRenderer::Create(
     WGPUDevice device, WGPUTextureFormat format, std::span<const GaussianSplat> model,
-    std::string& error) {
+    std::string& error, GaussianSplatSort sort) {
     WGPULimits limits{};
     if (!device || format == WGPUTextureFormat_Undefined ||
         wgpuDeviceGetLimits(device, &limits) != WGPUStatus_Success) {
@@ -218,7 +220,7 @@ std::unique_ptr<GaussianSplatRenderer> GaussianSplatRenderer::Create(
     auto& state = *renderer->impl_;
     std::vector<Instance> instances;
     instances.reserve(model.size());
-    state.centers.reserve(model.size());
+    state.count = static_cast<uint32_t>(model.size());
     for (const auto& s : model) {
         if (!detail::validSplat(s)) {
             error = "Invalid Gaussian position, scale, quaternion or color";
@@ -230,7 +232,6 @@ std::unique_ptr<GaussianSplatRenderer> GaussianSplatRenderer::Create(
         uint32_t rgb = 0;
         for (int i = 0; i < 3; ++i) rgb |= uint32_t(s.color[i] * 255 + 0.5f) << (8 * i);
         instances.push_back({s.center, s.color[3], s.scale, rgb, q});
-        state.centers.push_back(s.center);
     }
 
     error = "Failed to create Gaussian splat GPU resources";
@@ -245,6 +246,7 @@ std::unique_ptr<GaussianSplatRenderer> GaussianSplatRenderer::Create(
         buffer.size = sizes[i];
         buffer.usage = WGPUBufferUsage_CopyDst |
                        (i == 0 ? WGPUBufferUsage_Uniform : WGPUBufferUsage_Storage);
+        if (i == 2) buffer.usage |= WGPUBufferUsage_CopySrc;
         state.buffers[i] = wgpuDeviceCreateBuffer(device, &buffer);
         if (!state.buffers[i]) return nullptr;
         entries[i].binding = i;
@@ -260,11 +262,44 @@ std::unique_ptr<GaussianSplatRenderer> GaussianSplatRenderer::Create(
     state.group = wgpuDeviceCreateBindGroup(device, &group);
     wgpuBindGroupLayoutRelease(group.layout);
     if (!state.group) return nullptr;
-    state.keys.resize(model.size());
-    state.order.resize(model.size());
-    state.scratch.resize(model.size());
+    // Avoid dispatch overhead on small clouds. A forced GPU request must
+    // either use compute or fail, so comparisons cannot silently time CPU twice.
+    if (sort == GaussianSplatSort::GPU ||
+        (sort == GaussianSplatSort::Auto && state.count >= 65536)) {
+        auto gpu = std::make_unique<detail::SplatGpuSort>();
+        if (gpu->init(device, state.queue, state.buffers[1], state.buffers[2], state.count, limits)) {
+            state.gpu = std::move(gpu);
+        } else if (sort == GaussianSplatSort::GPU) {
+            error = "Cannot initialize Gaussian splat GPU radix sort on this device";
+            return nullptr;
+        }
+    }
+    if (!state.gpu) {
+        state.centers.reserve(model.size());
+        for (const auto& s : model) state.centers.push_back(s.center);
+        state.keys.resize(model.size());
+        state.order.resize(model.size());
+        state.scratch.resize(model.size());
+    }
     error.clear();
     return renderer;
+}
+
+GaussianSplatSort GaussianSplatRenderer::sortMode() const {
+    return impl_->gpu ? GaussianSplatSort::GPU : GaussianSplatSort::CPU;
+}
+
+WGPUBuffer GaussianSplatRenderer::sort(const std::array<float, 3>& direction) {
+    if (impl_->lastDirection != direction) {
+        for (float v : direction) if (!std::isfinite(v)) return nullptr;
+        if (impl_->gpu) {
+            if (!impl_->gpu->submit(impl_->queue, direction)) return nullptr;
+        } else {
+            impl_->sortCPU(direction);
+        }
+        impl_->lastDirection = direction;
+    }
+    return impl_->buffers[2];
 }
 
 bool GaussianSplatRenderer::draw(WGPURenderPassEncoder pass, std::span<const float, 16> m,
@@ -273,13 +308,13 @@ bool GaussianSplatRenderer::draw(WGPURenderPassEncoder pass, std::span<const flo
         !std::isfinite(width) || !std::isfinite(height) || !std::isfinite(scale)) return false;
     for (float v : m) if (!std::isfinite(v)) return false;
     if (!scale || !opacity) return true;
-    impl_->sort({m[2], m[6], m[10]});
+    if (!sort({m[2], m[6], m[10]})) return false;
     Uniforms uniforms{{}, width, height, scale, opacity};
     std::copy(m.begin(), m.end(), uniforms.matrix.begin());
     wgpuQueueWriteBuffer(impl_->queue, impl_->buffers[0], 0, &uniforms, sizeof(uniforms));
     wgpuRenderPassEncoderSetPipeline(pass, impl_->pipeline);
     wgpuRenderPassEncoderSetBindGroup(pass, 0, impl_->group, 0, nullptr);
-    wgpuRenderPassEncoderDraw(pass, 4, static_cast<uint32_t>(impl_->order.size()), 0, 0);
+    wgpuRenderPassEncoderDraw(pass, 4, impl_->count, 0, 0);
     return true;
 }
 

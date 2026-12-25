@@ -512,6 +512,8 @@ list(APPEND MGFX_SOURCES
   include/mgfx/mgfx_gaussian_splat.h
   src/graphics/mgfx_gaussian_splat_internal.h
   src/graphics/mgfx_gaussian_splat.cpp
+  src/graphics/mgfx_gaussian_splat_sort.h
+  src/graphics/mgfx_gaussian_splat_sort.cpp
   src/graphics/mgfx_gaussian_splat_data.cpp
 )
 

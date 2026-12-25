@@ -45,7 +45,10 @@ std::vector<mgfx::GaussianSplat> knot() {
     return model;
 }
 
-std::vector<mgfx::GaussianSplat> load(const std::string& path, std::string& error) {
+} // namespace
+
+std::vector<mgfx::GaussianSplat> GaussianSplatDemo::load(const std::string& path,
+                                                         std::string& error) {
     if (path.empty()) return knot();
     if (!path.ends_with(".splat") && !path.ends_with(".ply")) {
         error = "Expected .splat or .ply";
@@ -62,23 +65,31 @@ std::vector<mgfx::GaussianSplat> load(const std::string& path, std::string& erro
     return mgfx::decodeGaussianSplats({data->bytes(), data->size()}, format, error);
 }
 
-} // namespace
-
 bool GaussianSplatDemo::init(mgfx::Window& window, const std::string& path, float yaw, float pitch,
-                             float zoom) {
+                             float zoom, mgfx::GaussianSplatSort mode) {
     window_ = &window;
     std::string error;
     auto model = load(path, error);
     if (!model.empty()) {
         renderer_ = mgfx::GaussianSplatRenderer::Create(window.device(), window.surfaceFormat(),
-                                                        model, error);
+                                                        model, error, mode);
     }
     if (!renderer_) {
         std::cerr << "Gaussian splats: " << error << '\n';
         return false;
     }
-    std::cout << "Loaded " << model.size() << " Gaussian splats\n";
+    std::cout << "Loaded " << model.size() << " Gaussian splats, "
+              << (renderer_->sortMode() == mgfx::GaussianSplatSort::GPU ? "GPU" : "CPU")
+              << " depth sort\n";
 
+    frameModel(model);
+    yaw_ = glm::radians(yaw);
+    pitch_ = glm::radians(pitch);
+    zoom_ = std::clamp(zoom, .02f, 100.f);
+    return true;
+}
+
+void GaussianSplatDemo::frameModel(std::span<const mgfx::GaussianSplat> model) {
     // Frame the central 98% of each coordinate so stray floaters in a scan
     // don't shrink the subject to a dot. Keep single splats visible too.
     std::vector<float> values(model.size());
@@ -98,24 +109,24 @@ bool GaussianSplatDemo::init(mgfx::Window& window, const std::string& path, floa
         const auto& scale = model.front().scale;
         radius_ = std::max(.0001f, 3 * *std::max_element(scale.begin(), scale.end()));
     }
-    yaw_ = glm::radians(yaw);
-    pitch_ = glm::radians(pitch);
-    zoom_ = std::clamp(zoom, .02f, 100.f);
-    return true;
+}
+
+glm::mat4 GaussianSplatDemo::matrix(float aspect, float yaw) const {
+    float distance = 3.2f * radius_ / (zoom_ * std::min(aspect, 1.f));
+    auto projection = glm::perspectiveRH_ZO(glm::radians(45.f), aspect, .001f * radius_,
+                                             distance + 100.f * radius_);
+    auto view = glm::translate(glm::mat4(1), glm::vec3(0, 0, -distance));
+    view = glm::rotate(view, pitch_, glm::vec3(1, 0, 0));
+    view = glm::rotate(view, yaw, glm::vec3(0, 1, 0));
+    return projection * glm::translate(view, -center_);
 }
 
 void GaussianSplatDemo::render(WGPURenderPassEncoder pass) {
     float w = window_->pixelWidth(), h = window_->pixelHeight();
     if (w <= 0 || h <= 0) return;
     float aspect = w / h;
-    float distance = 3.2f * radius_ / (zoom_ * std::min(aspect, 1.f));
-    auto projection = glm::perspectiveRH_ZO(glm::radians(45.f), aspect, .001f * radius_,
-                                             distance + 100.f * radius_);
-    auto view = glm::translate(glm::mat4(1), glm::vec3(0, 0, -distance));
-    view = glm::rotate(view, pitch_, glm::vec3(1, 0, 0));
-    view = glm::rotate(view, yaw_, glm::vec3(0, 1, 0));
-    auto matrix = projection * glm::translate(view, -center_);
-    renderer_->draw(pass, std::span<const float, 16>(glm::value_ptr(matrix), 16), w, h);
+    auto m = matrix(aspect, yaw_);
+    renderer_->draw(pass, std::span<const float, 16>(glm::value_ptr(m), 16), w, h);
 }
 
 void GaussianSplatDemo::event(const mgfx::Event& event) {

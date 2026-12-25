@@ -37,17 +37,22 @@ async function render(cloud, direction = 1, opacity = 1, distance = 1) {
     return (x, y, channel = 3) => bytes[(32 + y) * 512 + (32 + x) * 4 + channel];
 }
 device.pushErrorScope("validation");
-const pair = create(new Float32Array([
+const positions = new Float32Array([
     0,0,-0.25, 0.3,0.3,0.3, 1,0,0,0, 1,0,0,0.5,
     0,0, 0.25, 0.3,0.3,0.3, 1,0,0,0, 0,0,1,0.5,
     0,0, 2.00, 0.3,0.3,0.3, 1,0,0,0, 0,1,0,1
-]));
-check(pair.count === 3, "count");
-for (const sign of [1, -1]) {
-    const pixel = await render(pair, sign);
-    const red = pixel(0,0,0), blue = pixel(0,0,2);
-    check((red - blue) * sign > 55 && pixel(0,0,1) === 0, "depth sort / clipping");
-    check(Math.abs(pixel(0,0) - 191) <= 2, "alpha composition");
+]);
+mustThrow(() => new GaussianSplatRenderer(positions, format, "unknown"));
+check(create(positions).sortMode === "cpu", "auto should prefer CPU for tiny clouds");
+for (const mode of ["cpu", "gpu"]) {
+    const pair = new GaussianSplatRenderer(positions, format, mode);
+    check(pair.count === 3 && pair.sortMode === mode, "sort mode / count");
+    for (const sign of [1, -1, -1]) {
+        const pixel = await render(pair, sign);
+        const red = pixel(0,0,0), blue = pixel(0,0,2);
+        check((red - blue) * sign > 55 && pixel(0,0,1) === 0, "depth sort / clipping");
+        check(Math.abs(pixel(0,0) - 191) <= 2, "alpha composition");
+    }
 }
 const bytes = new ArrayBuffer(32);
 new Float32Array(bytes).set([0,0,0, 0.3,0.06,0.1]);

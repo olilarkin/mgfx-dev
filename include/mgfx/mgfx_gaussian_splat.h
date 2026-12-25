@@ -25,14 +25,25 @@ MGFX_API std::vector<GaussianSplat> decodeGaussianSplats(std::span<const uint8_t
                                                          GaussianSplatFormat format,
                                                          std::string& error);
 
+enum class GaussianSplatSort { Auto, CPU, GPU };
+
 /// One static cloud per renderer. The device must outlive the renderer.
 class MGFX_API GaussianSplatRenderer {
 public:
     /// Copies the model. The pass must have one single-sampled color attachment and no depth.
-    static std::unique_ptr<GaussianSplatRenderer> Create(WGPUDevice device, WGPUTextureFormat format,
-                                                        std::span<const GaussianSplat> model,
-                                                        std::string& error);
+    static std::unique_ptr<GaussianSplatRenderer> Create(
+        WGPUDevice device, WGPUTextureFormat format, std::span<const GaussianSplat> model,
+        std::string& error, GaussianSplatSort sort = GaussianSplatSort::Auto);
     ~GaussianSplatRenderer();
+
+    /// Actual backend after resolving Auto.
+    GaussianSplatSort sortMode() const;
+
+    /// Queue a stable far-to-near sort by the linear part of the clip Z row.
+    /// Returns the borrowed uint32 index buffer (storage and copy source) or
+    /// null on failure. Submit consumers before sorting another view. draw()
+    /// calls this automatically and reuses the result for unchanged directions.
+    WGPUBuffer sort(const std::array<float, 3>& direction);
 
     /// Column-major model-to-clip matrix, WebGPU depth (near 0, far 1).
     /// Width and height in physical pixels. Submit before drawing another view

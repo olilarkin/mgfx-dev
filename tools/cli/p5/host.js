@@ -1,4 +1,4 @@
-// Browser interfaces used by p5.js 1.x. Only installed by --p5.
+// Browser interfaces used by p5.js. Only installed by --p5.
 (() => {
     const host = window;
     // Most drawing in a frame targets the same surface. Bind it once and
@@ -12,21 +12,39 @@
     }
     const listeners = new Map();
     const browser = globalThis;
+    // p5 2.x canonicalizes its translation tags at library load. Keep this
+    // limited fallback local to the library wrapper, not the sketch's Intl.
+    browser.__p5Intl = browser.Intl ?? {
+        getCanonicalLocales(locales = []) {
+            const tags = typeof locales === 'string' ? [locales] : Array.from(locales);
+            return [...new Set(tags.map(tag => String(tag).split('-').map((part, i) => {
+                if (i && part.length === 2) return part.toUpperCase();
+                if (i && part.length === 4) return part[0].toUpperCase() + part.slice(1).toLowerCase();
+                return part.toLowerCase();
+            }).join('-')))];
+        }
+    };
     const clock = performance;
     // Some engines supply a frozen performance object.
     if (Object.getOwnPropertyDescriptor(browser, 'performance')?.writable)
         browser.performance = { now: () => clock.now(), timeOrigin: clock.timeOrigin };
+    // p5 2.x aborts its listener signal when a sketch is removed.
+    function listen(callbacks, fn, signal) {
+        if (signal?.aborted || callbacks.has(fn)) return;
+        callbacks.add(fn);
+        signal?.addEventListener('abort', () => callbacks.delete(fn));
+    }
     Object.assign(browser, {
         window: browser, self: browser, console, Image, CanvasRenderingContext2D,
         location: { origin: 'null', href: 'file:///sketch.js', protocol: 'file:', pathname: '/sketch.js', search: '', hash: '' },
         screen: { width: host.width, height: host.height },
         requestAnimationFrame: fn => host.requestAnimationFrame(() => {
-            const el = doc.querySelector('canvas');
+            const el = visibleCanvases()[0];
             const invoke = () => fn(performance.now());
             return el && !el.gl && el.width && el.height ? withSurface(el.surface, invoke) : invoke();
         }),
         cancelAnimationFrame: host.cancelAnimationFrame,
-        addEventListener(type, fn) {
+        addEventListener(type, fn, options) {
             if (!listeners.has(type)) {
                 listeners.set(type, new Set());
                 host.addEventListener(type, e => {
@@ -36,7 +54,12 @@
                         e.which = e.keyCode = codes[e.key] ?? (/^[a-z]$/i.test(e.key)
                             ? e.key.toUpperCase().charCodeAt(0) : e.keyCode);
                     }
-                    const target = doc.querySelector('canvas');
+                    const canvases = visibleCanvases();
+                    const target = e.clientY == null ? canvases[0] : canvases.find(el => {
+                        const rect = el.getBoundingClientRect();
+                        return e.clientY >= rect.top && e.clientY < rect.top + rect.height &&
+                            e.clientX >= 0 && e.clientX < rect.width;
+                    });
                     if (type === 'resize') {
                         // SDL can send logical and pixel-size notifications for one resize.
                         const w = host.width, h = host.height;
@@ -46,12 +69,12 @@
                     }
                     if (target) target.dispatchEvent(e);
                     browser.dispatchEvent(e);
-                    if (type === 'resize' && target) followWindow(target);
+                    if (type === 'resize' && canvases.length === 1 && target) followWindow(target);
                     if (type === 'keydown' && e.key.length === 1 && !e.ctrlKey && !e.metaKey)
                         browser.dispatchEvent(new KeyboardEvent('keypress', { key: e.key, keyCode: e.key.charCodeAt(0) }));
                 });
             }
-            listeners.get(type).add(fn);
+            listen(listeners.get(type), fn, options?.signal);
         },
         removeEventListener(type, fn) { listeners.get(type)?.delete(fn); },
         dispatchEvent(e) {
@@ -115,12 +138,17 @@
     browser.localStorage = new Storage();
     navigator.userAgent = 'MGFX';
     navigator.language = 'en-US';
+    navigator.languages = [navigator.language];
     class Element {
         constructor(tag) {
             this.tagName = this.nodeName = tag.toUpperCase();
             this.style = {};
             this.children = this.childNodes = [];
-            this.dataset = {};
+            // DOMStringMap stringifies assignments. p5 sets hidden to true
+            // during setup, then tests for the string "true" to reveal it.
+            this.dataset = new Proxy({}, {
+                set: (target, key, value) => Reflect.set(target, key, String(value))
+            });
             this.attributes = {};
             this.classList = new Set();
             this.classList.remove = this.classList.delete;
@@ -192,10 +220,10 @@
         }
         getAttribute(k) { return k === 'class' ? this.className : this.attributes[k] ?? null; }
         removeAttribute(k) { delete this.attributes[k]; }
-        addEventListener(type, fn) {
+        addEventListener(type, fn, options) {
             this.listeners ??= new Map();
             if (!this.listeners.has(type)) this.listeners.set(type, new Set());
-            this.listeners.get(type).add(fn);
+            listen(this.listeners.get(type), fn, options?.signal);
         }
         removeEventListener(type, fn) { this.listeners?.get(type)?.delete(fn); }
         dispatchEvent(e) {
@@ -266,7 +294,8 @@
             if (this.stack.length) Object.assign(this, this.stack.pop());
         }
         drawImage(source, ...args) {
-            if (source instanceof Canvas) _canvas_drawImage(source.surface, ...args);
+            if (source instanceof Canvas && source.gl) source.gl._present(...args);
+            else if (source instanceof Canvas) _canvas_drawImage(source.surface, ...args);
             else super.drawImage(source, ...args);
         }
         createImageData(w,h) { return new ImageData(w,h); }
@@ -338,7 +367,21 @@
             if (!this._surface) throw new RangeError('Invalid canvas dimensions');
             return this._surface;
         }
+        getBoundingClientRect() {
+            const rect = super.getBoundingClientRect();
+            for (const el of visibleCanvases()) {
+                if (el === this) return rect;
+                rect.top += el.scrollHeight;
+            }
+            return super.getBoundingClientRect();
+        }
+        toDataURL() {
+            if (!this.width || !this.height) return 'data:,';
+            const {width, height, data} = this._pixels();
+            return _canvas_pngURL(width, height, data.buffer);
+        }
         _pixels() {
+            if (this.gl) return this.gl._pixels();
             return this.getContext('2d').getImageData(0, 0, this.width, this.height);
         }
         getContext(type, options) {
@@ -354,6 +397,11 @@
 
     const doc = new Element('html');
     Object.assign(browser, { Element, HTMLElement: Element, HTMLCanvasElement: Canvas, ImageData, document: doc });
+    // p5 2.x reads the layout viewport at startup and again on resize.
+    Object.defineProperties(doc, {
+        clientWidth: { get: () => host.width },
+        clientHeight: { get: () => host.height }
+    });
     Object.assign(doc, {
         documentElement: doc, readyState: 'complete', location: browser.location,
         head: doc.appendChild(new Element('head')), body: doc.appendChild(new Element('body')),
@@ -365,7 +413,19 @@
         hasFocus: () => true
     });
 
-    // afterSetup runs with the global or instance-mode sketch as its receiver.
+    // Stack visible canvases in document order. p5 attaches createGraphics
+    // buffers to the document too, but hides them with display: none.
+    function visibleCanvases() {
+        return doc.querySelectorAll('canvas').filter(el => {
+            if (!el.width || !el.height) return false;
+            for (let node = el; node; node = node.parentNode) {
+                if (node.hidden || node.style.display === 'none' || node.style.visibility === 'hidden') return false;
+            }
+            return true;
+        });
+    }
+
+    // Both setup hooks receive the global or instance-mode sketch as this.
     // Only the main canvas follows the window, never createGraphics buffers.
     const owners = new WeakMap();
     let nativeWidth, nativeHeight, lastWidth, lastHeight, presentedCanvas;
@@ -382,6 +442,7 @@
         lastWidth = el.scrollWidth;
         lastHeight = el.scrollHeight;
     }
+    const usesAddonHooks = () => typeof p5.registerAddon === 'function';
     browser.__installP5Resize = () => {
         // Resolve website-root assets from the sketch's local assets directory.
         for (const name of ['loadImage','loadFont','loadSound','loadJSON','loadTable']) {
@@ -391,10 +452,22 @@
                 return load.call(this, url, ...args);
             };
         }
-        p5.Color.prototype.array ??= function() { return this._array.slice(); };
-        p5.prototype.registerMethod('afterSetup', function() {
+        function rememberCanvas() {
             if (this.canvas) owners.set(this.canvas, this);
-        });
+        }
+        if (usesAddonHooks()) {
+            // The native host does not present HTML overlays.
+            p5.loadingAnimation = false;
+            p5.registerAddon((_, __, hooks) => {
+                hooks.postsetup = rememberCanvas;
+                // setAttributes can replace the main canvas after setup.
+                hooks.postdraw = rememberCanvas;
+            });
+        } else {
+            p5.Color.prototype.array ??= function() { return this._array.slice(); };
+            p5.prototype.registerMethod('afterSetup', rememberCanvas);
+            p5.prototype.registerMethod('post', rememberCanvas);
+        }
     };
 
     // Newer global sketches await loaders in async setup(). p5 1.x starts
@@ -436,30 +509,33 @@
             } catch (e) { if (!(e instanceof ReferenceError)) throw e; }
         }
         if (!p5.instance && (browser.setup || browser.draw)) {
-            supportAsyncSetup();
+            // 2.x awaits setup and its loaders natively.
+            if (!usesAddonHooks()) supportAsyncSetup();
             new p5();
         }
-        function sizeWindowFromCanvas(el) {
-            const w = el.scrollWidth, h = el.scrollHeight;
-            if (!w || !h) return;
-            if (el !== presentedCanvas || w !== lastWidth || h !== lastHeight) {
-                presentedCanvas = el;
-                // Initial createCanvas or an explicit resizeCanvas from the sketch.
+        function sizeWindow(canvases) {
+            let w = 0, h = 0;
+            for (const el of canvases) {
+                w = Math.max(w, el.scrollWidth);
+                h += el.scrollHeight;
+            }
+            const single = canvases.length === 1 ? canvases[0] : null;
+            if (single !== presentedCanvas || w !== lastWidth || h !== lastHeight) {
+                presentedCanvas = single;
                 lastWidth = w;
                 lastHeight = h;
-                if (host.width !== w || host.height !== h) _window_setSize(w, h, true);
+                if (w && h && (host.width !== w || host.height !== h)) _window_setSize(w, h, true);
             }
         }
-        const initial = doc.querySelector('canvas');
-        if (initial) sizeWindowFromCanvas(initial);
+        sizeWindow(visibleCanvases());
         function present() {
-            const el = doc.querySelector('canvas');
-            if (el) {
-                sizeWindowFromCanvas(el);
-                if (el.gl) el.gl._present(el.scrollWidth, el.scrollHeight);
-                else _canvas_drawImage(el.surface, 0, 0, el.scrollWidth, el.scrollHeight);
-            } else {
-                presentedCanvas = null;
+            const canvases = visibleCanvases();
+            sizeWindow(canvases);
+            let top = 0;
+            for (const el of canvases) {
+                if (el.gl) el.gl._present(0, top, el.scrollWidth, el.scrollHeight);
+                else _canvas_drawImage(el.surface, 0, top, el.scrollWidth, el.scrollHeight);
+                top += el.scrollHeight;
             }
             host.requestAnimationFrame(present);
         }

@@ -160,7 +160,7 @@ int main(int argc, char* argv[]) {
     bool p5Mode = false;
     bool p5Sound = false;
     args.addFlag("p5-sound", '\0', "Run a p5.js sketch with p5.sound (requires LabSound)", &p5Sound);
-    args.addFlag("p5", '\0', "Run a p5.js 1.x sketch (requires p5.min.js)", &p5Mode);
+    args.addFlag("p5", '\0', "Run a p5.js sketch (requires p5.min.js)", &p5Mode);
     bool noHighDPI = false;
     args.addFlag("no-hidpi", '\0', "Use physical pixel dimensions for reproducible captures", &noHighDPI);
 
@@ -320,7 +320,7 @@ int main(int argc, char* argv[]) {
             library = scriptsDir / "p5" / "p5.min.js";
         if (!std::filesystem::exists(library)) {
             mgfx::log::diagnostic("error", "input",
-                std::string("Install p5.js 1.x beside the sketch or run python3 examples/p5_js/p5.py ") + argv[0]);
+                std::string("Install p5.min.js beside the sketch or run python3 examples/p5_js/p5.py ") + argv[0]);
             return false;
         }
         auto execute = [&](const std::filesystem::path& file, const char* prefix, const char* suffix) {
@@ -350,7 +350,11 @@ int main(int argc, char* argv[]) {
 #endif
         };
         return adapter("host.js") &&
-               execute(library, "(function(window, self){\n", "\n}).call(globalThis, globalThis, globalThis);") &&
+               // The 1.x UMD build assigns window.p5. The 2.x IIFE declares
+               // a wrapper-local var p5, which must survive script evaluation.
+               execute(library, "(function(window, self, Intl){\n",
+                       "\nif (typeof p5 === 'function') window.p5 = p5;"
+                       "\n}).call(globalThis, globalThis, globalThis, __p5Intl);") &&
                (!withSound || adapter("sound.js")) &&
                (!withSound || execute(addon, "(function(window, self){\n", "\n}).call(globalThis, globalThis, globalThis);")) &&
                execute(path, "__installP5Resize();\n(function(window, self){\n", "\n__startP5(name => eval(name)); }).call(globalThis, globalThis, globalThis);");

@@ -8,16 +8,38 @@ R"JS(
         UNPACK_FLIP_Y_WEBGL: 0x9240, UNPACK_PREMULTIPLY_ALPHA_WEBGL: 0x9241,
         UNPACK_COLORSPACE_CONVERSION_WEBGL: 0x9243, BROWSER_DEFAULT_WEBGL: 0x9244
     };
-    const native = _gl;
+    const dispatch = _gl;
     delete globalThis._gl;
+    const contextKey = Symbol("WebGL context");
+    const buffers = new WeakMap();
     const ids = new WeakMap();
-    function handle(id, missing = 0) {
-        if (id === missing) return null;
+    function handle(gl, id, missing = 0) {
+        if (id == null || id === missing) return null;
         const obj = {};
-        ids.set(obj, id);
+        ids.set(obj, {gl, id});
         return obj;
     }
-    const value = x => ids.get(x) ?? x;
+    function native(gl, op, ...args) {
+        const buffer = buffers.get(gl);
+        if (!buffer) throw TypeError('Invalid WebGL context');
+        // ANGLE object names and uniform locations are local to a context.
+        for (let i = 0; i < args.length; ++i) {
+            if (typeof args[i] !== 'object') continue;
+            const entry = ids.get(args[i]);
+            if (!entry) continue;
+            if (entry.gl !== gl) {
+                buffer.error = enums.INVALID_OPERATION;
+                return null;
+            }
+            args[i] = entry.id;
+        }
+        if (op === 'GetError' && buffer.error) {
+            const error = buffer.error;
+            buffer.error = 0;
+            return error;
+        }
+        return dispatch(buffer, op, ...args);
+    }
     function bytes(view, start = 0, length = 0) {
         if (view == null || view instanceof ArrayBuffer) return view;
         if (!ArrayBuffer.isView(view)) throw TypeError('Expected an ArrayBufferView');
@@ -42,12 +64,17 @@ R"JS(
         _resize() {
             const {width, height} = this.canvas;
             if (width === this._w && height === this._h) return;
-            if (!native('resize', Math.max(1,width), Math.max(1,height),this._version))
+            if (!native(this, 'resize', Math.max(1,width), Math.max(1,height),this._version,this._attrs.antialias))
                 throw Error('Could not allocate WebGL drawing buffer');
             this._w = width;
             this._h = height;
         }
-        _present(w,h) { this._resize(); native('present', w,h); }
+        _present(...rect) { this._resize(); native(this, 'present', ...rect); }
+        _pixels() {
+            this._resize();
+            const data = new Uint8ClampedArray(native(this, 'snapshot'));
+            return {data, width:this._w, height:this._h};
+        }
         getContextAttributes() { return {...this._attrs}; }
         isContextLost() { return false; }
         getSupportedExtensions() { return Object.keys(extensions).filter(name => this.getExtension(name)); }
@@ -55,10 +82,10 @@ R"JS(
             if (!Object.hasOwn(extensions,name)) return null;
             const {version, ...constants} = extensions[name];
             if (version && version !== this._version) return null;
-            return this._extensions[name] ??= native('RequestExtension',name) ? constants : null;
+            return this._extensions[name] ??= native(this, 'RequestExtension',name) ? constants : null;
         }
         getShaderPrecisionFormat(type, format) {
-            return native('GetShaderPrecisionFormat',type,format);
+            return native(this, 'GetShaderPrecisionFormat',type,format);
         }
         getParameter(key) {
             switch (key) {
@@ -69,7 +96,7 @@ R"JS(
                 case this.UNPACK_FLIP_Y_WEBGL: return this._flip;
                 case this.UNPACK_PREMULTIPLY_ALPHA_WEBGL: return this._premultiply;
             }
-            const result = native('GetParameter', key);
+            const result = native(this, 'GetParameter', key);
             if (!(result instanceof ArrayBuffer)) return result;
             const array = new Int32Array(result);
             if (key === this.MAX_VIEWPORT_DIMS) return array.slice(0,2);
@@ -78,32 +105,32 @@ R"JS(
             return array;
         }
         getProgramParameter(program, key) {
-            const n = native('GetProgramParameter',value(program),key);
+            const n = native(this, 'GetProgramParameter',program,key);
             return [this.LINK_STATUS,this.VALIDATE_STATUS,this.DELETE_STATUS].includes(key) ? !!n : n;
         }
         getShaderParameter(shader, key) {
-            const n = native('GetShaderParameter',value(shader),key);
+            const n = native(this, 'GetShaderParameter',shader,key);
             return key === this.SHADER_TYPE ? n : !!n;
         }
         getUniformLocation(program, name) {
-            return handle(native('GetUniformLocation',value(program),name), -1);
+            return handle(this, native(this, 'GetUniformLocation',program,name), -1);
         }
         pixelStorei(key, v) {
             if (key === this.UNPACK_FLIP_Y_WEBGL) this._flip = !!v;
             else if (key === this.UNPACK_PREMULTIPLY_ALPHA_WEBGL) this._premultiply = !!v;
-            else native('PixelStorei',key,v);
+            else native(this, 'PixelStorei',key,v);
         }
         bufferData(target, src, usage, offset, length) {
-            if (typeof src === 'number') native('BufferData',target,usage,src,null);
-            else native('BufferData',target,usage,0,bytes(src,offset,length));
+            if (typeof src === 'number') native(this, 'BufferData',target,usage,src,null);
+            else native(this, 'BufferData',target,usage,0,bytes(src,offset,length));
         }
         bufferSubData(target, dst, src, offset, length) {
-            native('BufferSubData',target,dst,bytes(src,offset,length));
+            native(this, 'BufferSubData',target,dst,bytes(src,offset,length));
         }
-        drawBuffers(list) { native('DrawBuffers',new Uint32Array(list).buffer); }
+        drawBuffers(list) { native(this, 'DrawBuffers',new Uint32Array(list).buffer); }
         readPixels(x,y,w,h,format,type,dst,offset=0) {
             const data = bytes(dst,offset);
-            native('ReadPixels',x,y,w,h,format,type,data);
+            native(this, 'ReadPixels',x,y,w,h,format,type,data);
             if (data !== dst.buffer) new Uint8Array(dst.buffer,dst.byteOffset+offset*dst.BYTES_PER_ELEMENT).set(new Uint8Array(data));
         }
     }
@@ -138,8 +165,8 @@ R"JS(
         proto[method(op)] = function(...args) {
             if (op.startsWith('Uniform') && args[0] == null) return;
             if (op === 'Clear' || op.startsWith('Draw') || op === 'Viewport') this._resize();
-            const r = native(op,...args.map(value));
-            return op.startsWith('Create') ? handle(r) : r;
+            const r = native(this, op,...args);
+            return op.startsWith('Create') ? handle(this, r) : r;
         };
     }
     for (let dim = 1; dim <= 4; ++dim) {
@@ -150,7 +177,7 @@ R"JS(
                 if (location == null) return;
                 if (op.startsWith('UniformMatrix') && args.shift()) throw Error('Matrix transpose must be false');
                 const [src,start,length] = args;
-                native(op,value(location),bytes(src instanceof Type ? src : new Type(src),start,length));
+                native(this, op,location,bytes(src instanceof Type ? src : new Type(src),start,length));
             };
         }
     }
@@ -193,7 +220,7 @@ R"JS(
                 }
                 args.splice(8,2,pixels);
             }
-            native(op,...args.slice(0,index),bytes(args[index],args[index+1]));
+            native(this, op,...args.slice(0,index),bytes(args[index],args[index+1]));
         };
     }
     class WebGLRenderingContext extends GLContext {}
@@ -201,33 +228,51 @@ R"JS(
     Object.assign(globalThis, {WebGLRenderingContext, WebGL2RenderingContext});
     Object.assign(window, {WebGLRenderingContext, WebGL2RenderingContext});
     const isGL = type => type === 'webgl2' || type === 'webgl' || type === 'experimental-webgl';
-    let active;
     globalThis._createWebGL = (element, type, options) => {
         if (!isGL(type)) return null;
         const version = type === 'webgl2' ? 2 : 1;
-        if (active) return active.canvas === element && active._version === version ? active : null;
+        const active = element[contextKey];
+        if (active) return active._version === version ? active : null;
         const gl = version === 1 ? new WebGLRenderingContext() : new WebGL2RenderingContext();
         gl._version = version;
         gl.canvas = element;
         gl._flip = gl._premultiply = false;
         gl._extensions = {};
-        gl._attrs = {alpha:true, depth:true, stencil:true, antialias:false,
+        gl._attrs = {alpha:true, depth:true, stencil:true, antialias:!!options?.antialias,
                      premultipliedAlpha:true, preserveDrawingBuffer:true};
+        buffers.set(gl, dispatch());
         try { gl._resize(); } catch (e) { console.warn(e.message); return null; }
-        active = gl;
+        gl._attrs.antialias = gl.getParameter(enums.SAMPLES) > 0;
+        Object.defineProperty(element, contextKey, {value:gl});
         return gl;
     };
-    // Document canvases have independent WebGPU targets, but ANGLE still
-    // provides a single shared drawing buffer for document WebGL clients.
-    let documentCanvas;
+    // Standalone scripts can draw directly to the host canvas or use
+    // document canvases. Keep supporting a single unattached Three renderer.
+    let fallback;
+    function present() {
+        const w = window.innerWidth, h = window.innerHeight;
+        if (canvas[contextKey]) return canvas[contextKey]._present(0,0,w,h);
+        const attached = globalThis.document?.querySelectorAll?.('canvas') ?? [];
+        const views = attached.filter(el => el[contextKey] && el.style.display !== 'none');
+        if (attached.some(el => el[contextKey])) fallback = null;
+        if (!views.length) return fallback?._present(0,0,w,h);
+        const total = views.reduce((sum, el) => sum + el.width, 0);
+        let x = 0, width = 0;
+        for (const el of views) {
+            width += el.width;
+            const right = Math.round(w * width / total);
+            el[contextKey]._present(x,0,right-x,h);
+            x = right;
+        }
+    }
     const original = canvas.getContext;
     canvas.getContext = function(type,options) {
-        if (!isGL(type)) return original.call(this,type,options);
-        const element = this === canvas ? canvas : (documentCanvas ??= this);
-        const gl = _createWebGL(element,type,options);
-        if (gl) {
-            globalThis._presentWebGL = () => gl._present(window.innerWidth,window.innerHeight);
-            native('autoPresent');
+        if (!isGL(type)) return this[contextKey] ? null : original.call(this,type,options);
+        const gl = _createWebGL(this,type,options);
+        if (gl && !globalThis._presentWebGL) {
+            if (this !== canvas) fallback = gl;
+            globalThis._presentWebGL = present;
+            dispatch('autoPresent');
         }
         return gl;
     };

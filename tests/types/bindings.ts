@@ -72,12 +72,34 @@ async function optionalFeatures() {
         }
     }
     if (navigator.gpu) {
-        const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+        const adapter = await navigator.gpu.requestAdapter({featureLevel: "compatibility"});
+        const device = await adapter.requestDevice({requiredFeatures: adapter.features});
+        const module = device.createShaderModule({code: ""});
+        device.createRenderPipeline({
+            vertex: {module},
+            fragment: {module, targets: [null, {format: "rgba8unorm", writeMask: GPUColorWrite.RED}]}
+        });
+        const diagnostics = await module.getCompilationInfo();
+        for (const message of diagnostics.messages) {
+            const severity: GPUCompilationMessageType = message.type;
+            console.log(severity, message.message, message.lineNum, message.linePos, message.offset, message.length);
+        }
+        device.pushErrorScope("validation");
+        // @ts-expect-error Unsupported error filter.
+        device.pushErrorScope("warning");
         const target = createOffscreen3DTexture(256, 256);
         if (target) ctx.drawImage(target, 0, 0);
         const encoder = device.createCommandEncoder();
         target?.beginRenderPass(encoder)?.end();
+        const volume = device.createTexture({
+            size: [4, 4, 3], dimension: "3d", format: "rgba8unorm", usage: GPUTextureUsage.RENDER_ATTACHMENT
+        });
+        if (volume) encoder.beginRenderPass({colorAttachments: [
+            {view: volume.createView(), depthSlice: 0, loadOp: "clear", storeOp: "store"}
+        ]}).end();
         device.queue.submit([encoder.finish()]);
+        const error = await device.popErrorScope();
+        if (error instanceof GPUValidationError) console.log(error.message);
     }
     if (typeof AudioContext !== "undefined") {
         const audio = new AudioContext();

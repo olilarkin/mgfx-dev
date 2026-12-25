@@ -25,16 +25,95 @@
 
 #include <jsengine/jsengine.h>
 #include <choc/text/choc_JSON.h>
+#include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <iostream>
 #include <memory>
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace mgfx {
 
+// Request diagnostics lazily. The module and Dawn callback share the result,
+// so the callback can safely outlive the script without holding any JS values.
+struct GPUShaderModuleInfo::Compilation {
+    struct Message {
+        std::string text;
+        WGPUCompilationMessageType type;
+        uint64_t lineNum, linePos, offset, length;
+    };
+    std::vector<Message> messages;
+    bool success = false;
+    std::atomic<bool> ready{false};
+
+    static void complete(WGPUCompilationInfoRequestStatus status, const WGPUCompilationInfo* info,
+                         void* data, void*) {
+        std::unique_ptr<std::shared_ptr<Compilation>> owner(static_cast<std::shared_ptr<Compilation>*>(data));
+        auto& result = **owner;
+        result.success = status == WGPUCompilationInfoRequestStatus_Success && info;
+        if (result.success) {
+            result.messages.reserve(info->messageCount);
+            for (size_t i = 0; i < info->messageCount; ++i) {
+                const auto& m = info->messages[i];
+                Message message{{}, m.type, m.lineNum, m.linePos, m.offset, m.length};
+                if (m.message.data) {
+                    if (m.message.length == WGPU_STRLEN) message.text = m.message.data;
+                    else message.text.assign(m.message.data, m.message.length);
+                }
+#ifdef WGPU_DAWN_COMPILATION_MESSAGE_UTF16_INIT
+                // Native locations count UTF-8 bytes. JS indexes UTF-16 code units.
+                for (auto* chain = m.nextInChain; chain; chain = chain->next) {
+                    if (chain->sType != WGPUSType_DawnCompilationMessageUtf16) continue;
+                    const auto* utf16 = reinterpret_cast<const WGPUDawnCompilationMessageUtf16*>(chain);
+                    message.linePos = utf16->linePos;
+                    message.offset = utf16->offset;
+                    message.length = utf16->length;
+                }
+#endif
+                result.messages.push_back(std::move(message));
+            }
+        }
+        result.ready.store(true, std::memory_order_release);
+    }
+};
+
 namespace {
+
+// Dawn may complete a pop immediately, on another thread, or after the
+// script has been unloaded. Never retain JS values in the callback.
+struct ScopeResult {
+    std::atomic<bool> ready{false};
+    WGPUPopErrorScopeStatus status{};
+    WGPUErrorType type{};
+    std::string message;
+};
+
+struct ErrorScopes {
+    WGPUDevice device = nullptr;
+    size_t depth = 0;
+    uint32_t nextId = 0;
+    std::unordered_map<uint32_t, std::shared_ptr<ScopeResult>> pending;
+
+    void pop(WGPUPopErrorScopeCallbackInfo callback) {
+        wgpuDevicePopErrorScope(device, callback);
+        if (--depth == 0) {
+            wgpuDeviceRelease(device);
+            device = nullptr;
+        }
+    }
+
+    ~ErrorScopes() {
+        // A failed script must not leave the shared device capturing errors
+        // across reloads. Outstanding pops own their callback state separately.
+        WGPUPopErrorScopeCallbackInfo discard{};
+        discard.mode = WGPUCallbackMode_AllowSpontaneous;
+        discard.callback = [](WGPUPopErrorScopeStatus, WGPUErrorType, WGPUStringView, void*, void*) {};
+        while (depth) pop(discard);
+    }
+};
 
 #ifdef __EMSCRIPTEN__
 // Buffer maps that _buffer_mapAsync() started: 0 (pending), 1 (mapped), 2 (failed)
@@ -128,6 +207,7 @@ WGPUTextureFormat stringToTextureFormat(const std::string& format)
     if (format == "rgba16sint") return WGPUTextureFormat_RGBA16Sint;
     if (format == "rgba32uint") return WGPUTextureFormat_RGBA32Uint;
     if (format == "rgba32sint") return WGPUTextureFormat_RGBA32Sint;
+    if (format == "rg11b10ufloat") return WGPUTextureFormat_RG11B10Ufloat;
     if (format == "rgba16float") return WGPUTextureFormat_RGBA16Float;
     if (format == "rgba32float") return WGPUTextureFormat_RGBA32Float;
     if (format == "depth24plus") return WGPUTextureFormat_Depth24Plus;
@@ -345,7 +425,6 @@ WGPUTextureView resolveTextureView(GPUTextureViewInfo* info, WebGPURegistry& reg
     if (!info) return nullptr;
     // nullptr view means surface texture view
     if (info->view) return info->view;
-    if (registry.canvasTarget) return registry.canvasTarget->sceneTextureView();
     return registry.currentSurfaceTextureView;
 }
 
@@ -354,14 +433,20 @@ WGPUTextureView resolveTextureView(GPUTextureViewInfo* info, WebGPURegistry& reg
 void WebGPURegistry::cleanup()
 {
     releaseSurfaceTextureView(*this);
-    canvasTarget.reset();
+    canvasTargets.clear();
 }
 
 // A document canvas retains its pixels between frames, including when the
 // application renders just once. Present it at the SDL surface resolution.
 void WebGPURegistry::finishFrame(Window* window)
 {
-    if (window && canvasTarget) {
+    std::erase_if(canvasTargets, [](const auto& target) { return target.expired(); });
+    uint64_t totalWidth = 0;
+    for (const auto& ref : canvasTargets) {
+        if (auto target = ref.lock(); target && target->pipeline)
+            totalWidth += target->pipeline->width();
+    }
+    if (window && totalWidth) {
         updateCurrentSurfaceTexture(*this, window->surface());
         if (!currentSurfaceTexture) return;
         currentSurfaceTextureView = wgpuTextureCreateView(currentSurfaceTexture, nullptr);
@@ -379,7 +464,23 @@ void WebGPURegistry::finishFrame(Window* window)
         desc.colorAttachmentCount = 1;
         desc.colorAttachments = &attachment;
         auto pass = wgpuCommandEncoderBeginRenderPass(encoder, &desc);
-        canvasTarget->process(pass);
+        // MGFX has a single window and no CSS layout engine. Tile document
+        // canvases horizontally in proportion to their drawing buffer widths.
+        const auto width = wgpuTextureGetWidth(currentSurfaceTexture);
+        const auto height = wgpuTextureGetHeight(currentSurfaceTexture);
+        uint64_t offset = 0;
+        uint32_t left = 0;
+        for (const auto& ref : canvasTargets) {
+            auto target = ref.lock();
+            if (!target || !target->pipeline) continue;
+            offset += target->pipeline->width();
+            const auto right = static_cast<uint32_t>(offset * width / totalWidth);
+            if (right == left) continue;
+            wgpuRenderPassEncoderSetViewport(pass, static_cast<float>(left), 0,
+                static_cast<float>(right - left), static_cast<float>(height), 0, 1);
+            target->pipeline->process(pass);
+            left = right;
+        }
         wgpuRenderPassEncoderEnd(pass);
         wgpuRenderPassEncoderRelease(pass);
         auto commands = wgpuCommandEncoderFinish(encoder, nullptr);
@@ -558,6 +659,77 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
         return c.number(1);
     });
 
+    // ---- Error scopes (one shared device per script runtime) ----
+    auto scopes = std::make_shared<ErrorScopes>();
+    registerFunc(jsContext, "_device_pushErrorScope",
+        [window, scopes](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (!window || !window->device()) return c.boolean(false);
+            const auto filter = getArgStr(args, 0);
+            WGPUErrorFilter nativeFilter;
+            if (filter == "validation") nativeFilter = WGPUErrorFilter_Validation;
+            else if (filter == "out-of-memory") nativeFilter = WGPUErrorFilter_OutOfMemory;
+            else if (filter == "internal") nativeFilter = WGPUErrorFilter_Internal;
+            else return c.boolean(false);
+            if (scopes->depth == 0) {
+                scopes->device = window->device();
+                wgpuDeviceAddRef(scopes->device);
+            }
+            wgpuDevicePushErrorScope(scopes->device, nativeFilter);
+            ++scopes->depth;
+            return c.boolean(true);
+        });
+
+    registerFunc(jsContext, "_device_popErrorScope",
+        [scopes](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
+            if (!scopes->depth) return c.null();
+            do { ++scopes->nextId; } while (scopes->pending.contains(scopes->nextId));
+            const auto id = scopes->nextId;
+            auto result = std::make_shared<ScopeResult>();
+            scopes->pending.emplace(id, result);
+            WGPUPopErrorScopeCallbackInfo callback{};
+            callback.mode = WGPUCallbackMode_AllowSpontaneous;
+            callback.userdata1 = new std::shared_ptr<ScopeResult>(result);
+            callback.callback = [](WGPUPopErrorScopeStatus status, WGPUErrorType type,
+                                   WGPUStringView message, void* data, void*) {
+                std::unique_ptr<std::shared_ptr<ScopeResult>> owner(static_cast<std::shared_ptr<ScopeResult>*>(data));
+                auto& out = **owner;
+                out.status = status;
+                out.type = type;
+                if (message.data) {
+                    if (message.length == WGPU_STRLEN) out.message = message.data;
+                    else out.message.assign(message.data, message.length);
+                }
+                out.ready.store(true, std::memory_order_release);
+            };
+            scopes->pop(callback);
+            return c.number(id);
+        });
+
+    registerFunc(jsContext, "_device_takeErrorScope",
+        [scopes](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            const auto it = scopes->pending.find(static_cast<uint32_t>(getArg<int>(args, 0, 0)));
+            if (it == scopes->pending.end()) return c.object();
+            const auto& result = *it->second;
+            if (!result.ready.load(std::memory_order_acquire)) return c.undefined();
+            const char* type = "operation";
+            if (result.status == WGPUPopErrorScopeStatus_Success) {
+                switch (result.type) {
+                    case WGPUErrorType_NoError:
+                        scopes->pending.erase(it);
+                        return c.null();
+                    case WGPUErrorType_Validation: type = "validation"; break;
+                    case WGPUErrorType_OutOfMemory: type = "out-of-memory"; break;
+                    case WGPUErrorType_Internal: type = "internal"; break;
+                    default: break;
+                }
+            }
+            auto out = c.object();
+            out.setProperty("type", c.string(type));
+            out.setProperty("message", c.string(result.message));
+            scopes->pending.erase(it);
+            return out;
+        });
+
     // ---- Shader Module ----
 
     // _device_createShaderModule(wgslCode) -> GPUShaderModule object (with private data)
@@ -566,10 +738,6 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             if (!window) return c.null();
 
             auto code = getArgStr(args, 0, "");
-            if (code.empty()) {
-                log::error("createShaderModule: empty shader code");
-                return c.null();
-            }
 
             WGPUDevice device = window->device();
             if (!device) return c.null();
@@ -596,70 +764,39 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             return obj;
         });
 
-    // ---- Render Pipeline ----
+    registerFunc(jsContext, "_shaderModule_getCompilationInfo",
+        [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* shader = args.empty() ? nullptr : args[0].getPrivateData<GPUShaderModuleInfo>();
+            if (!shader || !shader->module) return c.null();
 
-    // _device_createRenderPipeline(vertexModule, vertexEntry, fragmentModule, fragmentEntry, format)
-    // vertexModule and fragmentModule are native GPUShaderModule objects with private data
-    registerFunc(jsContext, "_device_createRenderPipeline",
-        [window](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            if (!window) return c.null();
-
-            // Extract shader modules from private data
-            auto* vsInfo = args.size() > 0 ? args[0].getPrivateData<GPUShaderModuleInfo>() : nullptr;
-            auto vsEntry = getArgStr(args, 1, "main");
-            auto* fsInfo = args.size() > 2 ? args[2].getPrivateData<GPUShaderModuleInfo>() : nullptr;
-            auto fsEntry = getArgStr(args, 3, "main");
-            auto formatStr = getArgStr(args, 4, "bgra8unorm");
-
-            if (!vsInfo || !vsInfo->module || !fsInfo || !fsInfo->module) {
-                log::error("createRenderPipeline: invalid shader module");
-                return c.null();
+            using Compilation = GPUShaderModuleInfo::Compilation;
+            auto& result = shader->compilation;
+            if (!result) {
+                result = std::make_shared<Compilation>();
+                WGPUCompilationInfoCallbackInfo callback{};
+                callback.mode = WGPUCallbackMode_AllowSpontaneous;
+                callback.userdata1 = new std::shared_ptr<Compilation>(result);
+                callback.callback = Compilation::complete;
+                wgpuShaderModuleGetCompilationInfo(shader->module, callback);
             }
+            if (!result->ready.load(std::memory_order_acquire)) return c.undefined();
+            if (!result->success) return c.null();
 
-            WGPUDevice device = window->device();
-            if (!device) return c.null();
-
-            WGPUTextureFormat format = stringToTextureFormat(formatStr);
-
-            // Create minimal render pipeline descriptor
-            WGPURenderPipelineDescriptor pipelineDesc{};
-
-            // Vertex state
-            pipelineDesc.vertex.module = vsInfo->module;
-            pipelineDesc.vertex.entryPoint = shaderEntry(vsEntry);
-
-            // Fragment state
-            WGPUColorTargetState colorTarget{};
-            colorTarget.format = format;
-            colorTarget.writeMask = WGPUColorWriteMask_All;
-
-            WGPUFragmentState fragmentState{};
-            fragmentState.module = fsInfo->module;
-            fragmentState.entryPoint = shaderEntry(fsEntry);
-            fragmentState.targetCount = 1;
-            fragmentState.targets = &colorTarget;
-            pipelineDesc.fragment = &fragmentState;
-
-            // Primitive state (defaults)
-            pipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
-            pipelineDesc.primitive.frontFace = WGPUFrontFace_CCW;
-            pipelineDesc.primitive.cullMode = WGPUCullMode_None;
-
-            // Multisample state (defaults)
-            pipelineDesc.multisample.count = 1;
-            pipelineDesc.multisample.mask = 0xFFFFFFFF;
-
-            WGPURenderPipeline pipeline = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
-            if (!pipeline) {
-                log::error("Failed to create render pipeline");
-                return c.null();
+            auto messages = c.array();
+            uint32_t index = 0;
+            for (const auto& m : result->messages) {
+                auto obj = c.object();
+                const char* type = m.type == WGPUCompilationMessageType_Error ? "error"
+                    : m.type == WGPUCompilationMessageType_Warning ? "warning" : "info";
+                obj.setProperty("type", c.string(type));
+                obj.setProperty("message", c.string(m.text));
+                obj.setProperty("lineNum", c.number(m.lineNum));
+                obj.setProperty("linePos", c.number(m.linePos));
+                obj.setProperty("offset", c.number(m.offset));
+                obj.setProperty("length", c.number(m.length));
+                messages.setProperty(index++, obj);
             }
-
-            auto* info = new GPURenderPipelineInfo();
-            info->pipeline = pipeline;
-            auto obj = c.newInstance(gpuRenderPipelineClassId);
-            obj.setPrivateData(info);
-            return obj;
+            return messages;
         });
 
     // ---- Command Encoder ----
@@ -828,14 +965,15 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             for (uint32_t i = 0; i < attachmentsValue.size(); ++i) {
                 auto att = attachmentsValue[i];
                 WGPURenderPassColorAttachment colorAttachment{};
-                colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
-
                 // A null entry leaves this color target unused
                 if (att.isVoid() || (att.isObject() && att.hasObjectMember("unused"))) {
+                    colorAttachment.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
                     colorAttachments.push_back(colorAttachment);
                     continue;
                 }
 
+                colorAttachment.depthSlice = static_cast<uint32_t>(
+                    att["depthSlice"].getWithDefault<int64_t>(WGPU_DEPTH_SLICE_UNDEFINED));
                 colorAttachment.view = viewAt(att["viewIndex"].getWithDefault<int64_t>(i));  // default to index i
                 if (!colorAttachment.view) {
                     log::error("beginRenderPassMRT: view not found for attachment {}", i);
@@ -1014,97 +1152,96 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
 
     // ---- Canvas Context ----
 
-    // _gpuContext_configure(format) - configures the canvas context
+    using CanvasHandle = std::shared_ptr<WebGPURegistry::CanvasTarget>;
+    const auto canvasClass = jsContext.registerClass("GPUCanvasContext", [](void* data) {
+        delete static_cast<CanvasHandle*>(data);
+    });
     registerFunc(jsContext, "_gpuContext_configure",
-        [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            auto formatStr = getArgStr(args, 0, "bgra8unorm");
-            registry.configuredFormat = stringToTextureFormat(formatStr);
-            registry.contextConfigured = true;  // Mark WebGPU mode as active
-            return c.undefined();
-        });
-
-    // _gpuContext_getCurrentTexture(width, height, retain) -> surface marker
-    registerFunc(jsContext, "_gpuContext_getCurrentTexture",
-        [window, &registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            if (window) {
-                int width = getArg<int>(args, 0, 0);
-                int height = getArg<int>(args, 1, 0);
-                auto& target = registry.canvasTarget;
-                if (width > 0 && height > 0 && getArg<bool>(args, 2, false)) {
-                    if (!target || target->format() != registry.configuredFormat) {
-                        target = PostProcessPipeline::Create(window->device(), window->queue(),
-                                                             width, height, registry.configuredFormat);
-                    } else if (target->width() != width || target->height() != height) {
-                        if (!target->resize(width, height)) target.reset();
-                    }
-                    if (target) return c.number(0);
-                } else {
-                    target.reset();
-                }
-            }
-            // Update current surface texture
-            if (window) {
-                updateCurrentSurfaceTexture(registry, window->surface());
-            }
-            // Return 0 as special marker for surface texture
-            return c.number(0);
-        });
-
-    // _texture_createView(textureId) -> GPUTextureView object with private data (surface only)
-    // For surface texture (textureId == 0), returns an object with view = nullptr (marker for surface view)
-    registerFunc(jsContext, "_texture_createView",
-        [window, &registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            int textureId = getArg<int>(args, 0, -1);
-
-            WGPUTexture texture = nullptr;
-            if (textureId == 0) {
-                if (registry.canvasTarget) {
-                    auto* info = new GPUTextureViewInfo();
-                    auto obj = c.newInstance(gpuTextureViewClassId);
-                    obj.setPrivateData(info);
-                    return obj;
-                }
-                texture = registry.currentSurfaceTexture;
-            }
-            // TODO: Add support for user-created textures
-
-            if (!texture) {
+        [&registry, canvasClass](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            registry.contextConfigured = true;
+            if (!getArg<bool>(args, 1, false)) {
+                registry.configuredFormat = stringToTextureFormat(getArgStr(args, 0, "bgra8unorm"));
                 return c.null();
             }
+            auto target = std::make_shared<WebGPURegistry::CanvasTarget>();
+            registry.canvasTargets.emplace_back(target);
+            auto obj = c.newInstance(canvasClass);
+            obj.setPrivateData(new CanvasHandle(std::move(target)));
+            return obj;
+        });
 
-            // Create texture view
+    registerFunc(jsContext, "_gpuContext_getCurrentTexture",
+        [window, &registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (!window) return c.null();
+            if (args.empty() || args[0].isNullOrUndefined()) {
+                updateCurrentSurfaceTexture(registry, window->surface());
+                return c.number(0); // direct SDL surface marker
+            }
+            auto* handle = args[0].getPrivateData<CanvasHandle>();
+            const int width = getArg<int>(args, 1, 0);
+            const int height = getArg<int>(args, 2, 0);
+            if (!handle || width <= 0 || height <= 0) return c.null();
+            auto& target = (*handle)->pipeline;
+            const auto format = getArgStr(args, 3, "bgra8unorm");
+            const auto nativeFormat = stringToTextureFormat(format);
+            if (!target || target->format() != nativeFormat) {
+                target = PostProcessPipeline::Create(window->device(), window->queue(), width, height,
+                                                     nativeFormat, window->surfaceFormat());
+            } else if (target->width() != width || target->height() != height) {
+                if (!target->resize(width, height)) target.reset();
+            }
+            if (!target) return c.null();
+
+            // Views and copies refer to the acquired texture even if another
+            // canvas is acquired or resized before commands are submitted.
+            auto* info = new GPUTextureInfo();
+            info->texture = target->sceneTexture();
+            wgpuTextureAddRef(info->texture);
+            info->width = static_cast<uint32_t>(width);
+            info->height = static_cast<uint32_t>(height);
+            info->format = format;
+            info->isSurface = true;
+            auto obj = c.newInstance(gpuTextureClassId);
+            obj.setPrivateData(info);
+            return obj;
+        });
+
+    registerFunc(jsContext, "_texture_createView",
+        [&registry](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
+            if (!registry.currentSurfaceTexture) return c.null();
             WGPUTextureViewDescriptor viewDesc{};
             viewDesc.format = registry.configuredFormat;
             viewDesc.dimension = WGPUTextureViewDimension_2D;
-            viewDesc.baseMipLevel = 0;
             viewDesc.mipLevelCount = 1;
-            viewDesc.baseArrayLayer = 0;
             viewDesc.arrayLayerCount = 1;
             viewDesc.aspect = WGPUTextureAspect_All;
-
-            WGPUTextureView view = wgpuTextureCreateView(texture, &viewDesc);
+            auto view = wgpuTextureCreateView(registry.currentSurfaceTexture, &viewDesc);
             if (!view) return c.null();
-
-            // For surface texture, store in special slot and return object with nullptr marker
-            if (textureId == 0) {
-                if (registry.currentSurfaceTextureView) {
-                    wgpuTextureViewRelease(registry.currentSurfaceTextureView);
-                }
-                registry.currentSurfaceTextureView = view;
-                // Return object with nullptr to indicate "use currentSurfaceTextureView"
-                auto* info = new GPUTextureViewInfo();
-                info->view = nullptr;  // nullptr = surface texture view marker
-                auto obj = c.newInstance(gpuTextureViewClassId);
-                obj.setPrivateData(info);
-                return obj;
-            }
-
-            // For user textures, return object with actual view
-            auto* info = new GPUTextureViewInfo();
-            info->view = view;
+            if (registry.currentSurfaceTextureView)
+                wgpuTextureViewRelease(registry.currentSurfaceTextureView);
+            registry.currentSurfaceTextureView = view;
             auto obj = c.newInstance(gpuTextureViewClassId);
-            obj.setPrivateData(info);
+            obj.setPrivateData(new GPUTextureViewInfo());
             return obj;
+        });
+
+    // Only expose capabilities that are enabled on the shared device and
+    // supported by the bindings. The adapter may support additional features.
+    registerFunc(jsContext, "_gpu_getFeatures",
+        [window](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
+            auto result = c.array();
+            WGPUDevice device = window ? window->device() : nullptr;
+            if (!device) return result;
+            uint32_t index = 0;
+            auto add = [&](WGPUFeatureName feature, const char* name) {
+                if (wgpuDeviceHasFeature(device, feature))
+                    result.setProperty(index++, c.string(name));
+            };
+            add(WGPUFeatureName_CoreFeaturesAndLimits, "core-features-and-limits");
+            add(WGPUFeatureName_Float32Filterable, "float32-filterable");
+            add(WGPUFeatureName_Float32Blendable, "float32-blendable");
+            add(WGPUFeatureName_RG11B10UfloatRenderable, "rg11b10ufloat-renderable");
+            return result;
         });
 
     // ---- Window dimensions ----
@@ -1590,11 +1727,11 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
 
     // ---- Pipeline with vertex buffers ----
 
-    // _device_createRenderPipelineWithBuffers(descJson, vertexModule, fragmentModule, pipelineLayoutNative?)
+    // _device_createRenderPipeline(descJson, vertexModule, fragmentModule, pipelineLayoutNative?)
     // vertexModule, fragmentModule: GPUShaderModule objects with private data
     // pipelineLayoutNative: optional GPUPipelineLayout object with private data (null for auto layout)
     // Returns GPURenderPipeline object with private data
-    registerFunc(jsContext, "_device_createRenderPipelineWithBuffers",
+    registerFunc(jsContext, "_device_createRenderPipeline",
         [window](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (!window) return c.null();
 
@@ -1606,7 +1743,7 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             auto* layoutInfo = args.size() > 3 ? args[3].getPrivateData<GPUPipelineLayoutInfo>() : nullptr;
 
             if (!vsInfo || !vsInfo->module || (fsInfo && !fsInfo->module)) {
-                log::error("createRenderPipelineWithBuffers: invalid shader module");
+                log::error("createRenderPipeline: invalid shader module");
                 return c.null();
             }
 
@@ -1615,12 +1752,8 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
 
             auto desc = choc::json::parse(descJson);
 
-            // Get entry points and format from JSON (shader modules no longer in JSON)
             auto vsEntry = desc["vertexEntry"].toString();
             auto fsEntry = desc["fragmentEntry"].toString();
-            auto formatStr = desc["format"].toString();
-
-            WGPUTextureFormat format = stringToTextureFormat(formatStr);
 
             // Parse vertex buffer layouts
             std::vector<WGPUVertexBufferLayout> vertexBuffers;
@@ -1683,88 +1816,41 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             pipelineDesc.vertex.bufferCount = vertexBuffers.size();
             pipelineDesc.vertex.buffers = vertexBuffers.empty() ? nullptr : vertexBuffers.data();
 
-            // Parse blend state if provided
-            WGPUBlendState blendState{};
-            bool hasBlend = desc.hasObjectMember("blend");
-            if (hasBlend) {
-                auto blend = desc["blend"];
-
-                // Color blend
-                if (blend.hasObjectMember("color")) {
-                    auto color = blend["color"];
-                    blendState.color.operation = stringToBlendOperation(
-                        color.hasObjectMember("operation") ? color["operation"].toString() : "add");
-                    blendState.color.srcFactor = stringToBlendFactor(
-                        color.hasObjectMember("srcFactor") ? color["srcFactor"].toString() : "one");
-                    blendState.color.dstFactor = stringToBlendFactor(
-                        color.hasObjectMember("dstFactor") ? color["dstFactor"].toString() : "zero");
+            // Keep each target's blend state alive through pipeline creation.
+            // Empty arrays are depth-only and null entries leave a slot unused.
+            auto targets = desc["targets"];
+            std::vector<WGPUColorTargetState> colorTargets(targets.size());
+            std::vector<WGPUBlendState> blendStates(targets.size());
+            auto component = [](choc::value::ValueView value) {
+                WGPUBlendComponent result{};
+                result.operation = stringToBlendOperation(
+                    value.hasObjectMember("operation") ? value["operation"].toString() : "add");
+                result.srcFactor = stringToBlendFactor(
+                    value.hasObjectMember("srcFactor") ? value["srcFactor"].toString() : "one");
+                result.dstFactor = stringToBlendFactor(
+                    value.hasObjectMember("dstFactor") ? value["dstFactor"].toString() : "zero");
+                return result;
+            };
+            for (uint32_t i = 0; i < targets.size(); ++i) {
+                auto t = targets[i];
+                if (t.isVoid()) continue;
+                auto& target = colorTargets[i];
+                target.format = stringToTextureFormat(t["format"].toString());
+                target.writeMask = static_cast<WGPUColorWriteMask>(
+                    t["writeMask"].getWithDefault<int64_t>(WGPUColorWriteMask_All));
+                if (t["blend"].isObject()) {
+                    auto blend = t["blend"];
+                    blendStates[i].color = component(blend["color"]);
+                    blendStates[i].alpha = component(blend["alpha"]);
+                    target.blend = &blendStates[i];
                 }
-
-                // Alpha blend
-                if (blend.hasObjectMember("alpha")) {
-                    auto alpha = blend["alpha"];
-                    blendState.alpha.operation = stringToBlendOperation(
-                        alpha.hasObjectMember("operation") ? alpha["operation"].toString() : "add");
-                    blendState.alpha.srcFactor = stringToBlendFactor(
-                        alpha.hasObjectMember("srcFactor") ? alpha["srcFactor"].toString() : "one");
-                    blendState.alpha.dstFactor = stringToBlendFactor(
-                        alpha.hasObjectMember("dstFactor") ? alpha["dstFactor"].toString() : "zero");
-                }
-            }
-
-            // Fragment state - support multiple render targets
-            std::vector<WGPUColorTargetState> colorTargets;
-            std::vector<WGPUBlendState> blendStates;  // Keep blend states alive
-
-            if (desc.hasObjectMember("targets") && desc["targets"].isArray()) {
-                // Multiple render targets
-                auto targetsArr = desc["targets"];
-                blendStates.resize(targetsArr.size());
-                for (uint32_t i = 0; i < targetsArr.size(); ++i) {
-                    auto t = targetsArr[i];
-                    WGPUColorTargetState target{};
-                    target.format = stringToTextureFormat(t["format"].toString());
-                    target.writeMask = WGPUColorWriteMask_All;
-
-                    // Per-target blend state
-                    if (t.hasObjectMember("blend")) {
-                        auto blend = t["blend"];
-                        if (blend.hasObjectMember("color")) {
-                            auto color = blend["color"];
-                            blendStates[i].color.operation = stringToBlendOperation(
-                                color.hasObjectMember("operation") ? color["operation"].toString() : "add");
-                            blendStates[i].color.srcFactor = stringToBlendFactor(
-                                color.hasObjectMember("srcFactor") ? color["srcFactor"].toString() : "one");
-                            blendStates[i].color.dstFactor = stringToBlendFactor(
-                                color.hasObjectMember("dstFactor") ? color["dstFactor"].toString() : "zero");
-                        }
-                        if (blend.hasObjectMember("alpha")) {
-                            auto alpha = blend["alpha"];
-                            blendStates[i].alpha.operation = stringToBlendOperation(
-                                alpha.hasObjectMember("operation") ? alpha["operation"].toString() : "add");
-                            blendStates[i].alpha.srcFactor = stringToBlendFactor(
-                                alpha.hasObjectMember("srcFactor") ? alpha["srcFactor"].toString() : "one");
-                            blendStates[i].alpha.dstFactor = stringToBlendFactor(
-                                alpha.hasObjectMember("dstFactor") ? alpha["dstFactor"].toString() : "zero");
-                        }
-                        target.blend = &blendStates[i];
-                    }
-                    colorTargets.push_back(target);
-                }
-            } else {
-                // Single target (backward compatibility)
-                WGPUColorTargetState colorTarget{};
-                colorTarget.format = format;
-                colorTarget.blend = hasBlend ? &blendState : nullptr;
-                colorTarget.writeMask = WGPUColorWriteMask_All;
-                colorTargets.push_back(colorTarget);
             }
 
             WGPUFragmentState fragmentState{};
             fragmentState.module = fsInfo ? fsInfo->module : nullptr;
             fragmentState.entryPoint = shaderEntry(fsEntry);
             fragmentState.targetCount = colorTargets.size();
-            fragmentState.targets = colorTargets.data();
+            fragmentState.targets = colorTargets.empty() ? nullptr : colorTargets.data();
             pipelineDesc.fragment = fsInfo ? &fragmentState : nullptr;
 
             // Primitive state
@@ -1887,7 +1973,7 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
 
             WGPURenderPipeline pipeline = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
             if (!pipeline) {
-                log::error("Failed to create render pipeline with buffers");
+                log::error("Failed to create render pipeline");
                 return c.null();
             }
 
@@ -2485,8 +2571,6 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             auto texture = [&](size_t i) {
                 WGPUTexelCopyTextureInfo info{};
                 if (args[i].isNumber()) {
-                    if (registry.canvasTarget) info.texture = registry.canvasTarget->sceneTexture();
-                    else
                     info.texture = registry.currentSurfaceTexture;
                 } else if (auto* tex = args[i].getPrivateData<GPUTextureInfo>()) {
                     info.texture = tex->texture;
@@ -2771,8 +2855,8 @@ class GPUTexture {
         this.dimension = '2d';
     }
     createView(descriptor = {}) {
-        if (this._isSurface) {
-            // Surface texture uses special view creation (ID-based for surface)
+        if (this._isSurface && this._native === 0) {
+            // Only the direct SDL surface uses a late-bound view.
             const native = _texture_createView(0);  // 0 = surface texture marker
             return new GPUTextureView(native);
         } else {
@@ -2780,7 +2864,7 @@ class GPUTexture {
             // User-created texture with full descriptor support
             // Parameters: format, dimension, baseMipLevel, mipLevelCount, baseArrayLayer, arrayLayerCount, aspect
             const format = descriptor.format || this.format;
-            const dimension = descriptor.dimension || '2d';
+            const dimension = descriptor.dimension || this.dimension;
             const baseMipLevel = descriptor.baseMipLevel || 0;
             const mipLevelCount = descriptor.mipLevelCount ?? (this.mipLevelCount - baseMipLevel);
             const baseArrayLayer = descriptor.baseArrayLayer || 0;
@@ -3010,26 +3094,33 @@ class GPUCommandBuffer {
         this._native = native;
     }
 }
-
+)JS"
+// Keep each part of the preamble below MSVC's 16 KiB literal limit.
+R"JS(
 class GPUCommandEncoder {
     constructor(native) {
         this._native = native;
     }
     beginRenderPass(descriptor) {
         if (!this._native) return null;
-        // Check for multiple render targets
-        if (descriptor.colorAttachments.length > 1) {
+        // The general descriptor path carries a depth slice per color target,
+        // including slice zero and passes with a separate depth attachment.
+        if (descriptor.colorAttachments.length > 1 || descriptor.colorAttachments[0]?.depthSlice !== undefined) {
             // Pass views, resolve targets and the depth view as separate args;
             // the JSON refers to them by index
             const views = [];
             const addView = v => (views.push(v._native), views.length - 1);
             const colorAttachments = descriptor.colorAttachments.map(att => {
                 if (!att) return { unused: true };
+                if (att.depthSlice !== undefined &&
+                    (!Number.isInteger(att.depthSlice) || att.depthSlice < 0 || att.depthSlice >= 0xffffffff))
+                    throw new TypeError('Invalid WebGPU depthSlice');
                 const cv = att.clearValue;
                 const c = Array.isArray(cv) ? {r: cv[0], g: cv[1], b: cv[2], a: cv[3]}
                     : cv || { r: 0, g: 0, b: 0, a: 1 };
                 return {
                     viewIndex: addView(att.view),
+                    depthSlice: att.depthSlice,
                     resolveIndex: att.resolveTarget ? addView(att.resolveTarget) : -1,
                     clearR: c.r, clearG: c.g, clearB: c.b, clearA: c.a,
                     loadOp: att.loadOp || 'clear',
@@ -3158,6 +3249,15 @@ class GPUShaderModule {
     constructor(native) {
         this._native = native;
     }
+    async getCompilationInfo() {
+        let messages;
+        while ((messages = _shaderModule_getCompilationInfo(this._native)) === undefined)
+            await new Promise(resolve => setTimeout(resolve, 0));
+        if (messages === null)
+            throw Object.assign(new Error('WebGPU compilation info unavailable'), {name: 'OperationError'});
+        for (const message of messages) Object.freeze(message);
+        return Object.freeze({messages: Object.freeze(messages)});
+    }
 }
 
 class GPUQueue {
@@ -3223,12 +3323,60 @@ class GPUQueue {
     }
 }
 
+class GPUError {
+    constructor(message) {
+        Object.defineProperty(this, 'message', {value: String(message), enumerable: true});
+    }
+}
+class GPUValidationError extends GPUError {}
+class GPUOutOfMemoryError extends GPUError {}
+class GPUInternalError extends GPUError {}
+Object.assign(globalThis, {GPUError, GPUValidationError, GPUOutOfMemoryError, GPUInternalError});
+
+// Live reload pauses all wrappers sharing this runtime's native scope stack.
+// Save pop tokens without starting JS jobs in the suspended runtime. On
+// rollback, reopen filters in order and preserve the first captured error.
+const _gpuScopes = [];
+globalThis._mgfxSuspendGPUScopes = () => {
+    for (let i = _gpuScopes.length - 1; i >= 0; --i)
+        _gpuScopes[i].saved.push(_device_popErrorScope());
+};
+globalThis._mgfxResumeGPUScopes = () => {
+    for (const scope of _gpuScopes) _device_pushErrorScope(scope.filter);
+};
+
 class GPUDevice {
-    constructor() {
+    constructor(features) {
         this.queue = new GPUQueue();
         this.limits = _gpu_getLimits();
-        this.features = new Set();
+        this.features = features;
         this.lost = new Promise(() => {});
+    }
+    pushErrorScope(filter) {
+        if (filter !== 'validation' && filter !== 'out-of-memory' && filter !== 'internal')
+            throw new TypeError('Invalid WebGPU error filter');
+        if (!_device_pushErrorScope(filter)) throw new Error('WebGPU device unavailable');
+        _gpuScopes.push({filter, saved: []});
+    }
+    async popErrorScope() {
+        const scope = _gpuScopes.pop();
+        if (!scope)
+            throw Object.assign(new Error('No WebGPU error scope to pop'), {name: 'OperationError'});
+        scope.saved.push(_device_popErrorScope());
+        let first = null;
+        for (const id of scope.saved) {
+            let result;
+            while ((result = _device_takeErrorScope(id)) === undefined)
+                await new Promise(resolve => setTimeout(resolve, 0));
+            first ??= result;
+        }
+        if (first === null) return null;
+        switch (first.type) {
+            case 'validation': return new GPUValidationError(first.message);
+            case 'out-of-memory': return new GPUOutOfMemoryError(first.message);
+            case 'internal': return new GPUInternalError(first.message);
+            default: throw Object.assign(new Error(first.message || 'WebGPU error scope failed'), {name: 'OperationError'});
+        }
     }
     createShaderModule(descriptor) {
         const native = _device_createShaderModule(descriptor.code);
@@ -3238,78 +3386,30 @@ class GPUDevice {
     createRenderPipeline(descriptor) {
         const vertex = descriptor.vertex;
         const fragment = descriptor.fragment;
-        const format = fragment?.targets?.[0]?.format || 'bgra8unorm';
-
-        // Check if vertex buffers, depth stencil, cull mode, explicit layout, blend, multisample, or MRT are specified - use extended function
-        const hasVertexBuffers = vertex.buffers && vertex.buffers.length > 0;
-        const hasDepthStencil = descriptor.depthStencil;
-        const hasPrimitive = descriptor.primitive;
-        const hasLayout = descriptor.layout && descriptor.layout._native;
-        const hasBlend = fragment?.targets?.[0]?.blend;
-        const hasMultisample = descriptor.multisample;
-        const hasMRT = fragment?.targets?.length > 1;
-
-        if (!fragment || hasVertexBuffers || hasDepthStencil || hasPrimitive || hasLayout || hasBlend || hasMultisample || hasMRT) {
-            const pipelineConfig = {
-                // Note: shader modules and layout passed as separate args, not in JSON
-                vertexEntry: vertex.entryPoint ?? '',
-                vertexBuffers: vertex.buffers || [],
-                fragmentEntry: fragment?.entryPoint ?? '',
-                format: format,
-                topology: descriptor.primitive?.topology || 'triangle-list',
-                frontFace: descriptor.primitive?.frontFace || 'ccw',
-                cullMode: descriptor.primitive?.cullMode || 'none'
+        const ds = descriptor.depthStencil;
+        // Keep the entire target list, including empty arrays and unused slots.
+        const config = {
+            vertexEntry: vertex.entryPoint ?? '',
+            vertexBuffers: vertex.buffers || [],
+            fragmentEntry: fragment?.entryPoint ?? '',
+            targets: fragment ? (fragment.targets ?? [{format: 'bgra8unorm'}]) : [],
+            topology: descriptor.primitive?.topology || 'triangle-list',
+            frontFace: descriptor.primitive?.frontFace || 'ccw',
+            cullMode: descriptor.primitive?.cullMode || 'none',
+            multisample: descriptor.multisample
+        };
+        if (ds) {
+            config.depthStencil = {
+                ...ds,
+                depthWriteEnabled: ds.depthWriteEnabled ?? (ds.format !== 'stencil8'),
+                depthCompare: ds.depthCompare ?? (ds.format === 'stencil8' ? 'always' : 'less')
             };
-
-            if (hasDepthStencil) {
-                const ds = descriptor.depthStencil;
-                pipelineConfig.depthStencil = {
-                    format: ds.format,
-                    depthWriteEnabled: ds.depthWriteEnabled ?? (ds.format !== "stencil8"),
-                    depthCompare: ds.depthCompare ?? (ds.format === 'stencil8' ? 'always' : 'less'),
-                    // Depth bias
-                    depthBias: ds.depthBias,
-                    depthBiasSlopeScale: ds.depthBiasSlopeScale,
-                    depthBiasClamp: ds.depthBiasClamp,
-                    // Stencil masks
-                    stencilReadMask: ds.stencilReadMask,
-                    stencilWriteMask: ds.stencilWriteMask,
-                    // Stencil front/back face state
-                    stencilFront: ds.stencilFront,
-                    stencilBack: ds.stencilBack
-                };
-            }
-
-            if (hasBlend) {
-                pipelineConfig.blend = fragment.targets[0].blend;
-            }
-
-            if (hasMultisample) {
-                pipelineConfig.multisample = descriptor.multisample;
-            }
-
-            // Multiple render targets
-            if (hasMRT) {
-                pipelineConfig.targets = fragment.targets;
-            }
-
-            // Pass shader modules and optional layout as separate args after JSON config
-            const native = _device_createRenderPipelineWithBuffers(
-                JSON.stringify(pipelineConfig),
-                vertex.module._native,
-                fragment?.module._native,
-                descriptor.layout?._native || null
-            );
-            return new GPURenderPipeline(native);
         }
-
-        // Simple pipeline without vertex buffers
         const native = _device_createRenderPipeline(
+            JSON.stringify(config),
             vertex.module._native,
-            vertex.entryPoint ?? '',
-            fragment.module._native,
-            fragment.entryPoint ?? '',
-            format
+            fragment?.module._native,
+            descriptor.layout?._native || null
         );
         return new GPURenderPipeline(native);
     }
@@ -3477,10 +3577,16 @@ function loadImageData(path) {
 // Split string literal for MSVC 16KB limit (C2026)
 R"JS(
 class GPUAdapter {
-    constructor() { this.features = new Set(); this.limits = _gpu_getLimits(); }
-    requestDevice(descriptor) {
+    constructor() { this.features = new Set(_gpu_getFeatures()); this.limits = _gpu_getLimits(); }
+    async requestDevice(descriptor) {
+        const available = new Set(_gpu_getFeatures());
+        const features = new Set(descriptor?.requiredFeatures ?? []);
+        for (const feature of features) {
+            if (!available.has(feature)) throw new TypeError('Unsupported WebGPU feature: ' + feature);
+        }
+        if (available.has('core-features-and-limits')) features.add('core-features-and-limits');
         _gpu_requestDevice();
-        return Promise.resolve(new GPUDevice());
+        return new GPUDevice(features);
     }
 }
 
@@ -3491,13 +3597,18 @@ class GPUCanvasContext {
     }
     configure(config) {
         this._format = config.format || 'bgra8unorm';
-        _gpuContext_configure(this._format);
+        if (!this._target) this._target = _gpuContext_configure(this._format, this._retain);
+        this._texture = null;
         this._configured = true;
     }
     getCurrentTexture() {
         const {width, height} = this.canvas;
-        const textureId = _gpuContext_getCurrentTexture(width, height, this._retain);
-        return new GPUTexture(textureId, width, height, this._format, true);
+        if (this._target && this._texture?.width === width && this._texture.height === height)
+            return this._texture;
+        const native = _gpuContext_getCurrentTexture(this._target, width, height, this._format);
+        if (native === null) throw new Error('WebGPU canvas texture unavailable');
+        this._texture = new GPUTexture(native, width, height, this._format, true);
+        return this._texture;
     }
     getPreferredFormat() {
         return _gpu_getSurfaceFormat();
@@ -3616,8 +3727,7 @@ globalThis.VideoFrame = class VideoFrame {
 };
 
 // A browser canvas may request a different resolution from the SDL surface.
-const _surfaceCanvas = {
-    style: {},
+const _canvasPrototype = {
     get width() { return this._width ?? _gpu_getCanvasWidth(); },
     set width(value) { this._width = Math.max(1, Math.floor(value)); },
     get height() { return this._height ?? _gpu_getCanvasHeight(); },
@@ -3628,7 +3738,15 @@ const _surfaceCanvas = {
         return {left: 0, top: 0, width: this.clientWidth, height: this.clientHeight,
                 right: this.clientWidth, bottom: this.clientHeight, x: 0, y: 0};
     },
-    getContext(type) { return type === 'webgpu' ? _documentContext : canvas.getContext(type); },
+    getContext(type, options) {
+        if (type !== 'webgpu' || !navigator.gpu) return canvas.getContext.call(this, type, options);
+        if (!this._context) {
+            this._context = new GPUCanvasContext();
+            this._context.canvas = this;
+            this._context._retain = true;
+        }
+        return this._context;
+    },
     addEventListener(type, cb) {
         if (type !== 'wheel') return canvas.addEventListener(type, cb);
         // SDL reports wheel steps with positive Y upward. Browser clients
@@ -3658,28 +3776,36 @@ const _surfaceCanvas = {
     hasPointerCapture(id) { return this._capture === id; },
     releasePointerCapture(id) { if (this._capture === id) delete this._capture; }
 };
-const _documentContext = new GPUCanvasContext();
-_documentContext.canvas = _surfaceCanvas;
-_documentContext._retain = true;
+function _createDocumentCanvas() {
+    return Object.assign(Object.create(_canvasPrototype), {style: {}});
+}
+const _surfaceCanvas = _createDocumentCanvas();
+const _attachedCanvases = new Set();
 _webgpuContext.canvas = _surfaceCanvas;
 globalThis.HTMLImageElement = Image;
 globalThis.document = {
-    body: { appendChild(element) { return element; } },
+    body: { appendChild(element) {
+        if (_canvasPrototype.isPrototypeOf(element)) _attachedCanvases.add(element);
+        return element;
+    } },
     createElement(tag) {
         if (tag.toLowerCase() === 'img') return new Image();
-        if (tag.toLowerCase() === 'canvas') return _surfaceCanvas;
+        if (tag.toLowerCase() === 'canvas') return _createDocumentCanvas();
         throw new Error('Unsupported element: ' + tag);
     },
     createElementNS(ns, tag) { return this.createElement(tag); },
-    getElementById(id) { return id === (_surfaceCanvas.id || 'canvas') ? _surfaceCanvas : null; },
+    getElementById(id) {
+        for (const el of _attachedCanvases) if (el.id === id) return el;
+        return id === (_surfaceCanvas.id || 'canvas') ? _surfaceCanvas : null;
+    },
     querySelector(selector) {
         if (selector.startsWith('#')) return this.getElementById(selector.slice(1));
-        return selector === 'canvas' ? _surfaceCanvas : null;
+        return selector === 'canvas' ? (_attachedCanvases.values().next().value ?? _surfaceCanvas) : null;
     },
     addEventListener: canvas.addEventListener,
     removeEventListener: canvas.removeEventListener
 };
-_surfaceCanvas.ownerDocument = window.document = document;
+_canvasPrototype.ownerDocument = window.document = document;
 // The document has one layout box. Its physical size follows SDL, independent
 // of changes to the canvas drawing buffer made inside a resize callback.
 globalThis.ResizeObserver = window.ResizeObserver = class ResizeObserver {
@@ -3687,8 +3813,9 @@ globalThis.ResizeObserver = window.ResizeObserver = class ResizeObserver {
         this._callback = callback;
     }
     observe(target) {
-        if (target !== _surfaceCanvas) throw new TypeError('Expected the document canvas');
+        if (!_canvasPrototype.isPrototypeOf(target)) throw new TypeError('Expected a document canvas');
         if (this._listener) return;
+        this._target = target;
         const notify = () => {
             if (this._pending != null) return;
             this._pending = requestAnimationFrame(() => {
@@ -3709,12 +3836,12 @@ globalThis.ResizeObserver = window.ResizeObserver = class ResizeObserver {
         notify();
     }
     unobserve(target) {
-        if (target === _surfaceCanvas) this.disconnect();
+        if (target === this._target) this.disconnect();
     }
     disconnect() {
         if (this._listener) window.removeEventListener('resize', this._listener);
         if (this._pending != null) cancelAnimationFrame(this._pending);
-        this._listener = this._pending = this._size = null;
+        this._target = this._listener = this._pending = this._size = null;
     }
 };
 globalThis.self = globalThis;

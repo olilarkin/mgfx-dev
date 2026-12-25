@@ -893,7 +893,7 @@ declare namespace MGFX {
         label?: string;
         layout?: GPUPipelineLayout | "auto";
         vertex: ShaderStage & { buffers?: object[] };
-        fragment?: ShaderStage & { targets: { format: string; blend?: object; writeMask?: number }[] };
+        fragment?: ShaderStage & { targets: ({ format: string; blend?: object; writeMask?: number } | null)[] };
         primitive?: { topology?: string; frontFace?: string; cullMode?: string; stripIndexFormat?: string };
         depthStencil?: object;
         multisample?: { count?: number; mask?: number; alphaToCoverageEnabled?: boolean };
@@ -916,7 +916,19 @@ declare const GPUBufferUsage: Record<"MAP_READ" | "MAP_WRITE" | "COPY_SRC" | "CO
     | "VERTEX" | "UNIFORM" | "STORAGE" | "INDIRECT" | "QUERY_RESOLVE", number>;
 declare const GPUTextureUsage: Record<"COPY_SRC" | "COPY_DST" | "TEXTURE_BINDING" | "STORAGE_BINDING" | "RENDER_ATTACHMENT", number>;
 declare const GPUColorWrite: Record<"RED" | "GREEN" | "BLUE" | "ALPHA" | "ALL", number>;
-type GPUShaderModule = MGFX.GPUHandle<"shaderModule">;
+type GPUCompilationMessageType = "error" | "warning" | "info";
+interface GPUCompilationMessage {
+    readonly message: string;
+    readonly type: GPUCompilationMessageType;
+    readonly lineNum: number;
+    readonly linePos: number;
+    readonly offset: number;
+    readonly length: number;
+}
+interface GPUCompilationInfo { readonly messages: readonly GPUCompilationMessage[] }
+interface GPUShaderModule extends MGFX.GPUHandle<"shaderModule"> {
+    getCompilationInfo(): Promise<GPUCompilationInfo>;
+}
 type GPUTextureView = MGFX.GPUHandle<"textureView">;
 type GPUBindGroupLayout = MGFX.GPUHandle<"bindGroupLayout">;
 type GPUPipelineLayout = MGFX.GPUHandle<"pipelineLayout">;
@@ -931,7 +943,10 @@ interface GPU {
 interface GPUAdapter {
     readonly features: Set<string>;
     readonly limits: Record<string, number>;
-    requestDevice(descriptor?: object): Promise<GPUDevice>;
+    requestDevice(descriptor?: {
+        label?: string; requiredFeatures?: Iterable<string>; requiredLimits?: Record<string, number>;
+        defaultQueue?: { label?: string };
+    }): Promise<GPUDevice>;
 }
 interface GPUCanvasContext {
     readonly canvas: MGFX.Surface;
@@ -939,10 +954,20 @@ interface GPUCanvasContext {
     getCurrentTexture(): GPUTexture;
     getPreferredFormat(): string;
 }
+type GPUErrorFilter = "validation" | "out-of-memory" | "internal";
+declare abstract class GPUError {
+    readonly message: string;
+    protected constructor(message: string);
+}
+declare class GPUValidationError extends GPUError { constructor(message: string) }
+declare class GPUOutOfMemoryError extends GPUError { constructor(message: string) }
+declare class GPUInternalError extends GPUError { constructor(message: string) }
 interface GPUDevice {
     readonly queue: GPUQueue;
     readonly limits: Record<string, number>;
     readonly features: Set<string>;
+    pushErrorScope(filter: GPUErrorFilter): void;
+    popErrorScope(): Promise<GPUError | null>;
     createShaderModule(descriptor: { code: string; label?: string }): GPUShaderModule;
     createRenderPipeline(descriptor: MGFX.RenderPipeline): GPURenderPipeline;
     createRenderPipelineAsync(descriptor: MGFX.RenderPipeline): Promise<GPURenderPipeline>;
@@ -981,8 +1006,16 @@ interface GPUQueue {
     writeTexture(dest: MGFX.TextureCopy, data: ArrayBuffer | ArrayBufferView, layout: MGFX.DataLayout, size: MGFX.Extent): void;
     copyExternalImageToTexture(source: object, dest: MGFX.TextureCopy, size: MGFX.Extent): void;
 }
+interface GPURenderPassColorAttachment {
+    view: GPUTextureView;
+    depthSlice?: number;
+    resolveTarget?: GPUTextureView;
+    clearValue?: number[] | { r: number; g: number; b: number; a: number };
+    loadOp?: "clear" | "load";
+    storeOp?: "store" | "discard";
+}
 interface GPUCommandEncoder {
-    beginRenderPass(descriptor: { colorAttachments: object[]; depthStencilAttachment?: object; label?: string }): GPURenderPassEncoder;
+    beginRenderPass(descriptor: { colorAttachments: (GPURenderPassColorAttachment | null)[]; depthStencilAttachment?: object; label?: string }): GPURenderPassEncoder;
     beginComputePass(descriptor?: object): GPUComputePassEncoder;
     copyTextureToTexture(source: MGFX.TextureCopy, dest: MGFX.TextureCopy, size: MGFX.Extent): void;
     copyTextureToBuffer(source: MGFX.TextureCopy, dest: MGFX.DataLayout & { buffer: GPUBuffer }, size: MGFX.Extent): void;

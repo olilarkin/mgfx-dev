@@ -108,6 +108,11 @@ if(NOT log MATCHES "Shared Three.js modules")
   message(FATAL_ERROR "Failed to resolve Three.js modules in bundle: ${log}")
 endif()
 
+check(0 "${CLI}" run "${CMAKE_CURRENT_LIST_DIR}/webgpu_targets.js" --headless --frames 10 --diagnostics=json)
+if(NOT log MATCHES "WebGPU color targets passed")
+  message(FATAL_ERROR "WebGPU color target tests did not complete: ${log}")
+endif()
+
 check(0 "${CLI}" run "${CMAKE_CURRENT_LIST_DIR}/webgpu_shader_module.js" --headless --frames 10 --diagnostics=json)
 if(NOT log MATCHES "WebGPU shader module tests passed")
   message(FATAL_ERROR "WebGPU shader module tests did not complete: ${log}")

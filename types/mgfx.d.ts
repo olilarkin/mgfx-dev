@@ -893,7 +893,7 @@ declare namespace MGFX {
         label?: string;
         layout?: GPUPipelineLayout | "auto";
         vertex: ShaderStage & { buffers?: object[] };
-        fragment?: ShaderStage & { targets: { format: string; blend?: object; writeMask?: number }[] };
+        fragment?: ShaderStage & { targets: ({ format: string; blend?: object; writeMask?: number } | null)[] };
         primitive?: { topology?: string; frontFace?: string; cullMode?: string; stripIndexFormat?: string };
         depthStencil?: object;
         multisample?: { count?: number; mask?: number; alphaToCoverageEnabled?: boolean };
@@ -943,7 +943,10 @@ interface GPU {
 interface GPUAdapter {
     readonly features: Set<string>;
     readonly limits: Record<string, number>;
-    requestDevice(descriptor?: object): Promise<GPUDevice>;
+    requestDevice(descriptor?: {
+        label?: string; requiredFeatures?: Iterable<string>; requiredLimits?: Record<string, number>;
+        defaultQueue?: { label?: string };
+    }): Promise<GPUDevice>;
 }
 interface GPUCanvasContext {
     readonly canvas: MGFX.Surface;
@@ -1004,7 +1007,7 @@ interface GPUQueue {
     copyExternalImageToTexture(source: object, dest: MGFX.TextureCopy, size: MGFX.Extent): void;
 }
 interface GPUCommandEncoder {
-    beginRenderPass(descriptor: { colorAttachments: object[]; depthStencilAttachment?: object; label?: string }): GPURenderPassEncoder;
+    beginRenderPass(descriptor: { colorAttachments: (object | null)[]; depthStencilAttachment?: object; label?: string }): GPURenderPassEncoder;
     beginComputePass(descriptor?: object): GPUComputePassEncoder;
     copyTextureToTexture(source: MGFX.TextureCopy, dest: MGFX.TextureCopy, size: MGFX.Extent): void;
     copyTextureToBuffer(source: MGFX.TextureCopy, dest: MGFX.DataLayout & { buffer: GPUBuffer }, size: MGFX.Extent): void;

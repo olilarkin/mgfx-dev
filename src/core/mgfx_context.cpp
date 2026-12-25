@@ -769,12 +769,20 @@ struct Context::Impl {
         errorCbInfo.callback = onDeviceError;
         deviceDesc.uncapturedErrorCallbackInfo = errorCbInfo;
 
+        std::vector<WGPUFeatureName> requiredFeatures;
+#ifdef MGFX_HAS_JS
+        // Scripts use this shared device, so optional texture capabilities
+        // must be enabled here, before JS can request them.
+        for (auto feature : {WGPUFeatureName_Float32Filterable, WGPUFeatureName_Float32Blendable,
+                             WGPUFeatureName_RG11B10UfloatRenderable}) {
+            if (wgpuAdapterHasFeature(adapter, feature)) requiredFeatures.push_back(feature);
+        }
+#endif
         // Opt into IOSurface-based shared-texture-memory on macOS so that apps
         // (e.g. filament_demo) can bridge a third-party renderer's MTLTexture
         // into MGFX/Skia/Dawn without copies. Adapter is queried first because
         // the feature isn't universal.
 #ifdef __APPLE__
-        std::vector<WGPUFeatureName> requiredFeatures;
         if (wgpuAdapterHasFeature(adapter, WGPUFeatureName_SharedTextureMemoryIOSurface)) {
             requiredFeatures.push_back(WGPUFeatureName_SharedTextureMemoryIOSurface);
         }
@@ -784,11 +792,11 @@ struct Context::Impl {
         if (wgpuAdapterHasFeature(adapter, WGPUFeatureName_SharedFenceMTLSharedEvent)) {
             requiredFeatures.push_back(WGPUFeatureName_SharedFenceMTLSharedEvent);
         }
+#endif
         if (!requiredFeatures.empty()) {
             deviceDesc.requiredFeatures = requiredFeatures.data();
             deviceDesc.requiredFeatureCount = requiredFeatures.size();
         }
-#endif
 
         g_requestedDevice = nullptr;
         g_deviceRequestComplete = false;

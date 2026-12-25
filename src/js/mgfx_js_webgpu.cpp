@@ -206,6 +206,7 @@ WGPUTextureFormat stringToTextureFormat(const std::string& format)
     if (format == "rgba16sint") return WGPUTextureFormat_RGBA16Sint;
     if (format == "rgba32uint") return WGPUTextureFormat_RGBA32Uint;
     if (format == "rgba32sint") return WGPUTextureFormat_RGBA32Sint;
+    if (format == "rg11b10ufloat") return WGPUTextureFormat_RG11B10Ufloat;
     if (format == "rgba16float") return WGPUTextureFormat_RGBA16Float;
     if (format == "rgba32float") return WGPUTextureFormat_RGBA32Float;
     if (format == "depth24plus") return WGPUTextureFormat_Depth24Plus;
@@ -776,72 +777,6 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             return messages;
         });
 
-    // ---- Render Pipeline ----
-
-    // _device_createRenderPipeline(vertexModule, vertexEntry, fragmentModule, fragmentEntry, format)
-    // vertexModule and fragmentModule are native GPUShaderModule objects with private data
-    registerFunc(jsContext, "_device_createRenderPipeline",
-        [window](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
-            if (!window) return c.null();
-
-            // Extract shader modules from private data
-            auto* vsInfo = args.size() > 0 ? args[0].getPrivateData<GPUShaderModuleInfo>() : nullptr;
-            auto vsEntry = getArgStr(args, 1, "main");
-            auto* fsInfo = args.size() > 2 ? args[2].getPrivateData<GPUShaderModuleInfo>() : nullptr;
-            auto fsEntry = getArgStr(args, 3, "main");
-            auto formatStr = getArgStr(args, 4, "bgra8unorm");
-
-            if (!vsInfo || !vsInfo->module || !fsInfo || !fsInfo->module) {
-                log::error("createRenderPipeline: invalid shader module");
-                return c.null();
-            }
-
-            WGPUDevice device = window->device();
-            if (!device) return c.null();
-
-            WGPUTextureFormat format = stringToTextureFormat(formatStr);
-
-            // Create minimal render pipeline descriptor
-            WGPURenderPipelineDescriptor pipelineDesc{};
-
-            // Vertex state
-            pipelineDesc.vertex.module = vsInfo->module;
-            pipelineDesc.vertex.entryPoint = shaderEntry(vsEntry);
-
-            // Fragment state
-            WGPUColorTargetState colorTarget{};
-            colorTarget.format = format;
-            colorTarget.writeMask = WGPUColorWriteMask_All;
-
-            WGPUFragmentState fragmentState{};
-            fragmentState.module = fsInfo->module;
-            fragmentState.entryPoint = shaderEntry(fsEntry);
-            fragmentState.targetCount = 1;
-            fragmentState.targets = &colorTarget;
-            pipelineDesc.fragment = &fragmentState;
-
-            // Primitive state (defaults)
-            pipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
-            pipelineDesc.primitive.frontFace = WGPUFrontFace_CCW;
-            pipelineDesc.primitive.cullMode = WGPUCullMode_None;
-
-            // Multisample state (defaults)
-            pipelineDesc.multisample.count = 1;
-            pipelineDesc.multisample.mask = 0xFFFFFFFF;
-
-            WGPURenderPipeline pipeline = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
-            if (!pipeline) {
-                log::error("Failed to create render pipeline");
-                return c.null();
-            }
-
-            auto* info = new GPURenderPipelineInfo();
-            info->pipeline = pipeline;
-            auto obj = c.newInstance(gpuRenderPipelineClassId);
-            obj.setPrivateData(info);
-            return obj;
-        });
-
     // ---- Command Encoder ----
 
     // _device_createCommandEncoder() -> GPUCommandEncoder object
@@ -1285,6 +1220,25 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             auto obj = c.newInstance(gpuTextureViewClassId);
             obj.setPrivateData(info);
             return obj;
+        });
+
+    // Only expose capabilities that are enabled on the shared device and
+    // supported by the bindings. The adapter may support additional features.
+    registerFunc(jsContext, "_gpu_getFeatures",
+        [window](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
+            auto result = c.array();
+            WGPUDevice device = window ? window->device() : nullptr;
+            if (!device) return result;
+            uint32_t index = 0;
+            auto add = [&](WGPUFeatureName feature, const char* name) {
+                if (wgpuDeviceHasFeature(device, feature))
+                    result.setProperty(index++, c.string(name));
+            };
+            add(WGPUFeatureName_CoreFeaturesAndLimits, "core-features-and-limits");
+            add(WGPUFeatureName_Float32Filterable, "float32-filterable");
+            add(WGPUFeatureName_Float32Blendable, "float32-blendable");
+            add(WGPUFeatureName_RG11B10UfloatRenderable, "rg11b10ufloat-renderable");
+            return result;
         });
 
     // ---- Window dimensions ----
@@ -1770,11 +1724,11 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
 
     // ---- Pipeline with vertex buffers ----
 
-    // _device_createRenderPipelineWithBuffers(descJson, vertexModule, fragmentModule, pipelineLayoutNative?)
+    // _device_createRenderPipeline(descJson, vertexModule, fragmentModule, pipelineLayoutNative?)
     // vertexModule, fragmentModule: GPUShaderModule objects with private data
     // pipelineLayoutNative: optional GPUPipelineLayout object with private data (null for auto layout)
     // Returns GPURenderPipeline object with private data
-    registerFunc(jsContext, "_device_createRenderPipelineWithBuffers",
+    registerFunc(jsContext, "_device_createRenderPipeline",
         [window](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
             if (!window) return c.null();
 
@@ -1786,7 +1740,7 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             auto* layoutInfo = args.size() > 3 ? args[3].getPrivateData<GPUPipelineLayoutInfo>() : nullptr;
 
             if (!vsInfo || !vsInfo->module || (fsInfo && !fsInfo->module)) {
-                log::error("createRenderPipelineWithBuffers: invalid shader module");
+                log::error("createRenderPipeline: invalid shader module");
                 return c.null();
             }
 
@@ -1795,12 +1749,8 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
 
             auto desc = choc::json::parse(descJson);
 
-            // Get entry points and format from JSON (shader modules no longer in JSON)
             auto vsEntry = desc["vertexEntry"].toString();
             auto fsEntry = desc["fragmentEntry"].toString();
-            auto formatStr = desc["format"].toString();
-
-            WGPUTextureFormat format = stringToTextureFormat(formatStr);
 
             // Parse vertex buffer layouts
             std::vector<WGPUVertexBufferLayout> vertexBuffers;
@@ -1863,81 +1813,34 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             pipelineDesc.vertex.bufferCount = vertexBuffers.size();
             pipelineDesc.vertex.buffers = vertexBuffers.empty() ? nullptr : vertexBuffers.data();
 
-            // Parse blend state if provided
-            WGPUBlendState blendState{};
-            bool hasBlend = desc.hasObjectMember("blend");
-            if (hasBlend) {
-                auto blend = desc["blend"];
-
-                // Color blend
-                if (blend.hasObjectMember("color")) {
-                    auto color = blend["color"];
-                    blendState.color.operation = stringToBlendOperation(
-                        color.hasObjectMember("operation") ? color["operation"].toString() : "add");
-                    blendState.color.srcFactor = stringToBlendFactor(
-                        color.hasObjectMember("srcFactor") ? color["srcFactor"].toString() : "one");
-                    blendState.color.dstFactor = stringToBlendFactor(
-                        color.hasObjectMember("dstFactor") ? color["dstFactor"].toString() : "zero");
+            // Keep each target's blend state alive through pipeline creation.
+            // Empty arrays are depth-only and null entries leave a slot unused.
+            auto targets = desc["targets"];
+            std::vector<WGPUColorTargetState> colorTargets(targets.size());
+            std::vector<WGPUBlendState> blendStates(targets.size());
+            auto component = [](choc::value::ValueView value) {
+                WGPUBlendComponent result{};
+                result.operation = stringToBlendOperation(
+                    value.hasObjectMember("operation") ? value["operation"].toString() : "add");
+                result.srcFactor = stringToBlendFactor(
+                    value.hasObjectMember("srcFactor") ? value["srcFactor"].toString() : "one");
+                result.dstFactor = stringToBlendFactor(
+                    value.hasObjectMember("dstFactor") ? value["dstFactor"].toString() : "zero");
+                return result;
+            };
+            for (uint32_t i = 0; i < targets.size(); ++i) {
+                auto t = targets[i];
+                if (t.isVoid()) continue;
+                auto& target = colorTargets[i];
+                target.format = stringToTextureFormat(t["format"].toString());
+                target.writeMask = static_cast<WGPUColorWriteMask>(
+                    t["writeMask"].getWithDefault<int64_t>(WGPUColorWriteMask_All));
+                if (t["blend"].isObject()) {
+                    auto blend = t["blend"];
+                    blendStates[i].color = component(blend["color"]);
+                    blendStates[i].alpha = component(blend["alpha"]);
+                    target.blend = &blendStates[i];
                 }
-
-                // Alpha blend
-                if (blend.hasObjectMember("alpha")) {
-                    auto alpha = blend["alpha"];
-                    blendState.alpha.operation = stringToBlendOperation(
-                        alpha.hasObjectMember("operation") ? alpha["operation"].toString() : "add");
-                    blendState.alpha.srcFactor = stringToBlendFactor(
-                        alpha.hasObjectMember("srcFactor") ? alpha["srcFactor"].toString() : "one");
-                    blendState.alpha.dstFactor = stringToBlendFactor(
-                        alpha.hasObjectMember("dstFactor") ? alpha["dstFactor"].toString() : "zero");
-                }
-            }
-
-            // Fragment state - support multiple render targets
-            std::vector<WGPUColorTargetState> colorTargets;
-            std::vector<WGPUBlendState> blendStates;  // Keep blend states alive
-
-            if (desc.hasObjectMember("targets") && desc["targets"].isArray()) {
-                // Multiple render targets
-                auto targetsArr = desc["targets"];
-                blendStates.resize(targetsArr.size());
-                for (uint32_t i = 0; i < targetsArr.size(); ++i) {
-                    auto t = targetsArr[i];
-                    WGPUColorTargetState target{};
-                    target.format = stringToTextureFormat(t["format"].toString());
-                    target.writeMask = WGPUColorWriteMask_All;
-
-                    // Per-target blend state
-                    if (t.hasObjectMember("blend")) {
-                        auto blend = t["blend"];
-                        if (blend.hasObjectMember("color")) {
-                            auto color = blend["color"];
-                            blendStates[i].color.operation = stringToBlendOperation(
-                                color.hasObjectMember("operation") ? color["operation"].toString() : "add");
-                            blendStates[i].color.srcFactor = stringToBlendFactor(
-                                color.hasObjectMember("srcFactor") ? color["srcFactor"].toString() : "one");
-                            blendStates[i].color.dstFactor = stringToBlendFactor(
-                                color.hasObjectMember("dstFactor") ? color["dstFactor"].toString() : "zero");
-                        }
-                        if (blend.hasObjectMember("alpha")) {
-                            auto alpha = blend["alpha"];
-                            blendStates[i].alpha.operation = stringToBlendOperation(
-                                alpha.hasObjectMember("operation") ? alpha["operation"].toString() : "add");
-                            blendStates[i].alpha.srcFactor = stringToBlendFactor(
-                                alpha.hasObjectMember("srcFactor") ? alpha["srcFactor"].toString() : "one");
-                            blendStates[i].alpha.dstFactor = stringToBlendFactor(
-                                alpha.hasObjectMember("dstFactor") ? alpha["dstFactor"].toString() : "zero");
-                        }
-                        target.blend = &blendStates[i];
-                    }
-                    colorTargets.push_back(target);
-                }
-            } else {
-                // Single target (backward compatibility)
-                WGPUColorTargetState colorTarget{};
-                colorTarget.format = format;
-                colorTarget.blend = hasBlend ? &blendState : nullptr;
-                colorTarget.writeMask = WGPUColorWriteMask_All;
-                colorTargets.push_back(colorTarget);
             }
 
             WGPUFragmentState fragmentState{};
@@ -2067,7 +1970,7 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
 
             WGPURenderPipeline pipeline = wgpuDeviceCreateRenderPipeline(device, &pipelineDesc);
             if (!pipeline) {
-                log::error("Failed to create render pipeline with buffers");
+                log::error("Failed to create render pipeline");
                 return c.null();
             }
 
@@ -3423,10 +3326,10 @@ class GPUInternalError extends GPUError {}
 Object.assign(globalThis, {GPUError, GPUValidationError, GPUOutOfMemoryError, GPUInternalError});
 
 class GPUDevice {
-    constructor() {
+    constructor(features) {
         this.queue = new GPUQueue();
         this.limits = _gpu_getLimits();
-        this.features = new Set();
+        this.features = features;
         this.lost = new Promise(() => {});
     }
     pushErrorScope(filter) {
@@ -3457,78 +3360,30 @@ class GPUDevice {
     createRenderPipeline(descriptor) {
         const vertex = descriptor.vertex;
         const fragment = descriptor.fragment;
-        const format = fragment?.targets?.[0]?.format || 'bgra8unorm';
-
-        // Check if vertex buffers, depth stencil, cull mode, explicit layout, blend, multisample, or MRT are specified - use extended function
-        const hasVertexBuffers = vertex.buffers && vertex.buffers.length > 0;
-        const hasDepthStencil = descriptor.depthStencil;
-        const hasPrimitive = descriptor.primitive;
-        const hasLayout = descriptor.layout && descriptor.layout._native;
-        const hasBlend = fragment?.targets?.[0]?.blend;
-        const hasMultisample = descriptor.multisample;
-        // Preserve an explicit empty list for depth-only fragment stages.
-        const useTargetList = fragment?.targets && fragment.targets.length !== 1;
-
-        if (!fragment || hasVertexBuffers || hasDepthStencil || hasPrimitive || hasLayout || hasBlend || hasMultisample || useTargetList) {
-            const pipelineConfig = {
-                // Note: shader modules and layout passed as separate args, not in JSON
-                vertexEntry: vertex.entryPoint ?? '',
-                vertexBuffers: vertex.buffers || [],
-                fragmentEntry: fragment?.entryPoint ?? '',
-                format: format,
-                topology: descriptor.primitive?.topology || 'triangle-list',
-                frontFace: descriptor.primitive?.frontFace || 'ccw',
-                cullMode: descriptor.primitive?.cullMode || 'none'
+        const ds = descriptor.depthStencil;
+        // Keep the entire target list, including empty arrays and unused slots.
+        const config = {
+            vertexEntry: vertex.entryPoint ?? '',
+            vertexBuffers: vertex.buffers || [],
+            fragmentEntry: fragment?.entryPoint ?? '',
+            targets: fragment ? (fragment.targets ?? [{format: 'bgra8unorm'}]) : [],
+            topology: descriptor.primitive?.topology || 'triangle-list',
+            frontFace: descriptor.primitive?.frontFace || 'ccw',
+            cullMode: descriptor.primitive?.cullMode || 'none',
+            multisample: descriptor.multisample
+        };
+        if (ds) {
+            config.depthStencil = {
+                ...ds,
+                depthWriteEnabled: ds.depthWriteEnabled ?? (ds.format !== 'stencil8'),
+                depthCompare: ds.depthCompare ?? (ds.format === 'stencil8' ? 'always' : 'less')
             };
-
-            if (hasDepthStencil) {
-                const ds = descriptor.depthStencil;
-                pipelineConfig.depthStencil = {
-                    format: ds.format,
-                    depthWriteEnabled: ds.depthWriteEnabled ?? (ds.format !== "stencil8"),
-                    depthCompare: ds.depthCompare ?? (ds.format === 'stencil8' ? 'always' : 'less'),
-                    // Depth bias
-                    depthBias: ds.depthBias,
-                    depthBiasSlopeScale: ds.depthBiasSlopeScale,
-                    depthBiasClamp: ds.depthBiasClamp,
-                    // Stencil masks
-                    stencilReadMask: ds.stencilReadMask,
-                    stencilWriteMask: ds.stencilWriteMask,
-                    // Stencil front/back face state
-                    stencilFront: ds.stencilFront,
-                    stencilBack: ds.stencilBack
-                };
-            }
-
-            if (hasBlend) {
-                pipelineConfig.blend = fragment.targets[0].blend;
-            }
-
-            if (hasMultisample) {
-                pipelineConfig.multisample = descriptor.multisample;
-            }
-
-            if (useTargetList) {
-                pipelineConfig.targets = fragment.targets;
-            }
-
-            // Pass shader modules and optional layout as separate args after JSON config
-            const native = _device_createRenderPipelineWithBuffers(
-                JSON.stringify(pipelineConfig),
-                vertex.module._native,
-                fragment?.module._native,
-                descriptor.layout?._native || null
-            );
-            return new GPURenderPipeline(native);
         }
-
-        // Simple pipeline without vertex buffers
         const native = _device_createRenderPipeline(
+            JSON.stringify(config),
             vertex.module._native,
-            vertex.entryPoint ?? '',
-            fragment.module._native,
-            fragment.entryPoint ?? '',
-            format
+            fragment?.module._native,
+            descriptor.layout?._native || null
         );
         return new GPURenderPipeline(native);
     }
@@ -3696,10 +3551,16 @@ function loadImageData(path) {
 // Split string literal for MSVC 16KB limit (C2026)
 R"JS(
 class GPUAdapter {
-    constructor() { this.features = new Set(); this.limits = _gpu_getLimits(); }
-    requestDevice(descriptor) {
+    constructor() { this.features = new Set(_gpu_getFeatures()); this.limits = _gpu_getLimits(); }
+    async requestDevice(descriptor) {
+        const available = new Set(_gpu_getFeatures());
+        const features = new Set(descriptor?.requiredFeatures ?? []);
+        for (const feature of features) {
+            if (!available.has(feature)) throw new TypeError('Unsupported WebGPU feature: ' + feature);
+        }
+        if (available.has('core-features-and-limits')) features.add('core-features-and-limits');
         _gpu_requestDevice();
-        return Promise.resolve(new GPUDevice());
+        return new GPUDevice(features);
     }
 }
 

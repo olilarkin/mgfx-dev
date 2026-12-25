@@ -72,8 +72,14 @@ async function optionalFeatures() {
         }
     }
     if (navigator.gpu) {
-        const device = await (await navigator.gpu.requestAdapter()).requestDevice();
-        const diagnostics = await device.createShaderModule({ code: "" }).getCompilationInfo();
+        const adapter = await navigator.gpu.requestAdapter({featureLevel: "compatibility"});
+        const device = await adapter.requestDevice({requiredFeatures: adapter.features});
+        const module = device.createShaderModule({code: ""});
+        device.createRenderPipeline({
+            vertex: {module},
+            fragment: {module, targets: [null, {format: "rgba8unorm", writeMask: GPUColorWrite.RED}]}
+        });
+        const diagnostics = await module.getCompilationInfo();
         for (const message of diagnostics.messages) {
             const severity: GPUCompilationMessageType = message.type;
             console.log(severity, message.message, message.lineNum, message.linePos, message.offset, message.length);

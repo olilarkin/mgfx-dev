@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Three.js r188 · MGFX compatibility</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;max-width:1500px;padding:36px 4%;background:#10141b;color:#e3e9f1;font:15px/1.5 system-ui}
+h1{font-size:clamp(25px,3vw,42px);line-height:1.15;letter-spacing:-.04em;margin:8px 0}h2{font-size:20px;margin:0}
+small,figcaption,.muted{color:#acb8ca}small{font-size:13px}a{color:#86c7ff}header{display:flex;align-items:center;justify-content:space-between;gap:15px;flex-wrap:wrap}
+nav,.filters{display:flex;gap:10px;flex-wrap:wrap}nav{margin:26px 0 0}button,input,select{background:#1b222e;color:inherit;font:inherit;border:1px solid #354050;padding:8px 13px;border-radius:6px;max-width:100%}button,select{cursor:pointer}button:hover,select:hover{border-color:#8fa4bf}
+button[aria-pressed=true]{background:#ade8d8;color:#10141b;border-color:#ade8d8}
+input{flex:1;min-width:190px}#summary{font-size:18px;margin:16px 0 5px}#method{margin:0 0 18px;max-width:96ch;color:#acb8ca}
+#results{border-top:1px solid #354050;margin-top:8px}article{display:grid;grid-template-columns:minmax(260px,1fr) 2fr;gap:22px;border-bottom:1px solid #354050;padding:18px 0;overflow-wrap:anywhere}
+article p{margin:6px 0}article h2{font:600 16px/1.5 ui-monospace,monospace}code{color:#a1bbda;font-size:13px;white-space:pre-wrap}
+.images{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}figure{margin:0}img{width:100%;height:auto;display:block;margin-top:4px;background:#050609;border-radius:4px}
+.match{color:#96ebc5}.issue{color:#ffb78b}.diff{color:#f8d779}details{margin:14px 0}summary{cursor:pointer}#count{display:block;margin-top:20px}
+@media(max-width:850px){article{grid-template-columns:1fr;gap:10px}.images{gap:4px}figcaption{font-size:12px}body{padding:20px 4%}}
+</style>
+<header><div><small id="meta"></small><h1>Three.js example coverage</h1></div>
+<div><a href="results.json">Full results</a> · <a href="matrix.csv">CSV</a> · <a href="changes.json">Changes</a> · <a href="surface.json">API probe</a></div></header>
+<nav id="tabs" aria-label="Test mode"></nav>
+<div id="summary"></div><p id="method"></p>
+<details><summary>How to read the results</summary>
+<p>A completed draw requires a WebGL draw or a WebGPU draw and queue submission, an exit without detected errors and a screenshot. Flat frames, missing references and mismatches are separated below. A match needs fewer than 100 pixels over r188’s RGB distance threshold in a 400 × 250 comparison. Matches can include warnings or fallback paths.</p>
+<p>The harness runs each inline module for eight headless frames. It does not host HTML, wait for browser network idle or exercise interactions. Page dependencies, adapter limitations and timing can all block an example. The first reported error can mask others. Locations refer to the extracted module or the Three.js build. Open the log for the full stack.</p>
+</details>
+<div class="filters">
+<input id="search" type="search" placeholder="Find an example, API or error" aria-label="Search">
+<select id="group" aria-label="Group"></select>
+<select id="status" aria-label="Result"></select>
+<select id="reason" aria-label="First issue"></select>
+<select id="suite" aria-label="Suite"><option value="">All indexed cases</option><option value="included">Outside exception list</option><option value="excluded">Upstream exceptions</option></select>
+</div>
+<small id="count"></small><section id="results"></section>
+<script>
+const {env, rows} = /*DATA*/;
+const modes = {
+ stock:['Stock modules','Original imports and timing with draw instrumentation. No page adapters. Screenshot matches here are incidental because the clock and randomness vary.'],
+ adapted:['Headless adapters','Local imports, simple page containers, panel replacements, original inline shader text and deterministic timing. No graphics API replacements. MGFX resolves three.nodes.js natively.'],
+};
+const el = id=>document.getElementById(id);
+const esc = s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const outcome = r=>r.status!=='draw'?r.status:r.flat?'flat frame':r.match?'match':r.percent==null?'unscored':'different';
+const options = (id,first,items)=>el(id).replaceChildren(new Option(first,''),...items.map(v=>new Option(v,v)));
+let mode='adapted';
+el('meta').textContent=(env.selected+' examples')+'   /   MGFX '+env.capabilities.version+'   /   QuickJS   /   r188 · '+env.commit.slice(0,10)+(env.baseline?'   /   baseline '+env.baseline.slice(0,7):'');
+const unique = a=>[...new Set(a)].sort();
+options('group','All groups',['WebGL combined',...unique(rows.map(r=>r.group))]);
+options('status','All results',['regression','improvement','completed draw',...unique(rows.map(outcome)),'warnings']);
+const pct = r=>r.percent==null?'': ' · '+r.percent.toFixed(3)+'% different';
+function card(r) {
+ const base=r.mode+'/'+r.name+'/';
+ const image=(label,path)=>'<figure><figcaption>'+label+'</figcaption><a href="'+path+'"><img loading="lazy" width="400" height="250" alt="'+label+'" src="'+path+'"></a></figure>';
+ const status=outcome(r);
+ const tag=r.change==='regression'?'issue':r.match?'match':r.status==='draw'?'diff':'issue';
+ const images = r.status!=='draw' ? '' : image('r188 reference','stock/'+r.name+'/expected.jpg')+
+   (image('MGFX',base+'actual.png')+(r.percent==null?'':image('Difference',base+'diff.png')));
+ const detail = r.detail.split('\n')[0];
+ const links='<a href="'+base+'native.log">Log</a> · <a href="'+base+'module.js">Module</a>';
+ return '<article><div><h2>'+esc(r.name).replaceAll('_','_<wbr>')+'</h2><small>'+esc(r.group)+(r.excluded?' · upstream exception':'')+'</small>'+
+   '<p class="'+tag+'">'+esc(r.status==='error'?r.reason:status)+pct(r)+'</p>'+
+   (r.expected?'<p>'+esc(r.change)+' · baseline '+esc(r.expected)+'</p>':'')+
+   '<small>'+links+'</small></div><div>'+
+   (images?'<div class="images">'+images+'</div>':'')+
+   (detail?'<p>'+esc(detail)+'</p>':'')+(r.site?'<code>'+esc(r.site)+'  '+esc(r.statement)+'</code>':'')+
+   r.warnings.map(w=>'<p class="diff">'+esc(w)+'</p>').join('')+'</div></article>';
+}
+function show() {
+ const group=el('group').value, q=el('search').value.toLowerCase(), suite=el('suite').value;
+ const status=el('status').value, reason=el('reason').value;
+ const all=rows.filter(r=>r.mode===mode && (!group || (group==='WebGL combined'?r.group.startsWith('webgl'):group===r.group))
+    && (!suite || r.excluded===(suite==='excluded')));
+ const draws=all.filter(r=>r.status==='draw').length;
+ el('summary').textContent=all.length+' cases   ·   '+draws+' completed draws   ·   '+all.filter(r=>r.match).length+' matches   ·   '+
+    all.filter(r=>r.change==='regression').length+' regressions   ·   '+
+    all.filter(r=>r.change==='improvement').length+' improvements';
+ const hits=all.filter(r=>(!reason || reason===r.reason) &&
+   (!status || status===r.change || (status==='warnings'?r.warnings.length:status==='completed draw'?r.status==='draw':status===outcome(r))) &&
+   [r.name,r.site,r.detail,r.statement,r.reason,...r.warnings,...(r.adapters||[])].join(' ').toLowerCase().includes(q));
+ hits.sort((a,b)=>Number(b.change==='regression')-Number(a.change==='regression')||
+    Number(!!b.match)-Number(!!a.match)||(a.percent??101)-(b.percent??101)||a.name.localeCompare(b.name));
+ el('count').textContent=hits.length+' shown · summary counts cover the selected group and suite';
+ el('results').innerHTML=hits.map(card).join('');
+}
+function selectMode(id) {
+ mode=id;
+ for(const b of el('tabs').children)b.setAttribute('aria-pressed',String(b.value===mode));
+ el('method').textContent=modes[mode][1];
+ for(const key of ['group','status','suite','search'])el(key).value='';
+ options('reason','All first issues',unique(rows.filter(r=>r.mode===mode&&r.status==='error').map(r=>r.reason)));
+ show();
+}
+for(const [id,[label]] of Object.entries(modes)){
+ const button=document.createElement('button');
+ button.textContent=label;button.value=id;button.onclick=()=>selectMode(id);el('tabs').append(button);
+}
+document.addEventListener('input',show);
+selectMode(mode);
+</script></html>

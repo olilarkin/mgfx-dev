@@ -5,14 +5,17 @@
   "scripts": {
     "test:assets": "node --test benchmark/assets.test.mjs",
     "benchmark": "node benchmark/run.mjs",
-    "test": "node --test benchmark/compare.test.mjs"
+    "test": "node --test benchmark/compare.test.mjs benchmark/r188/regression.test.mjs",
+    "benchmark:r188": "node benchmark/r188/run.mjs"
   },
   "dependencies": {
     "three": "0.180.0"
   },
   "devDependencies": {
     "jimp": "1.6.0",
+    "jpeg-js": "0.4.4",
     "parse5": "7.3.0",
-    "pixelmatch": "7.1.0"
+    "pixelmatch": "7.1.0",
+    "pngjs": "7.0.0"
   }
 }

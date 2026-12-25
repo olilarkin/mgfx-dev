@@ -73,6 +73,11 @@ async function optionalFeatures() {
     }
     if (navigator.gpu) {
         const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+        const diagnostics = await device.createShaderModule({ code: "" }).getCompilationInfo();
+        for (const message of diagnostics.messages) {
+            const severity: GPUCompilationMessageType = message.type;
+            console.log(severity, message.message, message.lineNum, message.linePos, message.offset, message.length);
+        }
         device.pushErrorScope("validation");
         // @ts-expect-error Unsupported error filter.
         device.pushErrorScope("warning");

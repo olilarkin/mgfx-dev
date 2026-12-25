@@ -32,8 +32,52 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace mgfx {
+
+// Request diagnostics lazily. The module and Dawn callback share the result,
+// so the callback can safely outlive the script without holding any JS values.
+struct GPUShaderModuleInfo::Compilation {
+    struct Message {
+        std::string text;
+        WGPUCompilationMessageType type;
+        uint64_t lineNum, linePos, offset, length;
+    };
+    std::vector<Message> messages;
+    bool success = false;
+    std::atomic<bool> ready{false};
+
+    static void complete(WGPUCompilationInfoRequestStatus status, const WGPUCompilationInfo* info,
+                         void* data, void*) {
+        std::unique_ptr<std::shared_ptr<Compilation>> owner(static_cast<std::shared_ptr<Compilation>*>(data));
+        auto& result = **owner;
+        result.success = status == WGPUCompilationInfoRequestStatus_Success && info;
+        if (result.success) {
+            result.messages.reserve(info->messageCount);
+            for (size_t i = 0; i < info->messageCount; ++i) {
+                const auto& m = info->messages[i];
+                Message message{{}, m.type, m.lineNum, m.linePos, m.offset, m.length};
+                if (m.message.data) {
+                    if (m.message.length == WGPU_STRLEN) message.text = m.message.data;
+                    else message.text.assign(m.message.data, m.message.length);
+                }
+#ifdef WGPU_DAWN_COMPILATION_MESSAGE_UTF16_INIT
+                // Native locations count UTF-8 bytes. JS indexes UTF-16 code units.
+                for (auto* chain = m.nextInChain; chain; chain = chain->next) {
+                    if (chain->sType != WGPUSType_DawnCompilationMessageUtf16) continue;
+                    const auto* utf16 = reinterpret_cast<const WGPUDawnCompilationMessageUtf16*>(chain);
+                    message.linePos = utf16->linePos;
+                    message.offset = utf16->offset;
+                    message.length = utf16->length;
+                }
+#endif
+                result.messages.push_back(std::move(message));
+            }
+        }
+        result.ready.store(true, std::memory_order_release);
+    }
+};
 
 namespace {
 
@@ -671,10 +715,6 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             if (!window) return c.null();
 
             auto code = getArgStr(args, 0, "");
-            if (code.empty()) {
-                log::error("createShaderModule: empty shader code");
-                return c.null();
-            }
 
             WGPUDevice device = window->device();
             if (!device) return c.null();
@@ -699,6 +739,41 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             auto obj = c.newInstance(gpuShaderModuleClassId);
             obj.setPrivateData(info);
             return obj;
+        });
+
+    registerFunc(jsContext, "_shaderModule_getCompilationInfo",
+        [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            auto* shader = args.empty() ? nullptr : args[0].getPrivateData<GPUShaderModuleInfo>();
+            if (!shader || !shader->module) return c.null();
+
+            using Compilation = GPUShaderModuleInfo::Compilation;
+            auto& result = shader->compilation;
+            if (!result) {
+                result = std::make_shared<Compilation>();
+                WGPUCompilationInfoCallbackInfo callback{};
+                callback.mode = WGPUCallbackMode_AllowSpontaneous;
+                callback.userdata1 = new std::shared_ptr<Compilation>(result);
+                callback.callback = Compilation::complete;
+                wgpuShaderModuleGetCompilationInfo(shader->module, callback);
+            }
+            if (!result->ready.load(std::memory_order_acquire)) return c.undefined();
+            if (!result->success) return c.null();
+
+            auto messages = c.array();
+            uint32_t index = 0;
+            for (const auto& m : result->messages) {
+                auto obj = c.object();
+                const char* type = m.type == WGPUCompilationMessageType_Error ? "error"
+                    : m.type == WGPUCompilationMessageType_Warning ? "warning" : "info";
+                obj.setProperty("type", c.string(type));
+                obj.setProperty("message", c.string(m.text));
+                obj.setProperty("lineNum", c.number(m.lineNum));
+                obj.setProperty("linePos", c.number(m.linePos));
+                obj.setProperty("offset", c.number(m.offset));
+                obj.setProperty("length", c.number(m.length));
+                messages.setProperty(index++, obj);
+            }
+            return messages;
         });
 
     // ---- Render Pipeline ----
@@ -1869,7 +1944,7 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             fragmentState.module = fsInfo ? fsInfo->module : nullptr;
             fragmentState.entryPoint = shaderEntry(fsEntry);
             fragmentState.targetCount = colorTargets.size();
-            fragmentState.targets = colorTargets.data();
+            fragmentState.targets = colorTargets.empty() ? nullptr : colorTargets.data();
             pipelineDesc.fragment = fsInfo ? &fragmentState : nullptr;
 
             // Primitive state
@@ -3263,6 +3338,15 @@ class GPUShaderModule {
     constructor(native) {
         this._native = native;
     }
+    async getCompilationInfo() {
+        let messages;
+        while ((messages = _shaderModule_getCompilationInfo(this._native)) === undefined)
+            await new Promise(resolve => setTimeout(resolve, 0));
+        if (messages === null)
+            throw Object.assign(new Error('WebGPU compilation info unavailable'), {name: 'OperationError'});
+        for (const message of messages) Object.freeze(message);
+        return Object.freeze({messages: Object.freeze(messages)});
+    }
 }
 
 class GPUQueue {
@@ -3382,9 +3466,10 @@ class GPUDevice {
         const hasLayout = descriptor.layout && descriptor.layout._native;
         const hasBlend = fragment?.targets?.[0]?.blend;
         const hasMultisample = descriptor.multisample;
-        const hasMRT = fragment?.targets?.length > 1;
+        // Preserve an explicit empty list for depth-only fragment stages.
+        const useTargetList = fragment?.targets && fragment.targets.length !== 1;
 
-        if (!fragment || hasVertexBuffers || hasDepthStencil || hasPrimitive || hasLayout || hasBlend || hasMultisample || hasMRT) {
+        if (!fragment || hasVertexBuffers || hasDepthStencil || hasPrimitive || hasLayout || hasBlend || hasMultisample || useTargetList) {
             const pipelineConfig = {
                 // Note: shader modules and layout passed as separate args, not in JSON
                 vertexEntry: vertex.entryPoint ?? '',
@@ -3423,8 +3508,7 @@ class GPUDevice {
                 pipelineConfig.multisample = descriptor.multisample;
             }
 
-            // Multiple render targets
-            if (hasMRT) {
+            if (useTargetList) {
                 pipelineConfig.targets = fragment.targets;
             }
 

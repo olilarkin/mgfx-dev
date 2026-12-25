@@ -14,6 +14,7 @@
 #include <webgpu/webgpu.h>
 #include "mgfx_postprocess.h"
 #include <map>
+#include <memory>
 #include <string>
 #include <jsengine/jsengine.h>
 
@@ -32,7 +33,9 @@ class ResourceManager;
 
 /// Info struct for GPUShaderModule - stored as private data on JS object
 struct GPUShaderModuleInfo {
+    struct Compilation;
     WGPUShaderModule module = nullptr;
+    std::shared_ptr<Compilation> compilation;
 };
 
 /// Info struct for GPUTextureView - stored as private data on JS object

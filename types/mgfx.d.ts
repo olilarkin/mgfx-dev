@@ -916,7 +916,19 @@ declare const GPUBufferUsage: Record<"MAP_READ" | "MAP_WRITE" | "COPY_SRC" | "CO
     | "VERTEX" | "UNIFORM" | "STORAGE" | "INDIRECT" | "QUERY_RESOLVE", number>;
 declare const GPUTextureUsage: Record<"COPY_SRC" | "COPY_DST" | "TEXTURE_BINDING" | "STORAGE_BINDING" | "RENDER_ATTACHMENT", number>;
 declare const GPUColorWrite: Record<"RED" | "GREEN" | "BLUE" | "ALPHA" | "ALL", number>;
-type GPUShaderModule = MGFX.GPUHandle<"shaderModule">;
+type GPUCompilationMessageType = "error" | "warning" | "info";
+interface GPUCompilationMessage {
+    readonly message: string;
+    readonly type: GPUCompilationMessageType;
+    readonly lineNum: number;
+    readonly linePos: number;
+    readonly offset: number;
+    readonly length: number;
+}
+interface GPUCompilationInfo { readonly messages: readonly GPUCompilationMessage[] }
+interface GPUShaderModule extends MGFX.GPUHandle<"shaderModule"> {
+    getCompilationInfo(): Promise<GPUCompilationInfo>;
+}
 type GPUTextureView = MGFX.GPUHandle<"textureView">;
 type GPUBindGroupLayout = MGFX.GPUHandle<"bindGroupLayout">;
 type GPUPipelineLayout = MGFX.GPUHandle<"pipelineLayout">;

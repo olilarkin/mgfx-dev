@@ -38,6 +38,8 @@ int main() {
 For WebGPU rendering, use `setRenderCallback()`, which passes a
 `WGPURenderPassEncoder`. `createWindow()` opens more windows.
 
+See [Gaussian splatting](gaussian-splat.md) for rendering 3DGS models in C++ or JavaScript.
+
 ### Plugin Integration
 
 ```cpp

@@ -5,6 +5,7 @@ them out of the published sources. `make release` builds them into
 `build/release`, and [AGENTS.md](../AGENTS.md) lists them all.
 
 ```bash
+./build/release/gaussian_splat_demo  # Orbit a procedural knot or load a 3DGS PLY or .splat file
 ./build/release/triangle_demo      # WebGPU triangle with drag-to-move, scroll-to-zoom
 ./build/release/honey_demo         # Pour honey with a draggable dipper (WebGPU compute)
 ./build/release/skia_demo          # Skia 2D graphics demo
@@ -12,6 +13,23 @@ them out of the published sources. `make release` builds them into
 ./build/release/dialogs_test       # Native dialog testing
 ./build/release/multiwindow_demo   # Multi-window support demo
 ```
+
+## Gaussian splats
+
+Run the [native viewer](gaussian_splat/) with no arguments to see a braided
+trefoil, or pass a local model. Drag to orbit, scroll to zoom and press **R**
+to reset the camera. Use `--yaw` and `--pitch` in degrees and `--zoom` for
+a repeatable view.
+
+```bash
+./build/release/gaussian_splat_demo --model scan.ply --pitch 180
+./build/release/gaussian_splat_demo --model scan.splat --yaw 45 --zoom 1.2
+./build/release/js_canvas_demo examples/webgpu_js_demo/gaussian_splat.js
+```
+
+The [JavaScript galaxy](webgpu_js_demo/gaussian_splat.js) creates its own
+splats. See [the renderer guide](../docs/gaussian-splat.md) for matrix and
+file conventions.
 
 ## Honey
 

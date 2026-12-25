@@ -31,6 +31,20 @@ target_copy_sdl3_binaries(triangle_demo)
 target_copy_mgfx_binaries(triangle_demo)
 configure_emscripten_target(triangle_demo)
 
+# Gaussian splat viewer
+add_executable(gaussian_splat_demo
+    gaussian_splat/main.cpp
+    gaussian_splat/gaussian_splat_demo.cpp
+    gaussian_splat/gaussian_splat_demo.h
+)
+target_link_libraries(gaussian_splat_demo PRIVATE mgfx example_common glm::glm)
+set_target_properties(gaussian_splat_demo PROPERTIES CXX_STANDARD 20)
+target_treat_all_warnings_as_errors(gaussian_splat_demo)
+target_copy_webgpu_binaries(gaussian_splat_demo)
+target_copy_sdl3_binaries(gaussian_splat_demo)
+target_copy_mgfx_binaries(gaussian_splat_demo)
+configure_emscripten_target(gaussian_splat_demo)
+
 # GPU particle shape morphing with compute shaders and bloom
 add_executable(particle_shapes_demo
     particles/main.cpp

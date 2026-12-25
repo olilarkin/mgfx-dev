@@ -50,6 +50,7 @@ The version 6 presets require CMake 3.25+, Ninja and ccache.
 
 ```bash
 # Run examples (path varies by preset, e.g., build/release/, build/minsizerel/)
+./build/release/gaussian_splat_demo  # Orbit a procedural knot or load a 3DGS PLY or .splat file
 ./build/release/triangle_demo      # WebGPU triangle with drag-to-move, scroll-to-zoom
 ./build/release/skia_demo          # Skia 2D graphics demo
 ./build/release/canvas_demo        # Canvas 2D API demo

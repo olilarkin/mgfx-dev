@@ -1041,6 +1041,17 @@ interface GPUComputePassEncoder {
     dispatchWorkgroups(x: number, y?: number, z?: number): void;
     end(): void;
 }
+/** A static Gaussian cloud for a single-sample, color-only WebGPU pass. */
+declare class GaussianSplatRenderer {
+    /** PLY or .splat bytes, or 14 floats per splat (xyz, standard deviations, wxyz, RGBA). */
+    constructor(data: ArrayBuffer | Float32Array, format?: string);
+    readonly count: number;
+    /** Column-major matrix, depth 0..1, viewport in pixels. Submit between views. */
+    draw(pass: GPURenderPassEncoder, modelToClip: Float32Array, width: number, height: number,
+         scale?: number, opacity?: number): void;
+    destroy(): void;
+}
+
 declare function createOffscreen3DTexture(width: number, height: number, options?: {
     format?: string; sampleCount?: number; depth?: boolean;
 }): Offscreen3DTexture | null;

@@ -17,11 +17,16 @@
 #include <IOKit/IOKitLib.h>
 #include <IOKit/hid/IOHIDLib.h>
 #include <mach/mach_time.h>
+#include <fcntl.h>
+#include <limits.h>
 #include <pthread.h>
+#include <sys/file.h>
+#include <unistd.h>
 
 #include <cstring>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -82,6 +87,56 @@ double seconds(uint64_t machTime)
     return static_cast<double>(machTime) * timebase.numer / timebase.denom * 1e-9;
 }
 
+// The MGFX processes that use the sensor share a lock on a file, and the last one
+// to finish switches the sensor off. The file is not empty while the sensor is on
+// because of MGFX. That also holds after a crash, so the next process to finish
+// clears up. The sensor stays on if another program had switched it on.
+class SensorUse {
+public:
+    // Waits while a process that is finishing switches the sensor off
+    SensorUse()
+    {
+        char directory[PATH_MAX];
+        const size_t length = confstr(_CS_DARWIN_USER_TEMP_DIR, directory, sizeof(directory));
+        if (length == 0 || length > sizeof(directory)) return;
+        const std::string path = std::string(directory) + "mgfx-motion.lock";
+        file_ = open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+        if (file_ >= 0) flock(file_, LOCK_SH);
+    }
+
+    ~SensorUse()
+    {
+        if (file_ >= 0) close(file_);
+    }
+
+    SensorUse(const SensorUse&) = delete;
+    SensorUse& operator=(const SensorUse&) = delete;
+
+    void markSwitchedOn()
+    {
+        switchedOn_ = true;
+        if (file_ >= 0 && pwrite(file_, "1", 1, 0) != 1) log::warn("MGFX: Failed to record the use of the motion sensor");
+    }
+
+    // True if the sensor should be switched off now. Other processes that start
+    // to use it wait until this object is gone.
+    bool finish()
+    {
+        if (file_ < 0) return switchedOn_;
+        // Let go first: if two processes finish together and both hold on to
+        // their share, neither gets the lock.
+        flock(file_, LOCK_UN);
+        if (flock(file_, LOCK_EX | LOCK_NB) != 0) return false;
+        const bool on = switchedOn_ || lseek(file_, 0, SEEK_END) > 0;
+        if (on && ftruncate(file_, 0) != 0) log::warn("MGFX: Failed to record the use of the motion sensor");
+        return on;
+    }
+
+private:
+    int file_ = -1;
+    bool switchedOn_ = false;
+};
+
 // The devices report on the run loop of a thread of their own, so that a slow
 // frame does not hold up the readings.
 class SpuBackend : public Backend {
@@ -124,6 +179,8 @@ private:
         }
         CFRunLoopAddSource(runLoop_, stop_, kCFRunLoopDefaultMode);
 
+        SensorUse use;
+        use_ = &use;
         std::vector<std::unique_ptr<Device>> devices;
         bool hasAccelerometer = false;
         forEachSensor("AppleSPUHIDDevice", [&](io_service_t service, Kind kind) {
@@ -150,7 +207,7 @@ private:
             CFRunLoopTimerContext context{};
             context.info = this;
             watchdog = CFRunLoopTimerCreate(
-                kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 0.1, 0.5, 0, 0,
+                kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 0.1, 0.25, 0, 0,
                 [](CFRunLoopTimerRef, void* info) { static_cast<SpuBackend*>(info)->checkSensor(); }, &context);
             CFRunLoopAddTimer(runLoop_, watchdog, kCFRunLoopDefaultMode);
         } else {
@@ -168,7 +225,8 @@ private:
             IOHIDDeviceClose(device->ref, kIOHIDOptionsTypeNone);
             CFRelease(device->ref);
         }
-        if (switchedOn_) setSensors(false);
+        if (use.finish()) setSensors(false);
+        use_ = nullptr;
         std::lock_guard lock(mutex_);
         runLoop_ = nullptr;
     }
@@ -183,14 +241,13 @@ private:
     }
 
     // Every process shares the one switch, and its state cannot be read. So
-    // listen first: if readings arrive, another process has the sensor on, and
-    // it stays on when this one is done. If they stop, that process has
-    // switched it off, and this one takes over.
+    // listen first: if readings arrive, the sensor is on already. If they stop,
+    // another program has switched it off, and this one takes over.
     void checkSensor()
     {
         if (!reported_) {
             setSensors(true);
-            switchedOn_ = true;
+            use_->markSwitchedOn();
         }
         reported_ = false;
     }
@@ -228,7 +285,7 @@ private:
     std::optional<std::array<float, 3>> gyro_;  // the motion thread only, like the rest
     double last_ = 0.0;
     bool reported_ = false;  // since the last checkSensor()
-    bool switchedOn_ = false;
+    SensorUse* use_ = nullptr;
     std::thread thread_;
 };
 

@@ -271,8 +271,8 @@ private:
     {
         auto& self = *static_cast<WebBackend*>(user);
         std::array accel{static_cast<float>(e->accelerationIncludingGravityX),
-                               static_cast<float>(e->accelerationIncludingGravityY),
-                               static_cast<float>(e->accelerationIncludingGravityZ)};
+                         static_cast<float>(e->accelerationIncludingGravityY),
+                         static_cast<float>(e->accelerationIncludingGravityZ)};
         auto valid = [](const std::array<float, 3>& v) {
             return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
         };

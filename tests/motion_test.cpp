@@ -134,6 +134,8 @@ static void checkScripts()
         CHECK(eval(js, "motions[0].interval.toFixed()") == "10");
         CHECK(eval(js, "turns[0].gamma.toFixed(1) + ' ' + turns[0].absolute") == "30.0 false");
 
+        CHECK(eval(js, "screen.orientation.angle + ' ' + (window.screen === screen)") == "0 true");
+
         // Scripts can send themselves an event
         eval(js, "window.dispatchEvent(new DeviceMotionEvent('devicemotion', {rotationRate: {beta: 3}}))");
         CHECK(eval(js, "motions[1].rotationRate.beta + ' ' + motions[1].rotationRate.alpha + ' ' + motions[1].acceleration")

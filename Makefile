@@ -112,17 +112,27 @@ web-release: web-emsdk ## Build the web examples (release)
 
 # Bundles for the browser runtime's page. tools/wasm/stage_project.cmake adds
 # them to the project if they are there, so run this before a web build.
-# Left out: Mycelium (needs Web Audio) and the WebGL scripts.
+# Left out: the WebGL and p5.js scripts, which do not run on that page.
 WEB_SKETCHES = build/web-sketches
+# The sketches of github.com/olilarkin/mgfx-examples, from its main branch. Set
+# this to a checkout of that repository to use it as it is.
+MGFX_EXAMPLES =
+WEB_EXAMPLES = $(or $(MGFX_EXAMPLES),build/mgfx-examples)
 WEB_ESBUILD = examples/typegpu/node_modules/.bin/esbuild --bundle --format=esm --log-level=warning
-web-sketches: ## Bundle the TypeScript, TypeGPU and Three.js examples for the web (needs npm)
+web-sketches: ## Bundle the TypeScript, TypeGPU, Three.js and mgfx-examples sketches for the web (needs npm)
 	[ -d examples/typegpu/node_modules/typegpu ] || npm ci --prefix examples/typegpu --no-audit --no-fund
 	[ -d examples/three_js/node_modules/three ] || npm ci --prefix examples/three_js --omit=dev --no-audit --no-fund
 	npm run build --prefix examples/typegpu
 	mkdir -p $(WEB_SKETCHES)/typegpu
 	cp examples/typegpu/dist/rendering/*.js examples/typegpu/dist/simple/*.js examples/typegpu/dist/simulation/*.js examples/typegpu/upstream/LICENSE $(WEB_SKETCHES)/typegpu
-	$(WEB_ESBUILD) --outdir=$(WEB_SKETCHES)/typescript $(addprefix examples/typescript/,escher.ts koi.ts moon-song.ts sketch.ts)
+	$(WEB_ESBUILD) --outdir=$(WEB_SKETCHES)/typescript $(addprefix examples/typescript/,bloom.ts escher.ts koi.ts moon-song.ts sketch.ts) mycelium=examples/typescript/mycelium/main.ts
 	$(WEB_ESBUILD) --minify --outfile=$(WEB_SKETCHES)/three/torus_knot.js examples/three_js/main.js
+ifeq ($(MGFX_EXAMPLES),)
+	if [ -d $(WEB_EXAMPLES) ]; then git -C $(WEB_EXAMPLES) pull --ff-only; else git clone --depth 1 https://github.com/olilarkin/mgfx-examples.git $(WEB_EXAMPLES); fi
+endif
+	rm -rf $(WEB_SKETCHES)/examples && mkdir -p $(WEB_SKETCHES)/examples
+	cp -R $(WEB_EXAMPLES)/*.js $(WEB_EXAMPLES)/images $(WEB_EXAMPLES)/sounds $(WEB_SKETCHES)/examples
+	cd $(WEB_SKETCHES)/examples && rm -f $(notdir $(wildcard examples/js_canvas/scripts/*.js))  # on the page already
 
 web-lib-release: web-emsdk ## Build all web targets except the examples
 	$(WEB_ENV) && emcmake cmake -B build/web-lib-release $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_WEB) $(WEB_CMAKE_ARGS) -DMGFX_BUILD_EXAMPLES=OFF -DCMAKE_BUILD_TYPE=Release

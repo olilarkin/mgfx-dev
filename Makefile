@@ -112,14 +112,14 @@ web-release: web-emsdk ## Build the web examples (release)
 
 # Bundles for the browser runtime's page. tools/wasm/stage_project.cmake adds
 # them to the project if they are there, so run this before a web build.
-# Left out: the WebGL and p5.js scripts, which do not run on that page.
+# Left out: the WebGL scripts, which do not run on that page.
 WEB_SKETCHES = build/web-sketches
 # The sketches of github.com/olilarkin/mgfx-examples, from its main branch. Set
 # this to a checkout of that repository to use it as it is.
 MGFX_EXAMPLES =
 WEB_EXAMPLES = $(or $(MGFX_EXAMPLES),build/mgfx-examples)
 WEB_ESBUILD = examples/typegpu/node_modules/.bin/esbuild --bundle --format=esm --log-level=warning
-web-sketches: ## Bundle the TypeScript, TypeGPU, Three.js and mgfx-examples sketches for the web (needs npm)
+web-sketches: ## Bundle the TypeScript, TypeGPU, Three.js, p5.js and mgfx-examples sketches for the web (needs npm)
 	[ -d examples/typegpu/node_modules/typegpu ] || npm ci --prefix examples/typegpu --no-audit --no-fund
 	[ -d examples/three_js/node_modules/three ] || npm ci --prefix examples/three_js --omit=dev --no-audit --no-fund
 	npm run build --prefix examples/typegpu
@@ -127,6 +127,7 @@ web-sketches: ## Bundle the TypeScript, TypeGPU, Three.js and mgfx-examples sket
 	cp examples/typegpu/dist/rendering/*.js examples/typegpu/dist/simple/*.js examples/typegpu/dist/simulation/*.js examples/typegpu/upstream/LICENSE $(WEB_SKETCHES)/typegpu
 	$(WEB_ESBUILD) --outdir=$(WEB_SKETCHES)/typescript $(addprefix examples/typescript/,bloom.ts escher.ts koi.ts moon-song.ts sketch.ts) mycelium=examples/typescript/mycelium/main.ts
 	$(WEB_ESBUILD) --minify --outfile=$(WEB_SKETCHES)/three/torus_knot.js examples/three_js/main.js
+	python3 examples/p5_js/bundle_web.py $(WEB_SKETCHES)/p5
 ifeq ($(MGFX_EXAMPLES),)
 	if [ -d $(WEB_EXAMPLES) ]; then git -C $(WEB_EXAMPLES) pull --ff-only; else git clone --depth 1 https://github.com/olilarkin/mgfx-examples.git $(WEB_EXAMPLES); fi
 endif

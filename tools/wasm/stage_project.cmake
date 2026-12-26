@@ -12,7 +12,7 @@ if(EXISTS "${SOURCE_DIR}/examples/js_canvas/scripts")
   file(COPY "${SOURCE_DIR}/examples/js_canvas/fonts" DESTINATION "${PROJECT_DIR}")
   file(COPY "${SOURCE_DIR}/examples/webgpu_js_demo/" DESTINATION "${PROJECT_DIR}/scripts/webgpu")
   # Bundled by "make web-sketches"
-  foreach(sketches IN ITEMS examples typescript typegpu three)
+  foreach(sketches IN ITEMS examples p5 typescript typegpu three)
     if(EXISTS "${SOURCE_DIR}/build/web-sketches/${sketches}")
       file(COPY "${SOURCE_DIR}/build/web-sketches/${sketches}" DESTINATION "${PROJECT_DIR}/scripts")
     endif()
@@ -32,7 +32,7 @@ list(SORT FILES)
 # and demos of features a page does not have (native webviews, extra windows),
 # or that this build does not have (the camera).
 set(SCRIPTS ${FILES})
-list(FILTER SCRIPTS INCLUDE REGEX "^scripts/((webgpu|examples|typescript|typegpu|three)/)?[^/]+\\.js$")
+list(FILTER SCRIPTS INCLUDE REGEX "^scripts/((webgpu|examples|p5|typescript|typegpu|three)/)?[^/]+\\.js$|^scripts/litegraph/demo\\.js$")
 list(FILTER SCRIPTS EXCLUDE REGEX "^scripts/(utils|webview_demo|multiwindow_demo)\\.js$")
 if(NOT HAS_CAMERA)
   list(FILTER SCRIPTS EXCLUDE REGEX "^scripts/camera_effects\\.js$")

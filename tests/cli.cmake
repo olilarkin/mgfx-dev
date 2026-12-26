@@ -113,6 +113,11 @@ if(NOT log MATCHES "WebGPU attachment tests passed")
   message(FATAL_ERROR "WebGPU attachment tests did not complete: ${log}")
 endif()
 
+check(0 "${CLI}" run "${CMAKE_CURRENT_LIST_DIR}/gaussian_splat.js" --headless --frames 15 --diagnostics=json)
+if(NOT log MATCHES "Gaussian splat tests passed")
+  message(FATAL_ERROR "Gaussian splat tests did not complete: ${log}")
+endif()
+
 check(0 "${CLI}" run "${CMAKE_CURRENT_LIST_DIR}/webgpu_targets.js" --headless --frames 10 --diagnostics=json)
 if(NOT log MATCHES "WebGPU color targets passed")
   message(FATAL_ERROR "WebGPU color target tests did not complete: ${log}")

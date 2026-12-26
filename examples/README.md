@@ -5,6 +5,7 @@ them out of the published sources. `make release` builds them into
 `build/release`, and [AGENTS.md](../AGENTS.md) lists them all.
 
 ```bash
+./build/release/gaussian_splat_demo  # Orbit a procedural knot or load a 3DGS PLY or .splat file
 ./build/release/triangle_demo      # WebGPU triangle with drag-to-move, scroll-to-zoom
 ./build/release/honey_demo         # Pour honey with a draggable dipper (WebGPU compute)
 ./build/release/skia_demo          # Skia 2D graphics demo
@@ -12,6 +13,47 @@ them out of the published sources. `make release` builds them into
 ./build/release/dialogs_test       # Native dialog testing
 ./build/release/multiwindow_demo   # Multi-window support demo
 ```
+
+## Gaussian splats
+
+Run the [native viewer](gaussian_splat/) with no arguments to see a braided
+trefoil, or pass a local model. Drag to orbit, scroll to zoom and press **R**
+to reset the camera. Use `--yaw` and `--pitch` in degrees and `--zoom` for
+a repeatable view.
+
+```bash
+./build/release/gaussian_splat_demo --model scan.ply --pitch 180
+./build/release/gaussian_splat_demo --model scan.splat --yaw 45 --zoom 1.2
+./build/release/js_canvas_demo examples/webgpu_js_demo/gaussian_splat.js
+```
+
+The [JavaScript galaxy](webgpu_js_demo/gaussian_splat.js) creates its own
+splats. See [the renderer guide](../docs/gaussian-splat.md) for matrix and
+file conventions.
+
+### Comparing the depth sorters
+
+Use `--sort auto` (default), `--sort cpu` or `--sort gpu` in the viewer.
+Run the native comparison offscreen with a scan or seeded synthetic data.
+
+```bash
+./build/release/gaussian_splat_demo --compare-sorts --model scan.splat --frames 72
+./build/release/gaussian_splat_demo --compare-sorts --count 1000000 --frames 72
+```
+
+The comparison checks the full index order against the CPU path for three
+axis directions and an all-tied case. It then warms up both backends and
+times five orbits per backend, alternating which runs first. Each orbit uses
+the same camera matrices, with a new direction every frame. `--frames` sets
+views per orbit (default 48, minimum 2). The reported pixel dimensions include
+display scaling.
+
+The first timing covers sorting through availability of the index buffer,
+including the CPU backend's upload. The second includes offscreen rendering.
+Both report the median elapsed milliseconds per frame across batches and
+wait for queue completion at batch boundaries. Presentation, model loading,
+pipeline creation and validation readback are outside the timed interval.
+See [benchmark results on Apple M5 Max](gaussian_splat/benchmark.md).
 
 ## Honey
 

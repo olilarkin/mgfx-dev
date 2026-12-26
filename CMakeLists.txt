@@ -508,10 +508,16 @@ if(NOT EMSCRIPTEN)
     PROPERTIES COMPILE_DEFINITIONS "SK_UNICODE_ICU_IMPLEMENTATION")
 endif()
 
-# Offscreen 3D to Skia integration
+# WebGPU 3D rendering and Skia integration
 list(APPEND MGFX_SOURCES
   include/mgfx/mgfx_offscreen3d.h
   src/graphics/mgfx_offscreen3d.cpp
+  include/mgfx/mgfx_gaussian_splat.h
+  src/graphics/mgfx_gaussian_splat_internal.h
+  src/graphics/mgfx_gaussian_splat.cpp
+  src/graphics/mgfx_gaussian_splat_sort.h
+  src/graphics/mgfx_gaussian_splat_sort.cpp
+  src/graphics/mgfx_gaussian_splat_data.cpp
 )
 
 # IOSurface bridge — Apple-only, lets a third-party renderer
@@ -992,6 +998,7 @@ list(APPEND MGFX_PUBLIC_HEADERS
     include/mgfx/mgfx_fonts.h
     include/mgfx/mgfx_textinput.h
     include/mgfx/mgfx_offscreen3d.h
+    include/mgfx/mgfx_gaussian_splat.h
     include/mgfx/mgfx_resources.h
     include/mgfx/mgfx_bloom.h
     include/mgfx/mgfx_framecapture.h
@@ -1086,7 +1093,7 @@ if(MGFX_BUILD_TESTS AND NOT EMSCRIPTEN AND NOT IOS)
   target_compile_features(node_state_test PRIVATE cxx_std_20)
   target_treat_all_warnings_as_errors(node_state_test)
   add_test(NAME node_state COMMAND node_state_test)
-  foreach(test_name IN ITEMS window_lifecycle embedded_events render_concurrency waveform_rendering midi beat_clock motion)
+  foreach(test_name IN ITEMS window_lifecycle embedded_events render_concurrency waveform_rendering midi beat_clock motion gaussian_splat)
     add_executable(${test_name}_test tests/${test_name}_test.cpp)
     target_link_libraries(${test_name}_test PRIVATE mgfx)
     target_compile_features(${test_name}_test PRIVATE cxx_std_20)
@@ -1097,6 +1104,7 @@ if(MGFX_BUILD_TESTS AND NOT EMSCRIPTEN AND NOT IOS)
   if(WIN32)
     target_copy_sdl3_binaries(midi_test)
     target_copy_sdl3_binaries(beat_clock_test)
+    target_copy_sdl3_binaries(gaussian_splat_test)
   endif()
   if(MGFX_ENABLE_SFX OR MGFX_ENABLE_PLAYER OR MGFX_ENABLE_JS)
     add_executable(audio_bridge_test tests/audio_bridge_test.cpp)

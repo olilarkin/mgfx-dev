@@ -15,6 +15,7 @@
  */
 
 #include "mgfx_js_webgpu.h"
+#include "mgfx_gaussian_splat.h"
 #include "mgfx_window.h"
 #include "mgfx_resources.h"
 #include "mgfx_log.h"
@@ -728,6 +729,58 @@ void registerWebGPUBindings(jsengine::Context& jsContext,
             out.setProperty("message", c.string(result.message));
             scopes->pending.erase(it);
             return out;
+        });
+
+    const auto splatClass = jsContext.registerClass("GaussianSplatRenderer", [](void* data) {
+        delete static_cast<GaussianSplatRenderer*>(data);
+    });
+    registerFunc(jsContext, "_gpu_createSplats",
+        [window, splatClass](jsengine::Context& c, jsengine::Value,
+                             std::span<const jsengine::Value> args) {
+            if (!window || args.size() < 3) return c.string("Expected a GPU window and splat data");
+            const auto format = stringToTextureFormat(args[2].toString());
+            const auto kind = args[1].toString();
+            const auto mode = getArgStr(args, 3, "auto");
+            const auto sort = mode == "cpu" ? GaussianSplatSort::CPU :
+                              mode == "gpu" ? GaussianSplatSort::GPU : GaussianSplatSort::Auto;
+            size_t length = 0;
+            auto* bytes = static_cast<const uint8_t*>(args[0].getArrayBufferData(&length));
+            if (!bytes || !length) return c.string("Empty Gaussian splat data");
+            std::vector<GaussianSplat> model;
+            std::string error;
+            if (kind == "float32") {
+                static_assert(sizeof(GaussianSplat) == 14 * sizeof(float));
+                if (length % sizeof(GaussianSplat)) return c.string("Expected 14 floats per splat");
+                model.resize(length / sizeof(GaussianSplat));
+                std::memcpy(model.data(), bytes, length);
+            } else {
+                auto source = kind == "ply" ? GaussianSplatFormat::Ply : GaussianSplatFormat::Splat;
+                model = decodeGaussianSplats({bytes, length}, source, error);
+                if (model.empty()) return c.string(error);
+            }
+            auto renderer = GaussianSplatRenderer::Create(window->device(), format, model, error, sort);
+            if (!renderer) return c.string(error);
+            auto obj = c.newInstance(splatClass);
+            obj.setProperty("count", c.number(static_cast<double>(model.size())));
+            const bool gpu = renderer->sortMode() == GaussianSplatSort::GPU;
+            obj.setProperty("sortMode", c.string(gpu ? "gpu" : "cpu"));
+            obj.setPrivateData(renderer.release());
+            return obj;
+        });
+
+    registerFunc(jsContext, "_gpu_drawSplats",
+        [window](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+            if (!window || args.size() < 3) return c.boolean(false);
+            const float width = getArg<float>(args, 3, 0), height = getArg<float>(args, 4, 0);
+            const float scale = getArg<float>(args, 5, 1), opacity = getArg<float>(args, 6, 1);
+            auto* renderer = args[0].getPrivateData<GaussianSplatRenderer>();
+            auto* pass = args[1].getPrivateData<GPURenderPassEncoderInfo>();
+            size_t length = 0;
+            auto* data = args[2].getArrayBufferData(&length);
+            std::array<float, 16> matrix;
+            if (!renderer || !pass || !data || length != sizeof(matrix)) return c.boolean(false);
+            std::memcpy(matrix.data(), data, length);
+            return c.boolean(renderer->draw(pass->encoder, matrix, width, height, scale, opacity));
         });
 
     // ---- Shader Module ----
@@ -3038,6 +3091,41 @@ class GPURenderBundleEncoder {
         return bundle;
     }
 }
+
+globalThis.GaussianSplatRenderer = class GaussianSplatRenderer {
+    #native;
+    constructor(data, format = navigator.gpu.getPreferredCanvasFormat(), sort = 'auto') {
+        if (!['auto', 'cpu', 'gpu'].includes(sort)) throw TypeError('Invalid splat sort mode');
+        if (!['bgra8unorm', 'rgba8unorm', 'bgra8unorm-srgb', 'rgba8unorm-srgb',
+              'rgba16float'].includes(format)) throw TypeError('Invalid splat target format');
+        let kind;
+        if (data instanceof Float32Array) {
+            kind = 'float32';
+            data = data.byteLength === data.buffer.byteLength ? data.buffer : data.slice().buffer;
+        } else if (data instanceof ArrayBuffer) {
+            const magic = new Uint8Array(data, 0, Math.min(4, data.byteLength));
+            kind = magic[0] === 112 && magic[1] === 108 && magic[2] === 121 &&
+                (magic[3] === 10 || magic[3] === 13) ? 'ply' : 'splat';
+        } else {
+            throw TypeError('Expected PLY or .splat bytes, or a Float32Array');
+        }
+        const result = _gpu_createSplats(data, kind, format, sort);
+        if (typeof result === 'string') throw Error(result);
+        this.#native = result;
+    }
+    get count() { return this.#native?.count ?? 0; }
+    get sortMode() { return this.#native?.sortMode; }
+    draw(pass, modelToClip, width, height, scale = 1, opacity = 1) {
+        if (!this.#native) throw Error('GaussianSplatRenderer was destroyed');
+        if (!(pass instanceof GPURenderPassEncoder) || !pass._native ||
+            !(modelToClip instanceof Float32Array) || modelToClip.length !== 16)
+            throw TypeError('Expected an active render pass and a 4x4 Float32Array');
+        const matrix = modelToClip.buffer.byteLength === 64 ? modelToClip : modelToClip.slice();
+        if (!_gpu_drawSplats(this.#native, pass._native, matrix.buffer, width, height, scale, opacity))
+            throw Error('Invalid splat render pass, matrix, viewport, scale or opacity');
+    }
+    destroy() { this.#native = null; }
+};
 
 class GPURenderPassEncoder {
     executeBundles(bundles) {

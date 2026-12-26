@@ -124,19 +124,6 @@ private:
         }
         CFRunLoopAddSource(runLoop_, stop_, kCFRunLoopDefaultMode);
 
-        std::vector<io_service_t> switchedOn;
-        forEachSensor("AppleSPUHIDDriver", [&](io_service_t driver, Kind) {
-            setProperty(driver, CFSTR("SensorPropertyReportingState"), 1);
-            setProperty(driver, CFSTR("SensorPropertyPowerState"), 1);
-            // The interval is the only one of the three that can be read. If it
-            // is set, another process may be using the sensor: keep its rate,
-            // and leave the sensor on afterwards.
-            if (property(driver, CFSTR("ReportInterval")).value_or(0) != 0) return;
-            setProperty(driver, CFSTR("ReportInterval"), kIntervalMicroseconds);
-            IOObjectRetain(driver);
-            switchedOn.push_back(driver);
-        });
-
         std::vector<std::unique_ptr<Device>> devices;
         bool hasAccelerometer = false;
         forEachSensor("AppleSPUHIDDevice", [&](io_service_t service, Kind kind) {
@@ -158,22 +145,54 @@ private:
             if (kind == Kind::Accelerometer) hasAccelerometer = true;
         });
 
-        if (!hasAccelerometer) onUnavailable();
+        CFRunLoopTimerRef watchdog = nullptr;
+        if (hasAccelerometer) {
+            CFRunLoopTimerContext context{};
+            context.info = this;
+            watchdog = CFRunLoopTimerCreate(
+                kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 0.1, 0.5, 0, 0,
+                [](CFRunLoopTimerRef, void* info) { static_cast<SpuBackend*>(info)->checkSensor(); }, &context);
+            CFRunLoopAddTimer(runLoop_, watchdog, kCFRunLoopDefaultMode);
+        } else {
+            onUnavailable();
+        }
         CFRunLoopRun();  // until stop_
+
+        if (watchdog) {
+            CFRunLoopTimerInvalidate(watchdog);
+            CFRelease(watchdog);
+        }
 
         for (auto& device : devices) {
             IOHIDDeviceUnscheduleFromRunLoop(device->ref, runLoop_, kCFRunLoopDefaultMode);
             IOHIDDeviceClose(device->ref, kIOHIDOptionsTypeNone);
             CFRelease(device->ref);
         }
-        for (const auto driver : switchedOn) {
-            setProperty(driver, CFSTR("ReportInterval"), 0);
-            setProperty(driver, CFSTR("SensorPropertyPowerState"), 0);
-            setProperty(driver, CFSTR("SensorPropertyReportingState"), 0);
-            IOObjectRelease(driver);
-        }
+        if (switchedOn_) setSensors(false);
         std::lock_guard lock(mutex_);
         runLoop_ = nullptr;
+    }
+
+    static void setSensors(bool on)
+    {
+        forEachSensor("AppleSPUHIDDriver", [on](io_service_t driver, Kind) {
+            setProperty(driver, CFSTR("SensorPropertyReportingState"), on);
+            setProperty(driver, CFSTR("SensorPropertyPowerState"), on);
+            setProperty(driver, CFSTR("ReportInterval"), on ? kIntervalMicroseconds : 0);
+        });
+    }
+
+    // Every process shares the one switch, and its state cannot be read. So
+    // listen first: if readings arrive, another process has the sensor on, and
+    // it stays on when this one is done. If they stop, that process has
+    // switched it off, and this one takes over.
+    void checkSensor()
+    {
+        if (!reported_) {
+            setSensors(true);
+            switchedOn_ = true;
+        }
+        reported_ = false;
     }
 
     static void onReport(void* context, IOReturn result, void*, IOHIDReportType, uint32_t,
@@ -192,6 +211,7 @@ private:
             self.gyro_ = value;
             return;
         }
+        self.reported_ = true;
         for (auto& v : value) v *= -kGravity;
         const double now = seconds(timestamp);
         const double elapsed = self.last_ > 0.0 ? now - self.last_ : 0.0;
@@ -205,8 +225,10 @@ private:
     std::mutex mutex_;  // runLoop_, while the thread starts and ends
     CFRunLoopRef runLoop_ = nullptr;
     CFRunLoopSourceRef stop_ = nullptr;
-    std::optional<std::array<float, 3>> gyro_;  // the motion thread only, as is last_
+    std::optional<std::array<float, 3>> gyro_;  // the motion thread only, like the rest
     double last_ = 0.0;
+    bool reported_ = false;  // since the last checkSensor()
+    bool switchedOn_ = false;
     std::thread thread_;
 };
 

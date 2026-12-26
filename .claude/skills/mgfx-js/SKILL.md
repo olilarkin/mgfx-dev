@@ -189,7 +189,8 @@ window.addEventListener('deviceorientation', (e) => console.log(e.beta, e.gamma)
 - Axes: x right, y up the screen, z out of it. On a laptop they belong to the keyboard: y points towards the hinge and z out of the keys. Flat and still reads (0, 0, 9.8).
 - `e.acceleration` leaves gravity out; `e.rotationRate` is in degrees per second (alpha around x, beta around y, gamma around z); `alpha` of the orientation starts from an arbitrary heading.
 - At most one event of each kind per frame. The sensors run only while there is a listener, and never when rendering with `--video` or `mgfx render`.
-- `DeviceMotionEvent.requestPermission()` resolves to `'granted'` natively. Call it from a click handler for Safari on iOS.
+- `DeviceMotionEvent.requestPermission()` resolves to `'granted'` natively. In Safari on iOS it asks at the next tap, so call it once when the script starts.
+- The axes stay with the device when a phone turns its picture. `screen.orientation.angle` (0, 90, 180, 270) says how far.
 - To test without a sensor: `window.dispatchEvent(new DeviceMotionEvent('devicemotion', {accelerationIncludingGravity: {x: 2, y: 0, z: 9.6}}))`.
 - p5.js sketches (`--p5`) do not receive these events through p5's own `deviceMoved()`.
 

@@ -12,6 +12,7 @@
 #endif
 
 #ifdef __EMSCRIPTEN__
+#include <emscripten.h>
 #include <emscripten/html5.h>
 #elif !defined(__APPLE__) || TARGET_OS_IPHONE
 #define MGFX_MOTION_SDL
@@ -248,6 +249,13 @@ void sendVirtual(const std::array<float, 3>& accel, const std::array<float, 3>& 
 #ifdef __EMSCRIPTEN__
 namespace {
 
+// Browsers on iOS give the pull of gravity instead of the reaction to it. They
+// all use WebKit, and an iPad calls itself a Mac.
+EM_JS(int, mgfxGravityFlipped, (), {
+    return /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+        (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+});
+
 class WebBackend : public Backend {
 public:
     WebBackend()
@@ -262,7 +270,7 @@ private:
     static EM_BOOL onMotion(int, const EmscriptenDeviceMotionEvent* e, void* user)
     {
         auto& self = *static_cast<WebBackend*>(user);
-        const std::array accel{static_cast<float>(e->accelerationIncludingGravityX),
+        std::array accel{static_cast<float>(e->accelerationIncludingGravityX),
                                static_cast<float>(e->accelerationIncludingGravityY),
                                static_cast<float>(e->accelerationIncludingGravityZ)};
         auto valid = [](const std::array<float, 3>& v) {
@@ -274,6 +282,7 @@ private:
             onUnavailable();
             return false;
         }
+        if (self.flipped_) for (auto& v : accel) v = -v;
         const std::array gyro{static_cast<float>(e->rotationRateAlpha),
                               static_cast<float>(e->rotationRateBeta),
                               static_cast<float>(e->rotationRateGamma)};
@@ -284,6 +293,7 @@ private:
         return false;
     }
 
+    const bool flipped_ = mgfxGravityFlipped();
     Clock::time_point last_ = Clock::now();
 };
 

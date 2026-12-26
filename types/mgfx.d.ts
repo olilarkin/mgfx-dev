@@ -91,6 +91,7 @@ declare namespace MGFX {
         ondeviceorientation: ((event: DeviceOrientationEvent) => void) | null;
         DeviceMotionEvent: typeof DeviceMotionEvent;
         DeviceOrientationEvent: typeof DeviceOrientationEvent;
+        screen: typeof screen;
     }
     type Repetition = "repeat" | "repeat-x" | "repeat-y" | "no-repeat";
     type LineCap = "butt" | "round" | "square";
@@ -656,6 +657,11 @@ declare const imgui: {
     endTooltip(): void;
     setTooltip(text: string): void;
 }
+
+declare const screen: {
+    /** Degrees that the picture is turned on a phone or tablet: 0, 90, 180 or 270. Always 0 on a laptop. */
+    readonly orientation: { readonly angle: number };
+};
 
 /** Motion sensors of the device itself. One event with null values means there is no sensor. */
 declare class DeviceMotionEvent {

@@ -41,6 +41,14 @@ canvas.removeEventListener("keydown", handle);
 canvas.addEventListener("wheel", event => ctx.rotate(event.deltaY / 100));
 window.addEventListener("gamepadbuttondown", event => event.gamepad?.setLED(0, 0, 255));
 navigator.attachVirtualGamepad()?.setAxis("leftx", 0.5);
+window.addEventListener("devicemotion", event => {
+    // @ts-expect-error The values are null without a sensor.
+    event.accelerationIncludingGravity.x;
+    ctx.translate(event.accelerationIncludingGravity?.x ?? 0, 0);
+});
+window.ondeviceorientation = event => ctx.rotate(event.gamma ?? 0);
+window.dispatchEvent(new DeviceMotionEvent("devicemotion", { accelerationIncludingGravity: { x: 1, y: 0, z: 9 } }));
+DeviceMotionEvent.requestPermission().then(result => result === "granted");
 const knob = mgfx.root.createKnob({ x: 10, y: 10, paramIndex: 2 });
 knob.onValueChange = (value, widget) => {
     widget.name = value.toFixed(2);

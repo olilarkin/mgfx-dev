@@ -349,6 +349,9 @@ set(MGFX_SOURCES
   src/core/mgfx_context.cpp
   src/core/mgfx_gamepad.cpp
   include/mgfx/mgfx_gamepad.h
+  src/core/mgfx_motion.cpp
+  src/core/mgfx_motion_backend.h
+  include/mgfx/mgfx_motion.h
   src/core/mgfx_window.cpp
   src/dialogs/mgfx_popup_menu.cpp
   include/mgfx/mgfx.h
@@ -423,7 +426,7 @@ endif()
 
 # macOS-only platform cursor support (iOS/visionOS have no cursor)
 if(APPLE AND NOT IOS AND NOT VISIONOS)
-  list(APPEND MGFX_SOURCES src/core/mgfx_window_mac.mm)
+  list(APPEND MGFX_SOURCES src/core/mgfx_window_mac.mm src/core/mgfx_motion_mac.cpp)
   set_source_files_properties(src/core/mgfx_window_mac.mm src/dialogs/mgfx_dialogs_mac.mm
     src/webview/mgfx_webview_mac.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 endif()
@@ -918,7 +921,8 @@ elseif(APPLE)
     target_link_libraries(mgfx PRIVATE "-framework UIKit")
   else()
     # CoreAudio: HAL pre-warm during startup (see prewarmCoreAudio in mgfx_context.cpp)
-    target_link_libraries(mgfx PRIVATE "-framework AppKit" "-framework CoreAudio")
+    # IOKit: the motion sensor (mgfx_motion_mac.cpp)
+    target_link_libraries(mgfx PRIVATE "-framework AppKit" "-framework CoreAudio" "-framework IOKit")
   endif()
 elseif(UNIX)
   # Linux: fontconfig for system font discovery
@@ -973,6 +977,7 @@ set(MGFX_PUBLIC_HEADERS
     include/mgfx/mgfx_events.h
     include/mgfx/mgfx_context.h
     include/mgfx/mgfx_gamepad.h
+    include/mgfx/mgfx_motion.h
     include/mgfx/mgfx_midi.h
     include/mgfx/mgfx_beat_clock.h
     include/mgfx/mgfx_sender_queue.h
@@ -1088,7 +1093,7 @@ if(MGFX_BUILD_TESTS AND NOT EMSCRIPTEN AND NOT IOS)
   target_compile_features(node_state_test PRIVATE cxx_std_20)
   target_treat_all_warnings_as_errors(node_state_test)
   add_test(NAME node_state COMMAND node_state_test)
-  foreach(test_name IN ITEMS window_lifecycle embedded_events render_concurrency waveform_rendering midi beat_clock gaussian_splat)
+  foreach(test_name IN ITEMS window_lifecycle embedded_events render_concurrency waveform_rendering midi beat_clock motion gaussian_splat)
     add_executable(${test_name}_test tests/${test_name}_test.cpp)
     target_link_libraries(${test_name}_test PRIVATE mgfx)
     target_compile_features(${test_name}_test PRIVATE cxx_std_20)

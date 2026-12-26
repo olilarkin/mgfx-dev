@@ -12,6 +12,7 @@
 #include "mgfx_window.h"
 #include "mgfx_context.h"
 #include "mgfx_gamepad.h"
+#include "mgfx_motion.h"
 #include "mgfx_beat_clock.h"
 
 #include "mgfx_graphite.h"

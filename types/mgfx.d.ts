@@ -56,6 +56,8 @@ declare namespace MGFX {
         gamepadbuttondown: PadButton;
         gamepadbuttonup: PadButton;
         gamepadaxismove: PadEvent & { axis: number; name: string; value: number };
+        devicemotion: DeviceMotionEvent;
+        deviceorientation: DeviceOrientationEvent;
     }
     type Event<K extends keyof Events> = Events[K] & {
         type: K;
@@ -66,6 +68,8 @@ declare namespace MGFX {
     interface EventTarget {
         addEventListener<K extends keyof Events>(type: K, callback: Listener<K>): string;
         removeEventListener<K extends keyof Events>(type: K, callback: Listener<K> | string): void;
+        /** Calls the listeners for event.type, for example to simulate a sensor. */
+        dispatchEvent(event: { type: string }): boolean;
     }
     interface Canvas extends EventTarget, Readonly<Size> {
         /** Use ctx for portable Canvas2D drawing. */
@@ -83,6 +87,11 @@ declare namespace MGFX {
         setCursor: typeof setCursor;
         requestAnimationFrame: typeof requestAnimationFrame;
         cancelAnimationFrame: typeof cancelAnimationFrame;
+        ondevicemotion: ((event: DeviceMotionEvent) => void) | null;
+        ondeviceorientation: ((event: DeviceOrientationEvent) => void) | null;
+        DeviceMotionEvent: typeof DeviceMotionEvent;
+        DeviceOrientationEvent: typeof DeviceOrientationEvent;
+        screen: typeof screen;
     }
     type Repetition = "repeat" | "repeat-x" | "repeat-y" | "no-repeat";
     type LineCap = "butt" | "round" | "square";
@@ -647,6 +656,45 @@ declare const imgui: {
     beginTooltip(): boolean;
     endTooltip(): void;
     setTooltip(text: string): void;
+}
+
+declare const screen: {
+    /** Degrees that the picture is turned on a phone or tablet: 0, 90, 180 or 270. Always 0 on a laptop. */
+    readonly orientation: { readonly angle: number };
+};
+
+/** Motion sensors of the device itself. One event with null values means there is no sensor. */
+declare class DeviceMotionEvent {
+    constructor(type: string, init?: {
+        acceleration?: Partial<DeviceMotionVector>;
+        accelerationIncludingGravity?: Partial<DeviceMotionVector>;
+        rotationRate?: Partial<DeviceMotionRate>;
+        interval?: number;
+    });
+    readonly type: string;
+    /** Metres per second squared, without gravity. */
+    readonly acceleration: DeviceMotionVector | null;
+    /** x right, y up the screen (on a laptop towards the hinge), z out of it: 9.8 on z when flat. */
+    readonly accelerationIncludingGravity: DeviceMotionVector | null;
+    /** Degrees per second around x (alpha), y (beta) and z (gamma). */
+    readonly rotationRate: DeviceMotionRate | null;
+    /** Milliseconds between two readings. */
+    readonly interval: number;
+    static requestPermission(): Promise<"granted" | "denied">;
+}
+interface DeviceMotionVector { x: number | null; y: number | null; z: number | null }
+interface DeviceMotionRate { alpha: number | null; beta: number | null; gamma: number | null }
+declare class DeviceOrientationEvent {
+    constructor(type: string, init?: Partial<DeviceMotionRate> & { absolute?: boolean });
+    readonly type: string;
+    /** Degrees around z, 0 to 360 from an arbitrary start. */
+    readonly alpha: number | null;
+    /** Degrees around x, -180 to 180: positive with the far edge raised. */
+    readonly beta: number | null;
+    /** Degrees around y, -90 to 90: positive with the left edge raised. */
+    readonly gamma: number | null;
+    readonly absolute: boolean;
+    static requestPermission(): Promise<"granted" | "denied">;
 }
 
 interface Gamepad {

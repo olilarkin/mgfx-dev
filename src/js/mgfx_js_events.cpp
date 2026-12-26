@@ -33,14 +33,15 @@ static std::string motionPermission()
 #endif
 }
 
-// The sensors run only while a script listens to them
+// The sensors run only while a script listens to them, and not when rendering
+// to a file, which has to give the same frames every time
 void JsContext::Impl::updateMotionSensors()
 {
     auto listening = [this](const char* type) {
         auto it = eventListeners.find(type);
         return it != eventListeners.end() && !it->second.empty();
     };
-    const bool wanted = listening("devicemotion") || listening("deviceorientation");
+    const bool wanted = !virtualTime && (listening("devicemotion") || listening("deviceorientation"));
     if (wanted == motionAcquired) return;
     motionAcquired = wanted;
     motionSequence = 0;
@@ -52,8 +53,7 @@ void JsContext::Impl::updateMotionSensors()
 // Sends the latest reading, at most once per frame
 void JsContext::Impl::dispatchMotion()
 {
-    // Rendering to a file has to give the same frames every time
-    if (!motionAcquired || virtualTime) return;
+    if (!motionAcquired) return;
 
     std::string motionInit, orientationInit;
     if (const auto state = motion::state()) {

@@ -1086,6 +1086,7 @@ void JsContext::setVirtualTime(double milliseconds)
 {
     std::lock_guard<std::recursive_mutex> lock(impl_->jsMutex);
     impl_->virtualTime = milliseconds;
+    impl_->updateMotionSensors();
 }
 
 void JsContext::processTimers()

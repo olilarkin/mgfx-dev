@@ -139,12 +139,6 @@ static void checkScripts()
         CHECK(eval(js, "motions[1].rotationRate.beta + ' ' + motions[1].rotationRate.alpha + ' ' + motions[1].acceleration")
               == "3 null null");
 
-        // Not when rendering to a file
-        js.setVirtualTime(0);
-        motion::sendVirtual(tilted, {}, 0.01f);
-        js.processAnimationFrame(32);
-        CHECK(eval(js, "motions.length") == "2");
-
         CHECK(js.executeScript("window.removeEventListener('devicemotion', listener)"));
         CHECK(motion::status() == motion::Status::Running);
         CHECK(js.executeScript("window.ondeviceorientation = null"));
@@ -153,6 +147,17 @@ static void checkScripts()
         CHECK(motion::status() == motion::Status::Starting);
     }
     CHECK(motion::status() == motion::Status::Off);  // the context let go of the sensors
+    {
+        // Rendering to a file leaves the sensors off, in whichever order it starts
+        JsContext before(nullptr), after(nullptr);
+        before.setVirtualTime(0);
+        CHECK(before.executeScript("window.ondevicemotion = () => {}"));
+        CHECK(motion::status() == motion::Status::Off);
+        CHECK(after.executeScript("window.ondevicemotion = () => {}"));
+        CHECK(motion::status() == motion::Status::Starting);
+        after.setVirtualTime(0);
+        CHECK(motion::status() == motion::Status::Off);
+    }
     motion::detachVirtual();
 
 #ifdef __linux__

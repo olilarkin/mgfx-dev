@@ -265,8 +265,12 @@ private:
         const std::array accel{static_cast<float>(e->accelerationIncludingGravityX),
                                static_cast<float>(e->accelerationIncludingGravityY),
                                static_cast<float>(e->accelerationIncludingGravityZ)};
-        // A browser without sensors sends one event whose values are null
-        if (accel[0] == 0.0f && accel[1] == 0.0f && accel[2] == 0.0f) {
+        auto valid = [](const std::array<float, 3>& v) {
+            return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
+        };
+        // A browser without sensors sends one event whose values are null,
+        // which Emscripten turns into NaN
+        if (!valid(accel) || accel == std::array<float, 3>{}) {
             onUnavailable();
             return false;
         }
@@ -276,7 +280,7 @@ private:
         const auto now = Clock::now();
         const float seconds = std::chrono::duration<float>(now - self.last_).count();
         self.last_ = now;
-        onReading(accel, &gyro, seconds, seconds * 1000.0f);
+        onReading(accel, valid(gyro) ? &gyro : nullptr, seconds, seconds * 1000.0f);
         return false;
     }
 

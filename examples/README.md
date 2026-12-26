@@ -82,8 +82,9 @@ Run `make web-serve-examples` to preview locally. To stage the same files as CI,
 `cmake --install build/web-release --component web-examples --prefix "$PWD/build/site"`.
 Each example registered with `configure_emscripten_target` is included automatically.
 Run `make web-sketches` first (it needs npm) to include the TypeScript, TypeGPU, Three.js and p5.js sketches,
-and those of the public [mgfx-examples](https://github.com/olilarkin/mgfx-examples) repository.
-The site takes the latest `main` of that repository each time it is built.
+and those of [mgfx-examples](https://github.com/olilarkin/mgfx-examples). It takes the main branch of that
+repository, or a checkout given with `MGFX_EXAMPLES=path`. The site picks up a change there when the workflow
+runs next: on a push to `main` here, or started by hand.
 
 ## JavaScript and TypeScript
 

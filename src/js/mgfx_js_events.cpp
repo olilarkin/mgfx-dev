@@ -4,10 +4,79 @@
 
 #include "mgfx_events.h"
 #include "mgfx_gamepad.h"
+#include "mgfx_motion.h"
 #include <SDL3/SDL.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+
+EM_JS(void, mgfxRequestMotionPermission, (), {
+    const request = globalThis.DeviceMotionEvent && DeviceMotionEvent.requestPermission;
+    if (!request || Module.mgfxMotionPermission === 1) return;
+    Module.mgfxMotionPermission = 0;
+    DeviceMotionEvent.requestPermission().then(
+        result => { Module.mgfxMotionPermission = result === "granted" ? 1 : 2; },
+        () => { Module.mgfxMotionPermission = 2; });
+});
+EM_JS(int, mgfxMotionPermission, (), { return Module.mgfxMotionPermission ?? 1; });
+#endif
 
 namespace mgfx {
 using namespace js_detail;
+
+static std::string motionPermission()
+{
+#ifdef __EMSCRIPTEN__
+    const int permission = mgfxMotionPermission();
+    return permission == 0 ? "prompt" : permission == 1 ? "granted" : "denied";
+#else
+    return "granted";
+#endif
+}
+
+// The sensors run only while a script listens to them
+void JsContext::Impl::updateMotionSensors()
+{
+    auto listening = [this](const char* type) {
+        auto it = eventListeners.find(type);
+        return it != eventListeners.end() && !it->second.empty();
+    };
+    const bool wanted = listening("devicemotion") || listening("deviceorientation");
+    if (wanted == motionAcquired) return;
+    motionAcquired = wanted;
+    motionSequence = 0;
+    motionUnavailableSent = false;
+    if (wanted) motion::acquire();
+    else motion::release();
+}
+
+// Sends the latest reading, at most once per frame
+void JsContext::Impl::dispatchMotion()
+{
+    // Rendering to a file has to give the same frames every time
+    if (!motionAcquired || virtualTime) return;
+
+    std::string motionInit, orientationInit;
+    if (const auto state = motion::state()) {
+        if (state->sequence == motionSequence) return;
+        motionSequence = state->sequence;
+        auto xyz = [](const std::array<float, 3>& v) {
+            return std::format("{{x:{},y:{},z:{}}}", v[0], v[1], v[2]);
+        };
+        const auto& r = state->rotationRate;
+        motionInit = std::format("{{acceleration:{},accelerationIncludingGravity:{},rotationRate:{},interval:{}}}",
+                                 xyz(state->acceleration), xyz(state->accelerationIncludingGravity),
+                                 state->hasRotationRate
+                                     ? std::format("{{alpha:{},beta:{},gamma:{}}}", r[0], r[1], r[2]) : "null",
+                                 state->intervalMs);
+        orientationInit = std::format("{{alpha:{},beta:{},gamma:{}}}", state->alpha, state->beta, state->gamma);
+    } else {
+        // As in browsers, one event without values says that there is no sensor
+        if (motionUnavailableSent || motion::status() != motion::Status::Unavailable) return;
+        motionUnavailableSent = true;
+        motionInit = orientationInit = "{}";
+    }
+    evalCallback(std::format("_dispatchMotion({}, {})", motionInit, orientationInit));
+}
 
 void JsContext::Impl::registerEventBindings()
 {
@@ -18,6 +87,7 @@ void JsContext::Impl::registerEventBindings()
         auto callbackName = getArgStr(args, 1);
         if (!eventType.empty() && !callbackName.empty()) {
             eventListeners[eventType].push_back(callbackName);
+            updateMotionSensors();
         }
         return c.undefined();
     });
@@ -30,8 +100,19 @@ void JsContext::Impl::registerEventBindings()
             listeners.erase(
                 std::remove(listeners.begin(), listeners.end(), callbackName),
                 listeners.end());
+            updateMotionSensors();
         }
         return c.undefined();
+    });
+
+    registerFunc(ctx, "_motion_requestPermission", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
+#ifdef __EMSCRIPTEN__
+        mgfxRequestMotionPermission();
+#endif
+        return c.string(motionPermission());
+    });
+    registerFunc(ctx, "_motion_permission", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value>) {
+        return c.string(motionPermission());
     });
 }
 
@@ -72,10 +153,73 @@ const canvas = {
         delete globalThis[fnName];
         _removeEventListener(type, fnName);
     },
+    dispatchEvent: function(event) {
+        for (const key of [..._eventListeners.keys()])
+            if (key.startsWith(`_eventCb_${event.type}_`)) globalThis[key]?.(event);
+        return !event.defaultPrevented;
+    },
     get width() { return _canvas_getWidth(); },
     get height() { return _canvas_getHeight(); }
 };
 
+)JS";
+
+const char js_detail::motionScript[] = R"JS(// ---------------------------------------------------------------------------
+// The device's motion sensors, as in the browser's Device Orientation API
+//
+//   window.addEventListener('devicemotion', e => e.accelerationIncludingGravity.x);
+//   window.addEventListener('deviceorientation', e => e.beta);
+//
+// Without a sensor one event arrives whose values are null. To try a script
+// there: window.dispatchEvent(new DeviceMotionEvent('devicemotion', {...})).
+// ---------------------------------------------------------------------------
+class DeviceMotionEvent {
+    constructor(type, {acceleration, accelerationIncludingGravity, rotationRate, interval = 0} = {}) {
+        this.type = type;
+        this.acceleration = acceleration ? {x: null, y: null, z: null, ...acceleration} : null;
+        this.accelerationIncludingGravity = accelerationIncludingGravity
+            ? {x: null, y: null, z: null, ...accelerationIncludingGravity} : null;
+        this.rotationRate = rotationRate ? {alpha: null, beta: null, gamma: null, ...rotationRate} : null;
+        this.interval = interval;
+    }
+    static requestPermission() { return _requestMotionPermission(); }
+}
+
+class DeviceOrientationEvent {
+    constructor(type, {alpha = null, beta = null, gamma = null, absolute = false} = {}) {
+        this.type = type;
+        Object.assign(this, {alpha, beta, gamma, absolute});
+    }
+    static requestPermission() { return _requestMotionPermission(); }
+}
+
+// Only Safari on iOS has a prompt, which the page around the canvas gets
+async function _requestMotionPermission() {
+    let result = _motion_requestPermission();
+    while (result === 'prompt') {
+        await new Promise(resolve => setTimeout(resolve, 50));
+        result = _motion_permission();
+    }
+    return result;
+}
+
+function _dispatchMotion(motion, orientation) {
+    canvas.dispatchEvent(new DeviceMotionEvent('devicemotion', motion));
+    canvas.dispatchEvent(new DeviceOrientationEvent('deviceorientation', orientation));
+}
+
+Object.assign(window, {DeviceMotionEvent, DeviceOrientationEvent});
+for (const type of ['devicemotion', 'deviceorientation']) {
+    let handler = null;
+    Object.defineProperty(window, 'on' + type, {
+        get: () => handler,
+        set(value) {
+            if (handler) canvas.removeEventListener(type, handler);
+            handler = typeof value === 'function' ? value : null;
+            if (handler) canvas.addEventListener(type, handler);
+        }
+    });
+}
 )JS";
 
 // Helper function to convert keycode to JavaScript key name

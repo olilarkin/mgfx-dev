@@ -19,6 +19,17 @@ declare function setCursor(type: string): void;
 declare function showCursor(): void;
 declare function hideCursor(): void;
 
+declare class MouseEvent<K extends "mousedown" | "mouseup" | "mousemove" | "click"> {
+    constructor(type: K, init?: Partial<MGFX.MouseButton & { buttons: number }>);
+    readonly type: K;
+    readonly clientX: number;
+    readonly clientY: number;
+    readonly pageX: number;
+    readonly pageY: number;
+    readonly button: number;
+    readonly buttons: number;
+}
+
 declare namespace MGFX {
     interface Point { x: number; y: number }
     interface Size { width: number; height: number }
@@ -72,6 +83,7 @@ declare namespace MGFX {
         dispatchEvent(event: { type: string }): boolean;
     }
     interface Canvas extends EventTarget, Readonly<Size> {
+        dispatchEvent<K extends keyof Events>(event: Events[K] & {type: K}): boolean;
         /** Use ctx for portable Canvas2D drawing. */
         getContext(type: "2d"): CanvasRenderingContext2D | null;
         getContext(type: "webgpu"): GPUCanvasContext | null;
@@ -167,6 +179,14 @@ interface OverlayRenderingContext2D extends MGFX.Drawing<string> {
     stroke(): void;
 }
 interface CanvasRenderingContext2D extends MGFX.Drawing<string | CanvasGradient | CanvasPattern>, MGFX.Path {
+    imageSmoothingEnabled: boolean;
+    measureText(text: string): {
+        width: number;
+        actualBoundingBoxLeft: number;
+        actualBoundingBoxRight: number;
+        actualBoundingBoxAscent: number;
+        actualBoundingBoxDescent: number;
+    };
     readonly canvas: MGFX.Canvas;
     miterLimit: number;
     lineDashOffset: number;
@@ -913,6 +933,7 @@ declare class MediaStreamAudioSourceNode extends AudioNode {
 // Native surface and supported WebGPU operations.
 declare namespace MGFX {
     interface Surface extends Canvas {
+        readonly isConnected: boolean;
         width: number;
         height: number;
         readonly clientWidth: number;
@@ -924,6 +945,7 @@ declare namespace MGFX {
         releasePointerCapture(id: number): void;
     }
     interface Document extends EventTarget {
+        dispatchEvent: Canvas["dispatchEvent"];
         body: { appendChild<T>(element: T): T };
         createElement(tag: "img"): Image;
         createElement(tag: "canvas"): Surface;
@@ -999,6 +1021,7 @@ interface GPUAdapter {
 interface GPUCanvasContext {
     readonly canvas: MGFX.Surface;
     configure(config: { device: GPUDevice; format: string; alphaMode?: string; usage?: number }): void;
+    unconfigure(): void;
     getCurrentTexture(): GPUTexture;
     getPreferredFormat(): string;
 }
@@ -1011,6 +1034,8 @@ declare class GPUValidationError extends GPUError { constructor(message: string)
 declare class GPUOutOfMemoryError extends GPUError { constructor(message: string) }
 declare class GPUInternalError extends GPUError { constructor(message: string) }
 interface GPUDevice {
+    destroy(): void;
+    readonly lost: Promise<{ reason: string; message: string }>;
     readonly queue: GPUQueue;
     readonly limits: Record<string, number>;
     readonly features: Set<string>;

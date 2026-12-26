@@ -91,6 +91,7 @@ runs next: on a push to `main` here, or started by hand.
 - [Sketches](js_canvas/scripts/) for `js_canvas_demo` or `mgfx run`, such as `js_canvas/scripts/breakout.js`
 - [TypeScript sketches](typescript/README.md), including [one with parameters](typescript/sketch.ts). Try it with `--params`.
 - [p5.js on native MGFX](p5_js/README.md)
+- [Starwake, a PixiJS game](pixi_js/README.md) with a sprite atlas, keyboard and pointer controls, and a display-free replay test
 - [Three.js on native WebGPU](three_js/README.md), including an animated example with OrbitControls
 - [TypeGPU on native WebGPU](typegpu/README.md), with eight upstream examples
 

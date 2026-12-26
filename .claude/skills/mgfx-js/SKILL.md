@@ -32,6 +32,18 @@ The same scripts run in C++ apps through `mgfx::JsContext` (`mgfx/mgfx_js.h`, wi
 checkout, `types/mgfx.d.ts`). Look names up there rather than guessing. Camera, WebGL, MIDI and
 some others depend on the build: see `mgfx capabilities --json`.
 
+## PixiJS games
+
+Install `pixi.js@8.24.0` beside the entry script or in a parent directory with
+`npm install --save-exact pixi.js@8.24.0`. Import from `'pixi.js'` in a JS or TS module.
+Use `const app = new Application()` and `await app.init({resizeTo: window})`.
+MGFX supplies the display canvas. Use Pixi's ticker, pointer events and
+`Assets.load()` with files relative to the entry. The native default is WebGPU.
+For WebGL 2 in an ANGLE build, use `preference: ['webgl']`. The raster CLI uses
+Pixi's Canvas renderer. Call `app.render()` after setup for a frame at time zero.
+Keep the package under `--root` and pass asset directories to `mgfx compile` with
+`--include`. See `examples/pixi_js` in the checkout for a game and input replay tests.
+
 ## Global Objects
 
 | Object | Description |

@@ -7,7 +7,7 @@ and WebGPU for 3D graphics and compute.
 
 You can also write JavaScript and TypeScript sketches and package them as
 native apps with the [MGFX CLI](tools/cli/README.md), including support for 
-three.js and p5.js.
+Three.js, p5.js and [PixiJS](tools/cli/README.md#pixijs).
 
 [Install the CLI](#install-the-cli) · [Run a sketch](#javascript-cli) · [Use SwiftUI](#swiftui) · [Build a C++ app](#cmake-integration) · [Embed a plugin editor](docs/README.md#plugin-integration) · [Agent skills](#skills-for-coding-agents) · [Guides](#guides)
 

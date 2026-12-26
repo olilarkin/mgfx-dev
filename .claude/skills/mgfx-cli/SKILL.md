@@ -116,12 +116,12 @@ Write `ac.resume().catch(() => {})`.
 | Don't rely on | What happens | Do this |
 |---|---|---|
 | `hsl(200 80% 50%)`, `oklch()`, most named colors (`tomato`, `gold`, `brown`...) | Draws **black** | Hex, `rgb()`/`rgba()`, or `hsl()`/`hsla()` **with commas** |
-| `ctx.filter`, `letterSpacing`, `imageSmoothingEnabled` | Ignored | A shader, `postprocess`, or `TextStyle` in a `Paragraph` |
+| `ctx.filter`, `letterSpacing` | Ignored | A shader, `postprocess`, or `TextStyle` in a `Paragraph` |
 | `fill("evenodd")`, `path.fillType` when filling | Always nonzero, so holes fill in | Draw the inner contour in the opposite direction; for rings use a thick `stroke()` |
 | `roundRect(..., [a, b, c, d])` | Square corners | One radius for all corners |
 | `bold`/`italic` in `ctx.font` with `fillText` | Regular weight | `ParagraphBuilder` with `bold: true` |
 | `monospace`, `serif`, font lists (`Menlo, monospace`) | Default sans font | One real installed family; see `FontManager.enumerateFamilies()` |
-| `measureText()` beyond `.width` | Undefined | Work from the font size |
+| `measureText()` font metrics | No font bounding box | Use `width` and `actualBoundingBoxLeft/Right/Ascent/Descent` on `ctx` |
 | `getImageData`, `putImageData`, `createConicGradient`, `isPointInPath` | Throws | `loadImageData(path)` for reading image files, shaders for pixels, `Path2D.contains(x, y)` for hit tests |
 | Offscreen 2D canvas (`OffscreenCanvas`, `createElement("canvas").getContext("2d")`) | Null or throws | Redraw each frame, or use a shader |
 | `event.offsetX`, `event.code` | Undefined | `clientX`/`clientY`, `event.key` (Space is `" "`) |

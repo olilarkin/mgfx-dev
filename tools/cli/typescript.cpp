@@ -2,6 +2,7 @@
 #include "bundle.h"
 #include <mgfx/mgfx_js.h>
 #include "tool.h"
+#include "../../src/js/mgfx_js_modules.h"
 #include <choc/text/choc_JSON.h>
 #include <algorithm>
 #include <cstdlib>
@@ -101,29 +102,39 @@ bool mapLocation(std::string& file, int& line, int& column) {
     return found;
 }
 
-void transpile(const fs::path& input, const fs::path& output, const fs::path& root,
-               const fs::path& package) {
+fs::path transpile(const fs::path& input, const fs::path& output, const fs::path& root,
+                   const fs::path& package) {
     const char* tool = SDL_getenv("MGFX_ESBUILD");
-    auto src = fs::canonical(input).string();
+    auto entry = fs::canonical(input);
+    auto src = entry.string();
     auto dest = "--outfile=" + (fs::canonical(output.parent_path()) / output.filename()).string();
-    const char* args[] = {tool && *tool ? tool : "esbuild", src.c_str(), "--bundle", "--platform=neutral",
-        "--format=iife", "--target=es2022", "--sourcemap=external", "--sources-content=false",
-        "--log-level=error", "--color=false", dest.c_str(), nullptr};
+    // Keep the bare import for the same native adapter as JavaScript. Use
+    // esbuild's output graph so unused/type-only imports cost no bundle space.
+    auto pixi = mgfx::js_detail::findPackage(entry.parent_path(), "pixi.js");
+    auto meta = "--metafile=" + output.string() + ".meta.json";
+    std::vector<const char*> args{tool && *tool ? tool : "esbuild", src.c_str(), "--bundle", "--platform=neutral",
+        pixi.empty() ? "--format=iife" : "--format=esm", "--target=es2022", "--sourcemap=external",
+        "--sources-content=false", "--log-level=error", "--color=false", dest.c_str()};
+    if (!pixi.empty()) {
+        args.push_back("--external:pixi.js");
+        args.push_back(meta.c_str());
+    }
+    args.push_back(nullptr);
     constexpr auto missing = "TypeScript needs esbuild on PATH or MGFX_ESBUILD";
     auto run = [&] {
 #ifdef _WIN32
         if (!(tool && *tool)) {
             try {
-                return runTool(args, missing);
+                return runTool(args.data(), missing);
             } catch (const std::runtime_error&) {
                 // No esbuild.exe on PATH: try an npm installation.
             }
             auto npmTool = findNpmEsbuild();
             args[0] = npmTool.c_str();
-            return runTool(args, missing);
+            return runTool(args.data(), missing);
         }
 #endif
-        return runTool(args, missing);
+        return runTool(args.data(), missing);
     };
     auto [status, errors] = run();
     if (status != 0) {
@@ -165,6 +176,14 @@ void transpile(const fs::path& input, const fs::path& output, const fs::path& ro
     map.setMember("sources", names);
     std::ofstream out(output.string() + ".map");
     if (!(out << choc::json::toString(map)).flush()) throw std::runtime_error("Cannot write source map");
+    if (!pixi.empty()) {
+        std::ifstream in(output.string() + ".meta.json");
+        auto graph = choc::json::parse(std::string(std::istreambuf_iterator<char>(in), {}));
+        for (auto file : graph["outputs"])
+            for (auto dependency : file["imports"])
+                if (dependency["path"].getString() == "pixi.js") return pixi / "dist/pixi.mjs";
+    }
+    return {};
 }
 
 bool loadSketch(mgfx::JsContext& js, const fs::path& path) {
@@ -175,7 +194,12 @@ bool loadSketch(mgfx::JsContext& js, const fs::path& path) {
     if (path.extension() == ".ts") {
         temp.emplace(fs::temp_directory_path());
         script = temp->path / (path.filename().string() + ".js");
-        transpile(path, script);
+        auto pixi = transpile(path, script);
+        if (!pixi.empty()) {
+            auto dest = temp->path / "node_modules/pixi.js/dist/pixi.mjs";
+            fs::create_directories(dest.parent_path());
+            fs::copy_file(pixi, dest);
+        }
     }
     if (script.string().ends_with(".ts.js") && fs::exists(script.string() + ".map")) {
         auto map = readMap(script);

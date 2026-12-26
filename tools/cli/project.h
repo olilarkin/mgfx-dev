@@ -51,15 +51,27 @@ struct Project {
     fs::path entry;
     Files files;
 
-    std::string add(const fs::path& file) {
+    std::string add(const fs::path& file, const fs::path& bundlePath = {}) {
         auto source = fs::canonical(file);
         auto relative = source.lexically_relative(root);
         if (relative.empty() || *relative.begin() == ".." || !fs::is_regular_file(source))
             throw std::runtime_error("Expected a file under --root: " + file.string());
-        auto name = relative.generic_string();
+        auto name = (bundlePath.empty() ? relative : bundlePath).generic_string();
         checkedPath(name);
-        files.emplace("project/" + name, source);
+        auto [it, inserted] = files.emplace("project/" + name, source);
+        if (!inserted && it->second != source)
+            throw std::runtime_error("Conflicting files at bundle path: " + name);
         return name;
+    }
+
+    void addPixi(const fs::path& module) {
+        // Package managers may symlink node_modules to a store. Validate the
+        // real files against --root but preserve the runtime lookup path.
+        auto package = module.parent_path().parent_path();
+        auto relative = package.lexically_relative(root);
+        add(module, relative / "dist/pixi.mjs");
+        if (fs::is_regular_file(package / "LICENSE"))
+            add(package / "LICENSE", relative / "LICENSE");
     }
 
 #ifdef MGFX_CLI_QUICKJS
@@ -70,7 +82,8 @@ struct Project {
         try {
             auto source = mgfx::js_detail::resolveModule(self.entry.parent_path(), name,
                 [&](const fs::path& file) -> std::optional<std::string> {
-                    self.add(file);
+                    if (std::string_view(name) == "pixi.js/dist/pixi.mjs") self.addPixi(file);
+                    else self.add(file);
                     std::ifstream input(file, std::ios::binary);
                     if (!input) throw std::runtime_error("Cannot read " + file.string());
                     return std::string(std::istreambuf_iterator<char>(input), {});

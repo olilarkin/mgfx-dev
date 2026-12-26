@@ -160,6 +160,34 @@ const char js_detail::eventsScript[] = R"JS(// Event listener storage and canvas
 const _eventListeners = new Map();
 let _eventListenerId = 0;
 
+// Dynamic Pixi targets dispatch a mousemove even when the mouse is still.
+globalThis.MouseEvent = class MouseEvent {
+    constructor(type, init = {}) {
+        Object.assign(this, {button: 0, buttons: 0, clientX: 0, clientY: 0}, init);
+        this.type = type;
+        this.pageX = this.clientX;
+        this.pageY = this.clientY;
+    }
+};
+
+function _prepareEvent(type, event) {
+    if ((type.startsWith('mouse') || type === 'click') && !(event instanceof MouseEvent))
+        event = new MouseEvent(type, event);
+    event.type = type;
+    event.preventDefault = () => { event.defaultPrevented = true; };
+    if (type.startsWith('mouse') || type.startsWith('pointer') || type === 'click' || type === 'wheel')
+        Object.defineProperty(event, 'target', {
+            value: globalThis.document?.querySelector?.('canvas') ?? canvas, configurable: true
+        });
+    if (type.startsWith('pointer')) {
+        event.pointerId = 1;
+        event.pointerType = 'mouse';
+        event.pageX = event.clientX;
+        event.pageY = event.clientY;
+    }
+    return event;
+}
+
 const canvas = {
     addEventListener: function(type, callback) {
         const id = _eventListenerId++;
@@ -167,19 +195,21 @@ const canvas = {
         _eventListeners.set(fnName, callback);
         globalThis[fnName] = (event) => {
             const cb = _eventListeners.get(fnName);
-            if (!cb) return;
-            event.type = type;
-            event.preventDefault = () => { event.defaultPrevented = true; };
-            if (type.startsWith('pointer')) {
-                event.pointerId = 1;
-                event.pointerType = 'mouse';
-                event.pageX = event.clientX;
-                event.pageY = event.clientY;
-            }
-            cb(event);
+            if (cb) cb(_prepareEvent(type, event));
         };
         _addEventListener(type, fnName);
         return fnName;
+    },
+    dispatchEvent(event) {
+        // Every listener must see the same MouseEvent and cancellation state.
+        event = _prepareEvent(event.type, event);
+        const prefix = '_eventCb_' + event.type + '_';
+        // Snapshot the names, like native dispatch, in case a callback
+        // adds or removes listeners while handling the event.
+        for (const name of [..._eventListeners.keys()]) {
+            if (name.startsWith(prefix)) _eventListeners.get(name)?.(event);
+        }
+        return !event.defaultPrevented;
     },
     removeEventListener: function(type, fnName) {
         if (typeof fnName === 'function') {

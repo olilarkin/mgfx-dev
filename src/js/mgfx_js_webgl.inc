@@ -197,6 +197,15 @@ R"JS(
                 args.push(format,type,image.data);
             }
             if (args.length < index+1) throw Error('Expected raw texture pixels');
+            // WebGL 2 also accepts an image source with explicit dimensions.
+            if (index === 8 && args[8]?._pixels) {
+                const image = args[8]._pixels();
+                const i = op === 'TexImage2D' ? 3 : 4;
+                if (!image || args[i] !== image.width || args[i+1] !== image.height ||
+                    args[6] !== this.RGBA || args[7] !== this.UNSIGNED_BYTE)
+                    throw RangeError('Expected a matching RGBA8 image');
+                args[8] = image.data;
+            }
             if (index === 8 && args[8] && args[6] === this.RGBA && args[7] === this.UNSIGNED_BYTE &&
                 (this._flip || this._premultiply)) {
                 const pixels = new Uint8Array(bytes(args[8],args[9])).slice();

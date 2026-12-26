@@ -78,6 +78,7 @@ The version 6 presets require CMake 3.25+, Ninja and ccache.
 ./build/release/signal_demo        # Four audiovisual studies (keys 1–4)
 ./build/release/vortex_demo        # Stereo-driven optical spirals
 ./build/cli/mgfx run examples/js_canvas/scripts/av_sync.js  # LabSound audio clock
+./build/cli/mgfx run examples/pixi_js/main.js  # Starwake (first run npm ci --prefix examples/pixi_js)
 ./examples/prism/export.ps1 -SkipFilm  # Package Prism on Windows (see examples/prism/README.md)
 ```
 

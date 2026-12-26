@@ -5,6 +5,7 @@
 
 #include "mgfx_js_fetch.h"
 #include "mgfx_js_modules.h"
+#include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <format>
@@ -1186,7 +1187,9 @@ bool JsContext::run(const std::string& code)
 
 bool JsContext::isWebGPUModeActive() const
 {
-    return impl_->webgpuRegistry.contextConfigured;
+    const auto& registry = impl_->webgpuRegistry;
+    return registry.surfaceConfigured || std::any_of(registry.canvasTargets.begin(), registry.canvasTargets.end(),
+        [](const auto& target) { return !target.expired(); });
 }
 
 } // namespace mgfx

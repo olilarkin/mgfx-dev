@@ -29,6 +29,8 @@
         addEventListener(type, fn) {
             if (!listeners.has(type)) {
                 listeners.set(type, new Set());
+                // p5 always listens for these, which would keep the sensors on
+                if (type === 'devicemotion' || type === 'deviceorientation') return listeners.get(type).add(fn);
                 host.addEventListener(type, e => {
                     if (type === 'keydown' || type === 'keyup') {
                         const codes = { ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40,

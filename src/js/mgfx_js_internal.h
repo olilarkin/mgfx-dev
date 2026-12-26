@@ -135,6 +135,7 @@ extern const char inputScript[];
 extern const char windowsScript[];
 extern const char effectsScript[];
 extern const char gamepadScript[];
+extern const char motionScript[];
 #ifdef MGFX_HAS_MIDI
 extern const char midiScript[];
 void registerMidiBindings(jsengine::Context& ctx);
@@ -200,6 +201,13 @@ struct JsContext::Impl {
 
     // Event listeners (type -> list of callback function names)
     std::map<std::string, std::vector<std::string>> eventListeners;
+
+    // Motion sensors (devicemotion, deviceorientation)
+    bool motionAcquired = false;
+    bool motionUnavailableSent = false;
+    uint64_t motionSequence = 0;
+    void updateMotionSensors();
+    void dispatchMotion();
 
     // Class IDs for native objects with private data
     jsengine::ClassID path2dClass = jsengine::InvalidClassID;

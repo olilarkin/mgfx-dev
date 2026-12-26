@@ -381,6 +381,7 @@ navigator.addGamepadMappings = function(text) { return _gamepad_addMappings(Stri
 // Browser code listens for gamepad events on window
 window.addEventListener = function(type, callback) { return canvas.addEventListener(type, callback); };
 window.removeEventListener = function(type, fnName) { return canvas.removeEventListener(type, fnName); };
+window.dispatchEvent = function(event) { return canvas.dispatchEvent(event); };
 )JS";
 
 } // namespace mgfx

@@ -1,4 +1,5 @@
 #include "mgfx_js_internal.h"
+#include "mgfx_motion.h"
 
 #ifdef MGFX_HAS_JS
 
@@ -78,6 +79,7 @@ JsContext::Impl::~Impl() {
     for (auto& entry : jsWindows) {
         if (auto* child = entry.second.get()) child->close();
     }
+    if (motionAcquired) motion::release();
 }
 
 void JsContext::Impl::initContext()
@@ -802,6 +804,7 @@ void JsContext::Impl::injectPreamble()
         source += js_detail::windowsScript;
         source += js_detail::effectsScript;
         source += js_detail::gamepadScript;
+        source += js_detail::motionScript;
 #ifdef MGFX_HAS_MIDI
         source += js_detail::midiScript;
 #endif
@@ -1057,6 +1060,8 @@ void JsContext::processAnimationFrame(double timestamp)
 {
     std::lock_guard<std::recursive_mutex> lock(impl_->jsMutex);
 
+    impl_->dispatchMotion();
+
     // Process all pending animation frame callbacks
     auto callbacks = std::move(impl_->animationFrameCallbacks);
     impl_->animationFrameCallbacks.clear();
@@ -1081,6 +1086,7 @@ void JsContext::setVirtualTime(double milliseconds)
 {
     std::lock_guard<std::recursive_mutex> lock(impl_->jsMutex);
     impl_->virtualTime = milliseconds;
+    impl_->updateMotionSensors();
 }
 
 void JsContext::processTimers()

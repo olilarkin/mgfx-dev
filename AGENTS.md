@@ -116,6 +116,7 @@ When adding features, check for existing MGFX modules first:
 | Audio playback | `mgfx::AudioPlayer` |
 | Sound effects | `mgfx::SfxEngine` |
 | Game controllers | `mgfx::gamepads` (`mgfx_gamepad.h`), `GamepadTracker` |
+| Tilt and motion of the device | `mgfx::motion` (`mgfx_motion.h`) |
 
 **Run Modes:**
 - `run()` - Blocking event loop for standalone apps (main thread, required on macOS)

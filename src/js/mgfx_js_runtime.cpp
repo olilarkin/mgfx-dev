@@ -375,15 +375,23 @@ void JsContext::Impl::registerBindings()
 }
 
 const char js_detail::runtimeScript[] = R"JS(
-// Console
-const console = {
-    log: (...args) => _console_log(...args.map(a => typeof a === 'object' ? JSON.stringify(a) : String(a))),
-    warn: (...args) => _console_warn(...args.map(a => typeof a === 'object' ? JSON.stringify(a) : String(a))),
-    error: (...args) => _console_error(...args.map(a => a instanceof Error ? String(a) + '\n' + (a.stack || '') :
-        typeof a === 'object' ? JSON.stringify(a) : String(a))),
-    info: (...args) => _console_log(...args.map(a => typeof a === 'object' ? JSON.stringify(a) : String(a))),
-    debug: (...args) => _console_log(...args.map(a => typeof a === 'object' ? JSON.stringify(a) : String(a)))
-};
+// Logging a cyclic object (e.g. a p5.Table or p5.Image) must not abort a sketch.
+const console = (() => {
+    function format(value) {
+        try {
+            return typeof value === 'object' ? JSON.stringify(value) : String(value);
+        } catch {
+            return '[Unserializable value]';
+        }
+    }
+    const log = (...args) => _console_log(...args.map(format));
+    return {
+        log, info: log, debug: log,
+        warn: (...args) => _console_warn(...args.map(format)),
+        error: (...args) => _console_error(...args.map(a => a instanceof Error
+            ? String(a) + '\n' + (a.stack || '') : format(a)))
+    };
+})();
 
 // Live sketch parameters. Presets are applied as each handle is created so
 // initialisation and the first frame both observe the requested values.

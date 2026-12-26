@@ -14,6 +14,7 @@
 #include "include/encode/SkPngEncoder.h"
 
 #include <SDL3/SDL.h>
+#include <choc/memory/choc_Base64.h>
 #ifdef MGFX_HAS_VIDEO
 #include "mgfx_video.h"
 #endif
@@ -196,6 +197,22 @@ void JsContext::Impl::registerImageBindings()
         } restore{currentCanvas, currentCanvas};
         currentCanvas = it->second->context.get();
         return args[1].call();
+    });
+
+    // Both P2D and WebGL canvas snapshots supply top-down, straight RGBA.
+    registerFunc(ctx, "_canvas_pngURL", [](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {
+        const int w = getArg<int>(args, 0, 0), h = getArg<int>(args, 1, 0);
+        if (w <= 0 || h <= 0 || int64_t(w) * h > maxCanvasPixels || args.size() < 3 || !args[2].isArrayBuffer())
+            return c.string("data:,");
+        size_t bytes = 0;
+        auto* data = args[2].getArrayBufferData(&bytes);
+        if (!data || bytes != size_t(w) * h * 4) return c.string("data:,");
+        const auto info = SkImageInfo::Make(w, h, kRGBA_8888_SkColorType, kUnpremul_SkAlphaType);
+        SkPixmap map(info, data, info.minRowBytes());
+        SkDynamicMemoryWStream stream;
+        if (!SkPngEncoder::Encode(&stream, map, {})) return c.string("data:,");
+        const auto png = stream.detachAsData();
+        return c.string("data:image/png;base64," + choc::base64::encodeToString(png->data(), png->size()));
     });
 
     registerFunc(ctx, "_canvas_pixels", [this](jsengine::Context& c, jsengine::Value, std::span<const jsengine::Value> args) {

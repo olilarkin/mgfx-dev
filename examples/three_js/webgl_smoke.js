@@ -31,6 +31,22 @@ check(64, '255,0,0');
 material.uniforms.tint.value.set(0, 1, 0);
 check(96, '0,255,0');
 
+// A second canvas may use WebGL 1 while the renderer keeps its WebGL 2
+// programs and textures. Detaching a canvas must preserve its contents.
+const other = document.createElement('canvas');
+document.body.appendChild(other);
+const legacy = other.getContext('webgl');
+if (!legacy || legacy.canvas !== other || legacy !== other.getContext('experimental-webgl') ||
+    other.getContext('webgl2') || gl.canvas !== renderer.domElement)
+    throw Error('Unexpected WebGL canvas identity');
+legacy.clearColor(0, 0, 1, 1);
+legacy.clear(legacy.COLOR_BUFFER_BIT);
+document.body.removeChild(other);
+check(64, '0,255,0');
+const blue = new Uint8Array(4);
+legacy.readPixels(0, 0, 1, 1, legacy.RGBA, legacy.UNSIGNED_BYTE, blue);
+if (blue.join() !== '0,0,255,255' || legacy.getError()) throw Error('WebGL canvas isolation');
+
 // Half-float render targets keep light above 1. Post-processing passes need them.
 const hdr = new THREE.WebGLRenderTarget(8, 8, { type: THREE.HalfFloatType });
 renderer.setRenderTarget(hdr);

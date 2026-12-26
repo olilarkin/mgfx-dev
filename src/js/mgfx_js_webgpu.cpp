@@ -3859,6 +3859,7 @@ const _canvasPrototype = {
         }
     },
     setAttribute(name, value) { this[name] = String(value); },
+    remove() { _attachedCanvases.delete(this); },
     getRootNode() { return document; },
     setPointerCapture(id) { this._capture = id; },
     hasPointerCapture(id) { return this._capture === id; },
@@ -3875,6 +3876,9 @@ globalThis.document = {
     body: { appendChild(element) {
         if (_canvasPrototype.isPrototypeOf(element)) _attachedCanvases.add(element);
         return element;
+    }, removeChild(element) {
+        if (!_attachedCanvases.delete(element)) throw Error('Canvas is not attached');
+        return element;
     } },
     createElement(tag) {
         if (tag.toLowerCase() === 'img') return new Image();
@@ -3885,6 +3889,9 @@ globalThis.document = {
     getElementById(id) {
         for (const el of _attachedCanvases) if (el.id === id) return el;
         return id === (_surfaceCanvas.id || 'canvas') ? _surfaceCanvas : null;
+    },
+    querySelectorAll(selector) {
+        return selector === 'canvas' ? [..._attachedCanvases] : [];
     },
     querySelector(selector) {
         if (selector.startsWith('#')) return this.getElementById(selector.slice(1));

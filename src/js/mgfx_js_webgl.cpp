@@ -11,7 +11,6 @@
 #include <GLES2/gl2ext.h>
 #include <algorithm>
 #include <climits>
-#include <memory>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -25,19 +24,23 @@ using Args = std::span<const Value>;
 // back, but leave ours current when there was none: on ANGLE's OpenGL backend
 // (Linux), releasing and rebinding the context between calls loses draws on
 // some drivers (Mesa Iris).
+// Do not switch back to another MGFX buffer after each GL command.
+thread_local EGLContext currentBuffer = EGL_NO_CONTEXT;
+
 struct RestoreEGL {
     EGLContext context = eglGetCurrentContext();
-    EGLDisplay display = context ? eglGetCurrentDisplay() : EGL_NO_DISPLAY;
-    EGLSurface draw = context ? eglGetCurrentSurface(EGL_DRAW) : EGL_NO_SURFACE;
-    EGLSurface read = context ? eglGetCurrentSurface(EGL_READ) : EGL_NO_SURFACE;
+    bool external = context && context != currentBuffer;
+    EGLDisplay display = external ? eglGetCurrentDisplay() : EGL_NO_DISPLAY;
+    EGLSurface draw = external ? eglGetCurrentSurface(EGL_DRAW) : EGL_NO_SURFACE;
+    EGLSurface read = external ? eglGetCurrentSurface(EGL_READ) : EGL_NO_SURFACE;
 
     ~RestoreEGL() {
-        if (context && context != eglGetCurrentContext())
+        if (external && context != eglGetCurrentContext())
             eglMakeCurrent(display, draw, read, context);
     }
 };
 
-// Each JS runtime owns a drawing buffer. Resizing replaces just the pbuffer,
+// Each WebGL context owns a drawing buffer. Resizing replaces just the pbuffer,
 // preserving shader programs, textures, VAOs and other context state.
 struct DrawingBuffer {
     EGLDisplay display = EGL_NO_DISPLAY;
@@ -49,6 +52,7 @@ struct DrawingBuffer {
 
     ~DrawingBuffer() {
         if (!context) return;
+        if (currentBuffer == context) currentBuffer = EGL_NO_CONTEXT;
         if (eglGetCurrentContext() == context)
             eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
         if (surface) eglDestroySurface(display, surface);
@@ -56,7 +60,13 @@ struct DrawingBuffer {
         // The default EGL display may be shared with other runtimes.
     }
 
-    bool resize(int w, int h, int version) {
+    bool bind(EGLSurface next) const {
+        if (!eglMakeCurrent(display, next, next, context)) return false;
+        currentBuffer = context;
+        return true;
+    }
+
+    bool resize(int w, int h, int version, bool antialias) {
         if (w < 1 || h < 1 || int64_t(w) * h > 16777216) return false;
         if (!context) {
 #ifdef __linux__
@@ -68,11 +78,15 @@ struct DrawingBuffer {
             display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
 #endif
             if (!eglInitialize(display, nullptr, nullptr)) return false;
-            const EGLint attrs[] = { EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE,
-                EGL_OPENGL_ES3_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8,
-                EGL_ALPHA_SIZE, 8, EGL_DEPTH_SIZE, 24, EGL_STENCIL_SIZE, 8, EGL_NONE };
-            EGLint count = 0;
-            if (!eglChooseConfig(display, attrs, &config, 1, &count) || !count) return false;
+            auto chooseConfig = [&](EGLint samples) {
+                const EGLint attrs[] = { EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE,
+                    EGL_OPENGL_ES3_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8,
+                    EGL_ALPHA_SIZE, 8, EGL_DEPTH_SIZE, 24, EGL_STENCIL_SIZE, 8,
+                    EGL_SAMPLES, samples, EGL_NONE };
+                EGLint count = 0;
+                return eglChooseConfig(display, attrs, &config, 1, &count) && count;
+            };
+            if (!(antialias && chooseConfig(4)) && !chooseConfig(0)) return false;
             const EGLint options[] = { EGL_CONTEXT_CLIENT_VERSION, version == 1 ? 2 : 3,
                 EGL_CONTEXT_WEBGL_COMPATIBILITY_ANGLE, EGL_TRUE,
                 EGL_CONTEXT_CLIENT_ARRAYS_ENABLED_ANGLE, EGL_FALSE,
@@ -85,7 +99,7 @@ struct DrawingBuffer {
         const EGLint size[] = { EGL_WIDTH, w, EGL_HEIGHT, h, EGL_NONE };
         auto next = eglCreatePbufferSurface(display, config, size);
         if (!next) return false;
-        if (!eglMakeCurrent(display, next, next, context)) {
+        if (!bind(next)) {
             eglDestroySurface(display, next);
             return false;
         }
@@ -96,29 +110,43 @@ struct DrawingBuffer {
         return true;
     }
 
-    void present(Canvas2D& target, float w, float h) {
+    std::vector<uint32_t> snapshot() {
         GLint previous = 0;
         const GLenum binding = legacy ? GL_FRAMEBUFFER_BINDING : GL_READ_FRAMEBUFFER_BINDING;
         const GLenum framebuffer = legacy ? GL_FRAMEBUFFER : GL_READ_FRAMEBUFFER;
         glGetIntegerv(binding, &previous);
         glBindFramebuffer(framebuffer, 0);
-        GLint read = 0;
+        // Snapshot the default framebuffer independently of the sketch's
+        // read target and pack layout (including odd widths at alignment 8).
+        GLint read = 0, alignment = 0;
+        glGetIntegerv(GL_PACK_ALIGNMENT, &alignment);
+        glPixelStorei(GL_PACK_ALIGNMENT, 4);
         if (!legacy) {
             glGetIntegerv(GL_READ_BUFFER, &read);
             glReadBuffer(GL_BACK);
         }
         std::vector<uint32_t> pixels(size_t(width) * height);
         glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        glPixelStorei(GL_PACK_ALIGNMENT, alignment);
         if (!legacy) glReadBuffer(read);
         glBindFramebuffer(framebuffer, previous);
         for (int y = 0; y < height / 2; ++y) {
             auto row = pixels.begin() + size_t(width) * y;
             std::swap_ranges(row, row + width, pixels.end() - size_t(width) * (y + 1));
         }
+        return pixels;
+    }
+
+    void present(Canvas2D& target, Args a) {
+        const auto pixels = snapshot();
         SkPixmap map(SkImageInfo::Make(width, height, kRGBA_8888_SkColorType, kPremul_SkAlphaType),
                      pixels.data(), size_t(width) * 4);
         auto image = SkImages::RasterFromPixmapCopy(map);
-        if (image) target.drawImage(image.get(), 0, 0, w, h);
+        if (!image) return;
+        auto f = [&](size_t n) { return static_cast<float>(a[n].toNumber()); };
+        if (a.size() == 2) target.drawImage(image.get(), f(0), f(1));
+        if (a.size() == 4) target.drawImage(image.get(), f(0), f(1), f(2), f(3));
+        if (a.size() == 8) target.drawImage(image.get(), f(0), f(1), f(2), f(3), f(4), f(5), f(6), f(7));
     }
 };
 
@@ -150,11 +178,21 @@ Value dispatch(jsengine::Context& c, DrawingBuffer& buffer, Canvas2D* target, Ar
     auto i = [&](size_t n) -> GLint {
         return n < a.size() && (a[n].isNumber() || a[n].isBoolean()) ? a[n].toInt32() : 0;
     };
-    if (op == "resize") return c.boolean(buffer.resize(i(0), i(1), i(2)));
+    if (op == "resize") return c.boolean(buffer.resize(i(0), i(1), i(2), i(3) != 0));
     if (!buffer.surface || (eglGetCurrentContext() != buffer.context &&
-        !eglMakeCurrent(buffer.display, buffer.surface, buffer.surface, buffer.context))) return c.null();
+        !buffer.bind(buffer.surface))) return c.null();
+    if (op == "snapshot") {
+        const auto pixels = buffer.snapshot();
+        // Browser texture uploads start with unpremultiplied RGBA.
+        const auto info = SkImageInfo::Make(buffer.width, buffer.height, kRGBA_8888_SkColorType, kPremul_SkAlphaType);
+        SkPixmap map(info, pixels.data(), info.minRowBytes());
+        std::vector<uint32_t> rgba(pixels.size());
+        if (!map.readPixels(info.makeAlphaType(kUnpremul_SkAlphaType), rgba.data(), info.minRowBytes()))
+            return c.null();
+        return c.newArrayBuffer(rgba.data(), rgba.size() * sizeof(uint32_t));
+    }
     if (op == "present" && target) {
-        buffer.present(*target, float(i(0)), float(i(1)));
+        buffer.present(*target, a);
         return c.undefined();
     }
     // Never let an integer from JS become a client memory pointer.
@@ -328,7 +366,8 @@ Value dispatch(jsengine::Context& c, DrawingBuffer& buffer, Canvas2D* target, Ar
         if (op == "DrawElements") glDrawElements(i(0), i(1), i(2), offset);
         else glDrawElementsInstanced(i(0), i(1), i(2), offset, i(4));
     }
-    if (op == "PixelStorei" && i(0) == GL_UNPACK_ALIGNMENT) glPixelStorei(i(0), i(1));
+    if (op == "PixelStorei" && (i(0) == GL_UNPACK_ALIGNMENT || i(0) == GL_PACK_ALIGNMENT))
+        glPixelStorei(i(0), i(1));
     size_t bytes = 0;
     void* data = !a.empty() && a.back().isArrayBuffer() ? a.back().getArrayBufferData(&bytes) : nullptr;
     if (bytes > INT_MAX) return c.undefined();
@@ -359,14 +398,26 @@ Value dispatch(jsengine::Context& c, DrawingBuffer& buffer, Canvas2D* target, Ar
 } // namespace
 
 void registerWebGLBindings(jsengine::Context& ctx, Canvas2D** canvas, bool& present) {
-    ctx.setGlobal("_gl", ctx.function("_gl", [buffer = std::make_shared<DrawingBuffer>(), canvas, &present]
+    // Tie EGL lifetime to the JS context wrapper. A detached canvas can
+    // still be drawn into or reattached until its last reference goes away.
+    auto bufferClass = ctx.registerClass("WebGLDrawingBuffer", [](void* data) {
+        delete static_cast<DrawingBuffer*>(data);
+    });
+    ctx.setGlobal("_gl", ctx.function("_gl", [bufferClass, canvas, &present]
         (jsengine::Context& c, jsengine::Value, Args args) {
-            if (args.size() == 1 && args[0].toString() == "autoPresent") {
+            if (args.empty()) {
+                auto obj = c.newInstance(bufferClass);
+                obj.setPrivateData(new DrawingBuffer());
+                return obj;
+            }
+            if (args.size() == 1) {
                 present = true;
                 return c.undefined();
             }
+            auto* buffer = args[0].getPrivateData<DrawingBuffer>();
+            if (!buffer) return c.null();
             RestoreEGL restore;
-            return dispatch(c, *buffer, *canvas, args);
+            return dispatch(c, *buffer, *canvas, args.subspan(1));
         }));
     ctx.eval(
 #include "mgfx_js_webgl.inc"

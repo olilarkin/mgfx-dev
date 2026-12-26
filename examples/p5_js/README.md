@@ -1,6 +1,6 @@
 # p5.js on native MGFX
 
-Run a single-file p5.js 1.x sketch with P2D or experimental WEBGL. The host uses
+Run a single-file p5.js 1.x or 2.4.0 sketch with P2D or experimental WEBGL. The host uses
 the actual p5.js browser build in the MGFX JavaScript engine. P2D presents a
 persistent Skia raster canvas through the MGFX window each frame.
 
@@ -22,9 +22,13 @@ it under `build/p5-tests`, and installs `p5.min.js` and `p5.sound.js` in the bui
 `js_canvas_scripts/p5` directory. Sketches run offline after installation.
 
 On macOS, Windows and Linux builds with [ANGLE WebGL enabled](../three_js/README.md#experimental-webgl)
-(`MGFX_ENABLE_WEBGL`, off by default), use `createCanvas(400, 300, WEBGL)` in a sketch. The main canvas can use
-WebGL 2 or WebGL 1. Additional WebGL canvases, including `createGraphics` with
-`WEBGL`, are unsupported. Use `pixelDensity(1)` to reduce frame readback costs.
+(`MGFX_ENABLE_WEBGL`, off by default), use `createCanvas(400, 300, WEBGL)` in a sketch.
+Each WebGL canvas has an independent ANGLE context. This includes
+`createGraphics(w, h, WEBGL)` and the replacement canvas p5 creates for
+`setAttributes()`. WebGL 1 and 2 can coexist. Requesting antialiasing tries
+four samples and falls back to the default configuration when unavailable.
+Other context attributes are fixed. Use `pixelDensity(1)` to reduce readback
+costs when presenting frames or copying canvases with `image()`.
 
 ```bash
 ./build/release/js_canvas_demo --p5 examples/p5_js/sketches/webgl.js
@@ -53,6 +57,29 @@ For the [audio comparison](sketches/compare.js), follow the
 [probe instructions](../web_audio/README.md#audition-in-mgfx) to generate the WAVs
 and run the copy beside them. Rerun `p5.py` after generating the two WAVs
 in `build/wa` to make the comparison available in the picker.
+
+## p5.js 2.4.0 (experimental)
+
+Use the classic browser bundle from a p5.js 2.4.0 build. Put `lib/p5.min.js`
+beside the sketch and run `mgfx run sketch.js --p5`. The installer above
+continues to install 1.11.11. To check a local 2.4.0 bundle directly, run
+the following from the MGFX repository root. Omit `--webgl` for builds
+without ANGLE.
+
+```sh
+python3 examples/p5_js/test_startup.py build/cli/mgfx /path/to/p5.js/lib/p5.min.js --webgl
+```
+
+The check covers async global setup, a local JSON load, drawing and pixel
+readback and instance resizing. With `--webgl` it also checks a WebGL scene,
+context recreation, cross-canvas copies and two visible instances. The native host
+disables the HTML loading overlay. On engines without Intl it provides
+basic locale tag normalization to the library for translation lookup.
+
+Use 2.x lifecycle conventions, including `await` in `async setup()` for
+assets. Legacy sketches relying on `preload()` should stay on 1.11.11.
+The bundled 1.x p5.sound add-on requires the old registration API and
+cannot be used with 2.4.0. Use `--p5-sound` with 1.11.11 only.
 
 ## Your own sketches
 
@@ -87,7 +114,13 @@ new p5(p => {
 });
 ```
 
-Use one visible canvas and `createGraphics()` for additional buffers.
+Multiple visible canvases stack vertically in document order, aligned left.
+The window fits the widest canvas and the sum of their logical heights.
+Each instance keeps its canvas size during a window resize unless the sketch
+changes it. Use `createGraphics()` for hidden buffers. A canvas can export
+a PNG with `toDataURL()`. WebGL drawing buffers are limited to 16,777,216
+pixels each.
+
 Assets resolve relative to the sketch. Drawing and pixel operations use
 CPU-backed surfaces, with a limit of 64 million (64 × 1024 × 1024) pixels
 per surface or readback. Large canvases and high pixel densities can be
@@ -97,8 +130,8 @@ The host implements a subset of browser behavior. It has no HTML layout,
 iframe support or browser downloads. For p5.sound, use the
 [optional LabSound build](#experimental-native-sound). Storage is
 in memory for the life of the script. Hardware sensor and touch input are
-not provided by this adapter. p5.js 2.x and ES module sketches are outside
-the supported mode. Omit `--p5` for ordinary MGFX modules.
+not provided by this adapter. ES module sketches are outside the
+supported p5 mode. Omit `--p5` for ordinary MGFX modules.
 
 ## Official gallery
 
@@ -121,8 +154,8 @@ values and no detected errors or warnings. Solid frames may need input.
 This check uses dummy audio and camera drivers and cannot establish
 visual fidelity, interactivity or audible playback.
 
-The 1.x host recognizes website paths starting with `/assets/` as local
-to the sketch. It also bridges a few newer conventions such as awaiting
+The host recognizes website paths starting with `/assets/` as local
+to the sketch. In 1.x it also bridges a few newer conventions such as awaiting
 image, font, data and sound loaders in a global async setup function.
 Accessibility markup is available for p5's internal lookups only.
 

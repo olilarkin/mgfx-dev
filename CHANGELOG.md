@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.4 (2026-12-27)
+
 ### Added
 
 - `mgfx run --live` reloads JavaScript and TypeScript edits in the open window. `mgfx.param()` values survive a reload, `mgfx.state()` keeps simulation data, and a broken edit leaves the previous sketch running.

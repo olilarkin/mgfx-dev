@@ -173,6 +173,10 @@ For JavaScript scripting documentation, see the **mgfx-js** skill.
 - C++20 required
 - Skia and Dawn are fetched via CMake on first build
 
+## Changelog
+
+Add changes that users of the library or the CLI would notice to `CHANGELOG.md`, under `## Unreleased`. `scripts/publish-release.py` turns that section into the notes of the next public release, so leave out examples, CI and anything private.
+
 ## Skia Text Rendering
 
 **Important:** Default `SkFont` objects won't render text without a platform font manager. Use `mgfx::getFontManager()` from `mgfx_fonts.h`:

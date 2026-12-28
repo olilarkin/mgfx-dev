@@ -18,7 +18,7 @@
 <body>
   <div id="stage"><canvas id="canvas" tabindex="0"></canvas></div>
   <div id="message" role="status">Loading…</div>
-  <!-- Written by mgfx compile. In a single page, "files" and "wasm" hold the contents as base64. -->
+  <!-- Written by mgfx compile. In a single page, "files", "wasm" and "runtime" hold the contents as base64. -->
   <script type="application/json" id="project">@PROJECT@</script>
   @RUNTIME@
   <script type="module">
@@ -44,7 +44,10 @@
                                         : 'WebGPU is only available on pages served over https (or from localhost).');
       }
 
-      const mgfx = await MgfxModule(single ? { wasmBinary: await gunzip(bytes(project.wasm)) } : {});
+      // Files that the runtime would fetch, for spatial audio
+      const mgfxFiles = Object.fromEntries(Object.entries(project.runtime ?? {})
+        .map(([name, data]) => [name, () => gunzip(bytes(data))]));
+      const mgfx = await MgfxModule(single ? { wasmBinary: await gunzip(bytes(project.wasm)), mgfxFiles } : {});
       delete project.wasm;
       window.mgfx = mgfx;  // for the console
       mgfx.setErrorCallback((text, stack) => {

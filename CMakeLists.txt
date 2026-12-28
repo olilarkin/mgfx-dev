@@ -1281,6 +1281,10 @@ if(EMSCRIPTEN AND MGFX_ENABLE_JS)
     RUNTIME_OUTPUT_DIRECTORY "${MGFX_WEB_OUTPUT_DIR}"
   )
 
+  include(cmake/ResonanceAudioWeb.cmake)
+  mgfx_add_resonance_audio_web("${MGFX_WEB_OUTPUT_DIR}")
+  add_dependencies(mgfx_web mgfx_resonance_audio_web)
+
   # Stage the project again when the bundled sketches change
   file(GLOB_RECURSE MGFX_WEB_SKETCHES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/build/web-sketches/*.js")
   set_property(TARGET mgfx_web APPEND PROPERTY LINK_DEPENDS ${MGFX_WEB_SKETCHES})

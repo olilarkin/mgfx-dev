@@ -1,4 +1,5 @@
 #include "mgfx_audio_decode.h"
+#include "mgfx_js_resonance.h"
 #include "mgfx_js_webaudio_api.h"
 #include "mgfx_rtsan.h"
 #include <jsengine/jsengine.h>
@@ -414,46 +415,12 @@ struct AudioGraph {
     // Sets a property of a ResonanceAudio scene, or of one of its sources.
     static Value setScene(jsengine::Context& c, lab::ResonanceAudioNode& scene, const std::string& key,
                           int source, Args args) {
-        using Scene = lab::ResonanceAudioNode;
         std::array<float, 16> v{};
         if (args.size() > v.size()) return c.undefined();
-        for (size_t i = 0; i < args.size(); ++i) {
-            v[i] = static_cast<float>(args[i].toNumber());
-            if (!std::isfinite(v[i])) return c.undefined();
-        }
-        const auto point = [&v](size_t i) { return lab::FloatPoint3D{v[i], v[i + 1], v[i + 2]}; };
-        const auto has = [&](std::string_view name, size_t count) { return key == name && args.size() == count; };
+        for (size_t i = 0; i < args.size(); ++i) v[i] = static_cast<float>(args[i].toNumber());
         try {
-            if (has("create", 0)) return c.number(scene.createSource());
-            if (has("destroy", 0)) scene.destroySource(source);
-            else if (has("listenerPosition", 3)) scene.setListenerPosition(point(0));
-            else if (has("listenerOrientation", 6)) scene.setListenerOrientation(point(0), point(3));
-            else if (has("room", 16)) {
-                Scene::Room room;
-                room.position = point(0);
-                room.dimensions = point(3);
-                Scene::Material* walls[] = {&room.left, &room.right, &room.down, &room.up, &room.front, &room.back};
-                for (size_t i = 0; i < 6; ++i) {
-                    if (v[6 + i] < 0 || v[6 + i] > static_cast<float>(Scene::Material::Uniform)) return c.undefined();
-                    *walls[i] = static_cast<Scene::Material>(static_cast<int>(v[6 + i]));
-                }
-                room.reflectionGain = v[12];
-                room.reverbGain = v[13];
-                room.reverbTime = v[14];
-                room.reverbBrightness = v[15];
-                scene.setRoom(room);
-            }
-            else if (has("position", 3)) scene.setSourcePosition(source, point(0));
-            else if (has("orientation", 6)) scene.setSourceOrientation(source, point(0), point(3));
-            else if (has("gain", 1)) scene.setSourceGain(source, v[0]);
-            else if (has("distance", 3) && v[0] >= 0 && v[0] <= 2)
-                scene.setSourceDistanceModel(source, static_cast<Scene::Rolloff>(static_cast<int>(v[0])), v[1], v[2]);
-            else if (has("directivity", 2)) scene.setSourceDirectivity(source, v[0], v[1]);
-            else if (has("width", 1)) scene.setSourceWidth(source, v[0]);
-            else if (has("occlusion", 1)) scene.setSourceOcclusion(source, v[0]);
-            else if (has("nearField", 1)) scene.setSourceNearFieldGain(source, v[0]);
-            else if (has("roomGain", 1)) scene.setSourceRoomGain(source, v[0]);
-            else return c.undefined();
+            if (key == "create" && args.empty()) return c.number(scene.createSource());
+            if (!setResonanceProperty(scene, key, source, {v.data(), args.size()})) return c.undefined();
         } catch (const std::exception& e) {
             return c.string(e.what());
         }
@@ -493,11 +460,17 @@ struct AudioGraph {
         // Building the renderer takes a while, so do it before taking the gate.
         if (op == "resonance") {
             if (value < 1 || value > 256 || value != std::floor(value)) return c.undefined();
+            using Profile = lab::ResonanceAudioNode::Profile;
+            const auto profile = key == "sadie" ? Profile::Sadie
+                : key == "direct"               ? Profile::Direct
+                : key == "reverberant"          ? Profile::Reverberant
+                                                : Profile::Ambient;
             const auto quality = extra == 1 ? lab::ResonanceAudioNode::Quality::Low
                 : extra == 2 ? lab::ResonanceAudioNode::Quality::Medium
                              : lab::ResonanceAudioNode::Quality::High;
             try {
-                auto scene = std::make_shared<lab::ResonanceAudioNode>(context, static_cast<int>(value), quality);
+                auto scene = std::make_shared<lab::ResonanceAudioNode>(context, static_cast<int>(value), quality,
+                                                                       profile);
                 std::lock_guard lock(mutex);
                 nodes.push_back(std::move(scene));
             } catch (const std::exception& e) {

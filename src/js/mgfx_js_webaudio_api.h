@@ -417,7 +417,15 @@ class ResonanceAudioSource {
         this._rolloff = 'logarithmic';
         this._minDistance = 1;
         this._maxDistance = 1000;
-        const o = options;
+        try {
+            this._setOptions(options);
+        } catch (e) {
+            // The caller gets no object to destroy, so give the slot back here.
+            this.destroy();
+            throw e;
+        }
+    }
+    _setOptions(o) {
         if (o.position) this.setPosition(...o.position);
         if (o.forward || o.up) this.setOrientation(...(o.forward ?? [0,0,-1]),...(o.up ?? [0,1,0]));
         if (o.minDistance !== undefined) this.setMinDistance(o.minDistance);

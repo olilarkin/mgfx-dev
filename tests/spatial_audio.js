@@ -86,6 +86,14 @@ async function testSpatialAudio() {
     await balance(6, 20, 'the old input does not reach a reused source');
     reused.destroy();
 
+    // Options that throw do not use up the last free source.
+    throws(RangeError, () => scene.createSource({gain: 0, rolloff: 'steep'}), 'rolloff option');
+    throws(Error, () => scene.createSource({position: [NaN, 0, 0]}), 'NaN position option');
+    const retried = scene.createSource({position: [2, 0, 0]});
+    play(retried.input);
+    await balance(-2, 2, 'a source after failed ones');
+    retried.destroy();
+
     // Reverb outlasts the sound, and only with a room.
     const walls = Object.fromEntries(['left', 'right', 'up', 'down', 'front', 'back'].map(w => [w, 'marble']));
     source.input.gain.value = 0;

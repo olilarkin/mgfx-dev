@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- `ResonanceAudio` in browsers, with the renderer of native builds, WebAssembly SIMD and an AudioWorklet. A page downloads the renderer and its filters when a script first uses the class.
+- `profile` option of `ResonanceAudio`: `ambient` (the default), `reverberant`, `direct` or `sadie` binaural filters. `ready` is a promise for when the scene can be heard.
+
 ### Changed
 
 - `ResonanceAudio` in scripts uses the binaural filters of the Open Audio Renderer, which include the reflections of a small room, instead of the SADIE HRTFs. It takes more CPU. Output is also no longer 6 dB too loud at 96 kHz.

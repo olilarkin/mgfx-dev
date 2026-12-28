@@ -27,6 +27,7 @@ async function testSpatialAudio() {
         return player;
     };
     await ac.resume();
+    await scene.ready;  // browsers load the renderer first
 
     // Skips the blocks that may have begun before the last change.
     const measure = async (skip = 4) => {
@@ -113,13 +114,16 @@ async function testSpatialAudio() {
     throws(Error, () => source.setPosition(1, 2), 'missing coordinate');
     throws(RangeError, () => new ResonanceAudio(ac, {maxSources: 0}), 'maxSources');
     throws(RangeError, () => new ResonanceAudio(ac, {ambisonicOrder: 4}), 'ambisonicOrder');
+    throws(RangeError, () => new ResonanceAudio(ac, {profile: 'stereo'}), 'profile');
     throws(TypeError, () => new ResonanceAudio(), 'context');
-    for (const ambisonicOrder of [1, 2]) {
-        const small = new ResonanceAudio(ac, {ambisonicOrder, maxSources: 1});
-        scene.output.disconnect();
+    scene.output.disconnect();
+    for (const options of [{ambisonicOrder: 1}, {ambisonicOrder: 2}, {profile: 'sadie'}, {profile: 'direct'},
+                           {profile: 'reverberant'}]) {
+        const small = new ResonanceAudio(ac, {...options, maxSources: 1});
+        await small.ready;
         small.output.connect(meter);
         play(small.createSource({position: [-2, 0, 0]}).input);
-        await balance(3, 20, `order ${ambisonicOrder}`);
+        await balance(3, 20, JSON.stringify(options));
         small.output.disconnect();
     }
     await ac.close();

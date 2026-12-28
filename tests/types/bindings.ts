@@ -115,7 +115,7 @@ async function optionalFeatures() {
         osc.frequency.setValueAtTime(440, audio.currentTime);
         osc.connect(audio.createGain()).connect(audio.destination);
         if (typeof ResonanceAudio !== "undefined") {
-            const scene = new ResonanceAudio(audio, {ambisonicOrder: 3, listenerPosition: [0, 1.6, 0]});
+            const scene = new ResonanceAudio(audio, {ambisonicOrder: 3, profile: "direct", listenerPosition: [0, 1.6, 0]});
             scene.output.connect(audio.destination);
             scene.setRoomProperties({width: 8, height: 3, depth: 6}, {down: "grass"}, {reverbTime: 1.5});
             const source = scene.createSource({position: new Float32Array([1, 0, -2]), rolloff: "linear"});

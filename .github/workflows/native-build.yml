@@ -282,6 +282,8 @@ jobs:
           path: |
             build/web-lib-release/web/mgfx.js
             build/web-lib-release/web/mgfx.wasm
+            build/web-lib-release/web/resonance_audio.wasm
+            build/web-lib-release/web/resonance_*.bin
           retention-days: 14
           if-no-files-found: error
 

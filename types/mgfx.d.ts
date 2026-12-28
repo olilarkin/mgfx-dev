@@ -929,8 +929,8 @@ interface ResonanceAudioSource {
     destroy(): void;
 }
 /**
- * Binaural spatial audio for headphones, with the API of Google's resonance-audio web SDK. In LabSound
- * builds only: undefined in browsers. Distances are in metres, x is right, y up and -z forward.
+ * Binaural spatial audio for headphones, with the API of Google's resonance-audio web SDK. In browsers and
+ * LabSound builds. Distances are in metres, x is right, y up and -z forward.
  */
 declare class ResonanceAudio {
     constructor(context: AudioContext, options?: {
@@ -938,6 +938,12 @@ declare class ResonanceAudio {
         maxSources?: number;
         /** Default: 3, the most precise */
         ambisonicOrder?: 1 | 2 | 3;
+        /**
+         * Binaural filters. "sadie" and "direct" are anechoic HRTFs. "ambient" and "reverberant" include the
+         * reflections of a room, on top of the one of setRoomProperties(), and take several times the CPU.
+         * Default: "ambient"
+         */
+        profile?: "sadie" | "direct" | "ambient" | "reverberant";
         listenerPosition?: ResonanceAudioVector;
         listenerForward?: ResonanceAudioVector;
         listenerUp?: ResonanceAudioVector;
@@ -945,6 +951,11 @@ declare class ResonanceAudio {
         materials?: Partial<Record<"left" | "right" | "down" | "up" | "front" | "back", ResonanceAudioMaterial>>;
     });
     readonly maxSources: number;
+    /**
+     * Resolves when the scene can be heard: at once, except in browsers, which load the renderer first.
+     * Rejects if that fails. Everything else can be used before.
+     */
+    readonly ready: Promise<void>;
     readonly output: GainNode;
     createSource(options?: {
         position?: ResonanceAudioVector; forward?: ResonanceAudioVector; up?: ResonanceAudioVector;

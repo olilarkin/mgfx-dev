@@ -199,3 +199,4 @@ npx skills add olilarkin/mgfx --skill mgfx-cli   # only the CLI skill
 
 MGFX is licensed under the [GNU Affero General Public License, version 3](LICENSE)
 (AGPL-3.0). Third-party code and assets keep their own licenses.
+The notices for spatial audio are in [NOTICE.txt](NOTICE.txt).

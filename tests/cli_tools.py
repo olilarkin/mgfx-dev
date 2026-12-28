@@ -312,11 +312,15 @@ class Tools(unittest.TestCase):
         self.cli(*args, "--web", "-o", "site")
         runtime = project((self.root / "a & b.html").read_text(encoding="utf-8"))["runtime"]
         self.assertEqual(set(runtime), resonance)
+        # Their licenses go with them.
+        notice = (Path(__file__).parents[1] / "NOTICE.txt").read_text(encoding="utf-8")
+        self.assertIn(notice, (self.root / "a & b.html").read_text(encoding="utf-8"))
+        self.assertEqual((site / "resonance_audio.NOTICE.txt").read_text(encoding="utf-8"), notice)
         for name, data in runtime.items():
             self.assertEqual(gzip.decompress(base64.b64decode(data)), (site / name).read_bytes())
         self.write("lib.js", plain)
         self.cli(*args, "--web", "-o", "site")
-        self.assertFalse(any((site / name).exists() for name in resonance))
+        self.assertFalse(any((site / name).exists() for name in [*resonance, "resonance_audio.NOTICE.txt"]))
 
         self.cli(*args, "--web", "-o", "data", status=1)  # not an export: left alone
         self.assertTrue((self.root / "data/tëst.json").exists())

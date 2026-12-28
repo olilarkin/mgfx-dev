@@ -41,5 +41,7 @@ function(mgfx_add_resonance_audio_web output_dir)
       VERBATIM)
     list(APPEND filters "${file}")
   endforeach()
+  # Their licenses ask for the notices to go with them.
+  configure_file(NOTICE.txt "${output_dir}/resonance_audio.NOTICE.txt" COPYONLY)
   add_custom_target(mgfx_resonance_audio_web DEPENDS mgfx_resonance_audio ${filters})
 endfunction()

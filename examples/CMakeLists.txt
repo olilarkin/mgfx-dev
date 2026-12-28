@@ -1231,7 +1231,8 @@ if(EMSCRIPTEN)
           DESTINATION . COMPONENT web-examples EXCLUDE_FROM_ALL)
   if(TARGET mgfx_web)
     # The example pages are a folder above, and look for these beside them.
-    set(MGFX_WEB_RESONANCE resonance_audio.wasm resonance_ambient.bin resonance_reverberant.bin)
+    set(MGFX_WEB_RESONANCE resonance_audio.wasm resonance_ambient.bin resonance_reverberant.bin
+      resonance_audio.NOTICE.txt)
     list(TRANSFORM MGFX_WEB_RESONANCE PREPEND "${MGFX_WEB_OUTPUT_DIR}/")
     add_custom_target(mgfx_resonance_audio_examples ALL
       COMMAND ${CMAKE_COMMAND} -E copy_if_different ${MGFX_WEB_RESONANCE} "${CMAKE_BINARY_DIR}")

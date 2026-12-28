@@ -6,6 +6,7 @@
 
 - `ResonanceAudio` in browsers, with the renderer of native builds, WebAssembly SIMD and an AudioWorklet. A page downloads the renderer and its filters when a script first uses the class.
 - `profile` option of `ResonanceAudio`: `ambient` (the default), `reverberant`, `direct` or `sadie` binaural filters. `ready` is a promise for when the scene can be heard.
+- `NOTICE.txt`, with the licenses of the third-party code and data behind `ResonanceAudio`. The CLI downloads and the web pages that use the class include it. Ship it with apps made by `mgfx compile`.
 
 ### Changed
 

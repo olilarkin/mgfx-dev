@@ -387,3 +387,4 @@ The checked-in historical log refers to the former source layout.
 
 MGFX is licensed under the GNU Affero General Public License, version 3
 (AGPL-3.0). Third-party code and assets keep their own licenses.
+The notices for spatial audio are in [NOTICE.txt](../NOTICE.txt).

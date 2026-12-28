@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- `ResonanceAudio` in scripts uses the binaural filters of the Open Audio Renderer, which include the reflections of a small room, instead of the SADIE HRTFs. It takes more CPU. Output is also no longer 6 dB too loud at 96 kHz.
+
 ## 0.0.5 (2026-12-28)
 
 ### Added

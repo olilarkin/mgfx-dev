@@ -19,10 +19,10 @@ function(mgfx_add_labsound)
     set(CMAKE_POSITION_INDEPENDENT_CODE ON)
     # The resonance-audio-node branch: LabSound main (b5de2522), the fork's fixes
     # and ResonanceAudioNode
-    set(lab 91796d844c65c3807b350db60d6934158fa301c1)
+    set(lab 653dfeb0a5ffbbb042a0ebef8ee2d9a21b650e3a)
     set(ny e687b0ed3e68e2cfd82fb9d4caa652dbdce2b762)
     mgfx_audio_unpack(https://codeload.github.com/olilarkin/LabSound/tar.gz/${lab}
-        a5d94fcb4a4bc025856dd160890494aa13c8c83bf6ad6108e4d0890f42704beb LabSound-${lab})
+        f951f0cc6fd8642b25b3d0c8f579b52bd9f105cbebb8da3a374912fae72068ce LabSound-${lab})
     mgfx_audio_unpack(https://codeload.github.com/LabSound/libnyquist/tar.gz/${ny}
         faf74f33715dc653c2bf3a384ae02776a73d311989f910a05e7b558331632c70 libnyquist-${ny})
     # Build the pinned sources directly. Upstream requires a default hardware
@@ -83,7 +83,12 @@ function(mgfx_add_labsound)
         target_compile_definitions(LabSound PRIVATE USE_KISS_FFT=1 HAVE_SETENV=1)
     endif()
 
-    # Resonance Audio, for ResonanceAudio in scripts. Eigen is headers only.
+    # Resonance Audio, for ResonanceAudio in scripts: the commit that LabSound's
+    # cmake/resonance.cmake pins. Eigen is headers only.
+    set(ra b56849389e420522d3e2374329ea49edd15b0f2f)
+    mgfx_audio_unpack(https://codeload.github.com/olilarkin/resonance-audio/tar.gz/${ra}
+        93847bb545d4a0bb9b068604cf1d3eeaad7c096fa6837a175d91df64d17cc012 resonance-audio-${ra})
+    set(LABSOUND_RESONANCE_AUDIO_DIR "${CMAKE_CURRENT_BINARY_DIR}/resonance-audio-${ra}")
     mgfx_audio_unpack(https://gitlab.com/libeigen/eigen/-/archive/3.4.0/eigen-3.4.0.tar.gz
         8586084f71f9bde545ee7fa6d00288b264a2b7ac3607b974e54d13e7162c1c72 eigen-3.4.0)
     set(LABSOUND_EIGEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/eigen-3.4.0")

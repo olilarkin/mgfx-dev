@@ -461,6 +461,35 @@ setImGuiRender(function() {
 });
 ```
 
+## Spatial Audio
+
+`ResonanceAudio` places sounds around a listener on headphones, in an optional room. It has the API of
+Google's resonance-audio web SDK and needs a build with LabSound, such as the CLI. It is undefined in browsers.
+
+```javascript
+const ac = new AudioContext();
+const scene = new ResonanceAudio(ac);            // {maxSources: 32, ambisonicOrder: 3}
+scene.output.connect(ac.destination);
+scene.setRoomProperties({width: 8, height: 3, depth: 6},
+    {left: 'brick-bare', right: 'curtain-heavy', down: 'parquet-on-concrete'});  // metres
+
+const source = scene.createSource({position: [-2, 0, -1]});
+const osc = ac.createOscillator();
+osc.connect(source.input);                       // any node, mixed down to mono
+osc.start();
+ac.resume();
+
+// Each frame. x is right, y up and -z forward, as in three.js.
+source.setPosition(x, y, z);
+scene.setListenerPosition(0, 0, 0);
+scene.setListenerOrientation(0, 0, -1, 0, 1, 0); // forward, up; or setListenerFromMatrix(camera.matrixWorld)
+source.destroy();                                // frees one of maxSources
+```
+
+Sources also have `setGain`, `setRolloff`, `setMinDistance`, `setMaxDistance`, `setDirectivityPattern`,
+`setOrientation`, `setSourceWidth`, `setOcclusion`, `setNearFieldGain` and `setRoomGain`. Material names and
+defaults are in `types/mgfx.d.ts`.
+
 ## Camera Capture
 
 Access webcam and draw frames to canvas:

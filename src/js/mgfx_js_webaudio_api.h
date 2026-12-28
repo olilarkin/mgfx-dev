@@ -43,11 +43,11 @@ class AudioNode {
         for (const name of params) this[name] = new AudioParam(this, name);
     }
     _call(op,...args) { return this.context._call(op,this._id,...args); }
-    _route(op,dest) {
+    _route(op,dest,input = 0) {
         const node = dest instanceof AudioParam ? dest._node : dest;
         if (!(node instanceof AudioNode) || node.context !== this.context)
             throw TypeError('Expected a node or parameter in the same AudioContext');
-        this._call(op,dest instanceof AudioParam ? dest._name : '',node._id);
+        this._call(op,dest instanceof AudioParam ? dest._name : '',node._id,0,input);
     }
     connect(dest, output = 0, input = 0) {
         if (input || output) throw RangeError('Only port 0 is supported');
@@ -394,8 +394,129 @@ class AudioContext {
     createBufferSource() { return new AudioBufferSourceNode(this); }
     createBuffer(numberOfChannels,length,sampleRate) { return new AudioBuffer({numberOfChannels,length,sampleRate}); }
 }
+// Spatial audio with the API of Google's resonance-audio web SDK, on LabSound's
+// ResonanceAudioNode. Not defined in browsers.
+const roomMaterials = ['transparent','acoustic-ceiling-tiles','brick-bare','brick-painted','concrete-block-coarse',
+    'concrete-block-painted','curtain-heavy','fiber-glass-insulation','glass-thin','glass-thick','grass',
+    'linoleum-on-concrete','marble','metal','parquet-on-concrete','plaster-rough','plaster-smooth','plywood-panel',
+    'polished-concrete-or-tile','sheet-rock','water-or-ice-surface','wood-ceiling','wood-panel','uniform'];
+const rolloffs = ['logarithmic','linear','none'];
+// Column-major, as in WebGL and three.js: right, up, backward, position
+const poseOf = matrix => {
+    const e = matrix.elements ?? matrix;
+    return {position:[e[12],e[13],e[14]], orientation:[-e[8],-e[9],-e[10],e[4],e[5],e[6]]};
+};
+class ResonanceAudioSource {
+    constructor(scene,options) {
+        const index = scene._set('create');
+        if (index < 0) throw RangeError('All ' + scene.maxSources + ' sources of the ResonanceAudio scene are in use');
+        this._scene = scene;
+        this._index = index;
+        this.input = new GainNode(scene._context);
+        this.input._route('connect',scene._node,index);
+        this._rolloff = 'logarithmic';
+        this._minDistance = 1;
+        this._maxDistance = 1000;
+        try {
+            this._setOptions(options);
+        } catch (e) {
+            // The caller gets no object to destroy, so give the slot back here.
+            this.destroy();
+            throw e;
+        }
+    }
+    _setOptions(o) {
+        if (o.position) this.setPosition(...o.position);
+        if (o.forward || o.up) this.setOrientation(...(o.forward ?? [0,0,-1]),...(o.up ?? [0,1,0]));
+        if (o.minDistance !== undefined) this.setMinDistance(o.minDistance);
+        if (o.maxDistance !== undefined) this.setMaxDistance(o.maxDistance);
+        if (o.rolloff !== undefined) this.setRolloff(o.rolloff);
+        if (o.gain !== undefined) this.setGain(o.gain);
+        if (o.alpha !== undefined || o.sharpness !== undefined) this.setDirectivityPattern(o.alpha ?? 0,o.sharpness ?? 1);
+        if (o.sourceWidth !== undefined) this.setSourceWidth(o.sourceWidth);
+        if (o.occlusion !== undefined) this.setOcclusion(o.occlusion);
+        if (o.nearFieldGain !== undefined) this.setNearFieldGain(o.nearFieldGain);
+        if (o.roomGain !== undefined) this.setRoomGain(o.roomGain);
+    }
+    _set(key,...values) {
+        if (!this._scene) throw Error('The source was destroyed');
+        this._scene._set(key,this._index,...values);
+    }
+    _setDistance() {
+        // The two are set one at a time, so they can cross on the way.
+        const max = Math.max(this._maxDistance,this._minDistance * 1.001 + 0.001);
+        this._set('distance',rolloffs.indexOf(this._rolloff),this._minDistance,max);
+    }
+    setPosition(x,y,z) { this._set('position',x,y,z); }
+    setOrientation(fx,fy,fz,ux,uy,uz) { this._set('orientation',fx,fy,fz,ux,uy,uz); }
+    setFromMatrix(matrix) {
+        const {position,orientation} = poseOf(matrix);
+        this._set('position',...position);
+        this._set('orientation',...orientation);
+    }
+    setGain(gain) { this._set('gain',gain); }
+    setRolloff(rolloff) {
+        if (!rolloffs.includes(rolloff)) throw RangeError('Expected a rolloff of ' + rolloffs.join(', '));
+        this._rolloff = rolloff;
+        this._setDistance();
+    }
+    setMinDistance(distance) { this._minDistance = Math.max(0,distance); this._setDistance(); }
+    setMaxDistance(distance) { this._maxDistance = distance; this._setDistance(); }
+    setDirectivityPattern(alpha,sharpness = 1) { this._set('directivity',alpha,sharpness); }
+    setSourceWidth(degrees) { this._set('width',degrees); }
+    setOcclusion(intensity) { this._set('occlusion',intensity); }
+    setNearFieldGain(gain) { this._set('nearField',gain); }
+    setRoomGain(gain) { this._set('roomGain',gain); }
+    destroy() {
+        if (!this._scene) return;
+        this.input._route('disconnect',this._scene._node,this._index);
+        this._set('destroy');
+        this._scene = null;
+    }
+}
+class ResonanceAudio {
+    constructor(context,options = {}) {
+        if (!(context instanceof AudioContext)) throw TypeError('Expected an AudioContext');
+        const {maxSources = 32,ambisonicOrder = 3} = options;
+        if (!Number.isInteger(maxSources) || maxSources < 1 || maxSources > 256)
+            throw RangeError('Expected maxSources from 1 to 256');
+        if (![1,2,3].includes(ambisonicOrder)) throw RangeError('Expected an ambisonicOrder of 1, 2 or 3');
+        this._context = context;
+        this.maxSources = maxSources;
+        this._node = new AudioNode(context);
+        this._node._id = context._call('resonance',0,'',maxSources,0,ambisonicOrder);
+        this._node.numberOfInputs = maxSources;
+        this._node.numberOfOutputs = 1;
+        this.output = new GainNode(context);
+        this._node.connect(this.output);
+        if (options.listenerPosition) this.setListenerPosition(...options.listenerPosition);
+        if (options.listenerForward || options.listenerUp)
+            this.setListenerOrientation(...(options.listenerForward ?? [0,0,-1]),...(options.listenerUp ?? [0,1,0]));
+        if (options.dimensions) this.setRoomProperties(options.dimensions,options.materials);
+    }
+    _set(key,source = 0,...values) { return this._node._call('scene',key,source,0,0,...values.map(Number)); }
+    createSource(options = {}) { return new ResonanceAudioSource(this,options); }
+    setListenerPosition(x,y,z) { this._set('listenerPosition',0,x,y,z); }
+    setListenerOrientation(fx,fy,fz,ux,uy,uz) { this._set('listenerOrientation',0,fx,fy,fz,ux,uy,uz); }
+    setListenerFromMatrix(matrix) {
+        const {position,orientation} = poseOf(matrix);
+        this._set('listenerPosition',0,...position);
+        this._set('listenerOrientation',0,...orientation);
+    }
+    setRoomProperties(dimensions = {},materials = {},options = {}) {
+        const {width = 0,height = 0,depth = 0} = dimensions;
+        const {position = [0,0,0],reflectionGain = 1,reverbGain = 1,reverbTime = 1,reverbBrightness = 0} = options;
+        const walls = ['left','right','down','up','front','back'].map(wall => {
+            const material = roomMaterials.indexOf(materials[wall] ?? 'transparent');
+            if (material < 0) throw RangeError('Unknown room material: ' + materials[wall]);
+            return material;
+        });
+        this._set('room',0,...position,width,height,depth,...walls,reflectionGain,reverbGain,reverbTime,reverbBrightness);
+    }
+}
 const api = {MediaStream,MediaStreamTrack,MediaStreamAudioSourceNode,AudioWorkletNode,AudioContext,AudioNode,AudioParam,AudioBuffer,AudioBufferSourceNode,OscillatorNode,
              GainNode,StereoPannerNode,DynamicsCompressorNode,BiquadFilterNode,AnalyserNode};
+if (!browserAudio) api.ResonanceAudio = ResonanceAudio;
 Object.assign(globalThis,api);
 Object.assign(window,api);
 })();

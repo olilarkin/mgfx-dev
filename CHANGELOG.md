@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- `ResonanceAudio` in scripts: binaural spatial audio for headphones with room reflections and reverb, with the API of Google's resonance-audio web SDK. It needs a build with LabSound, such as the CLI, and is not available in browsers yet.
+
+### Changed
+
+- Native Web Audio follows the specification and browsers more closely. Square and sawtooth oscillators are band-limited and 1.5 dB quieter, as in Chrome, and changes to parameters such as gain are no longer smoothed.
+
 ## 0.0.4 (2026-12-27)
 
 ### Added

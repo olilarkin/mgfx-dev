@@ -17,11 +17,12 @@ function(mgfx_add_labsound)
         return()
     endif()
     set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-    # LabSound main (b5de2522) plus https://github.com/LabSound/LabSound/pull/226
-    set(lab 31ed0360849df4eda56f62235bccb4c02bc8c88f)
+    # The resonance-audio-node branch: LabSound main (b5de2522), the fork's fixes
+    # and ResonanceAudioNode
+    set(lab 91796d844c65c3807b350db60d6934158fa301c1)
     set(ny e687b0ed3e68e2cfd82fb9d4caa652dbdce2b762)
     mgfx_audio_unpack(https://codeload.github.com/olilarkin/LabSound/tar.gz/${lab}
-        65ce6bdc928698a8258bd94db2c5868028e47c0b8063cb1db38097ec06c5900f LabSound-${lab})
+        a5d94fcb4a4bc025856dd160890494aa13c8c83bf6ad6108e4d0890f42704beb LabSound-${lab})
     mgfx_audio_unpack(https://codeload.github.com/LabSound/libnyquist/tar.gz/${ny}
         faf74f33715dc653c2bf3a384ae02776a73d311989f910a05e7b558331632c70 libnyquist-${ny})
     # Build the pinned sources directly. Upstream requires a default hardware
@@ -81,4 +82,12 @@ function(mgfx_add_labsound)
         target_link_libraries(LabSound PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
         target_compile_definitions(LabSound PRIVATE USE_KISS_FFT=1 HAVE_SETENV=1)
     endif()
+
+    # Resonance Audio, for ResonanceAudio in scripts. Eigen is headers only.
+    mgfx_audio_unpack(https://gitlab.com/libeigen/eigen/-/archive/3.4.0/eigen-3.4.0.tar.gz
+        8586084f71f9bde545ee7fa6d00288b264a2b7ac3607b974e54d13e7162c1c72 eigen-3.4.0)
+    set(LABSOUND_EIGEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/eigen-3.4.0")
+    include("${root}/cmake/resonance.cmake")
+    labsound_add_resonance()
+    set_target_properties(LabSoundResonance PROPERTIES EXCLUDE_FROM_ALL ON)
 endfunction()

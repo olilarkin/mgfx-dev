@@ -891,6 +891,82 @@ declare class AudioBufferSourceNode extends AudioNode {
     start(time?: number, offset?: number, duration?: number): void;
     stop(time?: number): void;
 }
+type ResonanceAudioMaterial =
+    | "transparent" | "acoustic-ceiling-tiles" | "brick-bare" | "brick-painted" | "concrete-block-coarse"
+    | "concrete-block-painted" | "curtain-heavy" | "fiber-glass-insulation" | "glass-thin" | "glass-thick" | "grass"
+    | "linoleum-on-concrete" | "marble" | "metal" | "parquet-on-concrete" | "plaster-rough" | "plaster-smooth"
+    | "plywood-panel" | "polished-concrete-or-tile" | "sheet-rock" | "water-or-ice-surface" | "wood-ceiling"
+    | "wood-panel" | "uniform";
+type ResonanceAudioVector = ArrayLike<number> & Iterable<number>;
+/** A column-major 4x4 matrix such as a three.js `matrixWorld`. Its -z axis is forward. */
+type ResonanceAudioMatrix = ArrayLike<number> | { elements: ArrayLike<number> };
+type ResonanceAudioRolloff = "logarithmic" | "linear" | "none";
+interface ResonanceAudioSource {
+    /** Connect the sound to this node. It is mixed down to mono. */
+    readonly input: GainNode;
+    setPosition(x: number, y: number, z: number): void;
+    /** Only heard with a directivity pattern. */
+    setOrientation(forwardX: number, forwardY: number, forwardZ: number, upX: number, upY: number, upZ: number): void;
+    setFromMatrix(matrix: ResonanceAudioMatrix): void;
+    setGain(gain: number): void;
+    /** Default: logarithmic */
+    setRolloff(rolloff: ResonanceAudioRolloff): void;
+    /** Default: 1 m */
+    setMinDistance(distance: number): void;
+    /** Default: 1000 m */
+    setMaxDistance(distance: number): void;
+    /** alpha: 0 for all directions, 0.5 for a cardioid, 1 for a figure of eight. sharpness: from 1. */
+    setDirectivityPattern(alpha: number, sharpness?: number): void;
+    /** Angle that the source spans, 0 to 360 degrees */
+    setSourceWidth(degrees: number): void;
+    /** 0 for nothing in the way, and about 1 for each solid object that is. */
+    setOcclusion(intensity: number): void;
+    /** Boost of a source closer than 1 m, 0 to 9 */
+    setNearFieldGain(gain: number): void;
+    /** How much of the source reaches the room's reflections and reverb */
+    setRoomGain(gain: number): void;
+    /** Frees the source for another createSource(). */
+    destroy(): void;
+}
+/**
+ * Binaural spatial audio for headphones, with the API of Google's resonance-audio web SDK. In LabSound
+ * builds only: undefined in browsers. Distances are in metres, x is right, y up and -z forward.
+ */
+declare class ResonanceAudio {
+    constructor(context: AudioContext, options?: {
+        /** 1 to 256, allocated up front. Default: 32 */
+        maxSources?: number;
+        /** Default: 3, the most precise */
+        ambisonicOrder?: 1 | 2 | 3;
+        listenerPosition?: ResonanceAudioVector;
+        listenerForward?: ResonanceAudioVector;
+        listenerUp?: ResonanceAudioVector;
+        dimensions?: { width: number; height: number; depth: number };
+        materials?: Partial<Record<"left" | "right" | "down" | "up" | "front" | "back", ResonanceAudioMaterial>>;
+    });
+    readonly maxSources: number;
+    readonly output: GainNode;
+    createSource(options?: {
+        position?: ResonanceAudioVector; forward?: ResonanceAudioVector; up?: ResonanceAudioVector;
+        gain?: number; rolloff?: ResonanceAudioRolloff; minDistance?: number; maxDistance?: number;
+        alpha?: number; sharpness?: number; sourceWidth?: number;
+        occlusion?: number; nearFieldGain?: number; roomGain?: number;
+    }): ResonanceAudioSource;
+    setListenerPosition(x: number, y: number, z: number): void;
+    setListenerOrientation(forwardX: number, forwardY: number, forwardZ: number, upX: number, upY: number, upZ: number): void;
+    setListenerFromMatrix(matrix: ResonanceAudioMatrix): void;
+    /** A box around `position`, by default the origin. Without dimensions there is no room. Walls are transparent by default. */
+    setRoomProperties(
+        dimensions?: { width: number; height: number; depth: number },
+        materials?: Partial<Record<"left" | "right" | "down" | "up" | "front" | "back", ResonanceAudioMaterial>>,
+        options?: {
+            position?: ResonanceAudioVector; reflectionGain?: number; reverbGain?: number;
+            /** Multiplies the decay time that follows from the materials */
+            reverbTime?: number;
+            /** Above 0, high frequencies decay more slowly */
+            reverbBrightness?: number;
+        }): void;
+}
 declare class AudioWorkletNode extends AudioNode {
     constructor(context: AudioContext, name: string, options?: {
         numberOfInputs?: 0 | 1; numberOfOutputs?: 1; outputChannelCount?: number[];

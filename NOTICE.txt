@@ -3,13 +3,16 @@ MGFX third-party notices
 MGFX itself is licensed under the GNU Affero General Public License, version 3
 (see LICENSE). This file has the notices for the third-party code and data
 behind ResonanceAudio, the spatial audio in scripts. They are in the mgfx
-command-line tool, in the apps it compiles (except web pages), and in any other
-build of MGFX with MGFX_ENABLE_LABSOUND.
+command-line tool, in the apps it compiles, in web pages with a script that uses
+ResonanceAudio (the files resonance_*, or inside a single page), and in any
+other build of MGFX with MGFX_ENABLE_LABSOUND.
 
   1. Resonance Audio     Apache License 2.0
   2. SADIE HRTF data     Apache License 2.0
-  3. Eigen 3.4.0         Mozilla Public License 2.0, with parts under other terms
-  4. PFFFT               FFTPACK license
+  3. Open Binaural Renderer filters
+                         BSD 3-Clause Clear License
+  4. Eigen 3.4.0         Mozilla Public License 2.0, with parts under other terms
+  5. PFFFT               FFTPACK license
 
 The texts of the Apache License 2.0 and the Mozilla Public License 2.0 are at
 the end.
@@ -27,13 +30,16 @@ Boland, Ian Kelly, Julius Kammerl, Marcin Gorzel, Yero Yeh.
 Licensed under the Apache License, Version 2.0.
 
 MGFX uses a modified copy of the binaural renderer, from
-https://github.com/olilarkin/LabSound (third_party/resonance-audio, where
-README.LabSound.md lists the changes):
+https://github.com/olilarkin/resonance-audio (the history lists the changes):
 
   - Square roots and complex magnitudes also work without SIMD.
   - The gain mixer does not allocate memory while rendering.
   - The task queue stores its tasks in place and holds 4096 of them. This adds
     utils/inline_task.h, Copyright (C) 2026, The LabSound Authors.
+  - The gain of the binaural filters does not depend on the sample rate.
+  - The binaural filters ring out in full when the input ends.
+  - Binaural profiles, with the filters of the Open Binaural Renderer (3).
+  - It also runs on WebAssembly SIMD, and can load the larger filters from memory.
 
 ==============================================================================
 2. SADIE HRTF data
@@ -48,7 +54,50 @@ The generated files are Copyright 2018 Google Inc. All Rights Reserved.
 Licensed under the Apache License, Version 2.0.
 
 ==============================================================================
-3. Eigen 3.4.0
+3. Open Binaural Renderer filters
+==============================================================================
+
+Binaural filters of the Open Binaural Renderer, part of the Open Audio Renderer.
+https://github.com/AOMediaCodec/oar
+
+Copyright (c) 2025, Alliance for Open Media. All rights reserved
+
+MGFX has the first to third order filters, with their samples unchanged but
+stored in another format.
+
+BSD 3-Clause Clear License The Clear BSD License
+
+Copyright (c) 2022, Alliance for Open Media
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted (subject to the limitations in the disclaimer below) provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in
+the documentation and/or other materials provided with the distribution.
+
+3. Neither the name of the Alliance for Open Media nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+
+NO EXPRESS OR IMPLIED LICENSES TO ANY PARTY'S PATENT RIGHTS ARE GRANTED BY THIS LICENSE.
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY
+EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
+OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL
+THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT
+OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+==============================================================================
+4. Eigen 3.4.0
 ==============================================================================
 
 https://eigen.tuxfamily.org
@@ -135,7 +184,7 @@ any purpose, and specifically disclaims all warranties.
 See LEGAL.TXT for all the legal information.
 
 ==============================================================================
-4. PFFFT
+5. PFFFT
 ==============================================================================
 
 https://bitbucket.org/jpommier/pffft

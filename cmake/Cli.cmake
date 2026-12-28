@@ -58,12 +58,14 @@ if(MGFX_ENABLE_WEBGL)
   target_compile_definitions(mgfx_cli PRIVATE MGFX_HAS_WEBGL)
 endif()
 
-# The browser runtime for compile's web output: a folder with the mgfx.js and
-# mgfx.wasm of a web build ("make web-runtime"). It is the same for all platforms.
+# The browser runtime for compile's web output: a folder with the mgfx.js,
+# mgfx.wasm and resonance_* files of a web build ("make web-runtime"). It is the same for all platforms.
 set(MGFX_CLI_WEB_RUNTIME "" CACHE PATH "Optional folder with mgfx.js and mgfx.wasm to embed in the CLI")
 if(MGFX_CLI_WEB_RUNTIME)
   set(web_page "${CMAKE_CURRENT_SOURCE_DIR}/tools/wasm/page.html")
-  foreach(file IN ITEMS mgfx.js mgfx.wasm)
+  # The last four are for pages that use ResonanceAudio.
+  foreach(file IN ITEMS mgfx.js mgfx.wasm resonance_audio.wasm resonance_ambient.bin resonance_reverberant.bin
+      resonance_audio.NOTICE.txt)
     set(source "${MGFX_CLI_WEB_RUNTIME}/${file}")
     if(NOT EXISTS "${source}")
       message(FATAL_ERROR "MGFX_CLI_WEB_RUNTIME: ${source} does not exist (run make web-runtime)")
@@ -73,15 +75,23 @@ if(MGFX_CLI_WEB_RUNTIME)
       FORMAT raw COMPRESSION GZip COMPRESSION_LEVEL 9)
   endforeach()
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${web_page}")
-  set(web_inputs "${web_page}" "${generated}/mgfx.js.gz" "${generated}/mgfx.wasm.gz")
+  set(web_inputs "${web_page}" "${generated}/mgfx.js.gz" "${generated}/mgfx.wasm.gz"
+    "${generated}/resonance_audio.wasm.gz" "${generated}/resonance_ambient.bin.gz" "${generated}/resonance_reverberant.bin.gz"
+    "${generated}/resonance_audio.NOTICE.txt.gz")
   target_compile_definitions(mgfx_cli PRIVATE MGFX_CLI_WEB)
   if(NOT WIN32)  # Windows has them as resources, below
     file(SIZE "${web_page}" web_page_size)
     file(SIZE "${generated}/mgfx.js.gz" web_js_size)
     file(SIZE "${generated}/mgfx.wasm.gz" web_wasm_size)
+    file(SIZE "${generated}/resonance_audio.wasm.gz" web_resonance_size)
+    file(SIZE "${generated}/resonance_ambient.bin.gz" web_ambient_size)
+    file(SIZE "${generated}/resonance_reverberant.bin.gz" web_reverberant_size)
+    file(SIZE "${generated}/resonance_audio.NOTICE.txt.gz" web_notice_size)
     file(CONFIGURE OUTPUT "${generated}/web_runtime.h" CONTENT [=[#pragma once
 #include <cstddef>
-inline constexpr std::size_t webPageSize = @web_page_size@, webJsSize = @web_js_size@, webWasmSize = @web_wasm_size@;
+inline constexpr std::size_t webPageSize = @web_page_size@, webJsSize = @web_js_size@, webWasmSize = @web_wasm_size@,
+    webResonanceSize = @web_resonance_size@, webAmbientSize = @web_ambient_size@, webReverberantSize = @web_reverberant_size@,
+    webNoticeSize = @web_notice_size@;
 ]=] @ONLY)
     file(CONFIGURE OUTPUT "${generated}/web_runtime.c" CONTENT [=[#ifdef __APPLE__
 #define SECTION ".section __TEXT,__const\n"
@@ -95,6 +105,10 @@ inline constexpr std::size_t webPageSize = @web_page_size@, webJsSize = @web_js_
 EMBED("mgfx_web_page", "@web_page@");
 EMBED("mgfx_web_js", "@generated@/mgfx.js.gz");
 EMBED("mgfx_web_wasm", "@generated@/mgfx.wasm.gz");
+EMBED("mgfx_web_resonance", "@generated@/resonance_audio.wasm.gz");
+EMBED("mgfx_web_ambient", "@generated@/resonance_ambient.bin.gz");
+EMBED("mgfx_web_reverberant", "@generated@/resonance_reverberant.bin.gz");
+EMBED("mgfx_web_notice", "@generated@/resonance_audio.NOTICE.txt.gz");
 ]=] @ONLY)
     set_source_files_properties("${generated}/web_runtime.c" PROPERTIES
       OBJECT_DEPENDS "${web_inputs}" COMPILE_OPTIONS "-Wno-pedantic" SKIP_PRECOMPILE_HEADERS ON)
@@ -178,7 +192,11 @@ if(WIN32)
   if(MGFX_CLI_WEB_RUNTIME)
     list(APPEND resource_inputs ${web_inputs})
     string(APPEND resources "WEB_PAGE RCDATA \"${web_page}\"\n"
-      "WEB_JS RCDATA \"${generated}/mgfx.js.gz\"\nWEB_WASM RCDATA \"${generated}/mgfx.wasm.gz\"\n")
+      "WEB_JS RCDATA \"${generated}/mgfx.js.gz\"\nWEB_WASM RCDATA \"${generated}/mgfx.wasm.gz\"\n"
+      "WEB_RESONANCE RCDATA \"${generated}/resonance_audio.wasm.gz\"\n"
+      "WEB_AMBIENT RCDATA \"${generated}/resonance_ambient.bin.gz\"\n"
+      "WEB_REVERBERANT RCDATA \"${generated}/resonance_reverberant.bin.gz\"\n"
+      "WEB_NOTICE RCDATA \"${generated}/resonance_audio.NOTICE.txt.gz\"\n")
   endif()
   if(resources)
     file(CONFIGURE OUTPUT "${generated}/runtime.rc" CONTENT "${resources}")

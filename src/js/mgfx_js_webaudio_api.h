@@ -395,11 +395,13 @@ class AudioContext {
     createBuffer(numberOfChannels,length,sampleRate) { return new AudioBuffer({numberOfChannels,length,sampleRate}); }
 }
 // Spatial audio with the API of Google's resonance-audio web SDK, on LabSound's
-// ResonanceAudioNode. Not defined in browsers.
+// ResonanceAudioNode. In browsers its renderer runs in an AudioWorklet, which has
+// to load first: the scene is silent until `ready` resolves.
 const roomMaterials = ['transparent','acoustic-ceiling-tiles','brick-bare','brick-painted','concrete-block-coarse',
     'concrete-block-painted','curtain-heavy','fiber-glass-insulation','glass-thin','glass-thick','grass',
     'linoleum-on-concrete','marble','metal','parquet-on-concrete','plaster-rough','plaster-smooth','plywood-panel',
     'polished-concrete-or-tile','sheet-rock','water-or-ice-surface','wood-ceiling','wood-panel','uniform'];
+const binauralProfiles = ['sadie','direct','ambient','reverberant'];
 const rolloffs = ['logarithmic','linear','none'];
 // Column-major, as in WebGL and three.js: right, up, backward, position
 const poseOf = matrix => {
@@ -477,18 +479,21 @@ class ResonanceAudioSource {
 class ResonanceAudio {
     constructor(context,options = {}) {
         if (!(context instanceof AudioContext)) throw TypeError('Expected an AudioContext');
-        const {maxSources = 32,ambisonicOrder = 3} = options;
+        const {maxSources = 32,ambisonicOrder = 3,profile = 'ambient'} = options;
         if (!Number.isInteger(maxSources) || maxSources < 1 || maxSources > 256)
             throw RangeError('Expected maxSources from 1 to 256');
         if (![1,2,3].includes(ambisonicOrder)) throw RangeError('Expected an ambisonicOrder of 1, 2 or 3');
+        if (!binauralProfiles.includes(profile)) throw RangeError('Expected a profile of ' + binauralProfiles.join(', '));
         this._context = context;
         this.maxSources = maxSources;
         this._node = new AudioNode(context);
-        this._node._id = context._call('resonance',0,'',maxSources,0,ambisonicOrder);
+        this._node._id = context._call('resonance',0,profile,maxSources,0,ambisonicOrder);
         this._node.numberOfInputs = maxSources;
         this._node.numberOfOutputs = 1;
         this.output = new GainNode(context);
         this._node.connect(this.output);
+        this.ready = browserAudio ? browserAudio.wait(this._node._call('ready')).then(() => {}) : Promise.resolve();
+        this.ready.catch(e => console.error('ResonanceAudio:',e.message));
         if (options.listenerPosition) this.setListenerPosition(...options.listenerPosition);
         if (options.listenerForward || options.listenerUp)
             this.setListenerOrientation(...(options.listenerForward ?? [0,0,-1]),...(options.listenerUp ?? [0,1,0]));
@@ -515,8 +520,7 @@ class ResonanceAudio {
     }
 }
 const api = {MediaStream,MediaStreamTrack,MediaStreamAudioSourceNode,AudioWorkletNode,AudioContext,AudioNode,AudioParam,AudioBuffer,AudioBufferSourceNode,OscillatorNode,
-             GainNode,StereoPannerNode,DynamicsCompressorNode,BiquadFilterNode,AnalyserNode};
-if (!browserAudio) api.ResonanceAudio = ResonanceAudio;
+             GainNode,StereoPannerNode,DynamicsCompressorNode,BiquadFilterNode,AnalyserNode,ResonanceAudio};
 Object.assign(globalThis,api);
 Object.assign(window,api);
 })();

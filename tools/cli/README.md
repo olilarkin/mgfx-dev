@@ -326,7 +326,8 @@ mgfx run dist/game.bundle --headless --frames 2 --screenshot check.png
   `Audio.load('sounds/shoot.wav')`, and the file is not included. It cannot see
   paths that a script puts together at run time.
 - A standalone executable contains third-party code from the CLI. Distribute
-  [NOTICE.txt](../../NOTICE.txt) with it.
+  [NOTICE.txt](../../NOTICE.txt) with it. Web pages that need it have it already:
+  a single page in its source, a folder as `resonance_audio.NOTICE.txt`.
 - A standalone executable contains the host, runtime files and project for
   the build platform. At launch it extracts them to a private temporary
   folder, waits for the host to exit and removes the folder. Store persistent
@@ -366,6 +367,8 @@ or an earlier export, whose files are replaced.
 - Web Audio runs on the browser's own `AudioContext`, worklets and microphone
   included. Browsers keep it silent, with `currentTime` at 0, until the first
   click or key press, even though `resume()` has already returned.
+- `ResonanceAudio` needs three more files, about 2.4 MB, and the notices for them. A page gets them if one
+  of its scripts names the class: inside a single page, else beside `mgfx.js`.
 - WebGL, video playback, MIDI, Ableton Link, webviews, native dialogs, extra
   windows, `--p5` and `--params` are not available in the page.
 - Script errors appear at the bottom of the page. For TypeScript they give

@@ -12,22 +12,37 @@ function(mgfx_audio_unpack url hash dir)
     endif()
 endfunction()
 
+# LabSound and what its ResonanceScene needs. Sets MGFX_LABSOUND_DIR,
+# MGFX_RESONANCE_AUDIO_DIR and MGFX_EIGEN_DIR.
+function(mgfx_fetch_resonance)
+    # The resonance-scene branch: LabSound main (b5de2522), the fork's fixes and
+    # ResonanceAudioNode
+    set(lab a2d44482b0a73fc8ecd159d2948898898214f94c)
+    mgfx_audio_unpack(https://codeload.github.com/olilarkin/LabSound/tar.gz/${lab}
+        56c29134ab6a52a39d510f2cedab4deb065fc98e67008205334794b5becabb65 LabSound-${lab})
+    # The commit that LabSound's cmake/resonance.cmake pins. Eigen is headers only.
+    set(ra 274ec1085bc0d4f66ab6f68edf546992ad156c83)
+    mgfx_audio_unpack(https://codeload.github.com/olilarkin/resonance-audio/tar.gz/${ra}
+        ee79f9970aaffba8229ea3fc3c36cd012a18c06aad0f14fe591372b7cb98c1a0 resonance-audio-${ra})
+    mgfx_audio_unpack(https://gitlab.com/libeigen/eigen/-/archive/3.4.0/eigen-3.4.0.tar.gz
+        8586084f71f9bde545ee7fa6d00288b264a2b7ac3607b974e54d13e7162c1c72 eigen-3.4.0)
+    set(MGFX_LABSOUND_DIR "${CMAKE_CURRENT_BINARY_DIR}/LabSound-${lab}" PARENT_SCOPE)
+    set(MGFX_RESONANCE_AUDIO_DIR "${CMAKE_CURRENT_BINARY_DIR}/resonance-audio-${ra}" PARENT_SCOPE)
+    set(MGFX_EIGEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/eigen-3.4.0" PARENT_SCOPE)
+endfunction()
+
 function(mgfx_add_labsound)
     if(TARGET LabSound)
         return()
     endif()
     set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-    # The resonance-audio-node branch: LabSound main (b5de2522), the fork's fixes
-    # and ResonanceAudioNode
-    set(lab 91796d844c65c3807b350db60d6934158fa301c1)
+    mgfx_fetch_resonance()
     set(ny e687b0ed3e68e2cfd82fb9d4caa652dbdce2b762)
-    mgfx_audio_unpack(https://codeload.github.com/olilarkin/LabSound/tar.gz/${lab}
-        a5d94fcb4a4bc025856dd160890494aa13c8c83bf6ad6108e4d0890f42704beb LabSound-${lab})
     mgfx_audio_unpack(https://codeload.github.com/LabSound/libnyquist/tar.gz/${ny}
         faf74f33715dc653c2bf3a384ae02776a73d311989f910a05e7b558331632c70 libnyquist-${ny})
     # Build the pinned sources directly. Upstream requires a default hardware
     # backend and configures examples. MGFX drives AudioDevice_Null through SDL.
-    set(root "${CMAKE_CURRENT_BINARY_DIR}/LabSound-${lab}")
+    set(root "${MGFX_LABSOUND_DIR}")
     set(nqr "${CMAKE_CURRENT_BINARY_DIR}/libnyquist-${ny}")
 
     # AudioContext, RecorderNode and HRTFPanner still use libnyquist even
@@ -83,10 +98,9 @@ function(mgfx_add_labsound)
         target_compile_definitions(LabSound PRIVATE USE_KISS_FFT=1 HAVE_SETENV=1)
     endif()
 
-    # Resonance Audio, for ResonanceAudio in scripts. Eigen is headers only.
-    mgfx_audio_unpack(https://gitlab.com/libeigen/eigen/-/archive/3.4.0/eigen-3.4.0.tar.gz
-        8586084f71f9bde545ee7fa6d00288b264a2b7ac3607b974e54d13e7162c1c72 eigen-3.4.0)
-    set(LABSOUND_EIGEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/eigen-3.4.0")
+    # Resonance Audio, for ResonanceAudio in scripts
+    set(LABSOUND_RESONANCE_AUDIO_DIR "${MGFX_RESONANCE_AUDIO_DIR}")
+    set(LABSOUND_EIGEN_DIR "${MGFX_EIGEN_DIR}")
     include("${root}/cmake/resonance.cmake")
     labsound_add_resonance()
     set_target_properties(LabSoundResonance PROPERTIES EXCLUDE_FROM_ALL ON)

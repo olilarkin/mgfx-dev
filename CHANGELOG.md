@@ -4,7 +4,13 @@
 
 ### Added
 
-- `NOTICE.txt`, with the licenses of the third-party code and data behind `ResonanceAudio`. The CLI downloads include it. Ship it with apps made by `mgfx compile`.
+- `ResonanceAudio` in browsers, with the renderer of native builds, WebAssembly SIMD and an AudioWorklet. A page downloads the renderer and its filters when a script first uses the class.
+- `profile` option of `ResonanceAudio`: `ambient` (the default), `reverberant`, `direct` or `sadie` binaural filters. `ready` is a promise for when the scene can be heard.
+- `NOTICE.txt`, with the licenses of the third-party code and data behind `ResonanceAudio`. The CLI downloads and the web pages that use the class include it. Ship it with apps made by `mgfx compile`.
+
+### Changed
+
+- `ResonanceAudio` in scripts uses the binaural filters of the Open Audio Renderer, which include the reflections of a small room, instead of the SADIE HRTFs. It takes more CPU. Output is also no longer 6 dB too loud at 96 kHz.
 
 ## 0.0.5 (2026-12-28)
 

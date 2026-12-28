@@ -464,11 +464,11 @@ setImGuiRender(function() {
 ## Spatial Audio
 
 `ResonanceAudio` places sounds around a listener on headphones, in an optional room. It has the API of
-Google's resonance-audio web SDK and needs a build with LabSound, such as the CLI. It is undefined in browsers.
+Google's resonance-audio web SDK and works in browsers and in builds with LabSound, such as the CLI.
 
 ```javascript
 const ac = new AudioContext();
-const scene = new ResonanceAudio(ac);            // {maxSources: 32, ambisonicOrder: 3}
+const scene = new ResonanceAudio(ac);            // {maxSources: 32, ambisonicOrder: 3, profile: 'ambient'}
 scene.output.connect(ac.destination);
 scene.setRoomProperties({width: 8, height: 3, depth: 6},
     {left: 'brick-bare', right: 'curtain-heavy', down: 'parquet-on-concrete'});  // metres
@@ -485,6 +485,10 @@ scene.setListenerPosition(0, 0, 0);
 scene.setListenerOrientation(0, 0, -1, 0, 1, 0); // forward, up; or setListenerFromMatrix(camera.matrixWorld)
 source.destroy();                                // frees one of maxSources
 ```
+
+`profile` picks the binaural filters: `ambient` (default) and `reverberant` include a room's reflections,
+`direct` and `sadie` have none and take a fraction of the CPU, which suits phones and scenes with a modelled
+room. In browsers a scene is silent until its renderer has loaded; `await scene.ready` waits for that.
 
 Sources also have `setGain`, `setRolloff`, `setMinDistance`, `setMaxDistance`, `setDirectivityPattern`,
 `setOrientation`, `setSourceWidth`, `setOcclusion`, `setNearFieldGain` and `setRoomGain`. Material names and

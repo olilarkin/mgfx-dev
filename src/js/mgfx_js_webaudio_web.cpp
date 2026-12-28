@@ -71,6 +71,205 @@ EM_JS(void, mgfxAudioInstall, (), {
         return graph.nodes.length - 1;
     };
 
+    const addModule = (context, code) => {
+        // A page opened as a file has no origin that its blobs could be loaded from.
+        const url = location.protocol === "file:"
+            ? "data:text/javascript;charset=utf-8," + encodeURIComponent(code)
+            : URL.createObjectURL(new Blob([code], {type: "text/javascript"}));
+        return context.audioWorklet.addModule(url).finally(() => URL.revokeObjectURL(url));
+    };
+
+    // ResonanceAudio: resonance_audio.wasm (tools/wasm/resonance_audio.cpp), in a
+    // worklet. This function is the worklet's source; it runs in its scope.
+    const resonanceWorklet = () => {
+        const BLOCK = 128;
+        registerProcessor("mgfx-resonance-audio", class extends AudioWorkletProcessor {
+            constructor({processorOptions}) {
+                super();
+                this.port.onmessage = ({data}) => this.update(data);
+                this.load(processorOptions).then(
+                    () => this.port.postMessage({}),
+                    (e) => this.port.postMessage({error: String(e && e.message || e)}));
+            }
+            async load({wasm, filters, profile, order, maxSources}) {
+                const module = await WebAssembly.compile(wasm);
+                // The module does no I/O. What it imports is only for messages and aborts.
+                const imports = {};
+                for (const {module: from, name} of WebAssembly.Module.imports(module)) {
+                    imports[from] = imports[from] || {};
+                    imports[from][name] = () => 0;
+                }
+                const {exports: scene} = await WebAssembly.instantiate(module, imports);
+                scene._initialize();
+                let data = 0;
+                if (filters) {
+                    data = scene.malloc(filters.byteLength);
+                    new Uint8Array(scene.memory.buffer).set(new Uint8Array(filters), data);
+                    if (!scene.setFilters(profile, data, filters.byteLength / 2)) throw Error("Invalid filters");
+                }
+                if (!scene.createScene(sampleRate, maxSources, order, profile)) throw Error("Cannot create the renderer");
+                scene.free(data);
+                this.maxSources = maxSources;
+                this.scene = scene;
+            }
+            // Memory that grows gets a new buffer.
+            views() {
+                const {scene} = this;
+                const {buffer} = scene.memory;
+                if (this.buffer === buffer) return;
+                this.buffer = buffer;
+                this.inputs = Array.from({length: this.maxSources},
+                    (_, i) => new Float32Array(buffer, scene.sceneInputs() + i * BLOCK * 4, BLOCK));
+                this.connected = new Uint8Array(buffer, scene.sceneConnected(), this.maxSources);
+                this.outputs = [0, 1].map((i) => new Float32Array(buffer, scene.sceneOutput() + i * BLOCK * 4, BLOCK));
+                this.values = new Float32Array(buffer, scene.sceneValues(), 16);
+                this.name = new Uint8Array(buffer, scene.sceneName(), 32);
+            }
+            update(settings) {
+                for (const [name, source, values] of settings) {
+                    this.views();
+                    for (let i = 0; i <= name.length; i++) this.name[i] = name.charCodeAt(i) || 0;
+                    this.values.set(values);
+                    this.scene.setProperty(source, values.length);
+                }
+                this.port.postMessage({});
+            }
+            process(inputs, [output]) {
+                if (!this.scene || output[0].length !== BLOCK) return true;
+                this.views();
+                for (let i = 0; i < this.maxSources; i++) {
+                    const channel = inputs[i][0];
+                    this.connected[i] = channel ? 1 : 0;
+                    if (channel) this.inputs[i].set(channel);
+                }
+                if (this.scene.renderScene()) {
+                    output[0].set(this.outputs[0]);
+                    output[1].set(this.outputs[1]);
+                }
+                return true;
+            }
+        });
+    };
+
+    // Files next to the runtime. A page with everything inside has them in
+    // Module.mgfxFiles, as functions that return a promise of the bytes.
+    const files = new Map();
+    const load = (name) => {
+        if (!files.has(name)) {
+            const inside = Module.mgfxFiles && Module.mgfxFiles[name];
+            const bytes = inside ? inside() : fetch(locateFile(name)).then((response) => {
+                if (!response.ok) throw Error(name + ": HTTP " + response.status);
+                return response.arrayBuffer();
+            });
+            files.set(name, bytes);
+            bytes.catch(() => files.delete(name));
+        }
+        return files.get(name);
+    };
+
+    const profiles = ["sadie", "direct", "ambient", "reverberant"];
+    const createScene = (graph, name, maxSources, order) => {
+        const profile = profiles.indexOf(name);
+        if (profile < 0 || ![1, 2, 3].includes(order)) return;
+        if (!Number.isInteger(maxSources) || maxSources < 1 || maxSources > 256) return;
+        const {context} = graph;
+        const output = context.createGain();
+        // The renderer takes a while to load. Until then connections go to the
+        // inputs' gain nodes, and settings wait in `pending`.
+        const scene = {
+            maxSources, output, node: null, inputs: [], used: [],
+            pending: new Map(), busy: true,  // a batch is on its way, or the renderer is
+        };
+        const start = async () => {
+            if (!graph.resonance) graph.resonance = addModule(context, "(" + resonanceWorklet + ")()");
+            const [wasm, filters] = await Promise.all([load("resonance_audio.wasm"),
+                profile >= 2 ? load("resonance_" + name + ".bin") : null, graph.resonance]);
+            if (context.state === "closed") return {};
+            const node = scene.node = new AudioWorkletNode(context, "mgfx-resonance-audio", {
+                numberOfInputs: maxSources, numberOfOutputs: 1, outputChannelCount: [2],
+                channelCount: 1, channelCountMode: "explicit",
+                processorOptions: {wasm, filters, profile, order, maxSources},
+            });
+            scene.inputs.forEach((input, i) => input.connect(node, 0, i));
+            node.connect(output);
+            return new Promise((resolve, reject) => {
+                node.port.onmessage = ({data}) => {
+                    if (data.error) return reject(Error(data.error));
+                    scene.busy = false;
+                    sendSettings(scene);
+                    resolve({});
+                };
+                node.onprocessorerror = () => {
+                    console.error("ResonanceAudio: the renderer failed");
+                    reject(Error("The renderer failed"));
+                };
+            });
+        };
+        scene.ready = start();
+        scene.ready.catch(() => {});  // the script is told, see "ready"
+        return addNode(graph, output, scene);
+    };
+    const sceneInput = (scene, i) => {
+        if (!scene.inputs[i]) {
+            const input = scene.output.context.createGain();
+            input.channelCount = 1;  // mixed down to mono
+            input.channelCountMode = "explicit";
+            if (scene.node) input.connect(scene.node, 0, i);
+            scene.inputs[i] = input;
+        }
+        return scene.inputs[i];
+    };
+    // Sends what a script has set in one go, and the next batch only when the
+    // worklet has taken that one. Of a property that is set again meanwhile, only
+    // the last value counts, so nothing piles up while the audio is suspended.
+    const sendSettings = (scene) => {
+        if (scene.busy || !scene.pending.size) return;
+        scene.busy = true;
+        queueMicrotask(() => {
+            scene.node.port.postMessage([...scene.pending.values()]);
+            scene.pending.clear();
+        });
+    };
+    // The same checks as native, which reports errors at once.
+    const valueCounts = {
+        create: 0, destroy: 0, listenerPosition: 3, listenerOrientation: 6, room: 16, position: 3, orientation: 6,
+        gain: 1, distance: 3, directivity: 2, width: 1, occlusion: 1, nearField: 1, roomGain: 1,
+    };
+    const setScene = (scene, key, source, numbers) => {
+        const values = Array.from(numbers, Math.fround);
+        if (values.length !== valueCounts[key] || !values.every(Number.isFinite)) return;
+        const {used, pending} = scene;
+        const forget = () => {
+            for (const id of pending.keys()) if (id.endsWith(":" + source)) pending.delete(id);
+        };
+        if (key === "create") {
+            source = 0;
+            while (used[source]) source++;
+            if (source >= scene.maxSources) return -1;
+            used[source] = true;
+            forget();
+        } else if (key === "room") {
+            if (values.slice(6, 12).some((material) => material < 0 || material > 23)) return;
+        } else if (!key.startsWith("listener")) {
+            if (!used[source]) throw Error("No such source");
+            if (key === "destroy") {
+                used[source] = false;
+                forget();
+                return 1;
+            }
+            if (key === "distance") {
+                const [rolloff, min, max] = values;
+                if (rolloff < 0 || rolloff > 2) return;
+                if (min < 0 || max <= min) throw Error("Expected 0 <= minDistance < maxDistance");
+            }
+        }
+        const id = key + (key === "room" || key.startsWith("listener") ? "" : ":" + source);
+        pending.delete(id);
+        pending.set(id, [key, source, values]);
+        sendSettings(scene);
+        return key === "create" ? source : 1;
+    };
+
     const createWorklet = (graph, key, channels) => {
         const {name, options} = JSON.parse(key);
         const node = new AudioWorkletNode(graph.context, name,
@@ -121,15 +320,8 @@ EM_JS(void, mgfxAudioInstall, (), {
                 context.suspend().catch(() => {});
                 return 1;
             case "time": return context.currentTime;
-            case "module": {
-                // A page opened as a file has no origin that its blobs could be loaded from.
-                const url = location.protocol === "file:"
-                    ? "data:text/javascript;charset=utf-8," + encodeURIComponent(key)
-                    : URL.createObjectURL(new Blob([key], {type: "text/javascript"}));
-                return track(graph.owner, context.audioWorklet.addModule(url)
-                    .then(() => ({}))
-                    .finally(() => URL.revokeObjectURL(url)));
-            }
+            case "module": return track(graph.owner, addModule(context, key).then(() => ({})));
+            case "resonance": return createScene(graph, key, value, extra);
             case "create": return create(graph, key);
             case "worklet": return createWorklet(graph, key, value);
             case "mic": {
@@ -154,11 +346,15 @@ EM_JS(void, mgfxAudioInstall, (), {
                 state.error = "";
                 return {text: JSON.stringify({messages, error}), buffers};
             }
+            case "ready": return track(graph.owner, state.ready);
+            case "scene": return setScene(state, key, value, new Float64Array(data[0]));
             case "ended": return state && state.ended ? 1 : 0;
             case "connect":
             case "disconnect": {
                 const target = graph.nodes[value];
-                const dest = key && target ? target[key] : target;
+                const scene = graph.state.get(target);
+                const dest = key && target ? target[key]
+                    : scene && scene.inputs ? extra < scene.maxSources && sceneInput(scene, extra) : target;
                 if (!dest || target === node) return;
                 node[op](dest);
                 return 1;
@@ -338,7 +534,8 @@ Value takeBuffer(jsengine::Context& c, int index) {
     return c.newArrayBuffer(bytes.data(), bytes.size());
 }
 
-// The script's arguments: (operation, id, key, value, time, constant, ...buffers).
+// The script's arguments: (operation, id, key, value, time, constant, ...buffers),
+// with numbers in place of the buffers for "scene".
 // Text alone is an error message; the classes throw it.
 Value request(jsengine::Context& c, int graph, int owner, Args args) {
     auto number = [&](size_t i) { return i < args.size() ? args[i].toNumber() : 0.0; };
@@ -346,7 +543,13 @@ Value request(jsengine::Context& c, int graph, int owner, Args args) {
     const std::string key = args.size() > 2 ? args[2].toString() : "";
     std::vector<const void*> data;
     size_t size = 0;
-    for (size_t i = 6; i < args.size(); ++i) {
+    std::vector<double> values;
+    if (op == "scene") {  // these are numbers
+        for (size_t i = 6; i < args.size(); ++i) values.push_back(args[i].toNumber());
+        size = values.size() * sizeof(double);
+        data.push_back(values.data());
+    }
+    for (size_t i = 6; i < args.size() && op != "scene"; ++i) {
         size_t bytes = 0;
         const void* block = args[i].getArrayBufferData(&bytes);
         if (!block || (i > 6 && bytes != size)) return c.undefined();

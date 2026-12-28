@@ -205,6 +205,11 @@ if(MGFX_BUILD_TESTS)
     "-DVIDEO=${MGFX_ENABLE_VIDEO}" "-DLINK=${MGFX_ENABLE_LINK}" "-DMIDI=${MGFX_ENABLE_MIDI}"
     "-DVIDEO_BACKEND=${MGFX_VIDEO_BACKEND}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_diagnostics.cmake")
+  if(MGFX_ENABLE_LABSOUND)
+    add_test(NAME mgfx_cli_spatial_audio COMMAND mgfx_cli run --headless "${CMAKE_CURRENT_SOURCE_DIR}/tests/spatial_audio.js")
+    set_tests_properties(mgfx_cli_spatial_audio PROPERTIES TIMEOUT 90 ENVIRONMENT "SDL_AUDIO_DRIVER=dummy"
+      PASS_REGULAR_EXPRESSION "Spatial audio passed")
+  endif()
   add_test(NAME mgfx_cli_raster COMMAND ${CMAKE_COMMAND} "-DCLI=$<TARGET_FILE:mgfx_cli>"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_raster.cmake")
 endif()

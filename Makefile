@@ -130,9 +130,10 @@ web-sketches: ## Bundle the TypeScript, TypeGPU, Three.js and mgfx-examples sket
 ifeq ($(MGFX_EXAMPLES),)
 	if [ -d $(WEB_EXAMPLES) ]; then git -C $(WEB_EXAMPLES) pull --ff-only; else git clone --depth 1 https://github.com/olilarkin/mgfx-examples.git $(WEB_EXAMPLES); fi
 endif
-	rm -rf $(WEB_SKETCHES)/examples && mkdir -p $(WEB_SKETCHES)/examples
-	cp -R $(WEB_EXAMPLES)/*.js $(WEB_EXAMPLES)/images $(WEB_EXAMPLES)/sounds $(WEB_SKETCHES)/examples
-	cd $(WEB_SKETCHES)/examples && rm -f $(notdir $(wildcard examples/js_canvas/scripts/*.js))  # on the page already
+	rm -rf $(WEB_SKETCHES)/examples && mkdir -p $(WEB_SKETCHES)/examples/javascript
+	cp $(WEB_EXAMPLES)/javascript/*.js $(WEB_SKETCHES)/examples/javascript
+	cp -R $(WEB_EXAMPLES)/images $(WEB_EXAMPLES)/sounds $(WEB_SKETCHES)/examples  # the sketches load ../images and ../sounds
+	cd $(WEB_SKETCHES)/examples/javascript && rm -f $(notdir $(wildcard examples/js_canvas/scripts/*.js))  # on the page already
 
 web-lib-release: web-emsdk ## Build all web targets except the examples
 	$(WEB_ENV) && emcmake cmake -B build/web-lib-release $(NINJA_ARGS) $(CCACHE_ARGS) $(FETCHCONTENT_CACHE_WEB) $(WEB_CMAKE_ARGS) -DMGFX_BUILD_EXAMPLES=OFF -DCMAKE_BUILD_TYPE=Release

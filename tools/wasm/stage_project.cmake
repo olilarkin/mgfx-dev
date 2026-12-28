@@ -32,7 +32,7 @@ list(SORT FILES)
 # and demos of features a page does not have (native webviews, extra windows),
 # or that this build does not have (the camera).
 set(SCRIPTS ${FILES})
-list(FILTER SCRIPTS INCLUDE REGEX "^scripts/((webgpu|examples|typescript|typegpu|three)/)?[^/]+\\.js$")
+list(FILTER SCRIPTS INCLUDE REGEX "^scripts/((webgpu|examples/javascript|typescript|typegpu|three)/)?[^/]+\\.js$")
 list(FILTER SCRIPTS EXCLUDE REGEX "^scripts/(utils|webview_demo|multiwindow_demo)\\.js$")
 if(NOT HAS_CAMERA)
   list(FILTER SCRIPTS EXCLUDE REGEX "^scripts/camera_effects\\.js$")

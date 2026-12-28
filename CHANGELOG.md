@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.5 (2026-12-28)
+
 ### Added
 
 - `ResonanceAudio` in scripts: binaural spatial audio for headphones with room reflections and reverb, with the API of Google's resonance-audio web SDK. It needs a build with LabSound, such as the CLI, and is not available in browsers yet.

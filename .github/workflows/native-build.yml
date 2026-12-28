@@ -476,10 +476,13 @@ jobs:
           prefix: ${{ env.OBJECTS_PREFIX }}
           keep: ${{ steps.objects.outputs.cache-primary-key }}
 
-      # The archive unpacks to one folder containing only the CLI.
+      # The archive unpacks to one folder with the CLI and the third-party
+      # notices. Homebrew installs a file of that name along with the CLI.
       - name: Stage the CLI
         shell: bash
-        run: mv dist/install/bin "dist/$PACKAGE"
+        run: |
+          mv dist/install/bin "dist/$PACKAGE"
+          cp NOTICE.txt "dist/$PACKAGE"
 
       # From the installed copy with the build tree moved away, so a file the
       # install leaves out fails here. Run raster tests everywhere and
@@ -490,7 +493,7 @@ jobs:
           mv build/cli build/cli-moved
           exe=.exe; [ "$RUNNER_OS" = Windows ] || exe=
           cli="$PWD/dist/$PACKAGE/mgfx$exe"
-          test "$(ls -A "dist/$PACKAGE")" = "mgfx$exe"
+          test "$(LC_ALL=C ls -A "dist/$PACKAGE")" = "NOTICE.txt"$'\n'"mgfx$exe"
           "$cli" --version
           "$cli" run --help > /dev/null
           work=$(mktemp -d)

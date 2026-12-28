@@ -325,6 +325,8 @@ mgfx run dist/game.bundle --headless --frames 2 --screenshot check.png
 - `compile` warns when a script has the path of an existing file in quotes, such as
   `Audio.load('sounds/shoot.wav')`, and the file is not included. It cannot see
   paths that a script puts together at run time.
+- A standalone executable contains third-party code from the CLI. Distribute
+  [NOTICE.txt](../../NOTICE.txt) with it.
 - A standalone executable contains the host, runtime files and project for
   the build platform. At launch it extracts them to a private temporary
   folder, waits for the host to exit and removes the folder. Store persistent

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `NOTICE.txt`, with the licenses of the third-party code and data behind `ResonanceAudio`. The CLI downloads include it. Ship it with apps made by `mgfx compile`.
+
 ## 0.0.5 (2026-12-28)
 
 ### Added

@@ -1,6 +1,8 @@
 // Three sounds in a room, seen from above and heard through headphones.
-// Drag the sounds or yourself, turn with the left and right arrow keys (or the
-// scroll wheel), and press 1 to 4 to change the room.
+// Turn with the left and right arrow keys (or the scroll wheel), drag the sounds
+// or yourself, click a sound to switch it on or off, press Space to let
+// the bee fly and 1 to 4 to change the room. Turning is clearest with one sound
+// on its own, so only the radio plays at first.
 // Needs Web Audio: ./build/cli/mgfx run examples/js_canvas/scripts/spatial_audio.js
 const size = {width: 10, height: 3, depth: 7};
 const walls = material => ({left: material, right: material, front: material, back: material});
@@ -12,12 +14,12 @@ const rooms = [
     {name: 'Marble hall', color: '#d5dbe6', materials: {...walls('marble'), down: 'marble', up: 'marble'}, reverbGain: 0.25},
 ];
 const sounds = [
-    {name: 'Clock', color: '#ffc561', x: -3, z: -2},
+    {name: 'Clock', color: '#ffc561', x: -3, z: -2, muted: true},
     {name: 'Radio', color: '#76eaca', x: 3.2, z: -1.2},
-    {name: 'Bee', color: '#ff795c', x: 0, z: 2, orbit: true},
+    {name: 'Bee', color: '#ff795c', x: -2.2, z: 1.6, muted: true},
 ];
 const listener = {x: 0, z: 0, angle: 0};
-let room = 1, held = null, turn = 0;
+let room = 1, held = null, dragged = false, turn = 0;
 let applyRoom = () => {}, placeAll = () => {};
 
 const available = typeof ResonanceAudio !== 'undefined';
@@ -25,7 +27,7 @@ if (available) {
     const ac = new AudioContext();
     const scene = new ResonanceAudio(ac);
     const master = ac.createGain();
-    master.gain.value = 0.75;
+    master.gain.value = 0.7;
     scene.output.connect(master).connect(ac.destination);
 
     const loop = (seconds, sample) => {
@@ -39,23 +41,26 @@ if (available) {
     };
     const tone = (hz, t) => Math.sin(2 * Math.PI * hz * t);
     const players = [
+        // All three have plenty of high frequencies: those are what the head shades.
         loop(1, t => {
             const tick = t % 0.5;
-            return Math.exp(-tick * 90) * (tone(t < 0.5 ? 2400 : 1800, tick) + 0.6 * (Math.random() * 2 - 1));
+            return Math.exp(-tick * 60) * (0.6 * tone(t < 0.5 ? 2400 : 1800, tick) + 1.4 * (Math.random() * 2 - 1));
         }),
         loop(4, t => {
             const note = t % 0.25;
-            const hz = 220 * 2 ** ([0, 7, 12, 15, 3, 10, 15, 19, 5, 8, 12, 17, 7, 10, 14, 19][Math.floor(t * 4)] / 12);
-            return 0.45 * Math.min(1, note * 200) * Math.exp(-note * 9) * (tone(hz, note) + 0.4 * tone(2 * hz, note));
+            const hz = 440 * 2 ** ([0, 7, 12, 15, 3, 10, 15, 19, 5, 8, 12, 17, 7, 10, 14, 19][Math.floor(t * 4)] / 12);
+            let v = 0;
+            for (let h = 1; h < 9; h++) v += tone(hz * h, note) * Math.exp(-note * (5 + h)) / Math.sqrt(h);
+            return 0.3 * Math.min(1, note * 400) * v;
         }),
         loop(1, t => {  // whole numbers of cycles, so that it loops
             let v = 0;
-            for (let h = 1; h < 12; h++) v += tone(190 * h, t + 0.0006 * tone(7, t)) / h;
-            return 0.16 * v * (1 + 0.3 * tone(23, t));
+            for (let h = 1; h < 40; h++) v += tone(190 * h, t + 0.0003 * tone(7, t)) / Math.sqrt(h);
+            return 0.08 * v * (1 + 0.3 * tone(23, t));
         }),
     ];
     sounds.forEach((sound, i) => {
-        sound.source = scene.createSource();
+        sound.source = scene.createSource({gain: sound.muted ? 0 : 1});
         players[i].connect(sound.source.input);
         players[i].start();
     });
@@ -70,7 +75,7 @@ if (available) {
         scene.setListenerOrientation(Math.sin(listener.angle), 0, -Math.cos(listener.angle), 0, 1, 0);
     };
     applyRoom();
-    ac.resume();
+    ac.resume().catch(e => console.warn('No sound:', e.message));
 }
 
 const view = () => {
@@ -79,24 +84,34 @@ const view = () => {
 };
 const toRoom = e => {
     const {scale, x, y} = view();
-    return {x: (e.offsetX - x) / scale, z: (e.offsetY - y) / scale};
+    return {x: (e.clientX - x) / scale, z: (e.clientY - y) / scale};
 };
 canvas.addEventListener('mousedown', e => {
     const p = toRoom(e);
     held = [...sounds, listener].find(o => Math.hypot(o.x - p.x, o.z - p.z) < 0.5) ?? null;
-    if (held) held.orbit = false;
+    dragged = false;
 });
 canvas.addEventListener('mousemove', e => {
     if (!held) return;
     const p = toRoom(e);
+    if (!dragged && Math.hypot(held.x - p.x, held.z - p.z) < 0.1) return;
+    dragged = true;
+    held.orbit = false;
     held.x = Math.max(-size.width / 2, Math.min(size.width / 2, p.x));
     held.z = Math.max(-size.depth / 2, Math.min(size.depth / 2, p.z));
 });
-canvas.addEventListener('mouseup', () => { held = null; });
+canvas.addEventListener('mouseup', () => {
+    if (held && held !== listener && !dragged) {
+        held.muted = !held.muted;
+        held.source?.setGain(held.muted ? 0 : 1);
+    }
+    held = null;
+});
 canvas.addEventListener('wheel', e => { listener.angle += e.deltaY * 0.01; });
 document.addEventListener('keydown', e => {
     if (e.key === 'ArrowLeft') turn = -1;
     else if (e.key === 'ArrowRight') turn = 1;
+    else if (e.key === ' ') sounds[2].orbit = !sounds[2].orbit;
     else if (rooms[Number(e.key) - 1]) {
         room = Number(e.key) - 1;
         applyRoom();
@@ -104,15 +119,16 @@ document.addEventListener('keydown', e => {
 });
 document.addEventListener('keyup', e => { if (e.key.startsWith('Arrow')) turn = 0; });
 
-let last = 0;
+let last = 0, flight = 5.3;
 function draw(now) {
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
     listener.angle += turn * dt * 2;
     for (const s of sounds) {
         if (!s.orbit) continue;
-        s.x = 2.6 * Math.sin(now / 1400);
-        s.z = 2.2 * Math.cos(now / 1400);
+        flight += dt / 1.4;
+        s.x = 2.6 * Math.sin(flight);
+        s.z = 2.2 * Math.cos(flight);
     }
     placeAll();
 
@@ -128,7 +144,7 @@ function draw(now) {
     };
     const left = cx - size.width * scale / 2, top = cy - size.depth * scale / 2;
     text('Spatial audio', left, 50, 28, '#f6f5ea');
-    text(available ? 'Wear headphones. Drag anything, turn with ← →' : 'This build has no spatial audio',
+    text(available ? 'Wear headphones. Turn: ← →   Move: drag   On/off: click a sound   Bee: Space' : 'This build has no spatial audio',
         left, 78, 15, '#8d98a8');
 
     ctx.fillStyle = '#171d26';
@@ -141,19 +157,20 @@ function draw(now) {
         const [x, y] = at(s);
         ctx.strokeStyle = s.color;
         ctx.lineWidth = 2;
-        for (let i = 0; i < 3; i++) {
+        for (let i = 0; i < 3 && !s.muted; i++) {
             const phase = (now / 1500 + i / 3) % 1;
             ctx.globalAlpha = 0.5 * (1 - phase);
             ctx.beginPath();
             ctx.arc(x, y, (0.25 + phase * 0.9) * scale, 0, 2 * Math.PI);
             ctx.stroke();
         }
-        ctx.globalAlpha = 1;
+        ctx.globalAlpha = s.muted ? 0.3 : 1;
         ctx.fillStyle = s.color;
         ctx.beginPath();
         ctx.arc(x, y, 0.22 * scale, 0, 2 * Math.PI);
         ctx.fill();
         text(s.name, x, y + 0.55 * scale, 14, s.color, 'center');
+        ctx.globalAlpha = 1;
     }
 
     const [lx, ly] = at(listener);

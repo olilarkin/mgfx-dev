@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.6 (2026-12-29)
+
 ### Added
 
 - `ResonanceAudio` in browsers, with the renderer of native builds, WebAssembly SIMD and an AudioWorklet. A page downloads the renderer and its filters when a script first uses the class.

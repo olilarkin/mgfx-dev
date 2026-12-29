@@ -217,6 +217,7 @@ The MGFX API is organized into the following modules:
 ## Topic Documentation
 
 - [MIDI and Ableton Link](midi-and-link.md)
+- [Spatial audio](spatial-audio.md)
 - [Video playback](video.md)
 - [JavaScript and TypeScript CLI](../tools/cli/README.md)
 

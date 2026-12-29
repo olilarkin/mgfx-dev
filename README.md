@@ -192,7 +192,7 @@ npx skills add olilarkin/mgfx --skill mgfx-cli   # only the CLI skill
 
 - **C++** · [Framework overview](docs/README.md#features) · [Build options](docs/README.md#build-options) · [Plugin integration](docs/README.md#plugin-integration)
 - **Scripting** · [TypeScript setup](tools/cli/README.md#typescript-and-javascript-editors) · [API declarations](types/mgfx.d.ts) · [Rendering without a display](tools/cli/README.md#render-canvas2d-without-a-display) · [Automation](tools/cli/README.md#automation)
-- **Audio and video** · [MIDI and Ableton Link](docs/midi-and-link.md) · [Movie playback](docs/video.md)
+- **Audio and video** · [MIDI and Ableton Link](docs/midi-and-link.md) · [Spatial audio](docs/spatial-audio.md) · [Movie playback](docs/video.md)
 - **Distribution** · [Screen savers](tools/cli/README.md#screen-savers) · [Screen saver template](tools/cli/screensaver/README.md) · [Windows apps](docs/README.md#distributing-a-windows-app)
 
 ## License

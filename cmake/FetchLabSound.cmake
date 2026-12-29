@@ -15,8 +15,9 @@ endfunction()
 # LabSound and what its ResonanceScene needs. Sets MGFX_LABSOUND_DIR,
 # MGFX_RESONANCE_AUDIO_DIR and MGFX_EIGEN_DIR.
 function(mgfx_fetch_resonance)
-    # The resonance-scene branch: LabSound main (b5de2522), the fork's fixes and
-    # ResonanceAudioNode
+    # LabSound main (b5de2522), the fork's fixes and ResonanceAudioNode. Tag the
+    # commits pinned here and below in their repositories (mgfx-<date>), so that
+    # they outlive their branches.
     set(lab a2d44482b0a73fc8ecd159d2948898898214f94c)
     mgfx_audio_unpack(https://codeload.github.com/olilarkin/LabSound/tar.gz/${lab}
         56c29134ab6a52a39d510f2cedab4deb065fc98e67008205334794b5becabb65 LabSound-${lab})

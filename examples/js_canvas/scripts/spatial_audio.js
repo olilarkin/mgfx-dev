@@ -1,7 +1,8 @@
 // Three sounds in a room, seen from above and heard through headphones.
 // Turn with the left and right arrow keys (or the scroll wheel), drag the sounds
 // or yourself, click a sound to switch it on or off, press Space to let
-// the bee fly and 1 to 4 to change the room. Turning is clearest with one sound
+// the bee fly, 1 to 4 to change the room and P to change the binaural filters
+// (compare those in the open air: two of them have a room of their own). Turning is clearest with one sound
 // on its own, so only the radio plays at first.
 // Needs Web Audio: ./build/cli/mgfx run examples/js_canvas/scripts/spatial_audio.js
 const size = {width: 10, height: 3, depth: 7};
@@ -13,6 +14,8 @@ const rooms = [
     {name: 'Brick cellar', color: '#c2684e', materials: {...walls('brick-bare'), down: 'concrete-block-coarse', up: 'brick-bare'}},
     {name: 'Marble hall', color: '#d5dbe6', materials: {...walls('marble'), down: 'marble', up: 'marble'}, reverbGain: 0.25},
 ];
+/** @type {('ambient' | 'reverberant' | 'direct' | 'sadie')[]} */
+const profiles = ['ambient', 'reverberant', 'direct', 'sadie'];
 const sounds = [
     {name: 'Clock', color: '#ffc561', x: -3, z: -2, muted: true},
     {name: 'Radio', color: '#76eaca', x: 3.2, z: -1.2},
@@ -20,15 +23,15 @@ const sounds = [
 ];
 const listener = {x: 0, z: 0, angle: 0};
 let room = 1, held = null, dragged = false, turn = 0;
-let applyRoom = () => {}, placeAll = () => {};
+let profile = 0, heard = -1;  // the one chosen, and the one that plays: a new one may have to load
+let applyRoom = () => {}, placeAll = () => {}, applyProfile = () => {}, applyGain = sound => {};
 
 const available = typeof ResonanceAudio !== 'undefined';
 if (available) {
     const ac = new AudioContext();
-    const scene = new ResonanceAudio(ac);
     const master = ac.createGain();
     master.gain.value = 0.7;
-    scene.output.connect(master).connect(ac.destination);
+    master.connect(ac.destination);
 
     const loop = (seconds, sample) => {
         const buffer = ac.createBuffer(1, Math.round(seconds * ac.sampleRate), ac.sampleRate);
@@ -59,27 +62,56 @@ if (available) {
             return 0.08 * v * (1 + 0.3 * tone(23, t));
         }),
     ];
-    sounds.forEach((sound, i) => {
-        sound.source = scene.createSource({gain: sound.muted ? 0 : 1});
-        players[i].connect(sound.source.input);
-        players[i].start();
-    });
+    for (const player of players) player.start();
+
+    // A scene keeps its profile, so there is one for each, made when it is first
+    // chosen. Only the one that is heard gets the sounds.
+    const scenes = profiles.map(() => null);
+    const current = () => scenes[heard];
+    applyGain = sound => current()?.sources[sounds.indexOf(sound)].setGain(sound.muted ? 0 : 1);
     applyRoom = () => {
         const {materials, reverbGain} = rooms[room];
-        if (materials) scene.setRoomProperties(size, materials, {reverbGain});
-        else scene.setRoomProperties();
+        if (materials) current()?.scene.setRoomProperties(size, materials, {reverbGain});
+        else current()?.scene.setRoomProperties();
     };
     placeAll = () => {
-        for (const {source, x, z} of sounds) source.setPosition(x, 0, z);
+        if (!current()) return;
+        const {scene, sources} = current();
+        sounds.forEach(({x, z}, i) => sources[i].setPosition(x, 0, z));
         scene.setListenerPosition(listener.x, 0, listener.z);
         scene.setListenerOrientation(Math.sin(listener.angle), 0, -Math.cos(listener.angle), 0, 1, 0);
     };
-    applyRoom();
+    applyProfile = async () => {
+        const wanted = profile;
+        if (!scenes[wanted]) {
+            const scene = new ResonanceAudio(ac, {profile: profiles[wanted], maxSources: sounds.length});
+            scenes[wanted] = {scene, sources: sounds.map(() => scene.createSource())};
+        }
+        try {
+            await scenes[wanted].scene.ready;  // the old one plays on until then
+        } catch {
+            scenes[wanted] = null;  // reported by the scene: try again next time
+            return;
+        }
+        if (wanted !== profile || wanted === heard) return;
+        const old = current();
+        old?.scene.output.disconnect();
+        players.forEach((player, i) => {
+            if (old) player.disconnect(old.sources[i].input);
+            player.connect(scenes[wanted].sources[i].input);
+        });
+        heard = wanted;
+        sounds.forEach(applyGain);
+        applyRoom();
+        placeAll();
+        scenes[wanted].scene.output.connect(master);
+    };
+    applyProfile();
     ac.resume().catch(e => console.warn('No sound:', e.message));
 }
 
 const view = () => {
-    const scale = Math.min((canvas.width - 80) / size.width, (canvas.height - 190) / size.depth);
+    const scale = Math.min((canvas.width - 80) / size.width, (canvas.height - 230) / size.depth);
     return {scale, x: canvas.width / 2, y: 100 + size.depth * scale / 2};
 };
 const toRoom = e => {
@@ -103,7 +135,7 @@ canvas.addEventListener('mousemove', e => {
 canvas.addEventListener('mouseup', () => {
     if (held && held !== listener && !dragged) {
         held.muted = !held.muted;
-        held.source?.setGain(held.muted ? 0 : 1);
+        applyGain(held);
     }
     held = null;
 });
@@ -112,7 +144,10 @@ document.addEventListener('keydown', e => {
     if (e.key === 'ArrowLeft') turn = -1;
     else if (e.key === 'ArrowRight') turn = 1;
     else if (e.key === ' ') sounds[2].orbit = !sounds[2].orbit;
-    else if (rooms[Number(e.key) - 1]) {
+    else if (e.key.toLowerCase() === 'p') {
+        profile = (profile + 1) % profiles.length;
+        applyProfile();
+    } else if (rooms[Number(e.key) - 1]) {
         room = Number(e.key) - 1;
         applyRoom();
     }
@@ -193,6 +228,8 @@ function draw(now) {
     const step = size.width * scale / rooms.length;
     rooms.forEach(({name}, i) => text(`${i + 1}  ${name}`, left + i * step, top + size.depth * scale + 48, 16,
         i === room ? '#f6f5ea' : '#5d6877'));
+    profiles.forEach((name, i) => text((i ? '' : 'P  ') + name + (i === profile && i !== heard && available ? ' …' : ''),
+        left + i * step, top + size.depth * scale + 84, 16, i === profile ? '#76eaca' : '#5d6877'));
     requestAnimationFrame(draw);
 }
 requestAnimationFrame(draw);
